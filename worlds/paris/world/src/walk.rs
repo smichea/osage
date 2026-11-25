@@ -10,11 +10,13 @@
 //! Frame: the glTF's — x east, y up, z south; a walker's heading turns
 //! about y, 0 facing -z.
 
+mod regions;
 mod route;
 
 use bevy::math::{Vec2, Vec3, Vec3Swizzles};
+use regions::FloorRegions;
 use serde::Deserialize;
-use std::ops::Range;
+use std::{ops::Range, sync::OnceLock};
 
 /// Walking and running speeds, m/s.
 pub const WALK: f32 = 1.4;
@@ -62,9 +64,17 @@ pub struct Walk {
     heights: Vec<f32>,
     /// One bit per centre cell whose entire 3×3 neighbourhood supports a disc.
     clear_cells: Vec<u64>,
+    /// Built on a large search or before a finer search. Movement and direct paths need no index.
+    regions: OnceLock<FloorRegions>,
     /// Where walkers arrive: on the ground under the scene's camera.
     pub start: Vec3,
     pub(super) patrols: Option<Vec<[[f32; 2]; 2]>>,
+}
+
+/// An allowance for rounding the world-space edges of a cell to and from grid coordinates.
+fn grid_rounding(cell: f32, columns: usize, rows: usize, origin: Vec2) -> f32 {
+    let span = Vec2::new(columns as f32, rows as f32) * cell;
+    8. * f32::EPSILON * (origin.abs() + span).max_element()
 }
 
 impl Walk {
@@ -86,8 +96,7 @@ impl Walk {
         // Three cells across must contain the disc even after subtracting the
         // origin, scaling to a grid index, and rounding a world-space edge.
         // Use the largest coordinate on either axis to bound those operations.
-        let span = Vec2::new(columns as f32, rows as f32) * cell;
-        let rounding = 8. * f32::EPSILON * (origin.abs() + span).max_element();
+        let rounding = grid_rounding(cell, columns, rows, origin);
         if cell - RADIUS > rounding {
             for r in 1..rows.saturating_sub(1) {
                 for c in 1..columns.saturating_sub(1) {
@@ -112,7 +121,7 @@ impl Walk {
                 }
             }
         }
-        Self { cell, columns, rows, origin, heights, start, clear_cells, patrols: None }
+        Self { cell, columns, rows, origin, heights, start, clear_cells, regions: OnceLock::new(), patrols: None }
     }
 
     /// The cell `p` (x, z) is in, if on the grid.

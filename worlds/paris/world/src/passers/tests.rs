@@ -391,6 +391,27 @@ fn the_walkers_footprint_rejects_an_opening_narrower_than_its_body() {
 }
 
 #[test]
+fn a_passer_takes_the_wide_passage_after_an_unreachable_request() {
+    // Two 4 m rooms with a 25 cm shortcut and a 1 m alternative.
+    // A third piece of floor beyond the eastern room is disconnected.
+    let (columns, rows) = (256, 96);
+    let heights = (0..rows)
+        .flat_map(|z| {
+            (0..columns).map(move |x| {
+                let rooms = x < 64 || (160..224).contains(&x) || x >= 232;
+                let passages = (64..160).contains(&x) && ((46..50).contains(&z) || (72..88).contains(&z));
+                if rooms || passages { 0. } else { f32::NAN }
+            })
+        })
+        .collect();
+    let ends = [Vec2::new(2., 3.), Vec2::new(12., 3.)];
+    let mut grid = Walk::new(0.0625, columns, rows, Vec2::ZERO, heights, Vec3::ZERO);
+    grid.patrols = Some(vec![[[2., 3.], [15., 3.]], ends.map(|p| p.to_array())]);
+    let distances = replay_detour("wide-passage", grid, ends);
+    assert!(distances.into_iter().all(|d| (11.0..12.0).contains(&d)));
+}
+
+#[test]
 #[ignore = "requires the installed Bistro walk grid"]
 fn server_finds_the_bistro_detour_and_walks_it_both_ways() {
     let dir = std::path::PathBuf::from(std::env::var_os("OSAGE_PARIS_WALK_DIR").unwrap());

@@ -2,6 +2,8 @@
 
 ## 2026-11-25
 
+* [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-242).
+
 * [Walk-grid routing](/algorithms/walk-grid-routing.md) retries at half-cell spacing on connected floor when a bend cannot be reached through cell centres. Two opposing pedestrians complete a 50 cm bend (D-241).
 
 * [Pedestrian encounters](/algorithms/pedestrian-encounters.md) find a supported waiting place when opposing patrols meet in single-file traffic. Straight, bent and no-bay streets exercise the full trajectory (D-240).

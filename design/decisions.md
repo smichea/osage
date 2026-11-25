@@ -1701,3 +1701,7 @@ A pedestrian stalled in single-file traffic can follow the walk grid back to a p
 ## D-241 — Refine pedestrian search positions at narrow bends
 
 A 40 cm body can follow a 50 cm passage even when the centres of its 25 cm floor cells lie too close to the walls. Paris first tries the direct path and the existing cell-centre route. If both fail, check whether the endpoint cells have a chain of touching floor cells within stepping height. On connected floor, retry A* once at half the cell spacing. Check every candidate and shortcut against the original floor with the same swept body. The [street replay](../worlds/paris/world/src/passers/tests/single_file.rs) sends two residents around 50 cm and 75 cm bends in both directions and rejects the 25 cm bend. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md)
+
+## D-242 — Reject disconnected pedestrian destinations using the body width
+
+When a pedestrian search grows large or needs finer positions, index the connected runs of floor where its centre could fit. Void and the street boundary limit the space that supports a disc on each axis. Step heights limit which runs can join. Reuse the index for the lifetime of the street. An ordinary local detour can finish before any index is allocated. A shared region still requires a route whose every segment can carry the disc. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md) · [Construction and reachability oracle](../worlds/paris/world/src/walk/regions.rs)
