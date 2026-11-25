@@ -8,7 +8,7 @@ status: draft
 tags: [animation, locomotion, skeleton]
 sources:
   - id: design
-    title: Osage stride heading and signed cadence (D-244 and D-245)
+    title: Osage stride heading and signed cadence (D-245 and D-246)
     resource: https://github.com/smichea/osage/blob/main/design/decisions.md
 generated: { by: "OpenAI/Codex", at: "2026-11-25T04:45:00Z" }
 ---

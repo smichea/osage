@@ -2,15 +2,17 @@
 
 ## 2026-11-25
 
-* [Ville-Paris](/modules/ville-paris.md) now runs the same walking pedestrian and bridge geometry in the viewer and in its fixed-rate joint trace (D-246).
+* **Creation**: Added the algorithm [measured ears](/algorithms/measured-ears.md) to [osage-sound](/modules/osage-sound.md) (issue #18, D-242): SADIE II's KEMAR through 54 virtual loudspeakers, each way keeping its measured time between the ears.
 
-* The [Paris client](/modules/paris-native.md) uses [stride steering](/algorithms/stride-heading.md) to turn the legs along the street while the chest retains its animated orientation (D-245).
+* [Ville-Paris](/modules/ville-paris.md) now runs the same walking pedestrian and bridge geometry in the viewer and in its fixed-rate joint trace (D-247).
 
-* The [Paris client](/modules/paris-native.md) plays a remote walker’s current gait backwards when its displayed body travels backwards. The human replay compares both clock directions on the same return path (D-244).
+* The [Paris client](/modules/paris-native.md) uses [stride steering](/algorithms/stride-heading.md) to turn the legs along the street while the chest retains its animated orientation (D-246).
 
-* [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-243).
+* The [Paris client](/modules/paris-native.md) plays a remote walker’s current gait backwards when its displayed body travels backwards. The human replay compares both clock directions on the same return path (D-245).
 
-* [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-242).
+* [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-244).
+
+* [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-243).
 
 * [Walk-grid routing](/algorithms/walk-grid-routing.md) retries at half-cell spacing on connected floor when a bend cannot be reached through cell centres. Two opposing pedestrians complete a 50 cm bend (D-241).
 

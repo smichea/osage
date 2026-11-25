@@ -1702,22 +1702,30 @@ A pedestrian stalled in single-file traffic can follow the walk grid back to a p
 
 A 40 cm body can follow a 50 cm passage even when the centres of its 25 cm floor cells lie too close to the walls. Paris first tries the direct path and the existing cell-centre route. If both fail, check whether the endpoint cells have a chain of touching floor cells within stepping height. On connected floor, retry A* once at half the cell spacing. Check every candidate and shortcut against the original floor with the same swept body. The [street replay](../worlds/paris/world/src/passers/tests/single_file.rs) sends two residents around 50 cm and 75 cm bends in both directions and rejects the 25 cm bend. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md)
 
-## D-242 — Reject disconnected pedestrian destinations using the body width
+## D-242 — Measured head responses for headphones: SADIE II's KEMAR, through virtual loudspeakers
+
+For headphones the ears were a sphere and five echoes (Brown and Duda): left and right are right, height is weak and behind sounds like its mirror in front. Use measured head-related impulse responses where a client has them (issue #18):
+
+- **The set:** subject D2 (a KEMAR mannequin, 8 802 directions) of the SADIE II database of the University of York, in SOFA. Its licence is Apache-2.0: redistribution is allowed with its notice and a reference to the dataset, which the manifest entry and the card give. A dummy head rather than one person, since a game cannot measure each player.
+- **How it is shipped:** the archive is an asset with its address and hash, fetched by `tools/fetch-assets.py` and kept out of git like every other. A tool (`tools/make-hrir.py`, reading the SOFA file with HDF5's own `h5dump`) derives a file of a few hundred kilobytes: for each of a set of virtual loudspeakers, the two ears' responses with their onsets taken out and cut short, and a table of the time between the ears over the sphere. The engine reads that file when it is given; without it, the sphere model stays, so the engine and the game run with no asset at all.
+- **How it is applied:** each way is panned to the virtual loudspeakers around its direction, and each loudspeaker is filtered by its two measured responses, once for all the ways: the cost depends on the loudspeakers, not on the ways (128 at high quality). The time between the ears stays a delay of each way's own, read from the measured table, so that it is not blurred by the panning. The far field's virtual loudspeakers (#17) are heard through the same responses.
+
+## D-243 — Reject disconnected pedestrian destinations using the body width
 
 When a pedestrian search grows large or needs finer positions, index the connected runs of floor where its centre could fit. Void and the street boundary limit the space that supports a disc on each axis. Step heights limit which runs can join. Reuse the index for the lifetime of the street. An ordinary local detour can finish before any index is allocated. A shared region still requires a route whose every segment can carry the disc. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md) · [Construction and reachability oracle](../worlds/paris/world/src/walk/regions.rs)
 
-## D-243 — Carry each resident’s body radius through street navigation
+## D-244 — Carry each resident’s body radius through street navigation
 
 A Paris patrol can declare its horizontal collision radius in metres alongside its endpoints. Both the planner and the movement step use that disc on the shared street. Connectivity depends on radius, so residents with the same radius share their search index. Admission and encounter prediction use the sum of the two participants’ radii. A reliable field on the walker component carries a custom radius to observers. Existing endpoint pairs use 0.20 m and retain their original wire encoding. The radius describes movement independently of avatar appearance. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md) · [Mixed-radius replay](../worlds/paris/world/src/passers/tests/body_sizes.rs)
 
-## D-244 — Match the playback direction to a walker moving backwards
+## D-245 — Match the playback direction to a walker moving backwards
 
 The Paris client keeps a remote walker at the heading supplied by the world. When the displayed body moves backwards along this heading, it runs the current walk or jog loop in reverse at the calibrated cadence. Near perpendicular travel, lateral noise can change the sign of the forward projection between consecutive snapshots. Keep the previous sign while the projection magnitude is at most 15% of horizontal speed. The installed loops depict forward locomotion, so a pure sidestep still lacks a lateral foot cycle. The [native client tests](../worlds/paris/native/src/net.rs) cover forward and backward movement at six combinations of snapshot and display rates. The [skeletal replay](../worlds/ville-paris/examples/pedestrian_stride.rs) accepts `--backward` and a previous-client control `--unsigned-pace`. Both move the character along the same trajectory, with optional planned contacts and a 15 cm curb.
 
-## D-245 — Steer the legs into travel while the upper chest keeps its heading
+## D-246 — Steer the legs into travel while the upper chest keeps its heading
 
 The Paris client knows both the displacement actually displayed and the heading the server gave the body. For a lateral or diagonal step, turn the animated armature into the direction travelled by the signed gait. Distribute the opposite turn equally over three spine joints so the head, shoulders and arms keep the authored upper-chest orientation. The same turn carries the planned foot offsets into the leg frame. A rate limit gives the legs time to turn when the direction changes. During this turn, keep each low planned foot anchored within the reach of its leg until it lifts. The [human replay](../worlds/ville-paris/examples/pedestrian_stride.rs) retains the same street trajectory and measures both foot slip and chest orientation with and without steering. [Stride heading](../knowledge/algorithms/stride-heading.md)
 
-## D-246 — Walk on the authored lower deck of Bir-Hakeim
+## D-247 — Walk on the authored lower deck of Bir-Hakeim
 
 Ville-Paris has two superposed bridge decks. Its walking demonstration selects the road support from the district GLB and supplies its top triangles to the human contact solver for both point and shoe-face queries. A circular path changes facing throughout each planted stance. Window, picture and joint trace use the same human, trajectory and district. A control trace plays the calibrated walk clip on that trajectory with the contact plan disabled. [Ville-Paris](../knowledge/modules/ville-paris.md)
