@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: The osage contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-"""Compare the quietest 100 ms of each foot in each complete clip cycle on the bridge."""
+"""Compare turning feet in complete walk cycles on the lower deck of Bir-Hakeim."""
 import argparse
 import csv
 import json
@@ -42,8 +42,24 @@ def compare(planned, clip):
                   for i, j in zip(wraps, wraps[1:]) for foot in ("left", "right")]
         results[name] = statistics.median(speeds)
     assert results["planned"] < results["clip"]
+    # Choose the low frames once from the uncorrected clip for both runs.
+    # Two consecutive samples must be in the bottom quarter of that foot's heights.
+    low_frame_speeds = {"clip": [], "planned": []}
+    for i, j in zip(wraps, wraps[1:]):
+        for foot in ("left", "right"):
+            heights = [r[foot + "_y"] for r in clip[i:j]]
+            low = sorted(heights)[len(heights) // 4 - 1]
+            for k in range(i + 1, j):
+                if max(clip[k][foot + "_y"], clip[k - 1][foot + "_y"]) <= low:
+                    for name, rows in [("clip", clip), ("planned", planned)]:
+                        dx = rows[k][foot + "_x"] - rows[k - 1][foot + "_x"]
+                        dz = rows[k][foot + "_z"] - rows[k - 1][foot + "_z"]
+                        low_frame_speeds[name].append(60 * math.hypot(dx, dz))
+    p95 = {name: sorted(v)[math.ceil(0.95 * len(v)) - 1] for name, v in low_frame_speeds.items()}
+    assert p95["planned"] < p95["clip"]
     return {"complete_cycles": len(wraps) - 1, "root_travel_between_samples_m": travel,
-            "deck_y_m": planned[0]["deck_y"], "median_quietest_100ms_speed_m_s": results}
+            "deck_y_m": planned[0]["deck_y"], "median_quietest_100ms_speed_m_s": results,
+            "paired_low_foot_intervals": len(low_frame_speeds["clip"]), "low_foot_p95_m_s": p95}
 
 
 if __name__ == "__main__":
