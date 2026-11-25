@@ -40,6 +40,8 @@ fn main() -> Result<()> {
     ensure!(osage_humans::installed(&assets), "install the Quaternius models listed in assets/manifest.toml");
     let mut app = animated_app::animated_app(HumansPlugin, &assets)?;
     let mut body = Body::Man;
+    let mut travel_angle = 0_f32;
+    let mut steer = true;
     let mut backward = false;
     let mut unsigned_pace = false;
     let mut curb = false;
@@ -52,6 +54,12 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(option) = args.next() {
         match option.as_str() {
+            "--travel-angle" => {
+                let degrees: f32 = args.next().ok_or_else(|| anyhow!("missing travel angle"))?.parse()?;
+                ensure!(degrees.is_finite(), "travel angle must be finite");
+                travel_angle = degrees.to_radians();
+            }
+            "--unsteered" => steer = false,
             "--backward" => backward = true,
             "--unsigned-pace" => unsigned_pace = true,
             "--planned" => planned = true,
@@ -72,7 +80,7 @@ fn main() -> Result<()> {
                 ensure!((0.0..1.0).contains(&phase), "stride phase must be in [0, 1)");
             }
             _ => anyhow::bail!(
-                "usage: pedestrian_stride [--woman] [--backward] [--unsigned-pace] [--curb] [--soles] [--mesh-support] [--planned] [--switch | --quick-return] [--phase FRACTION]"
+                "usage: pedestrian_stride [--woman] [--travel-angle DEGREES] [--unsteered] [--backward] [--unsigned-pace] [--curb] [--soles] [--mesh-support] [--planned] [--switch | --quick-return] [--phase FRACTION]"
             ),
         }
     }
@@ -99,6 +107,13 @@ fn main() -> Result<()> {
                     phase,
                 })
                 .id();
+            if travel_angle != 0. {
+                let mut actor = app.world_mut().entity_mut(id);
+                actor.get_mut::<Transform>().unwrap().rotation = Quat::from_rotation_y(-travel_angle);
+                if steer {
+                    actor.insert(osage_humans::StrideHeading::default());
+                }
+            }
             if mode == "planned" {
                 app.world_mut().entity_mut(id).insert(osage_humans::PlannedHumanSteps::default());
             } else if mode == "planted" {
@@ -163,6 +178,9 @@ fn main() -> Result<()> {
     if quick_return {
         write!(out, ",walk_time_s,walk_weight,jog_time_s,jog_weight,pace")?;
     }
+    if travel_angle != 0. {
+        write!(out, ",chest_qx,chest_qy,chest_qz,chest_qw")?;
+    }
     writeln!(out)?;
     for frame in 1..=480 {
         for &(id, gait, speed, mode) in &people {
@@ -170,6 +188,7 @@ fn main() -> Result<()> {
             let moving = !(361..=420).contains(&frame);
             let dt = step.as_secs_f32();
             let mut entity = app.world_mut().entity_mut(id);
+            let previous_pace = entity.get::<Human>().unwrap().pace;
             let mut transform = entity.get_mut::<Transform>().ok_or_else(|| anyhow!("actor transform"))?;
             let before = transform.translation.z;
             let other = if gait == Move::WALK { (Move::JOG, 4.0) } else { (Move::WALK, 1.4) };
@@ -194,16 +213,28 @@ fn main() -> Result<()> {
                 transform.translation.y += (ground - transform.translation.y) * (10.0 * dt);
             }
             let displayed_speed = (transform.translation.z - before) / dt;
+            let (heading, signed_speed) = osage_humans::StrideHeading::from_velocity(
+                transform.rotation,
+                Vec2::Y * displayed_speed,
+                previous_pace,
+            );
             let pace = if active_move == Move::IDLE {
                 1.0
             } else if !moving {
                 0.0
             } else if mode != "unit" {
-                let velocity = if unsigned_pace { displayed_speed.abs() } else { displayed_speed };
+                let velocity = if unsigned_pace { displayed_speed.abs() } else { signed_speed };
                 velocity / active_move.ground_speed_m_s().unwrap()
             } else {
                 1.0
             };
+            if let Some(mut desired) = entity.get_mut::<osage_humans::StrideHeading>() {
+                if active_move == Move::IDLE {
+                    *desired = Default::default();
+                } else if moving && displayed_speed != 0. {
+                    *desired = heading;
+                }
+            }
             let mut human = entity.get_mut::<Human>().unwrap();
             human.act = active_move;
             human.pace = pace;
@@ -275,6 +306,10 @@ fn main() -> Result<()> {
                     }
                 }
                 write!(out, ",{}", world.get::<Human>(id).unwrap().pace)?;
+            }
+            if travel_angle != 0. {
+                let chest = world.get::<GlobalTransform>(skeleton.bones["spine_03"]).unwrap().rotation();
+                write!(out, ",{},{},{},{}", chest.x, chest.y, chest.z, chest.w)?;
             }
             writeln!(out)?;
         }

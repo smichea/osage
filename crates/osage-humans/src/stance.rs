@@ -177,6 +177,7 @@ pub struct PlantFeet;
 struct Foot {
     surface_positions: Vec<Vec3>,
     guided: bool,
+    turn_reach: f32,
     anchor: Option<Vec3>,
     release: Vec3,
     weight: f32,
@@ -189,6 +190,7 @@ struct Stance {
     feet: Vec<Foot>,
     band: Option<f32>,
     previous_root: Option<Vec3>,
+    stride_yaw: f32,
     drop_m: f32,
     armature_rest: Option<(Entity, Vec3)>,
 }
@@ -197,8 +199,10 @@ struct Stance {
 pub struct FootPlantPlugin;
 impl Plugin for FootPlantPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, restore.before(AnimationSystems))
-            .add_systems(PostUpdate, plant.after(AnimationSystems).before(TransformSystems::Propagate));
+        app.add_systems(PostUpdate, restore.before(AnimationSystems)).add_systems(
+            PostUpdate,
+            plant.after(AnimationSystems).after(crate::stride_heading::SteerStride).before(TransformSystems::Propagate),
+        );
     }
 }
 
@@ -268,16 +272,23 @@ fn restore(mut actors: Query<(&mut Stance, Has<PlantFeet>)>, mut joints: Query<&
 }
 
 impl Foot {
-    fn offset(&mut self, toe: Vec3, height: f32, band: f32, scale: f32) -> Vec3 {
+    fn offset(&mut self, toe: Vec3, height: f32, band: f32, scale: f32, dt: f32) -> Vec3 {
         if height <= band {
             let target = *self.anchor.get_or_insert(toe + self.release * self.weight);
             self.weight = 1.;
-            self.release = ((target - toe) * Vec3::new(1., 0., 1.)).clamp_length_max(0.12 * scale);
+            self.release = ((target - toe) * Vec3::new(1., 0., 1.)).clamp_length_max(self.turn_reach.max(0.12 * scale));
             return self.release;
         }
         self.anchor = None;
         let t = ((height - band) / 0.04).clamp(0., 1.);
-        self.weight = self.weight.min(1. - t * t * (3. - 2. * t));
+        let target = self.weight.min(1. - t * t * (3. - 2. * t));
+        // A large pivot correction should not disappear in one airborne frame.
+        // Give back up to two leg lengths per second as the foot rises.
+        self.weight = if self.turn_reach > 0. && self.release.length_squared() > 1e-12 {
+            target.max(self.weight - 2. * self.turn_reach * dt / self.release.length())
+        } else {
+            target
+        };
         self.release * self.weight
     }
 }
@@ -365,18 +376,26 @@ fn needed_drop(hip: Vec3, knee: Vec3, ankle: Vec3, target: Vec3) -> f32 {
     (hip.y - target.y - vertical).max(0.)
 }
 
-type PlantingRig<'a> = (Entity, Ref<'a, FootRig>, &'a ContactHeight, Option<&'a FootCyclePhase>, &'a mut Stance);
+type PlantingRig<'a> = (
+    Entity,
+    Ref<'a, FootRig>,
+    &'a ContactHeight,
+    Option<&'a FootCyclePhase>,
+    Option<&'a crate::stride_heading::StridePose>,
+    &'a mut Stance,
+);
 type FootBinding<'a> = (Option<&'a SolePoints>, Option<&'a SoleSkin>, Option<Ref<'a, FootCycle>>);
 
 fn plant(
     mut actors: Query<PlantingRig, With<PlantFeet>>,
     parents: Query<&ChildOf>,
     bindings: Query<FootBinding>,
+    displayed: Query<&GlobalTransform>,
     ground: Option<Res<FootGround>>,
     time: Res<Time>,
     mut transforms: ParamSet<(TransformHelper, Query<&mut Transform>)>,
 ) {
-    for (entity, rig, height, phase, mut stance) in &mut actors {
+    for (entity, rig, height, phase, stride, mut stance) in &mut actors {
         let Some(band) = height.0.filter(|h| h.is_finite() && *h >= 0.) else {
             *stance = default();
             continue;
@@ -399,6 +418,10 @@ fn plant(
         stance.band = Some(band);
         stance.feet.resize_with(rig.chains.len(), Foot::default);
         stance.previous_root = Some(origin);
+        let yaw = stride.map_or(0., |s| s.yaw);
+        let turning = (yaw - stance.stride_yaw).abs() > 1e-5;
+        stance.stride_yaw = yaw;
+        let stride_rotation = Quat::from_rotation_y(yaw);
         let mut required_drop = 0.0_f32;
         for (foot, chain) in stance.feet.iter_mut().zip(&rig.chains) {
             foot.target = None;
@@ -417,13 +440,33 @@ fn plant(
             if foot.guided != plan.is_some() || cycle.as_ref().is_some_and(|c| c.is_changed()) {
                 foot.anchor = None;
                 foot.weight = 0.;
+                foot.turn_reach = 0.;
                 foot.release = Vec3::ZERO;
             }
             foot.guided = plan.is_some();
             let planned = plan
-                .map(|p| root.affine().transform_vector3(Vec3::new(p.x, 0., p.y)) * Vec3::new(1., 0., 1.))
+                .map(|p| {
+                    root.affine().transform_vector3(stride_rotation * Vec3::new(p.x, 0., p.y)) * Vec3::new(1., 0., 1.)
+                })
                 .unwrap_or_default();
-            let mut offset = planned + foot.offset(position + planned, height, band, scale);
+            // A turn sweeps an already planted foot around the body. Keep that
+            // anchor within a leg length until lift-off, including after the turn ends.
+            if foot.anchor.is_none() && height <= band {
+                foot.turn_reach = 0.;
+            }
+            if turning && foot.guided && height <= band {
+                // The bounded anchor may already have slipped. Start the pivot at
+                // the foot actually displayed at the end of the preceding frame.
+                if foot.turn_reach == 0.
+                    && foot.anchor.is_some()
+                    && let Ok(last) = displayed.get(t)
+                {
+                    foot.anchor = Some(last.translation());
+                }
+                foot.turn_reach =
+                    thigh.translation().distance(shin.translation()) + shin.translation().distance(shoe.translation());
+            }
+            let mut offset = planned + foot.offset(position + planned, height, band, scale, time.delta_secs());
             let lift = sole.and_then(|sole| sole.clearance_lift(shoe, offset, origin.y, ground.as_deref()));
             let skin_lift = skin.and_then(|skin| {
                 skin.lift(
@@ -618,13 +661,13 @@ mod tests {
         let mut foot = Foot::default();
         let band = 0.035;
         let start = Vec3::new(3., 0.03, 4.);
-        assert_eq!(foot.offset(start, 0.03, band, 1.), Vec3::ZERO);
+        assert_eq!(foot.offset(start, 0.03, band, 1., 1. / 60.), Vec3::ZERO);
         let step = start + Vec3::new(0.01, 0.001, 0.06);
-        let offset = foot.offset(step, 0.031, band, 1.);
+        let offset = foot.offset(step, 0.031, band, 1., 1. / 60.);
         assert!((step + offset).xz().distance(start.xz()) < 1e-6);
         assert_eq!(offset.y, 0.);
-        assert!(foot.offset(step, band + 0.02, band, 1.).abs_diff_eq(0.5 * offset, 1e-6));
-        assert_eq!(foot.offset(step, band + 0.05, band, 1.), Vec3::ZERO);
-        assert_eq!(foot.offset(step, band, band, 1.), Vec3::ZERO);
+        assert!(foot.offset(step, band + 0.02, band, 1., 1. / 60.).abs_diff_eq(0.5 * offset, 1e-6));
+        assert_eq!(foot.offset(step, band + 0.05, band, 1., 1. / 60.), Vec3::ZERO);
+        assert_eq!(foot.offset(step, band, band, 1., 1. / 60.), Vec3::ZERO);
     }
 }

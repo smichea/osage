@@ -2,6 +2,8 @@
 
 ## 2026-11-25
 
+* The [Paris client](/modules/paris-native.md) uses [stride steering](/algorithms/stride-heading.md) to turn the legs along the street while the chest retains its animated orientation (D-245).
+
 * The [Paris client](/modules/paris-native.md) plays a remote walker’s current gait backwards when its displayed body travels backwards. The human replay compares both clock directions on the same return path (D-244).
 
 * [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-243).

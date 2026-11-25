@@ -24,6 +24,8 @@
 
 mod loop_transition;
 pub use loop_transition::crossfade_loop;
+mod stride_heading;
+pub use stride_heading::StrideHeading;
 mod stance;
 pub use stance::{
     ContactHeight, FootChain, FootCycle, FootCyclePhase, FootGround, FootPlantPlugin, FootRig, PlannedHumanSteps,
@@ -180,6 +182,7 @@ pub struct HumansPlugin;
 impl Plugin for HumansPlugin {
     fn build(&self, app: &mut App) {
         stance::install(app);
+        stride_heading::install(app);
         app.add_systems(Startup, load)
             .add_systems(Update, (prepare, build).chain())
             .add_systems(PostUpdate, act.before(bevy::app::AnimationSystems));
