@@ -1717,3 +1717,7 @@ The Paris client keeps a remote walker at the heading supplied by the world. Whe
 ## D-245 — Steer the legs into travel while the upper chest keeps its heading
 
 The Paris client knows both the displacement actually displayed and the heading the server gave the body. For a lateral or diagonal step, turn the animated armature into the direction travelled by the signed gait. Distribute the opposite turn equally over three spine joints so the head, shoulders and arms keep the authored upper-chest orientation. The same turn carries the planned foot offsets into the leg frame. A rate limit gives the legs time to turn when the direction changes. During this turn, keep each low planned foot anchored within the reach of its leg until it lifts. The [human replay](../worlds/ville-paris/examples/pedestrian_stride.rs) retains the same street trajectory and measures both foot slip and chest orientation with and without steering. [Stride heading](../knowledge/algorithms/stride-heading.md)
+
+## D-246 — Walk on the authored lower deck of Bir-Hakeim
+
+Ville-Paris has two superposed bridge decks. Its walking demonstration selects the road support from the district GLB and supplies its top triangles to the human contact solver for both point and shoe-face queries. A circular path changes facing throughout each planted stance. Window, picture and joint trace use the same human, trajectory and district. A control trace plays the calibrated walk clip on that trajectory with the contact plan disabled. [Ville-Paris](../knowledge/modules/ville-paris.md)

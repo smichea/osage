@@ -50,7 +50,6 @@ struct Run {
     actor: Actor,
     clock: Clock,
     paused: bool,
-    full_detail: bool,
     shot: Option<PathBuf>,
 }
 
@@ -183,32 +182,35 @@ impl MaterialFactors {
     }
 }
 
-pub fn run_with_materials(scene: Sector, replay: Replay, options: Options, overrides: InstanceMaterials) -> Result<()> {
-    let Options { selected, shot, tick, timing, full_detail, physics, model, listening } = options;
-    let size = UVec2::from_array(replay.viewport);
+pub(super) fn render_app(assets: AssetPlugin, window: Window, offscreen: bool) -> App {
     let mut app = App::new();
-    app.insert_resource(overrides);
-    let offscreen = shot.is_some() || timing.is_some();
-    let renderer = crate::compressed_texture::renderer(offscreen);
+    let plugins = DefaultPlugins.set(assets).set(crate::compressed_texture::renderer(offscreen));
     if offscreen {
         let windowless = WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() };
         app.add_plugins(
-            DefaultPlugins
+            plugins
                 .set(windowless)
-                .set(renderer)
                 .disable::<WinitPlugin>()
                 .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
         )
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
     } else {
-        let window = Window {
-            title: format!("Osage · Ville-Paris · {physics} · {model}"),
-            resolution: (size.x, size.y).into(),
-            resizable: false,
-            ..default()
-        };
-        app.add_plugins(DefaultPlugins.set(renderer).set(WindowPlugin { primary_window: Some(window), ..default() }));
+        app.add_plugins(plugins.set(WindowPlugin { primary_window: Some(window), ..default() }));
     }
+    app
+}
+
+pub fn run_with_materials(scene: Sector, replay: Replay, options: Options, overrides: InstanceMaterials) -> Result<()> {
+    let Options { selected, shot, tick, timing, full_detail, physics, model, listening } = options;
+    let size = UVec2::from_array(replay.viewport);
+    let window = Window {
+        title: format!("Osage · Ville-Paris · {physics} · {model}"),
+        resolution: (size.x, size.y).into(),
+        resizable: false,
+        ..default()
+    };
+    let mut app = render_app(AssetPlugin::default(), window, shot.is_some() || timing.is_some());
+    app.insert_resource(overrides);
     if let Some(path) = shot.as_ref().or_else(|| timing.as_ref().map(|t| &t.0))
         && let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
     {
@@ -233,7 +235,6 @@ pub fn run_with_materials(scene: Sector, replay: Replay, options: Options, overr
         model,
         clock: Clock::default(),
         paused: false,
-        full_detail,
         shot,
     };
     let grid = Grid::new(&scene.supports);
@@ -245,7 +246,8 @@ pub fn run_with_materials(scene: Sector, replay: Replay, options: Options, overr
         .insert_resource(scene)
         .insert_resource(grid)
         .insert_resource(run)
-        .add_systems(Startup, setup)
+        .insert_resource(SectorDetail { full: full_detail })
+        .add_systems(Startup, (draw_sector, setup))
         .add_systems(
             PostUpdate,
             preserve_affines
@@ -437,11 +439,10 @@ pub(crate) fn actor_draws(
 }
 
 #[allow(clippy::too_many_arguments, reason = "Bevy supplies the scene and asset resources independently")]
-fn setup(
+pub(super) fn draw_sector(
     mut cmd: Commands,
     mut scene: ResMut<Sector>,
-    r: Res<Replay>,
-    run: Res<Run>,
+    detail: Res<SectorDetail>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     overrides: Res<InstanceMaterials>,
@@ -479,7 +480,7 @@ fn setup(
                     materials.get_mut(handle).expect("new material").base_color_texture = Some(image);
                 }
             }
-            let distant = if part.facade_glass && !run.full_detail {
+            let distant = if part.facade_glass && !detail.full {
                 window_faces(part).map(|idx| meshes.add(shape.clone().with_inserted_indices(compact_indices(&idx))))
             } else {
                 None
@@ -563,6 +564,22 @@ fn setup(
             }
         }
     }
+}
+
+#[derive(Resource, Default)]
+pub(super) struct SectorDetail {
+    pub full: bool,
+}
+
+fn setup(
+    mut cmd: Commands,
+    r: Res<Replay>,
+    run: Res<Run>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let mut textures = crate::texture::Images::new();
     for draw in actor_draws(&run.model, &mut meshes, &mut materials, &mut textures, &mut images) {
         cmd.spawn((
             BodyMarker::Limb(draw.part),
@@ -701,19 +718,22 @@ fn capture(
             }
             info!("adaptive object meshes at capture: {selected}, triangles: {triangles}");
         }
-        let path = file.clone();
-        cmd.spawn(Screenshot::image(picture.image.clone())).observe(
-            move |shot: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
-                let saved = shot
-                    .image
-                    .clone()
-                    .try_into_dynamic()
-                    .ok()
-                    .and_then(|img| img.save(&path).map_err(|e| error!(%e,"image write failed")).ok());
-                exit.write(if saved.is_some() { AppExit::Success } else { AppExit::error() });
-            },
-        );
+        save_picture(&mut cmd, &picture, file.clone());
     }
+}
+
+pub(super) fn save_picture(cmd: &mut Commands, picture: &Picture, path: PathBuf) {
+    cmd.spawn(Screenshot::image(picture.image.clone())).observe(
+        move |shot: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
+            let saved = shot
+                .image
+                .clone()
+                .try_into_dynamic()
+                .ok()
+                .and_then(|img| img.save(&path).map_err(|e| error!(%e,"image write failed")).ok());
+            exit.write(if saved.is_some() { AppExit::Success } else { AppExit::error() });
+        },
+    );
 }
 
 /// A completed offscreen frame is the unit. Take both timestamps on the main
@@ -736,6 +756,7 @@ fn wait_for_gpu(device: Res<bevy::render::renderer::RenderDevice>) {
 
 #[allow(clippy::too_many_arguments)]
 fn measure(
+    detail: Res<SectorDetail>,
     mut t: ResMut<Timed>,
     mut run: ResMut<Run>,
     r: Res<Replay>,
@@ -768,7 +789,7 @@ fn measure(
     let distribution = crate::bench::distribution(t.samples.iter().map(|s| s.1).collect());
     let data = serde_json::json!({
         "format":"ville-paris/render/1","inputs":t.inputs,"physics":run.physics.to_string(),"actor":run.model.to_string(),"route":route.id,"viewport":picture.size.to_array(),"tier":"T2",
-        "upscaling":false,"sync_pipelines":true,"distant_window_faces":!run.full_detail,"vertical_fov_deg":r.vertical_fov_deg,"gpu":adapter.name,"driver":adapter.driver_info,
+        "upscaling":false,"sync_pipelines":true,"distant_window_faces":!detail.full,"vertical_fov_deg":r.vertical_fov_deg,"gpu":adapter.name,"driver":adapter.driver_info,
         "backend":format!("{:?}",adapter.backend),"warmup_frames":60,"stride_ticks":STRIDE,"tick_hz":r.tick_hz,
         "metric":"wall nanoseconds per completed offscreen frame, one GPU fence per frame","ns":distribution,
         "tick_and_ns":t.samples

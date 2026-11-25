@@ -41,6 +41,11 @@ The viewer follows the GLB object tree when placing static geometry. The headles
 
 # Interfaces
 
+Run `cargo run -p osage-ville-paris -- --walk-bridge` to follow a Quaternius pedestrian on the lower deck of Bir-Hakeim. The pedestrian walks at 1.4 m/s along a circle of radius 2 m. The world finds the named road in the collision geometry of the same GLB it draws. The two top triangles supply both point heights and support under each overlapping shoe face. Selecting the road by name keeps the railway overhead out of the foot solve. This route covers a flat deck with continuous turns. It requires the local humanoid assets listed in the manifest.
+
+Append `--shot FILE.png` for an offscreen picture, `--trace` for ten seconds of joint positions at 60 Hz, or `--trace-clip` to repeat the same motion with the calibrated walk clip alone. Coordinates are world metres. The left and right joint samples are the balls of the feet. The optional phase column identifies frames driven by the contact plan. [Human steps](/modules/osage-humans.md)
+
+
 A route can request a finer native clock around the first predicted lift encounter. The resulting report records the predicted body slots, the first nonpositive native witness and the extra intervals spent. A second route field can spend additional solves as the joints take the load during the next tick. [Lift contact clock](../algorithms/lift-contact-clock.md) · [Load transfer](../algorithms/lift-contact-response.md)
 
 In a paged replay, use `--support-footprint MAX_GAP_M` for the final footprint and add `--trace-body` to keep each tick. The report also projects the current material points and the mass centre 100 ms forward. The resident Rapier and Jolt receipts include final footprints at a 1 mm separation threshold. [Support footprint](../algorithms/articulated-support.md)
