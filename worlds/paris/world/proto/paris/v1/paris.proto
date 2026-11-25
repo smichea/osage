@@ -24,6 +24,8 @@ message Walker {
   uint64 look = 1;
   // A passer-by of the world rather than a person or an agent.
   bool passer_by = 2;
+  // Horizontal collision radius in metres. An absent field means 0.20 m, including on older servers.
+  optional float collision_radius_m = 3;
 }
 
 // The world itself, on an entity of its own.

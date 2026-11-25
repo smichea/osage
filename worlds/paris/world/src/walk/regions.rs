@@ -4,7 +4,7 @@
 //! Conservative floor connectivity for pedestrian routing. A positive result still needs
 //! a swept-footprint path through the region.
 
-use super::{RADIUS, STEP, Walk, grid_rounding};
+use super::{STEP, Walk, grid_rounding};
 use std::ops::Range;
 
 /// A horizontal run of candidate centre cells whose consecutive heights are within stepping distance.
@@ -85,7 +85,7 @@ impl FloorRegions {
 /// host a centre can still support the outer part of the disc.
 fn possible_centres(walk: &Walk) -> Vec<bool> {
     let mut possible: Vec<_> = walk.heights.iter().map(|h| h.is_finite()).collect();
-    let diameter = 2. * RADIUS - grid_rounding(walk.cell, walk.columns, walk.rows, walk.origin);
+    let diameter = 2. * walk.radius - grid_rounding(walk.cell, walk.columns, walk.rows, walk.origin);
     if walk.cell >= diameter {
         return possible;
     }
@@ -162,7 +162,7 @@ mod tests {
                     grid.heights[i].is_finite()
                         && [(1, 0), (0, 1)]
                             .iter()
-                            .all(|&(dx, dz)| (1 + count(dx, dz) + count(-dx, -dz)) as f32 * cell >= 2. * RADIUS)
+                            .all(|&(dx, dz)| (1 + count(dx, dz) + count(-dx, -dz)) as f32 * cell >= 2. * grid.radius)
                 })
                 .collect();
             let regions = FloorRegions::build(&grid);

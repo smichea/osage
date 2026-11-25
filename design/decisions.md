@@ -1705,3 +1705,7 @@ A 40 cm body can follow a 50 cm passage even when the centres of its 25 cm floor
 ## D-242 — Reject disconnected pedestrian destinations using the body width
 
 When a pedestrian search grows large or needs finer positions, index the connected runs of floor where its centre could fit. Void and the street boundary limit the space that supports a disc on each axis. Step heights limit which runs can join. Reuse the index for the lifetime of the street. An ordinary local detour can finish before any index is allocated. A shared region still requires a route whose every segment can carry the disc. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md) · [Construction and reachability oracle](../worlds/paris/world/src/walk/regions.rs)
+
+## D-243 — Carry each resident’s body radius through street navigation
+
+A Paris patrol can declare its horizontal collision radius in metres alongside its endpoints. Both the planner and the movement step use that disc on the shared street. Connectivity depends on radius, so residents with the same radius share their search index. Admission and encounter prediction use the sum of the two participants’ radii. A reliable field on the walker component carries a custom radius to observers. Existing endpoint pairs use 0.20 m and retain their original wire encoding. The radius describes movement independently of avatar appearance. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md) · [Mixed-radius replay](../worlds/paris/world/src/passers/tests/body_sizes.rs)

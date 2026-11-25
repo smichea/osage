@@ -60,7 +60,7 @@ Run `cargo test -p osage-world-paris passers::tests`. Cases cover a wall with an
 
 # Reuse
 
-`Walk::route(from, to)` accepts horizontal coordinates in metres and returns three-dimensional ground points. A Paris street may declare world-space endpoint pairs in the optional `patrols` field of its `walk.json`. An empty list requests no residents. Without the field the server chooses the two crossing routes near the entrance on a suitable street.
+`Walk::route(from, to)` accepts horizontal coordinates in metres and returns three-dimensional ground points. A Paris street may declare world-space endpoint pairs in the optional `patrols` field of its `walk.json`. A pair uses the default 0.20 m radius. An entry such as `{"ends":[[2,3],[12,3]],"collision_radius_m":0.35}` selects a finite positive horizontal body radius in metres. The server shares the immutable heights between bodies and reuses one connectivity index per distinct active radius when needed. A radius may reuse the precomputed neighbourhood bits when its disc fits the three-by-three bound. The same profile checks routes, standing positions, shortcuts and each movement step. An empty list requests no residents. Without the field the server chooses the two crossing routes near the entrance on a suitable street.
 
 [^astar]: Hart, Nilsson and Raphael, [A Formal Basis for the Heuristic Determination of Minimum Cost Paths](https://doi.org/10.1109/TSSC.1968.300136), 1968.
 [^detour]: Recast Navigation, [dtNavMeshQuery](https://recastnav.com/classdtNavMeshQuery.html).

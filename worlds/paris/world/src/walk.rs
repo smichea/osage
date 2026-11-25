@@ -16,14 +16,16 @@ mod route;
 use bevy::math::{Vec2, Vec3, Vec3Swizzles};
 use regions::FloorRegions;
 use serde::Deserialize;
-use std::{ops::Range, sync::OnceLock};
+use std::{
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 /// Walking and running speeds, m/s.
 pub const WALK: f32 = 1.4;
 pub const RUN: f32 = 4.0;
 /// How far from a walker's centre the ground must hold it, m.
 pub const RADIUS: f32 = 0.2;
-pub(super) const DIAMETER_SQ: f32 = (2. * RADIUS) * (2. * RADIUS);
 /// The highest step a walker takes up or down at once, m.
 pub const STEP: f32 = 0.4;
 /// Where a walker's eyes are above the ground, m.
@@ -41,6 +43,23 @@ pub struct Stride {
     pub run: bool,
 }
 
+/// A legacy pair of endpoints or an authored body and its endpoints, in metres.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum StreetPatrol {
+    Ends([[f32; 2]; 2]),
+    Body { ends: [[f32; 2]; 2], collision_radius_m: f32 },
+}
+
+impl StreetPatrol {
+    pub(super) fn parts(&self) -> ([[f32; 2]; 2], f32) {
+        match *self {
+            Self::Ends(ends) => (ends, RADIUS),
+            Self::Body { ends, collision_radius_m } => (ends, collision_radius_m),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Header {
     cell: f32,
@@ -49,7 +68,7 @@ struct Header {
     origin: [f32; 2],
     start: [f32; 3],
     #[serde(default)]
-    patrols: Option<Vec<[[f32; 2]; 2]>>,
+    patrols: Option<Vec<StreetPatrol>>,
 }
 
 /// The walk grid.
@@ -61,14 +80,15 @@ pub struct Walk {
     /// The corner of the first cell: x and z.
     origin: Vec2,
     /// Row by row from the smallest z; NaN where nobody stands.
-    heights: Vec<f32>,
+    heights: Arc<[f32]>,
+    pub(super) radius: f32,
     /// One bit per centre cell whose entire 3×3 neighbourhood supports a disc.
-    clear_cells: Vec<u64>,
+    clear_cells: Arc<[u64]>,
     /// Built on a large search or before a finer search. Movement and direct paths need no index.
     regions: OnceLock<FloorRegions>,
     /// Where walkers arrive: on the ground under the scene's camera.
     pub start: Vec3,
-    pub(super) patrols: Option<Vec<[[f32; 2]; 2]>>,
+    pub(super) patrols: Option<Vec<StreetPatrol>>,
 }
 
 /// An allowance for rounding the world-space edges of a cell to and from grid coordinates.
@@ -83,6 +103,12 @@ impl Walk {
         let h: Header = serde_json::from_str(header).map_err(|e| format!("walk.json: {e}"))?;
         if heights.len() != h.columns * h.rows * 4 {
             return Err(format!("walk.bin: {} bytes for {} x {} cells", heights.len(), h.columns, h.rows));
+        }
+        if h.patrols.iter().flatten().any(|p| {
+            let (_, r) = p.parts();
+            !r.is_finite() || r <= 0.
+        }) {
+            return Err("walk.json: collision_radius_m must be finite and positive".into());
         }
         let heights = heights.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>();
         let mut walk = Self::new(h.cell, h.columns, h.rows, Vec2::from(h.origin), heights, Vec3::from(h.start));
@@ -121,7 +147,35 @@ impl Walk {
                 }
             }
         }
-        Self { cell, columns, rows, origin, heights, start, clear_cells, regions: OnceLock::new(), patrols: None }
+        Self {
+            cell,
+            columns,
+            rows,
+            origin,
+            heights: heights.into(),
+            radius: RADIUS,
+            start,
+            clear_cells: clear_cells.into(),
+            regions: OnceLock::new(),
+            patrols: None,
+        }
+    }
+
+    /// Share the immutable terrain while keeping the connectivity index specific to this radius.
+    pub(super) fn for_radius(&self, radius: f32) -> Self {
+        let fits = self.cell - radius > grid_rounding(self.cell, self.columns, self.rows, self.origin);
+        Self {
+            radius,
+            cell: self.cell,
+            columns: self.columns,
+            rows: self.rows,
+            origin: self.origin,
+            start: self.start,
+            heights: self.heights.clone(),
+            patrols: None,
+            regions: OnceLock::new(),
+            clear_cells: if fits { self.clear_cells.clone() } else { Arc::default() },
+        }
     }
 
     /// The cell `p` (x, z) is in, if on the grid.
@@ -140,7 +194,7 @@ impl Walk {
 
     fn clear_cell(&self, (c, r): (usize, usize)) -> bool {
         let id = r * self.columns + c;
-        self.clear_cells[id / 64] & (1 << (id % 64)) != 0
+        self.clear_cells.get(id / 64).is_some_and(|bits| bits & (1 << (id % 64)) != 0)
     }
 
     fn at(&self, c: usize, r: usize) -> Option<f32> {
@@ -258,11 +312,31 @@ mod tests {
     }
 
     #[test]
+    fn radius_profiles_share_heights_and_keep_their_own_clearance() {
+        let base = street();
+        let small = base.for_radius(0.10);
+        let wide = base.for_radius(0.50);
+        assert!(Arc::ptr_eq(&base.heights, &wide.heights));
+        assert!(Arc::ptr_eq(&base.clear_cells, &small.clear_cells));
+        // The bollard starts at x=10. The large disc already reaches it here.
+        let centre = Vec2::new(9.65, 4.75);
+        assert!(small.holds(centre) && base.holds(centre));
+        assert!(!wide.holds(centre));
+        assert!(!wide.clear_segment(Vec2::new(9., 4.75), centre));
+        for radius in [0., -0.2] {
+            let header = serde_json::json!({"cell":0.25, "columns":1, "rows":1,
+                "origin":[0,0], "start":[0,0,0],
+                "patrols":[{"ends":[[0,0],[1,1]], "collision_radius_m":radius}]});
+            assert!(Walk::parse(&header.to_string(), &[0; 4]).is_err());
+        }
+    }
+
+    #[test]
     fn neighbourhood_bits_preserve_the_full_swept_footprint_test() {
         let cached = street();
         assert!(cached.clear_cells.iter().any(|word| *word != 0));
         let mut uncached = cached.clone();
-        uncached.clear_cells.fill(0);
+        Arc::make_mut(&mut uncached.clear_cells).fill(0);
         let mut positions = 0;
         for cell in cached.places() {
             let start = cell.xz() + Vec2::new(0.04, -0.11);

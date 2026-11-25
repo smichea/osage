@@ -2,6 +2,8 @@
 
 ## 2026-11-25
 
+* [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-243).
+
 * [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-242).
 
 * [Walk-grid routing](/algorithms/walk-grid-routing.md) retries at half-cell spacing on connected floor when a bend cannot be reached through cell centres. Two opposing pedestrians complete a 50 cm bend (D-241).

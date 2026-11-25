@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{FloorRegions, RADIUS, STEP, Walk};
+use super::{FloorRegions, STEP, Walk};
 use bevy::math::{Vec2, Vec3};
 use std::{
     cmp::Reverse,
@@ -121,8 +121,8 @@ impl Walk {
 
     /// With a fixed supporting height, every cell under the moving disc must support it.
     pub(super) fn supports_sweep(&self, a: Vec2, b: Vec2, centre: Cell, floor: f32) -> bool {
-        let lo = a.min(b) - RADIUS;
-        let hi = a.max(b) + RADIUS;
+        let lo = a.min(b) - self.radius;
+        let hi = a.max(b) + self.radius;
         let upper = self.origin + Vec2::new(self.columns as f32, self.rows as f32) * self.cell;
         if lo.cmplt(self.origin).any() || hi.cmpgt(upper).any() {
             return false;
@@ -145,7 +145,7 @@ impl Walk {
                     continue;
                 }
                 let corner = self.origin + Vec2::new(x as f32, z as f32) * self.cell;
-                if disc_hits_cell(a, b, corner, corner + self.cell) {
+                if disc_hits_cell(a, b, corner, corner + self.cell, self.radius) {
                     return false;
                 }
             }
@@ -278,8 +278,8 @@ impl Walk {
 /// The segment is inside a single centre cell. For any other grid square the
 /// closest pair includes a segment endpoint or a square corner. Its interior
 /// cannot be crossed between these two centre-cell boundary events.
-fn disc_hits_cell(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
-    let radius_sq = RADIUS * RADIUS;
+fn disc_hits_cell(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2, radius: f32) -> bool {
+    let radius_sq = radius * radius;
     if [a, b].into_iter().any(|p| p.distance_squared(p.clamp(lo, hi)) < radius_sq) {
         return true;
     }
