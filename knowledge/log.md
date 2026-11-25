@@ -2,6 +2,8 @@
 
 ## 2026-11-25
 
+* The [Paris client](/modules/paris-native.md) plays a remote walker’s current gait backwards when its displayed body travels backwards. The human replay compares both clock directions on the same return path (D-244).
+
 * [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-243).
 
 * [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-242).

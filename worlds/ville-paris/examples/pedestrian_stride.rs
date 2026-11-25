@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Replay three cadence and stance settings on a flat +Z trajectory. Pass --woman for the second rig.
+//! Replay forward or backward travel with calibrated cadence and optional ground contacts.
 //! Output world-space forefoot positions from Bevy after animation and transform propagation.
 
 #[path = "../../support/animated_app.rs"]
@@ -22,7 +22,7 @@ use bevy::{prelude::*, time::TimeUpdateStrategy};
 use osage_humans::{Body, Human, HumansPlugin, Move, Outfit, Skeleton, Tone};
 
 // Road and raised pavement from the same collision triangles used to measure shoe clearance.
-fn pavement(point: Vec3) -> Option<f32> {
+fn pavement(point: Vec3, backward: bool) -> Option<f32> {
     let triangles = [(-2., 40., 0.), (2.15, 4.65, 0.15)].into_iter().flat_map(|(start, end, y)| {
         let a = [-2., y, start];
         let b = [2., y, start];
@@ -31,7 +31,7 @@ fn pavement(point: Vec3) -> Option<f32> {
         [[a, c, b], [a, d, c]]
     });
     let x = point.x;
-    let z = point.z;
+    let z = if backward { -point.z } else { point.z };
     osage_objects::first_hit([x, 1., z], [x, -1., z], triangles).map(|distance| 1. - distance as f32)
 }
 
@@ -40,6 +40,8 @@ fn main() -> Result<()> {
     ensure!(osage_humans::installed(&assets), "install the Quaternius models listed in assets/manifest.toml");
     let mut app = animated_app::animated_app(HumansPlugin, &assets)?;
     let mut body = Body::Man;
+    let mut backward = false;
+    let mut unsigned_pace = false;
     let mut curb = false;
     let mut soles = false;
     let mut skinned_support = false;
@@ -50,6 +52,8 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(option) = args.next() {
         match option.as_str() {
+            "--backward" => backward = true,
+            "--unsigned-pace" => unsigned_pace = true,
             "--planned" => planned = true,
             "--switch" => switch = true,
             "--quick-return" => {
@@ -68,14 +72,15 @@ fn main() -> Result<()> {
                 ensure!((0.0..1.0).contains(&phase), "stride phase must be in [0, 1)");
             }
             _ => anyhow::bail!(
-                "usage: pedestrian_stride [--woman] [--curb] [--soles] [--mesh-support] [--planned] [--switch | --quick-return] [--phase FRACTION]"
+                "usage: pedestrian_stride [--woman] [--backward] [--unsigned-pace] [--curb] [--soles] [--mesh-support] [--planned] [--switch | --quick-return] [--phase FRACTION]"
             ),
         }
     }
     if curb {
+        let strip = if backward { [-4.65, -2.15, 0.15] } else { [2.15, 4.65, 0.15] };
         app.insert_resource(
-            osage_humans::FootGround::new(0.2, pavement)
-                .with_surface_lift(|face, range| strip::strip_lift(face, [2.15, 4.65, 0.15], range)),
+            osage_humans::FootGround::new(0.2, move |p| pavement(p, backward))
+                .with_surface_lift(move |face, range| strip::strip_lift(face, strip, range)),
         );
     }
     let mut people = Vec::new();
@@ -179,11 +184,13 @@ fn main() -> Result<()> {
                 let travel_frames = if frame > 420 { frame - 60 } else { frame };
                 let ticks: i32 = travel_frames / 2;
                 let alternate = if switch { (ticks - 60).clamp(0, alternate_ticks) } else { 0 };
-                let packet_z = (speed * (ticks - alternate) as f32 + other.1 * alternate as f32) / 30.0;
+                let distance = (speed * (ticks - alternate) as f32 + other.1 * alternate as f32) / 30.0;
+                let packet_z = if backward { -distance } else { distance };
                 transform.translation.z += (packet_z - before) * (10.0 * dt);
             }
             if curb {
-                let ground = pavement(transform.translation).ok_or_else(|| anyhow!("root outside the road"))?;
+                let ground =
+                    pavement(transform.translation, backward).ok_or_else(|| anyhow!("root outside the road"))?;
                 transform.translation.y += (ground - transform.translation.y) * (10.0 * dt);
             }
             let displayed_speed = (transform.translation.z - before) / dt;
@@ -192,7 +199,8 @@ fn main() -> Result<()> {
             } else if !moving {
                 0.0
             } else if mode != "unit" {
-                displayed_speed / active_move.ground_speed_m_s().unwrap()
+                let velocity = if unsigned_pace { displayed_speed.abs() } else { displayed_speed };
+                velocity / active_move.ground_speed_m_s().unwrap()
             } else {
                 1.0
             };
@@ -231,11 +239,17 @@ fn main() -> Result<()> {
             )?;
             if curb {
                 let y = world.get::<Transform>(id).unwrap().translation.y;
-                write!(out, ",{y},{},{},{}", pavement(left).unwrap(), pavement(right).unwrap(), toe("pelvis")?.y)?;
+                write!(
+                    out,
+                    ",{y},{},{},{}",
+                    pavement(left, backward).unwrap(),
+                    pavement(right, backward).unwrap(),
+                    toe("pelvis")?.y
+                )?;
             }
             if let Some(shoes) = shoes.get(&id) {
                 for shoe in shoes {
-                    let clearance = shoe.clearance(world, |p| if curb { pavement(p) } else { Some(0.) })?;
+                    let clearance = shoe.clearance(world, |p| if curb { pavement(p, backward) } else { Some(0.) })?;
                     write!(out, ",{clearance}")?;
                 }
             }

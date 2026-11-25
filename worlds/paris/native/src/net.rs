@@ -184,12 +184,13 @@ fn stroll(time: Res<Time>, link: Option<Res<Link>>, me: Res<Me>, mut replica: Re
 /// Move the replica towards its latest target, then match the feet to the horizontal
 /// distance it actually travelled during this frame. Turning and height corrections
 /// alone leave a walker idle.
-fn advance_walker(place: &mut Transform, target: Transform, dt: f32) -> (osage_humans::Move, f32) {
+fn advance_walker(place: &mut Transform, target: Transform, dt: f32, previous_pace: f32) -> (osage_humans::Move, f32) {
     use osage_humans::Move;
     let previous = place.translation;
     place.translation = previous.lerp(target.translation, (dt * 10.0).min(1.0));
     place.rotation = target.rotation * Quat::from_rotation_y(std::f32::consts::PI);
-    let speed = (place.translation - previous).xz().length() / dt;
+    let velocity = (place.translation - previous).xz() / dt;
+    let speed = velocity.length();
     let act = if speed > 2.5 {
         Move::JOG
     } else if speed > 0.2 {
@@ -197,7 +198,14 @@ fn advance_walker(place: &mut Transform, target: Transform, dt: f32) -> (osage_h
     } else {
         Move::IDLE
     };
-    (act, act.ground_speed_m_s().map_or(1.0, |unit_speed| speed / unit_speed))
+    let Some(unit_speed) = act.ground_speed_m_s() else { return (act, 1.) };
+    // The installed walk and jog face local +Z. Near side-on travel keep
+    // the last direction so packet jitter cannot reverse the loop each frame.
+    let facing = (place.rotation * Vec3::Z).xz().normalize_or_zero();
+    let along = velocity.dot(facing);
+    let backward = if along.abs() <= 0.15 * speed { previous_pace < 0. } else { along < 0. };
+    let pace = speed / unit_speed;
+    (act, if backward { -pace } else { pace })
 }
 
 type WalkerCamera = (With<osage_render::OsageCamera>, Without<osage_humans::Human>);
@@ -243,7 +251,7 @@ fn others(
             Some(&entity) => {
                 if let Ok((mut place, mut human, planned)) = places.get_mut(entity) {
                     if dt > 0.0 {
-                        let (act, pace) = advance_walker(&mut place, target, dt);
+                        let (act, pace) = advance_walker(&mut place, target, dt, human.pace);
                         if human.act != act || human.pace != pace {
                             human.act = act;
                             human.pace = pace;
@@ -294,18 +302,19 @@ mod tests {
     fn remote_steps_follow_the_distance_displayed_between_snapshots() {
         for hz in [30, 60, 120] {
             for packet_hz in [15, 30] {
-                for (speed, expected) in [(1.4, Move::WALK), (4.0, Move::JOG)] {
+                for (speed, expected) in [(1.4, Move::WALK), (-1.4, Move::WALK), (4., Move::JOG), (-4., Move::JOG)] {
                     let dt = 1.0 / hz as f32;
                     let mut place = Transform::IDENTITY;
                     for frame in 1..=3 * hz {
                         let packet = frame * packet_hz / hz;
-                        let target = Transform::from_xyz(0., 0., speed * packet as f32 / packet_hz as f32);
+                        let target = Transform::from_xyz(0., 0., speed * packet as f32 / packet_hz as f32)
+                            .with_rotation(Quat::from_rotation_y(std::f32::consts::PI));
                         let before = place.translation;
-                        let (act, pace) = advance_walker(&mut place, target, dt);
+                        let (act, pace) = advance_walker(&mut place, target, dt, 1.);
                         if frame > hz {
                             assert_eq!(act, expected);
                             let stride = act.ground_speed_m_s().unwrap() * pace * dt;
-                            assert!((stride - before.distance(place.translation)).abs() < 1e-6);
+                            assert!((stride - (place.translation.z - before.z)).abs() < 1e-6);
                         }
                     }
                 }
@@ -314,10 +323,30 @@ mod tests {
     }
 
     #[test]
+    fn the_same_gait_can_back_up_hold_its_direction_sideways_and_go_forward_again() {
+        for yaw in [0., 0.7, std::f32::consts::PI] {
+            let rotation = Quat::from_rotation_y(yaw);
+            let mut place = Transform::IDENTITY;
+            let mut pace = 1.;
+            for (local, sign) in
+                [(Vec3::Z, -1.), (Vec3::new(1., 0., -0.05), -1.), (Vec3::NEG_Z, 1.), (Vec3::new(1., 0., 0.05), 1.)]
+            {
+                let target = Transform::from_translation(place.translation + rotation * local).with_rotation(rotation);
+                let before = place.translation;
+                let (gait, next) = advance_walker(&mut place, target, 0.05, pace);
+                assert_eq!(gait, Move::JOG);
+                let distance = before.distance(place.translation);
+                assert!((next * gait.ground_speed_m_s().unwrap() * 0.05 - sign * distance).abs() < 1e-5);
+                pace = next;
+            }
+        }
+    }
+
+    #[test]
     fn a_pure_height_or_heading_change_keeps_the_idle_clip_at_its_own_pace() {
         let target = Transform::from_xyz(0., 0.3, 0.).with_rotation(Quat::from_rotation_y(0.5));
         let mut place = Transform::IDENTITY;
-        assert_eq!(advance_walker(&mut place, target, 1. / 60.), (Move::IDLE, 1.));
+        assert_eq!(advance_walker(&mut place, target, 1. / 60., -1.), (Move::IDLE, 1.));
         assert!(place.translation.y > 0.);
         assert_ne!(place.rotation, Quat::IDENTITY);
     }
