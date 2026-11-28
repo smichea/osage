@@ -411,6 +411,23 @@ fn photograph(
     }
     if bake.at >= bake.path.len() {
         bake.frames += 1;
+        // The last pictures are still being read back from the GPU when the
+        // last view is taken: on a fast card the wind-down ended before the
+        // last one was written, and the bake left without it.
+        let written = bake.path.last().is_none_or(|&(row, column)| {
+            std::env::var_os("HOLOGRAM_FRAME_ONLY").is_some()
+                || [
+                    Grid::name(row, column),
+                    Grid::depth_name(row, column),
+                    Grid::albedo_name(row, column),
+                    Grid::normal_name(row, column),
+                ]
+                .iter()
+                .all(|file| std::fs::metadata(bake.out.join(file)).is_ok_and(|m| m.len() > 0))
+        });
+        if !written {
+            bake.frames = 0;
+        }
         if bake.frames > WIND_DOWN {
             // The framing, for whoever draws the views.
             let grid = &bake.grid;
