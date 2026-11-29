@@ -41,4 +41,4 @@ A reader can reconstruct a view from the six arrays and camera pose alone. An as
 
 # Limits
 
-The baker can keep small source models resident or [page spatial geometry tiles](/algorithms/paged-light-geometry.md) from external-buffer glTF. Repeated tile loads rebuild their triangle hierarchies. It samples one diffuse bounce. The offline moving-mesh replay covers two rigid poses. Playback streams static field pages from disk.
+The baker can keep small source models resident or [page spatial geometry tiles](/algorithms/paged-light-geometry.md) from external-buffer glTF. Repeated tile loads rebuild their triangle hierarchies. The shortcut samples one diffuse bounce. The regional solver can propagate up to three diffuse bounces into a client-readable field. The offline moving-mesh replay covers two rigid poses. Playback streams static field pages from disk.

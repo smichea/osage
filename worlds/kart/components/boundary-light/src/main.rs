@@ -17,7 +17,7 @@ use osage_kart_boundary_light::{CameraCells, Cell, Layout, sample};
 use parry3d::query::Ray;
 use std::{io::BufWriter, path::Path, time::Instant};
 
-const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --atlas-only] [--cache-triangles COUNT]";
+const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --atlas-only] [--cache-triangles COUNT] [--exchange-bounces 1|2|3]";
 fn vector(s: &str) -> Result<Vec3> {
     let components = s.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>, _>>()?;
     ensure!(components.len() == 3 && components.iter().all(|v| v.is_finite()), "expected finite X,Y,Z");
@@ -118,16 +118,23 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|arg| arg == "--track-cells") {
         return route::write(&args[1..]);
     }
-    let cache_budget = if let Some(index) = args.iter().position(|a| a == "--cache-triangles") {
-        let count = args.get(index + 1).context("missing cache budget")?.parse::<u64>()?;
+    let take_option = |args: &mut Vec<String>, flag: &str| -> Result<Option<u64>> {
+        let Some(index) = args.iter().position(|a| a == flag) else { return Ok(None) };
+        let count = args.get(index + 1).with_context(|| format!("missing value for {flag}"))?.parse()?;
         args.drain(index..=index + 1);
-        count
-    } else {
-        8_000_000
+        Ok(Some(count))
     };
+    let cache_budget = take_option(&mut args, "--cache-triangles")?.unwrap_or(8_000_000);
+    let bounces = take_option(&mut args, "--exchange-bounces")?;
     let atlas_only = args.len() == 10 && args[9] == "--atlas-only";
     ensure!(args.len() == 9 || atlas_only || (args.len() == 11 && args[9] == "--zone-replay"), "{USAGE}");
     let zone = args.get(10).map(|path| zone::Zone::load(Path::new(path))).transpose()?;
+    let mode = match (bounces, zone.as_ref()) {
+        (None, None) => BakeMode::Static { atlas_only },
+        (None, Some(z)) => BakeMode::Replay(z),
+        (Some(n @ 1..=3), None) => BakeMode::Exchange { bounces: n as u32 },
+        _ => anyhow::bail!("regional exchange accepts one to three diffuse bounces in a static field"),
+    };
     let out = Path::new(&args[2]);
     ensure!(!out.exists(), "output already exists");
     let batch = args[3].strip_prefix('@');
@@ -164,7 +171,7 @@ fn main() -> Result<()> {
         let name = format!("cell-{id}");
         let dir = if batch.is_some() { staging.path().join(&name) } else { staging.path().to_owned() };
         std::fs::create_dir_all(&dir)?;
-        bake_cell(&forest, layout, look, zone.as_ref(), &dir, build, atlas_only)?;
+        bake_cell(&forest, layout, look, mode, &dir, build)?;
         cells.push(name);
     }
     if batch.is_some() {
@@ -177,15 +184,25 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum BakeMode<'a> {
+    Static { atlas_only: bool },
+    Replay(&'a zone::Zone),
+    Exchange { bounces: u32 },
+}
 fn bake_cell(
     forest: &forest::Forest,
     layout: Layout,
     look: Vec3,
-    zone: Option<&zone::Zone>,
+    mode: BakeMode<'_>,
     dir: &Path,
     build: f64,
-    atlas_only: bool,
 ) -> Result<()> {
+    let zone = match mode {
+        BakeMode::Replay(z) => Some(z),
+        _ => None,
+    };
+    let atlas_only = matches!(mode, BakeMode::Exchange { .. } | BakeMode::Static { atlas_only: true });
     let width = layout.width()?;
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look);
@@ -198,13 +215,21 @@ fn bake_cell(
     let mut indirect_changes = 0usize;
     let mut refresh_seconds = 0.;
     let mut validation_seconds = 0.;
+    let mut max_turns = 0;
     for face in 0..6 {
         let first = parallel((width * width) as usize, |i| {
             let (p, d) = layout.ray(face, i as u32 % width, i as u32 / width);
-            let result = trace(forest, Ray::new(p, d), true, zone.map(|z| (z, 0)));
-            (result.at(u32::MAX), result.depends_on_zone)
+            let ray = Ray::new(p, d);
+            if let BakeMode::Exchange { bounces } = mode {
+                let (rgba, turns) = exchange::solve(forest, ray, bounces);
+                (rgba, false, turns)
+            } else {
+                let result = trace(forest, ray, true, zone.map(|z| (z, 0)));
+                (result.at(u32::MAX), result.depends_on_zone, 0)
+            }
         });
         forest.cache.check()?;
+        max_turns = max_turns.max(first.iter().map(|r| r.2).max().unwrap_or(0));
         let mut pixels: Vec<_> = first.iter().map(|r| r.0).collect();
         if let Some(z) = zone {
             let dirty: Vec<_> = first.iter().enumerate().filter_map(|(i, r)| r.1.then_some(i)).collect();
@@ -242,6 +267,25 @@ fn bake_cell(
         "version":2,"encoding":Encoding::SkyMask,"face_bytes":packed_bytes,"track":"forest", "chunks":forest.chunks,"forest_free_cell":forest.forest_free(layout.cell),
         "layout":layout,"forest":stats,"build_seconds":build,"bake_seconds":bake
     });
+    if let BakeMode::Exchange { bounces } = mode {
+        let mut colour_error = 0_f32;
+        let mut depth_error = 0_f32;
+        for i in 0..128 {
+            let (p, d) = layout.ray(i % 6, (i as u32 * 127 + 41) % width, (i as u32 * 61 + 17) % width);
+            let ray = Ray::new(p, d);
+            let reference = exchange::reference(forest, ray, bounces);
+            let (regional, _) = exchange::solve(forest, ray, bounces);
+            colour_error = colour_error.max(Vec3::from_slice(&reference).distance(Vec3::from_slice(&regional)));
+            ensure!((reference[3] < 0.) == (regional[3] < 0.), "regional exchange hit differs from global reference");
+            depth_error = depth_error.max((reference[3] - regional[3]).abs());
+        }
+        ensure!(
+            colour_error < 1e-5 && depth_error < 0.001,
+            "regional exchange differs from reference: RGB {colour_error}, depth {depth_error}"
+        );
+        report["regional_exchange"] = serde_json::json!({"diffuse_bounces":bounces,"max_turns":max_turns,
+            "reference_probes":128,"max_rgb_distance":colour_error,"max_depth_error_m":depth_error});
+    }
     forest.cache.check()?;
     report["geometry_cache"] = forest.cache.stats();
     if atlas_only {

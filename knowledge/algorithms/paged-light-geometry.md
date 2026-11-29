@@ -44,6 +44,8 @@ The synthetic surface contains 2,048 tiles of 524,288 triangles each. Its 1,073,
 
 The source generator took 22.7 s in a separate run. Counts and times depend on ray order and concurrent work. These views access a subset of the model. This is a bound on work for the measured views. Complete coverage, high angular resolution and scenes with heavy spatial overlap have different costs.
 
+A second surface contained 2,147,483,648 distinct triangles in 4,096 tiles (128 columns, 32 rows, 512 quads per tile side). Five camera cells at (4,0,4), (508,0,252), (1020,0,508), (1532,0,128) and (2036,0,500) used two spatial positions and six angular samples per axis. With a 1.5 GiB address-space limit and 8,388,608 cached triangles, the bake took 56.7 s and peaked at 1.09 GiB RSS. It performed 86 tile loads and 70 evictions. Direct grid intersections agreed on all 4,320 visibility outcomes, including 1,539 terrain hits. Maximum depth error was 0.00000190 m. Generating this surface took 81.2 s separately. Other work ran on the same machine during these measurements.
+
 # Failure modes
 
 Decoding a recently evicted tile rebuilds its acceleration structure. Broad overlapping crowns can force nearly all variants into use from one camera position. Small triangles near a shared edge can lose a hit when the triangle predicates use single precision. A regression exercises a ray that reaches a tile corner from over 9 m away. The packer accepts indexed, dense triangle primitives with float3 positions, external buffers and external material images. Each scene root is one mesh variant as in the Pinewood source. Rigged animation, embedded images and sparse accessors need another input path.

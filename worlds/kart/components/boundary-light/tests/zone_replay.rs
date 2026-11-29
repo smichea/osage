@@ -164,3 +164,55 @@ fn two_tiles_with_one_resident_slot_match_a_resident_scene() {
     assert!(String::from_utf8_lossy(&failed.stderr).contains("red-tile.gltf"));
     assert!(!root.join("incomplete").exists());
 }
+
+#[test]
+fn a_second_diffuse_reflection_adds_red_light_to_a_neutral_floor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    box_model(root, "floor", [8., 0.125, 8.], [0.7, 0.7, 0.7, 1.]);
+    box_model(root, "wall", [0.125, 8., 8.], [1., 0., 0., 1.]);
+    let placed = |file: &str, x: f32, y: f32| json!({"path":file,"variants":false,"places":[[x,y,0,0,0,0,1,1]]});
+    fs::create_dir(root.join("chunk")).unwrap();
+    fs::write(root.join("chunks.txt"), "chunk\n").unwrap();
+    fs::write(
+        root.join("chunk/scene.json"),
+        json!({"at":[0,0,0,0,0,0,1],
+        "models":[placed("wall.gltf",-3.,0.),placed("floor.gltf",0.,-2.)]})
+        .to_string(),
+    )
+    .unwrap();
+    for (out, flags) in
+        [("static", vec![]), ("one", vec!["--exchange-bounces", "1"]), ("two", vec!["--exchange-bounces", "2"])]
+    {
+        let result = Command::new(env!("CARGO_BIN_EXE_kart-light-bake"))
+            .current_dir(root)
+            .args([".", ".", out, "-1,-1,-1", "2", "2", "8", "12", "0,-0.2,-1", "--atlas-only"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+    let mut brighter_floor_samples = 0;
+    for face in 0..6 {
+        let name = format!("face-{face}.mask-rgba32f");
+        let direct = fs::read(root.join("static").join(&name)).unwrap();
+        let one = fs::read(root.join("one").join(&name)).unwrap();
+        assert!(direct == one, "first bounce at face {face}");
+        let two = fs::read(root.join("two").join(name)).unwrap();
+        let mask_len = 32; // 16 by 16 texels on each face.
+        assert_eq!(&one[..mask_len], &two[..mask_len]);
+        for (a, b) in one[mask_len..].as_chunks::<16>().0.iter().zip(two[mask_len..].as_chunks::<16>().0) {
+            let rgba = |v: &[u8; 16]| -> [f32; 4] {
+                std::array::from_fn(|i| f32::from_le_bytes(v[4 * i..4 * i + 4].try_into().unwrap()))
+            };
+            let (a, b) = (rgba(a), rgba(b));
+            assert_eq!(a[3], b[3]);
+            if a[1] > 0. && b[0] > a[0] {
+                assert_eq!(a[1..3], b[1..3]);
+                brighter_floor_samples += 1;
+            }
+        }
+    }
+    assert!(brighter_floor_samples > 0);
+    eprintln!("{brighter_floor_samples} floor samples receive red indirect light");
+}
