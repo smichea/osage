@@ -10,22 +10,16 @@ mod zone;
 
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
+use osage_kart_boundary_light::storage::{Encoding, sky};
 use osage_kart_boundary_light::{CameraCells, Cell, Layout, sample};
 use parry3d::query::Ray;
-use std::{
-    io::{BufWriter, Write},
-    path::Path,
-    time::Instant,
-};
+use std::{io::BufWriter, path::Path, time::Instant};
 
 const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --atlas-only]";
 fn vector(s: &str) -> Result<Vec3> {
     let components = s.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>, _>>()?;
     ensure!(components.len() == 3 && components.iter().all(|v| v.is_finite()), "expected finite X,Y,Z");
     Ok(Vec3::from_slice(&components))
-}
-fn sky(d: Vec3) -> Vec3 {
-    Vec3::new(0.68, 0.77, 0.87).lerp(Vec3::new(0.22, 0.40, 0.76), d.y.clamp(0., 1.))
 }
 // For static geometry, a transmitted sample gains one turn of delay per cell.
 // Keep the four sky contributions separate: indirect paths can have different arrival turns.
@@ -186,6 +180,7 @@ fn bake_cell(
     let stats = forest.stats();
     let atlas_start = Instant::now();
     let mut faces = Vec::new();
+    let mut packed_bytes = 0usize;
     let mut touched_samples = 0usize;
     let mut changed_samples = 0usize;
     let mut indirect_changes = 0usize;
@@ -223,20 +218,15 @@ fn bake_cell(
             ensure!(reference == pixels, "selective update differs from full bake on face {face}");
             validation_seconds += t.elapsed().as_secs_f64();
         }
-        let mut file = BufWriter::new(std::fs::File::create(dir.join(format!("face-{face}.rgba32f")))?);
-        for rgba in &pixels {
-            for v in rgba {
-                file.write_all(&v.to_le_bytes())?
-            }
-        }
-        file.flush()?;
+        let file = BufWriter::new(std::fs::File::create(dir.join(Encoding::SkyMask.file(face)))?);
+        packed_bytes += Encoding::write_sky_mask(file, &pixels)?;
         if !atlas_only {
             faces.push(pixels);
         }
     }
     let bake = atlas_start.elapsed().as_secs_f64();
     let mut report = serde_json::json!({
-        "version":1, "track":"forest", "chunks":forest.chunks,"forest_free_cell":forest.forest_free(layout.cell),
+        "version":2,"encoding":Encoding::SkyMask,"face_bytes":packed_bytes,"track":"forest", "chunks":forest.chunks,"forest_free_cell":forest.forest_free(layout.cell),
         "layout":layout,"forest":stats,"build_seconds":build,"bake_seconds":bake
     });
     if atlas_only {

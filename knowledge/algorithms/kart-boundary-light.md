@@ -33,13 +33,13 @@ For animation, declare a box containing both poses of a moving mesh. Record whet
 
 # Invariants
 
-Camera cubes have disjoint interiors. The lower boundary belongs to the cube and the higher boundary belongs to its neighbour. A recorded direction points from the eye toward the scene. Radiance travels in the reverse direction. Each face stores linear RGB and the distance along its sampled ray, in metres, with negative distance for sky. Six little-endian RGBA32F arrays are ordered −X, +X, −Y, +Y, −Z, +Z. The field version and dimensions are in `field.json`.
+Camera cubes have disjoint interiors. The lower boundary belongs to the cube and the higher boundary belongs to its neighbour. A recorded direction points from the eye toward the scene. Radiance travels in the reverse direction. Each face stores linear RGB and the distance along its sampled ray, in metres, with negative distance for sky. The six decoded little-endian RGBA32F arrays are ordered −X, +X, −Y, +Y, −Z, +Z. The field version and dimensions are in `field.json`. Version 1 stores the arrays verbatim. Version 2 stores one hit bit per texel, in raster order, least significant bit first, followed by the four original floats of each hit. A miss regenerates the fixed sky colour for its angular texel and a depth of −1. The file suffix is `.mask-rgba32f`. The client accepts both versions.
 
 # Cost
 
 Pinewood's 181 exported chunks contain 26,330 placements of seven meshes with 25,237,402 unique triangles. Expanding every placement would give 86,310,020,142 triangles. A run with a target of 120 million instanced triangles per region produced 2,760 regions. Its most heavily overlapping region referenced 1.742 billion triangles. Within a region, placements are sorted spatially and grouped until the next placement would exceed the work budget. Each group gets a placement hierarchy. On Pinewood this gives 3,223 work groups and caps the largest at 119,995,697 instanced triangles. A single prototype larger than the budget forms its own group. Only spatial regions count as light turns. All seven source meshes and their hierarchies fit in memory for this test.
 
-With four positions per face axis and 128 directions per angular axis, each face has 512 × 512 texels. Six faces occupy 24 MiB per camera cell. On the development laptop, one measured run built the forest in 52.1 s and baked one 9 m camera cell in 55.2 s. Process peak resident memory was 3.74 GiB. These are CPU measurements of an instanced forest. Storage and cost for billions of distinct triangles require a separate out-of-core experiment.
+With four positions per face axis and 128 directions per angular axis, each face has 512 × 512 texels. Six decoded faces occupy 24 MiB per camera cell. In the starting cell, the hit mask and the original 240,640 hit samples occupy 3.86 MiB on disk. On the development laptop, one measured run built the forest in 52.1 s and baked one 9 m camera cell in 55.2 s. Process peak resident memory was 3.74 GiB. These are CPU measurements of an instanced forest. Storage and cost for billions of distinct triangles require a separate out-of-core experiment.
 
 # Failure modes
 
@@ -69,6 +69,8 @@ To cover an entire lap, the planner follows the physics centre line and includes
 kart-light-bake --track-cells 9 1 5 3 > pinewood-cells.json
 kart-light-bake target/woods-chunks assets /tmp/pinewood-lap @pinewood-cells.json 9 2 8 120000000 -1,0.1,0.4 --atlas-only
 ```
+
+With the above settings the complete lap has 315 camera cells. A bake took 114.5 s end to end, including geometry preparation. The 1,890 face files total 1,400,816 bytes, before filesystem allocation and JSON metadata. All 483,840 samples matched the previous raw encoding, whose face files occupied 7,741,440 bytes. This resolution tests coverage and paging. The higher-resolution comparison above covers the starting straight.
 
 The corridor uses segment-to-square distance in plan view. For camera clearance, the baker tests the actual transformed triangles of any tree whose bounding box overlaps a camera cell. The native reader requires clear camera cells because it has only the exterior field.
 

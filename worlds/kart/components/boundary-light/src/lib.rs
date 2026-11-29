@@ -3,6 +3,7 @@
 
 //! Six incoming light fields, indexed by the position and direction where the eye ray leaves the cell.
 //! Directions point from the camera towards the source; light travels in the opposite direction.
+pub mod storage;
 use anyhow::{Result, ensure};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};

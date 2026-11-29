@@ -29,7 +29,7 @@ The Rust library exposes `Cell`, `CameraCells`, `Layout` and `sample`. Build the
 
 # Invariants
 
-Every camera cube in a route uses the same size and forest coverage. Their interiors are disjoint. The atlas contains six faces of equal size. Route publication uses an atomic rename after every field and its report have been written.
+Every camera cube in a route uses the same size and forest coverage. Their interiors are disjoint. The atlas contains six faces of equal size. The fixed sky can be regenerated from the angular coordinate of each miss. A bit mask identifies the stored surface samples. Route publication uses an atomic rename after every field and its report have been written.
 
 # Knowledge
 

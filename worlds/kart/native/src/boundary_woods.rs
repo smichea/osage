@@ -11,17 +11,19 @@ use bevy::{
     shader::ShaderRef,
     transform::TransformSystems,
 };
-use osage_kart_boundary_light::{CameraCells, Layout};
+use osage_kart_boundary_light::{CameraCells, Layout, storage::Encoding};
 use osage_props::{Woods, WoodsVariants};
 use std::{
     collections::HashSet,
-    io::Read,
+    io::BufReader,
     path::{Path, PathBuf},
 };
 
 #[derive(serde::Deserialize)]
 struct Header {
     version: u32,
+    #[serde(default)]
+    encoding: Encoding,
     track: String,
     chunks: Vec<[i32; 2]>,
     layout: Layout,
@@ -29,6 +31,7 @@ struct Header {
 }
 
 struct Page {
+    encoding: Encoding,
     dir: PathBuf,
     layout: Layout,
 }
@@ -86,20 +89,13 @@ impl Plugin for BoundaryPlugin {
     }
 }
 
-fn read_image(dir: &Path, layout: Layout) -> Result<Image> {
+fn read_image(dir: &Path, layout: Layout, encoding: Encoding) -> Result<Image> {
     let width = layout.width()?;
-    let bytes = width as u64 * width as u64 * 16;
-    let mut files = Vec::with_capacity(6);
-    for face in 0..6 {
-        let file = std::fs::File::open(dir.join(format!("face-{face}.rgba32f")))?;
-        ensure!(file.metadata()?.len() == bytes, "incomplete boundary face {face}");
-        files.push(file);
-    }
     let mut data = Vec::new();
-    data.try_reserve_exact(usize::try_from(6 * bytes)?)?;
-    for (face, file) in files.into_iter().enumerate() {
-        let n = file.take(bytes + 1).read_to_end(&mut data)?;
-        ensure!(n as u64 == bytes, "boundary face {face} changed during loading");
+    data.try_reserve_exact(6 * width as usize * width as usize * 16)?;
+    for face in 0..6 {
+        let file = std::fs::File::open(dir.join(encoding.file(face)))?;
+        encoding.append(layout, face, BufReader::new(file), &mut data)?;
     }
     Ok(Image::new(
         Extent3d { width, height: width, depth_or_array_layers: 6 },
@@ -140,7 +136,10 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
     for path in dirs {
         let h: Header = serde_json::from_slice(&std::fs::read(path.join("field.json"))?)?;
         ensure!(
-            h.version == 1 && h.track == "forest" && h.forest_free_cell && !h.chunks.is_empty(),
+            matches!((h.version, h.encoding), (1, Encoding::Raw) | (2, Encoding::SkyMask))
+                && h.track == "forest"
+                && h.forest_free_cell
+                && !h.chunks.is_empty(),
             "expected a clear Pinewood camera cell"
         );
         h.layout.width()?;
@@ -149,11 +148,11 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
             chunks.get_or_insert_with(|| coverage.clone()) == &coverage,
             "inconsistent forest coverage between camera cells"
         );
-        pages.push(Page { dir: path, layout: h.layout });
+        pages.push(Page { dir: path, layout: h.layout, encoding: h.encoding });
     }
     let grid = CameraCells::new(pages.iter().map(|p| p.layout.cell))?;
     let first = &pages[0];
-    let image = read_image(&first.dir, first.layout)?;
+    let image = read_image(&first.dir, first.layout, first.encoding)?;
     let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
     let material = app.world_mut().resource_mut::<Assets<Incoming>>().add(incoming(first.layout, image));
     // A larger inward-facing shell keeps its geometry clear of the near clip plane at a cell boundary.
@@ -280,7 +279,8 @@ fn switch(
         let page = &field.pages[id];
         let dir = page.dir.clone();
         let layout = page.layout;
-        field.loading = Some((id, IoTaskPool::get().spawn(async move { read_image(&dir, layout) })));
+        let encoding = page.encoding;
+        field.loading = Some((id, IoTaskPool::get().spawn(async move { read_image(&dir, layout, encoding) })));
     }
     let visible = wanted.filter(|id| *id == field.resident);
     for (shell, mut current) in &mut objects {
