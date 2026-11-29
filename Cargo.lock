@@ -5163,6 +5163,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-kart-boundary-light"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.33.12",
+ "gltf",
+ "image",
+ "osage-kart-physics",
+ "osage-kart-tracks",
+ "parry3d",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "osage-kart-crowd"
 version = "0.1.0"
 dependencies = [
@@ -5220,6 +5236,7 @@ dependencies = [
  "osage-hologram",
  "osage-hologram-stream",
  "osage-humans",
+ "osage-kart-boundary-light",
  "osage-kart-crowd",
  "osage-kart-cup",
  "osage-kart-items",
@@ -5239,6 +5256,7 @@ dependencies = [
  "osage-sdk",
  "osage-voice",
  "osage-world-kart",
+ "serde",
  "serde_json",
  "tokio",
  "wgpu",

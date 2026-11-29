@@ -1,6 +1,6 @@
 # 05 — Regions and the light between them
 
-Date: 2026-11-22 · Status: **proposal** — nothing of §2 to §5 is built or measured · From: the maintainer's questions while walking the Paris test world ([research 10](../research/10-incoming-light.md), [D-136](decisions.md) to D-142)
+Date: 2026-11-22 · Status: **proposal with a Pinewood prototype** — the single-process forest bake measures regional ray transport and samples the six faces of camera cells. Independent regional servers and general multi-bounce transport remain proposed. See [the algorithm and measurements](../knowledge/algorithms/kart-boundary-light.md) · From: the maintainer's questions while walking the Paris test world ([research 10](../research/10-incoming-light.md), [D-136](decisions.md) to D-142)
 
 The Paris test world draws, for a walker, the 9 cubes of 3 m around it from the street's model, and all beyond from light baked ahead: probes inside the cubes, panoramas with how far each pixel lies. It works from one machine's point of view: a probe is baked by a renderer that sees the whole scene. A world held by several servers has no such renderer. This note says how the same picture could be made when each server knows only its own region.
 

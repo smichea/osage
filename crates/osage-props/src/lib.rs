@@ -24,7 +24,7 @@ pub mod impostor;
 pub mod lod;
 
 pub use carpet::Carpet;
-pub use impostor::Woods;
+pub use impostor::{Woods, WoodsVariants};
 
 use bevy::{
     camera::visibility::VisibilityRange,

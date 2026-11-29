@@ -22,6 +22,8 @@ osage-kart-items.workspace = true
 osage-kart-sound = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 osage-kart-land.workspace = true
+osage-kart-boundary-light = { path = "../components/boundary-light" }
+serde.workspace = true
 osage-kart-roadside.workspace = true
 osage-kart-model.workspace = true
 osage-kart-crowd.workspace = true

@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "osage-kart-boundary-light"
+description = "Incoming direction-dependent radiance on the faces of a kart camera cell"
+license = "MIT OR Apache-2.0"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+osage-kart-tracks = {workspace = true, optional = true}
+osage-kart-physics = {workspace = true, optional = true}
+glam = "0.33"
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+gltf = { optional = true, version = "1.4.1", default-features = false, features = ["utils", "KHR_texture_transform"] }
+image = { optional = true, version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+parry3d = { version = "0.31.1", optional = true }
+tempfile = { version = "3.27", optional = true }
+
+[features]
+bake = ["dep:osage-kart-tracks", "dep:osage-kart-physics", "dep:gltf", "dep:image", "dep:parry3d", "dep:tempfile", "dep:serde_json"]
+
+[[bin]]
+name = "kart-light-bake"
+path = "src/main.rs"
+required-features = ["bake"]

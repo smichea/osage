@@ -1,5 +1,9 @@
 # Knowledge Update Log
 
+## 2026-11-29
+
+* [The kart boundary-light module](/modules/kart-boundary-light.md) can bake [incoming light on camera cells](/algorithms/kart-boundary-light.md) from its instanced tree geometry. The replay measures visible and indirect changes from a moving mesh.
+
 ## 2026-11-26
 
 * **Creation**: Added the algorithm [sound shared among threads](/algorithms/sound-threads.md). **Update**: [osage-sound](/modules/osage-sound.md) shares its emitters among threads, with the same samples whatever their number (issue #23, D-246).

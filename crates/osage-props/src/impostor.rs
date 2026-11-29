@@ -44,6 +44,10 @@ pub struct Woods {
     pub places: Vec<Transform>,
 }
 
+/// Original placement indices when a caller splits a wood across draw groups.
+#[derive(Component)]
+pub struct WoodsVariants(pub Vec<usize>);
+
 /// Woods whose cards are made.
 #[derive(Component)]
 pub(crate) struct Planted;
@@ -260,11 +264,11 @@ fn atlas(views: &[Vec<View>], cutoff: f32) -> Image {
 /// `variant_of(place)`: per view, a card through the trunk facing the
 /// view's direction, both sides, its normals leaning up and out so that it
 /// is lit like a crown rather than a sheet.
-fn cards(places: &[Transform], views: &[Vec<View>]) -> Mesh {
+fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVariants>) -> Mesh {
     let (mut positions, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let rows = views.len() as f32;
     for (i, place) in places.iter().enumerate() {
-        let row = i % views.len();
+        let row = variants.and_then(|v| v.0.get(i).copied()).unwrap_or(i) % views.len();
         for (k, view) in views[row].iter().enumerate() {
             let (from, right) = axes(k);
             let half = view.size / 2.0;
@@ -323,7 +327,7 @@ fn triangles_of(mesh: &Mesh, place: Transform, material: usize, out: &mut Vec<Tr
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plant(
     mut commands: Commands,
-    woods: Query<(Entity, &Woods), Without<Planted>>,
+    woods: Query<(Entity, &Woods, Option<&WoodsVariants>), Without<Planted>>,
     server: Res<AssetServer>,
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
@@ -334,7 +338,7 @@ pub(crate) fn plant(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut waiting: ResMut<crate::Waiting>,
 ) {
-    for (entity, wood) in &woods {
+    for (entity, wood, place_variants) in &woods {
         if server.load_state(&wood.model).is_failed() {
             warn!("a model did not load: {:?}", server.get_path(&wood.model));
             commands.entity(entity).insert(Planted);
@@ -393,7 +397,7 @@ pub(crate) fn plant(
             ..default()
         });
         debug!("woods of {:?}: {} trees as cards", server.get_path(&wood.model), wood.places.len());
-        let mesh = meshes.add(cards(&wood.places, &views));
+        let mesh = meshes.add(cards(&wood.places, &views, place_variants));
         commands.entity(entity).insert((
             Planted,
             Mesh3d(mesh),
@@ -468,7 +472,7 @@ mod tests {
         let views: Vec<Vec<View>> = vec![(0..VIEWS).map(|k| draw(&tree(100), &green(), k)).collect()];
         let places =
             [Transform::from_xyz(10.0, 2.0, -5.0), Transform::from_xyz(-3.0, 0.0, 7.0).with_scale(Vec3::splat(2.0))];
-        let mesh = cards(&places, &views);
+        let mesh = cards(&places, &views, None);
         let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
         assert_eq!(p.len(), places.len() * VIEWS * 2 * 4, "two sides of a card per view");
         assert_eq!(mesh.indices().unwrap().len(), places.len() * VIEWS * 2 * 6);

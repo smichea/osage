@@ -1,0 +1,77 @@
+---
+type: Algorithm
+title: Incoming light on kart camera cells
+description: Partition an instanced forest, bake the outward camera rays and selectively refresh samples affected by a moving mesh.
+resource: https://github.com/smichea/osage/tree/main/worlds/kart/components/boundary-light
+licence: MIT OR Apache-2.0
+status: draft
+tags: [rendering, holograms, geometry, kart]
+sources:
+  - id: regions
+    title: Regions and the light between them
+    resource: https://github.com/smichea/osage/blob/main/design/05-regions-and-light.md
+generated: { by: "OpenAI/Codex", at: "2026-11-29T12:00:00Z" }
+---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Problem
+
+A kart can see thousands of instanced trees from a narrow strip of road. A tree can hide another from the camera or from the sky that lights it. The light visible from a point on the road varies with both the eye position and the viewing direction.
+
+# Idea
+
+Use separate partitions for the work and for the result. Geometry regions cover the forest. Only cells that the camera visits need a persistent incoming light field.[^regions] Each source mesh has one triangle hierarchy shared by all its placements.
+
+# Method
+
+Bisect the longest eligible axis of a region when both children are estimated to carry at most 85% of the parent’s load. A placement whose box crosses the plane appears in both lists. Walk a ray's local segments in distance order and intersect the referenced mesh only over the relevant interval. Stop at the first opaque surface. Material cutouts can transmit the ray.
+
+A miss sees a static gradient sky. A diffuse hit gathers four deterministic cosine-weighted sky samples. Each term carries the number of regions along its path. Crossing a region costs one turn, with the reflecting region counted once. Summing the terms that have arrived by a given turn evaluates the response to switching the sky on. The static baker traces these paths in one process. A separate solver constructs the intermediate boundary samples for selected rays, including the participating region at every crossing. At each turn it fills a second buffer from the first, then swaps the buffers. The oracle compares the two computations at every turn. General exchange of sampled borders among independent workers remains an experiment.
+
+For animation, declare a box containing both poses of a moving mesh. Record whether the original primary ray or any of its four illumination rays crossed that box before its first opaque hit. Only those samples need a new trace. An old primary ray blocked by the moving object reaches the box even when moving the object away later reveals geometry. The replay runs a separate full second bake and compares all four channels of every texel.
+
+# Invariants
+
+Camera cubes have disjoint interiors. The lower boundary belongs to the cube and the higher boundary belongs to its neighbour. A recorded direction points from the eye toward the scene. Radiance travels in the reverse direction. Each face stores linear RGB and the distance along its sampled ray, in metres, with negative distance for sky. Six little-endian RGBA32F arrays are ordered −X, +X, −Y, +Y, −Z, +Z. The field version and dimensions are in `field.json`.
+
+# Cost
+
+Pinewood's 181 exported chunks contain 26,330 placements of seven meshes with 25,237,402 unique triangles. Expanding every placement would give 86,310,020,142 triangles. A run with a target of 120 million instanced triangles per region produced 2,760 regions. Its most heavily overlapping region referenced 1.742 billion triangles. Within a region, placements are sorted spatially and grouped until the next placement would exceed the work budget. Each group gets a placement hierarchy. On Pinewood this gives 3,223 work groups and caps the largest at 119,995,697 instanced triangles. A single prototype larger than the budget forms its own group. Only spatial regions count as light turns. All seven source meshes and their hierarchies fit in memory for this test.
+
+With four positions per face axis and 128 directions per angular axis, each face has 512 × 512 texels. Six faces occupy 24 MiB per camera cell. On the development laptop, one measured run built the forest in 52.1 s and baked one 9 m camera cell in 55.2 s. Process peak resident memory was 3.74 GiB. These are CPU measurements of an instanced forest. Storage and cost for billions of distinct triangles require a separate out-of-core experiment.
+
+# Failure modes
+
+Sparse angular sampling blurs fine foliage. A single depth per texel cannot represent several overlapping silhouettes. The native material composites forest coverage over the game's live background and chooses the strongest contributing forest sample for depth. Its image can differ from the CPU reconstruction. The fixed sky and one diffuse bounce omit light from the rest of the race scene. The animation replay moves one rigid mesh between two poses. A skinned crowd and arbitrary changes outside its declared envelope require more work.
+
+# Alternatives
+
+The kart's existing woods renderer draws crossed cards or streams object-centred holograms. The experiment retains cards outside the covered camera cells, during page loading and for multiple cameras. Source trees outside the bake's chunk list retain their usual representation.
+
+# Oracle
+
+Compare the region walk with a global placement hierarchy using the same triangle and lighting implementations. In the Pinewood starting view, 3,442 of 20,736 reference rays struck forest. Both methods agreed on colour, hit and distance for every ray. The fully sampled region paths settled by turn 126. The RMSE of the finite face table against the reference was 0.1001 in linear RGB, down from 0.1298 with three positions and 20 directions per axis. Both position and angle resolution changed. This is one view, and the comparison isolates partition and sampling errors. A batch covered 27 m of the starting straight with three adjacent 9 m cells at four positions and 64 directions per axis. Grouping the heaviest regions reduced their combined bake time from 54.8 s to 41.5 s in two laptop runs. All eighteen face arrays were byte-identical. The timings exclude the shared forest build. The global and regional tracers agreed on all three 192 × 108 views. The explicit boundary exchange agreed on 128 additional probes per cell at each turn. A second oracle exercises a moving occluder and its shadows. Its fixed envelope selected 3,254 of 31,104 texels for refresh. Of the 1,309 changed texels, 912 changed colour at the same hit distance. The patched field matched a full bake exactly. [Replay test](https://github.com/smichea/osage/blob/main/worlds/kart/components/boundary-light/tests/zone_replay.rs)
+
+# Reuse
+
+After exporting the forest chunks, run the baker with a new output directory. A JSON array of world-space cube minima can replace the single minimum as `@cells.json`. All listed cells share the forest build. The native client accepts either output through `OSAGE_KART_BOUNDARY_FIELD`. It keeps one resident atlas and reads another on a background task as the camera moves. A sparse grid locates the eye. One inward-facing cube draws the resident field. The card groups preserve their original variant indices when split.
+
+```sh
+cargo run --release -p osage-kart-boundary-light --features bake --bin kart-light-bake -- \
+  target/woods-chunks assets /tmp/pinewood-start -4.5,-1,-4.5 9 4 128 120000000 -1,0.1,0.4
+cargo test -p osage-kart-boundary-light --features bake
+```
+
+To cover an entire lap, the planner follows the physics centre line and includes both barriers, road height, crests and the given camera margins. For example this asks for the camera between one and five metres above the road and within three metres horizontally of the drivable strip. The small atlas is for verifying coverage and storage.
+
+```sh
+kart-light-bake --track-cells 9 1 5 3 > pinewood-cells.json
+kart-light-bake target/woods-chunks assets /tmp/pinewood-lap @pinewood-cells.json 9 2 8 120000000 -1,0.1,0.4 --atlas-only
+```
+
+The corridor uses segment-to-square distance in plan view. For camera clearance, the baker tests the actual transformed triangles of any tree whose bounding box overlaps a camera cell. The native reader requires clear camera cells because it has only the exterior field.
+
+Append `--zone-replay zone.json` to test a pair of poses. The JSON object supplies a relative glTF `model`, a world-space `min` and `max`, and two `poses`, each translation XYZ, quaternion XYZW and positive uniform scale. The output field represents the second pose. Its report records touched samples, changes at unchanged depth, refresh time and the comparison with a full refresh.
+
+[^regions]: [Regions and the light between them](https://github.com/smichea/osage/blob/main/design/05-regions-and-light.md).

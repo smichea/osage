@@ -26,6 +26,7 @@
 //!   it is not the sanctioned bench, and its report says so.
 
 mod bench;
+mod boundary_woods;
 mod crowd;
 mod effects;
 mod garage;
@@ -271,6 +272,10 @@ fn main() -> Result<()> {
     // The people of the asset manifest, if installed; else sculpted ones.
     if osage_content::root().is_some_and(|root| osage_humans::installed(&root)) {
         app.add_plugins(osage_humans::HumansPlugin);
+    }
+    if let Some(dir) = std::env::var_os("OSAGE_KART_BOUNDARY_FIELD") {
+        app.add_plugins(boundary_woods::BoundaryPlugin);
+        boundary_woods::load(&mut app, std::path::Path::new(&dir))?;
     }
     app.add_plugins(osage_hologram::HologramPlugin);
     // The woods' chunks streamed from a hologram server (D-134), if named.
