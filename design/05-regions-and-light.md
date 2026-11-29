@@ -73,3 +73,26 @@ Bistro is 60 m by 100 m: hardly more than one region of 81 m. For a trial, regio
 3. Measure against the Cycles picture of the whole scene, from a camera in one region looking into the other: the picture, the part seen through the border, and the floor's brightness near the border after one turn and after two.
 
 The centre probes of every cube of the street are being baked whole-scene (2026-11-22): they are the reference the trial's probes are held against.
+
+## 8. Pinewood kart trial, 29 November 2026
+
+**The bake and pose selection work. The grandstand failed the visual review in the game.** Implementation commit `3c17eba` on `work/kart-boundary-light`.
+
+The CPU baker partitions static geometry into regions and pages triangle tiles as rays reach them. Under a fixed sky, the static solver exchanges directional light samples between regions over successive turns. The client streams six faces for the camera’s current cube and confines the camera to the baked corridor. The two-bounce test covered all 315 Pinewood camera cubes at preview resolution. Its 40,320 checked rays agreed with a direct trace through the scene. [Camera field and route measurements](../knowledge/algorithms/kart-boundary-light.md).
+
+The detailed trial covered one 0.5 m cube beside a 96-person stand. It combined a synthetic terrain of 2,147,483,648 distinct triangles in 4,096 tiles with 32 sections of three spectators. Each section can sit or stand as a kart passes. With three spatial positions and 192 angular samples per axis, the six faces contain 1,990,656 samples. Of those, 149,062 required pose-dependent colour or depth. [Pose selection and occlusion tests](../knowledge/algorithms/kart-spectator-poses.md).
+
+| Same cube and static sky, one diffuse bounce | CPU wall time | Result |
+|---|---:|---|
+| Independent static bake with all spectators seated | 2 min 01 s | All six face files matched the seated base byte for byte |
+| Bake with 32 independently moving sections | 5 min 21 s | 1.16 GiB peak RSS and 26.26 MiB of field data on disk |
+
+The measurements establish agreement at the stored sample positions and directions. The image seen from an eye inside the cube also depends on reconstruction between those samples. [Geometry paging, settings and reproduction](../knowledge/algorithms/paged-light-geometry.md).
+
+### What the player saw
+
+The first fullscreen test used SwiftShader. Tier T2 drew approximately 326 × 184 pixels for a 384 × 216 output, then enlarged it. The player reported severe lag and blur across the image. The second test used the Intel Iris Xe through Vulkan at 1280 × 800, with upscaling, post-processing, sky rendering, shadows and ambient occlusion disabled. Its capture shows a sharply defined starting grid, poles and pennants. The red spectators still merge into overlapping silhouettes, with diamond-shaped fragments around their feet. The dark sky corresponds to the disabled sky rendering. The Iris Xe run produced captures and an adapter log but no completed frame-time report.
+
+Both fullscreen captures are preserved locally under `bench/out/kart-boundary-light/visual-review-2026-11-29/` as `software-fullscreen.png` and `iris-xe-fullscreen.png`.
+
+**Open at the pause.** The shader blends four face positions and four neighbouring angular samples and takes depth from the strongest contributing hit. How much of the defect comes from angular resolution, spatial interpolation across silhouettes, depth selection or compositing with the live scene remains unmeasured. The first comparison on resuming is a direct mesh render and a reconstructed field render with the same camera, spectator poses, output resolution and background. Inspect the heads and feet in colour, coverage and depth. This comparison and any resulting correction are pending.
