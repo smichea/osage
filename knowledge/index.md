@@ -71,6 +71,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 ## Algorithms
 
 * [Paging triangle geometry for a light-field bake](algorithms/paged-light-geometry.md) - Convert glTF models into bounded spatial tiles and trace them on demand.
+* [Independent spectator poses in a camera light field](algorithms/kart-spectator-poses.md) - Select the lighting and visibility of 32 independently reacting sections of a stand.
 * [Incoming light on kart camera cells](algorithms/kart-boundary-light.md) - Partition the forest for the bake and keep directional light on camera-cell faces.
 
 * [Articulated bodies on streamed terrain](algorithms/paged-ragdolls.md) - Reserves terrain for limbs and preserves their solved contacts and poses across page changes.

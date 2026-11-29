@@ -237,3 +237,106 @@ fn a_second_diffuse_reflection_adds_red_light_to_a_neutral_floor() {
     assert!(brighter_floor_samples > 0);
     eprintln!("{brighter_floor_samples} floor samples receive red indirect light");
 }
+
+#[test]
+fn overlapping_groups_match_four_independent_geometry_bakes() {
+    use osage_kart_boundary_light::{
+        Layout,
+        groups::{GROUP_FILE, group_image},
+        storage::Encoding,
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    box_model(root, "floor", [15., 0.125, 15.], [0.6, 0.6, 0.6, 1.]);
+    box_model(root, "front", [0.65, 0.7, 0.3], [0.85, 0.1, 0.2, 1.]);
+    box_model(root, "back", [0.8, 0.8, 0.4], [0.1, 0.8, 0.2, 1.]);
+    let pose = |x: f32, y: f32, z: f32| [x, y, z, 0., 0., 0., 1., 1.];
+    let poses = [[pose(0., -1., -4.), pose(0., 0.6, -4.)], [pose(0.25, -0.9, -6.), pose(0.25, 0.9, -6.)]];
+    let names = ["front", "back"];
+    fs::create_dir(root.join("chunk")).unwrap();
+    fs::write(root.join("chunks.txt"), "chunk\n").unwrap();
+    for (i, name) in names.iter().enumerate() {
+        let z = poses[i][0][2];
+        fs::write(root.join(format!("{name}.json")),json!({"model":format!("{name}.gltf"),"min":[-1.1,-2.,z-0.51],"max":[1.1,2.,z+0.51],"poses":poses[i],"kart_trigger_m":6.}).to_string()).unwrap();
+    }
+    fs::write(root.join("groups.json"), r#"{"groups":["front.json","back.json"]}"#).unwrap();
+    let bake = |out: &str, mask: Option<usize>| {
+        let mut models = vec![json!({"path":"floor.gltf","variants":false,"places":[pose(0.,-2.,0.)]})];
+        if let Some(mask) = mask {
+            for (i, name) in names.iter().enumerate() {
+                models.push(json!({"path":format!("{name}.gltf"),"variants":false,"places":[poses[i][(mask>>i)&1]]}));
+            }
+        }
+        fs::write(root.join("chunk/scene.json"), json!({"at":[0,0,0,0,0,0,1],"models":models}).to_string()).unwrap();
+        let flags = if mask.is_some() { vec!["--atlas-only"] } else { vec!["--zone-groups", "groups.json"] };
+        let result = Command::new(env!("CARGO_BIN_EXE_kart-light-bake"))
+            .current_dir(root)
+            .args([".", ".", out, "-1,-1,-1", "2", "3", "24", "120", "0,-0.2,-1"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let report: Value = serde_json::from_slice(&fs::read(root.join(out).join("field.json")).unwrap()).unwrap();
+        let layout: Layout = serde_json::from_value(report["layout"].clone()).unwrap();
+        let mut bytes = Vec::new();
+        for f in 0..6 {
+            Encoding::SkyMask
+                .append(layout, f, fs::File::open(root.join(out).join(Encoding::SkyMask.file(f))).unwrap(), &mut bytes)
+                .unwrap();
+        }
+        (report, layout.width().unwrap(), bytes)
+    };
+    let (meta, width, base) = bake("dynamic", None);
+    let refs: Vec<_> = (0..4).map(|mask| bake(&format!("pose-{mask}"), Some(mask)).2).collect();
+    assert!(base == refs[0]);
+    let records = meta["zone_groups"]["records"].as_u64().unwrap() as u32;
+    let mut file = fs::read(root.join("dynamic").join(GROUP_FILE)).unwrap();
+    assert!(group_image(&file[..file.len() - 1], base.clone(), width, 2, records).is_err());
+    file.push(0);
+    assert!(group_image(file.as_slice(), base.clone(), width, 2, records).is_err());
+    file.pop();
+    let (image, layers) = group_image(file.as_slice(), base, width, 2, records).unwrap();
+    assert!(layers > 6);
+    let total = 6 * (width * width) as usize;
+    let texels = image.as_chunks::<16>().0;
+    let mut coupled = 0;
+    let mut shadow = 0;
+    for i in 0..total {
+        let mut rgbas = [[0u8; 16]; 4];
+        for (mask, expected) in refs.iter().enumerate() {
+            let mut texel = texels[i];
+            let words = |t: [u8; 16]| -> [f32; 4] {
+                std::array::from_fn(|k| f32::from_le_bytes(t[4 * k..4 * k + 4].try_into().unwrap()))
+            };
+            let root = words(texel);
+            if root[3] == -2. {
+                let mut index = root[0] as usize + 65536 * root[1] as usize;
+                loop {
+                    texel = texels[total + index];
+                    let n = words(texel);
+                    if n[3] != -2. {
+                        break;
+                    }
+                    index = if mask & (1 << n[0] as usize) == 0 {
+                        index + 1
+                    } else {
+                        n[1] as usize + 65536 * n[2] as usize
+                    };
+                }
+            }
+            assert_eq!(texel.as_slice(), &expected[16 * i..16 * i + 16], "texel {i}, pose {mask}");
+            rgbas[mask] = texel;
+        }
+        if rgbas[0] == rgbas[2] && rgbas[1] != rgbas[3] || rgbas[0] != rgbas[2] && rgbas[1] == rgbas[3] {
+            coupled += 1;
+        }
+        if rgbas[1..].iter().any(|v| v[12..] == rgbas[0][12..] && v[..12] != rgbas[0][..12]) {
+            shadow += 1;
+        }
+    }
+    assert!(coupled > 0 && shadow > 0);
+    eprintln!(
+        "{records} changing texels, {coupled} conditional, {shadow} colour changes at fixed depth; {} traces",
+        meta["zone_groups"]["traces"]
+    );
+}

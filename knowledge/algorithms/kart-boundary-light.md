@@ -43,7 +43,7 @@ With four positions per face axis and 128 directions per angular axis, each face
 
 # Failure modes
 
-Sparse angular sampling blurs fine foliage. A single depth per texel cannot represent several overlapping silhouettes. The native material composites forest coverage over the game's live background and chooses the strongest contributing forest sample for depth. Its image can differ from the CPU reconstruction. The fixed sky and the supplied geometry determine the sources. A scene exported with only trees omits illumination from the rest of the race scene. A moving zone can change its rigid transform and replace its source mesh. The replay stores two discrete states. Continuous skin deformation, several independently reacting zones in a single field, and movement outside the declared envelope need more work.
+Sparse angular sampling blurs fine foliage. A single depth per texel cannot represent several overlapping silhouettes. The native material composites forest coverage over the game's live background and chooses the strongest contributing forest sample for depth. Its image can differ from the CPU reconstruction. The fixed sky and the supplied geometry determine the sources. A scene exported with only trees omits illumination from the rest of the race scene. A moving zone can change its rigid transform and replace its source mesh. The replay stores two discrete states. Continuous skin deformation and movement outside the declared envelope need more work. The multi-group bake uses one diffuse bounce. The regional multi-bounce mode currently accepts static geometry.
 
 # Alternatives
 
@@ -76,7 +76,7 @@ The corridor uses segment-to-square distance in plan view. For camera clearance,
 
 Append `--exchange-bounces 2` to bake the steady field by propagating light through the regions. The report records the longest causal chain in turns and checks 128 rays against a direct recursive evaluation over the global geometry hierarchy. Adding another bounce requests up to four times as many secondary rays at surfaces. A wall-and-floor test confirms that one-bounce faces match the shortcut byte for byte and that a second bounce adds red light from the wall to 448 floor samples at unchanged depth. A local two-reflector test checks that both reflections within the same region consume one turn together, and that the neighbouring region sees them one turn later.
 
-On the same 315-cell Pinewood route with two spatial positions and eight angular samples per axis, the regional solver took 104.4 s end to end with one bounce and 211.1 s with two. Peak RSS in both runs was 3.77 GiB. The extra reflection brightened at least one colour channel in 61,083 of 83,765 surface samples. All 1,890 hit masks and all depths matched. The two-bounce global reference agreed exactly on RGB and depth for 40,320 probes. The longest dependency chain took 203 turns. Timings include building the resident forest, and other tasks were running on the same machine.
+On the same 315-cell Pinewood route with two spatial positions and eight angular samples per axis, the regional solver took 104.4 s end to end with one bounce and 211.1 s with two. Peak RSS in both runs was 3.77 GiB. The extra reflection brightened at least one colour channel in 61,083 of 83,765 surface samples. All 1,890 hit masks and all depths matched. The two-bounce global reference agreed exactly on RGB and depth for 40,320 probes. The longest dependency chain took 203 turns. After the triangle-query change, the 315-camera-cell regression took 193.3 s. All 40,320 probes still agreed with the global reference. Visibility and depth were unchanged across the lap. Eight of the 483,840 samples changed RGB, and an additional global two-bounce trace matched every channel of all eight. Timings include building the resident forest, and other tasks were running on the same machine.
 
 Append `--zone-replay zone.json` to test a pair of poses. The JSON object supplies a relative glTF `model`, a world-space `min` and `max`, and two `poses`, each translation XYZ, quaternion XYZW and positive uniform scale. The output field represents the second pose. Its report records touched samples, changes at unchanged depth, refresh time and the comparison with a full refresh.
 
@@ -90,5 +90,7 @@ The native `spectator_light_zone` example exports the game's hands-on-knees figu
 cargo run --release -p osage-kart-native --no-default-features --example spectator_light_zone -- /tmp/stand
 kart-light-bake /tmp/stand /tmp/stand /tmp/stand-field 0.75,1.15,-0.25 0.5 3 192 120000000 -1,-0.1,0 --zone-replay /tmp/stand/zone.json
 ```
+
+To animate several sections of a stand, use the [independent spectator poses](/algorithms/kart-spectator-poses.md) bake and shader.
 
 [^regions]: [Regions and the light between them](https://github.com/smichea/osage/blob/main/design/05-regions-and-light.md).

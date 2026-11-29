@@ -13,6 +13,7 @@ use bevy::{
 };
 use osage_kart_boundary_light::{
     CameraCells, Layout,
+    groups::{GROUP_FILE, group_image},
     storage::{Encoding, POSE_PATCH, apply_pose_patch},
 };
 use osage_props::{Woods, WoodsVariants};
@@ -32,6 +33,7 @@ struct Header {
     layout: Layout,
     forest_free_cell: bool,
     zone_replay: Option<Replay>,
+    zone_groups: Option<GroupHeader>,
 }
 #[derive(serde::Deserialize)]
 struct Replay {
@@ -42,6 +44,17 @@ struct Replay {
     pose_patch: Option<String>,
     changed_samples: usize,
 }
+#[derive(serde::Deserialize)]
+struct GroupHeader {
+    triggers: Vec<GroupBounds>,
+    records: u32,
+}
+#[derive(serde::Deserialize)]
+struct GroupBounds {
+    min: [f32; 3],
+    max: [f32; 3],
+    kart_trigger_m: f32,
+}
 #[derive(Clone, Copy, PartialEq)]
 struct Trigger {
     center: Vec2,
@@ -51,23 +64,22 @@ impl Trigger {
     fn from_header(replay: Option<&Replay>) -> Result<Option<Self>> {
         let Some(r) = replay else { return Ok(None) };
         let Some(radius) = r.kart_trigger_m else { return Ok(None) };
-        let (lo, hi) = (Vec3::from(r.min), Vec3::from(r.max));
+        ensure!(r.stored_pose == Some(1) && r.pose_patch.as_deref() == Some(POSE_PATCH), "invalid pose patch");
+        Ok(Some(Self::new(r.min, r.max, radius)?))
+    }
+    fn new(min: [f32; 3], max: [f32; 3], radius: f32) -> Result<Self> {
+        let (lo, hi) = (Vec3::from(min), Vec3::from(max));
         ensure!(
-            lo.is_finite()
-                && hi.is_finite()
-                && lo.cmplt(hi).all()
-                && radius.is_finite()
-                && radius > 0.
-                && r.stored_pose == Some(1)
-                && r.pose_patch.as_deref() == Some(POSE_PATCH),
+            lo.is_finite() && hi.is_finite() && lo.cmplt(hi).all() && radius.is_finite() && radius > 0.,
             "invalid pose trigger"
         );
-        Ok(Some(Self { center: (lo * 0.5 + hi * 0.5).xz(), radius }))
+        Ok(Self { center: (lo * 0.5 + hi * 0.5).xz(), radius })
     }
 }
 
 #[derive(Clone)]
 struct Page {
+    group_records: Option<(u32, u32)>,
     changes: usize,
     encoding: Encoding,
     dir: PathBuf,
@@ -91,6 +103,7 @@ pub(super) struct Field {
     resident: usize,
     poses: PageImages<Handle<Image>>,
     trigger: Option<Trigger>,
+    groups: Vec<Trigger>,
     loading: Option<(usize, Task<Result<PageImages<Image>>>)>,
     failed: Option<usize>,
     chunks: HashSet<[i32; 2]>,
@@ -147,9 +160,14 @@ fn read_images(page: &Page) -> Result<PageImages<Image>> {
         let file = std::fs::File::open(page.dir.join(page.encoding.file(face)))?;
         page.encoding.append(page.layout, face, BufReader::new(file), &mut data)?;
     }
+    let (data, layers) = if let Some((groups, records)) = page.group_records {
+        group_image(BufReader::new(std::fs::File::open(page.dir.join(GROUP_FILE))?), data, width, groups, records)?
+    } else {
+        (data, 6)
+    };
     let image = |bytes| {
         Image::new(
-            Extent3d { width, height: width, depth_or_array_layers: 6 },
+            Extent3d { width, height: width, depth_or_array_layers: layers },
             TextureDimension::D2,
             bytes,
             TextureFormat::Rgba32Float,
@@ -196,10 +214,13 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
     let mut pages: Vec<Page> = Vec::new();
     let mut chunks = None;
     let mut trigger = None;
+    let mut groups = None;
     for path in dirs {
         let h: Header = serde_json::from_slice(&std::fs::read(path.join("field.json"))?)?;
         ensure!(
-            matches!((h.version, h.encoding), (1, Encoding::Raw) | (2, Encoding::SkyMask))
+            matches!((h.version, h.encoding), (1, Encoding::Raw) | (2 | 3, Encoding::SkyMask))
+                && (h.version == 3) == h.zone_groups.is_some()
+                && (h.version != 3 || h.zone_replay.is_none())
                 && h.track == "forest"
                 && h.forest_free_cell
                 && !h.chunks.is_empty(),
@@ -214,7 +235,20 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
         let page_trigger = Trigger::from_header(h.zone_replay.as_ref())?;
         ensure!(*trigger.get_or_insert(page_trigger) == page_trigger, "inconsistent zone trigger between pages");
         let changes = if page_trigger.is_some() { h.zone_replay.as_ref().unwrap().changed_samples } else { 0 };
-        pages.push(Page { changes, dir: path, layout: h.layout, encoding: h.encoding });
+        let mut triggers = Vec::new();
+        let mut group_records = None;
+        if let Some(group) = h.zone_groups {
+            ensure!((1..=32).contains(&group.triggers.len()), "invalid group count");
+            for t in group.triggers {
+                triggers.push(Trigger::new(t.min, t.max, t.kart_trigger_m)?);
+            }
+            group_records = Some((triggers.len() as u32, group.records));
+        }
+        ensure!(
+            groups.get_or_insert_with(|| triggers.clone()) == &triggers,
+            "inconsistent group triggers between pages"
+        );
+        pages.push(Page { group_records, changes, dir: path, layout: h.layout, encoding: h.encoding });
     }
     let grid = CameraCells::new(pages.iter().map(|p| p.layout.cell))?;
     info!(cells = pages.len(), "loaded Pinewood boundary-field headers");
@@ -229,6 +263,7 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
     app.insert_resource(Field {
         track: "forest".into(),
         trigger: trigger.flatten(),
+        groups: groups.unwrap_or_default(),
         poses,
         pages,
         grid,
@@ -397,6 +432,23 @@ fn switch(
             debug!(raised = near, cell = field.resident, "boundary zone changed pose");
         }
     }
+    if visible.is_some() && !field.groups.is_empty() {
+        let mut mask = 0u32;
+        for pose in karts.iter().filter(|p| !p.ghost) {
+            let position = Vec2::new(pose.kart.x, pose.kart.z);
+            for (index, t) in field.groups.iter().enumerate() {
+                if position.distance_squared(t.center) <= t.radius * t.radius {
+                    mask |= 1 << index;
+                }
+            }
+        }
+        if materials.get(&field.material).is_some_and(|m| m.samples.z != mask)
+            && let Some(mut material) = materials.get_mut(&field.material)
+        {
+            material.samples.z = mask;
+            debug!(mask, cell = field.resident, "boundary groups changed pose");
+        }
+    }
     for (shell, mut current) in &mut objects {
         let show = match shell {
             Some(_) => visible.is_some(),
@@ -422,12 +474,19 @@ mod tests {
         let layouts = [layout(0.), layout(9.)];
         let pages = layouts
             .iter()
-            .map(|&layout| Page { changes: 0, layout, encoding: Encoding::SkyMask, dir: PathBuf::new() })
+            .map(|&layout| Page {
+                group_records: None,
+                changes: 0,
+                layout,
+                encoding: Encoding::SkyMask,
+                dir: PathBuf::new(),
+            })
             .collect();
         let grid = CameraCells::new(layouts.map(|l| l.cell)).unwrap();
         let material = app.world_mut().resource_mut::<Assets<Incoming>>().add(incoming(layouts[0], Handle::default()));
         app.insert_resource(Field {
             track: "forest".into(),
+            groups: Vec::new(),
             trigger: Some(Trigger { center: Vec2::ZERO, radius: 8. }),
             poses: PageImages { raised: Handle::default(), calm: None },
             pages,
@@ -499,6 +558,19 @@ mod tests {
         app.world_mut().get_mut::<crate::scene::Pose>(driver).unwrap().kart.x = 9.;
         app.update();
         assert_eq!(selected(&app), calm);
+        {
+            let mut field = app.world_mut().resource_mut::<Field>();
+            field.trigger = None;
+            field.groups =
+                vec![Trigger { center: Vec2::ZERO, radius: 3. }, Trigger { center: Vec2::new(4., 0.), radius: 3. }];
+        }
+        for (x, ghost, mask) in [(0., false, 1), (2., false, 3), (4., false, 2), (4., true, 0)] {
+            let mut pose = app.world_mut().get_mut::<crate::scene::Pose>(driver).unwrap();
+            pose.kart.x = x;
+            pose.ghost = ghost;
+            app.update();
+            assert_eq!(app.world().resource::<Assets<Incoming>>().get(&material).unwrap().samples.z, mask);
+        }
         app.world_mut().spawn((osage_render::OsageCamera, Camera::default(), GlobalTransform::default()));
         app.update();
         assert_eq!(app.world().get::<Visibility>(cards), Some(&Visibility::Inherited));

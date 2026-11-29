@@ -9,7 +9,7 @@ use osage_procedural::{Batch, Paint, Shape};
 use serde_json::json;
 use std::{fs, path::Path};
 
-fn model(dir: &Path, name: &str, pieces: &[(Wear, Shape)]) -> Result<usize> {
+fn model(dir: &Path, name: &str, pieces: &[(Wear, Shape)], seat_offsets: &[f32]) -> Result<usize> {
     let mut bytes = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
@@ -26,7 +26,9 @@ fn model(dir: &Path, name: &str, pieces: &[(Wear, Shape)]) -> Result<usize> {
             Wear::Lips => [0.42, 0.14, 0.10],
         };
         let mut batch = Batch::default();
-        batch.add(shape, Transform::IDENTITY, Paint::plain(1., 1., 1.));
+        for &z in seat_offsets {
+            batch.add(shape, Transform::from_xyz(0., 0., z), Paint::plain(1., 1., 1.));
+        }
         let mesh = batch.merged();
         let mut floats = |attribute| -> Result<usize> {
             let stream = mesh.attribute(attribute).and_then(|a| a.as_float3()).context("missing figure attribute")?;
@@ -74,11 +76,11 @@ fn main() -> Result<()> {
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let staging = tempfile::Builder::new().prefix(".kart-zone-").tempdir_in(parent)?;
     let dir = staging.path();
-    let calm = model(dir, "seated", osage_kart_crowd::seated(Pose::HandsOnKnees))?;
-    let cheer = model(dir, "waving", osage_kart_crowd::standing(Stance::Waving))?;
+    let calm = model(dir, "seated", osage_kart_crowd::seated(Pose::HandsOnKnees), &[0.])?;
+    let cheer = model(dir, "waving", osage_kart_crowd::standing(Stance::Waving), &[0.])?;
     // Tile-sized stand section. Local +X faces the track. The seat is 45 cm above the tier.
     let tier = Shape::block(Vec3::new(-3., -0.2, -4.), Vec3::new(3., 0., 4.));
-    model(dir, "tier", &[(Wear::Shoes, tier)])?;
+    model(dir, "tier", &[(Wear::Shoes, tier)], &[0.])?;
     let pose = |x: f32, y: f32| [x, y, 0., 0., 0., 0., 1., 1.];
     fs::create_dir(dir.join("chunk"))?;
     fs::write(dir.join("chunks.txt"), "chunk\n")?;
@@ -92,6 +94,51 @@ fn main() -> Result<()> {
         dir.join("zone.json"),
         serde_json::to_vec(&json!({"model":"seated.gltf","second_model":"waving.gltf","kart_trigger_m":8.,
         "min":[-5.5,-0.2,-1.],"max":[-3.1,2.5,1.],"poses":poses}))?,
+    )?;
+    // The second seat is farther along the stand and responds to karts at a shorter range.
+    fs::write(
+        dir.join("rear.json"),
+        serde_json::to_vec(&json!({
+            "model":"seated.gltf","second_model":"waving.gltf","kart_trigger_m":5.,
+            "min":[-6.6,-0.2,-0.4],"max":[-4.2,2.5,1.6],
+            "poses":[[-5.6,0.45,0.6,0.,0.,0.,1.,1.],[-5.4,0.,0.6,0.,0.,0.,1.,1.]]
+        }))?,
+    )?;
+    fs::write(dir.join("groups.json"), serde_json::to_vec(&json!({"groups":["zone.json","rear.json"]}))?)?;
+    // Four stepped rows. A section of three spectators shares one reaction and one pose bit.
+    model(dir, "section-seated", osage_kart_crowd::seated(Pose::HandsOnKnees), &[-0.8, 0., 0.8])?;
+    model(dir, "section-waving", osage_kart_crowd::standing(Stance::Waving), &[-0.8, 0., 0.8])?;
+    let step = Shape::block(Vec3::new(-0.55, -0.4, -9.8), Vec3::new(0.55, 0., 9.8));
+    model(dir, "step", &[(Wear::Shoes, step)], &[0.])?;
+    let stand = dir.join("stand");
+    fs::create_dir_all(stand.join("chunk"))?;
+    fs::write(stand.join("chunks.txt"), "chunk\n")?;
+    let mut names = Vec::new();
+    let mut steps = Vec::new();
+    for row in 0..4 {
+        let x = -4.5 - 1.1 * row as f32;
+        let y = 0.4 * row as f32;
+        steps.push(pose(x, y));
+        for section in 0..8 {
+            let z = (section as f32 - 3.5) * 2.4;
+            let name = format!("section-{row}-{section}.json");
+            fs::write(
+                dir.join(&name),
+                serde_json::to_vec(&json!({
+                    "model":"section-seated.gltf", "second_model":"section-waving.gltf",
+                    "min":[x-1.,y-0.2,z-1.8], "max":[x+1.4,y+2.5,z+1.8], "kart_trigger_m":8.,
+                    "poses":[[x,y+0.45,z,0.,0.,0.,1.,1.],[x+0.2,y,z,0.,0.,0.,1.,1.]]
+                }))?,
+            )?;
+            names.push(name);
+        }
+    }
+    fs::write(dir.join("stand-groups.json"), serde_json::to_vec(&json!({"groups":names}))?)?;
+    fs::write(
+        stand.join("chunk/scene.json"),
+        serde_json::to_vec(&json!({
+            "at":[0,0,0,0,0,0,1],"models":[{"path":"step.gltf","variants":false,"places":steps}]
+        }))?,
     )?;
     fs::rename(dir, out)?;
     println!("seated {calm} triangles, waving {cheer} triangles");

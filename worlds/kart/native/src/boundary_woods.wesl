@@ -12,6 +12,21 @@ struct Output {
     @builtin(frag_depth) depth: f32,
 }
 
+fn pose_sample(coords: vec2<i32>, face: i32) -> vec4<f32> {
+    let base = textureLoad(atlas, coords, face, 0);
+    if base.a != -2.0 { return base; }
+    let width = samples.x * samples.y;
+    var id = u32(base.x) | (u32(base.y) << 16u);
+    for (var level = 0u; level <= 32u; level++) {
+        let point = vec2<i32>(i32(id % width), i32((id / width) % width));
+        let node = textureLoad(atlas, point, i32(6u + id / (width * width)), 0);
+        if node.a != -2.0 { return node; }
+        let raised = (samples.z & (1u << u32(node.x))) != 0u;
+        id = select(id + 1u, u32(node.y) | (u32(node.z) << 16u), raised);
+    }
+    return vec4(0.0, 0.0, 0.0, -1.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> Output {
     let eye = view.world_position.xyz;
@@ -51,7 +66,7 @@ fn fragment(in: VertexOutput) -> Output {
         let pw = select(1.0 - fract(position), fract(position), dp != vec2(0u));
         let aw = select(1.0 - fract(angle), fract(angle), da != vec2(0u));
         let weight = pw.x * pw.y * aw.x * aw.y;
-        let texel = textureLoad(atlas, vec2<i32>(p * samples.y + k), i32(face), 0);
+        let texel = pose_sample(vec2<i32>(p * samples.y + k), i32(face));
         if texel.a >= 0.0 {
             coverage += weight;
             light += weight * texel.rgb;

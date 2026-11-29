@@ -29,11 +29,11 @@ The Rust library exposes `Cell`, `CameraCells`, `Layout` and `sample`. Build the
 
 # Invariants
 
-Every camera cube in a route uses the same size and forest coverage. Their interiors are disjoint. The atlas contains six faces of equal size. The fixed sky can be regenerated from the angular coordinate of each miss. A bit mask identifies the stored surface samples. Route publication uses an atomic rename after every field and its report have been written.
+Every camera cube in a route uses the same size and forest coverage. Their interiors are disjoint. The atlas contains six faces of equal size. A multi-group page may append sparse pose decisions in additional texture layers. The fixed sky can be regenerated from the angular coordinate of each miss. A bit mask identifies the stored surface samples. Route publication uses an atomic rename after every field and its report have been written.
 
 # Knowledge
 
-The field format, cost and test commands are described in [incoming light on kart camera cells](/algorithms/kart-boundary-light.md).
+The field format, cost and test commands are described in [incoming light on kart camera cells](/algorithms/kart-boundary-light.md) and [independent spectator poses](/algorithms/kart-spectator-poses.md).
 
 # Reuse
 
@@ -41,4 +41,4 @@ A reader can reconstruct a view from the six arrays and camera pose alone. An as
 
 # Limits
 
-The baker can keep small source models resident or [page spatial geometry tiles](/algorithms/paged-light-geometry.md) from external-buffer glTF. Repeated tile loads rebuild their triangle hierarchies. The shortcut samples one diffuse bounce. The regional solver can propagate up to three diffuse bounces into a client-readable field. A zone has two poses that may use different meshes. The offline one-bounce replay writes a sparse, reversible change set. The client streams camera pages and can select a pose by kart proximity.
+The baker can keep small source models resident or [page spatial geometry tiles](/algorithms/paged-light-geometry.md) from external-buffer glTF. Repeated tile loads rebuild a hierarchy over small triangle groups. The unchanged tile buffers supply the exact triangle tests. The two meshes for each moving group stay resident during the bake and may be shared across groups. The shortcut samples one diffuse bounce. The regional solver can propagate up to three diffuse bounces into a client-readable field. A zone has two poses that may use different meshes. The offline one-bounce replay writes a sparse, reversible change set. For independently moving groups the baker emits a sparse decision tree per changing texel. The client streams camera pages and selects group poses by kart proximity.

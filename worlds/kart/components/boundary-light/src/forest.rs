@@ -172,7 +172,7 @@ fn pose(p: &[f32], scale: f32) -> Result<(Affine3A, Quat)> {
     Ok((Affine3A::from_scale_rotation_translation(Vec3::splat(scale), q, Vec3::from_slice(p)), q))
 }
 impl Forest {
-    pub fn load(chunks: &Path, assets: &Path, budget: u64, cache_budget: u64) -> Result<Self> {
+    pub fn load(chunks: &Path, assets: &Path, budget: u64, cache_budget: u64, tile_leaf_size: usize) -> Result<Self> {
         ensure!(budget > 0 && cache_budget > 0, "empty triangle budget");
         let list = std::fs::read_to_string(chunks.join("chunks.txt"))?;
         let mut models = Vec::new();
@@ -235,7 +235,7 @@ impl Forest {
         let partition = partition(index.root_aabb(), (0..trees.len()).collect(), &trees, &models, budget, &mut regions);
         Ok(Self {
             models,
-            cache: Cache::new(cache_budget),
+            cache: Cache::new(cache_budget, tile_leaf_size),
             trees,
             index,
             regions,
@@ -284,16 +284,20 @@ impl Forest {
         self.walk(ray, regional, |_| {})
     }
 
-    pub fn walk(&self, ray: &Ray, regional: bool, mut visit: impl FnMut(u32)) -> Leg {
+    pub fn walk(&self, ray: &Ray, regional: bool, visit: impl FnMut(u32)) -> Leg {
+        self.walk_until(ray, regional, f32::MAX, visit)
+    }
+
+    pub fn walk_until(&self, ray: &Ray, regional: bool, limit: f32, mut visit: impl FnMut(u32)) -> Leg {
         if !regional {
             let hit = self
                 .index
-                .cast_ray(ray, f32::MAX, |i, limit| self.tree_hit(i as usize, ray, 0., limit).map(|h| h.t))
-                .and_then(|(i, _)| self.tree_hit(i as usize, ray, 0., f32::MAX));
+                .cast_ray(ray, limit, |i, limit| self.tree_hit(i as usize, ray, 0., limit).map(|h| h.t))
+                .and_then(|(i, _)| self.tree_hit(i as usize, ray, 0., limit));
             return Leg { hit, crossings: 0, first: None, last: None };
         }
         let mut leg = Leg { hit: None, crossings: 0, first: None, last: None };
-        let Some((lo, hi)) = segment(self.index.root_aabb(), ray, f32::MAX) else { return leg };
+        let Some((lo, hi)) = segment(self.index.root_aabb(), ray, limit) else { return leg };
         self.partition.traverse(ray, lo, hi, &mut |id, lo, hi| {
             leg.first.get_or_insert(id);
             visit(id);
@@ -303,7 +307,7 @@ impl Forest {
             let slack = 16. * f32::EPSILON * hi.max(ray.origin.abs().max_element()).max(1.);
             let near = (lo - slack).max(0.);
             for job in &self.regions[id as usize].jobs {
-                let cap = leg.hit.map_or(hi + slack, |h| h.t);
+                let cap = leg.hit.map_or((hi + slack).min(limit), |h| h.t);
                 if segment(job.index.root_aabb(), ray, cap).is_none() {
                     continue;
                 }

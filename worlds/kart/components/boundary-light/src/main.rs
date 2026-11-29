@@ -5,6 +5,7 @@
 mod exchange;
 mod forest;
 mod geometry;
+mod group_bake;
 mod pack;
 mod pages;
 mod route;
@@ -17,7 +18,7 @@ use osage_kart_boundary_light::{CameraCells, Cell, Layout, sample};
 use parry3d::query::Ray;
 use std::{io::BufWriter, path::Path, time::Instant};
 
-const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --atlas-only] [--cache-triangles COUNT] [--exchange-bounces 1|2|3]";
+const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --zone-groups GROUP_LIST | --atlas-only] [--cache-triangles COUNT] [--tile-leaf-triangles COUNT] [--exchange-bounces 1|2|3]";
 fn vector(s: &str) -> Result<Vec3> {
     let components = s.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>, _>>()?;
     ensure!(components.len() == 3 && components.iter().all(|v| v.is_finite()), "expected finite X,Y,Z");
@@ -28,7 +29,7 @@ fn vector(s: &str) -> Result<Vec3> {
 struct Response {
     arrivals: [(u32, Vec3); 4],
     depth: f32,
-    depends_on_zone: bool,
+    affected_groups: u32,
 }
 impl Response {
     fn at(&self, turn: u32) -> [f32; 4] {
@@ -41,26 +42,33 @@ impl Response {
             .to_array()
     }
 }
-fn trace(forest: &forest::Forest, ray: Ray, regional: bool, zone: Option<(&zone::Zone, usize)>) -> Response {
-    let mut touched = false;
-    let mut travel = |ray: &Ray| {
+fn trace(forest: &forest::Forest, ray: Ray, regional: bool, zones: Option<(&[zone::Zone], u32)>) -> Response {
+    let mut touched = 0;
+    let mut travel = |ray: &Ray, sky_visibility: bool| {
+        if let Some((groups, state)) = zones
+            && groups.len() > 1
+        {
+            let (leg, bits) = zone::travel(forest, groups, state, ray, sky_visibility);
+            touched |= bits;
+            return leg;
+        }
         let mut leg = forest.travel(ray, regional);
-        if let Some((z, pose)) = zone {
+        if let Some(([zone], state)) = zones {
             let limit = leg.hit.map_or(f32::MAX, |h| h.t);
-            if forest::segment(z.bounds, ray, limit).is_some() {
-                touched = true;
-                if let Some(hit) = z.hit(ray, pose, limit) {
+            if forest::segment(zone.bounds, ray, limit).is_some() {
+                touched |= 1;
+                if let Some(hit) = zone.hit(ray, state as usize, limit) {
                     leg.hit = Some(hit);
                 }
             }
         }
         leg
     };
-    let primary = travel(&ray);
-    let mut response = Response { arrivals: [(0, Vec3::ZERO); 4], depth: -1., depends_on_zone: false };
+    let primary = travel(&ray, false);
+    let mut response = Response { arrivals: [(0, Vec3::ZERO); 4], depth: -1., affected_groups: 0 };
     let Some(h) = primary.hit else {
         response.arrivals[0] = (primary.crossings, sky(ray.dir));
-        response.depends_on_zone = touched;
+        response.affected_groups = touched;
         return response;
     };
     response.depth = h.t;
@@ -68,14 +76,14 @@ fn trace(forest: &forest::Forest, ray: Ray, regional: bool, zone: Option<(&zone:
     let p = ray.point_at(h.t) + n * 0.001;
     for (i, arrival) in response.arrivals.iter_mut().enumerate() {
         let d = diffuse_direction(n, i);
-        let source = travel(&Ray::new(p, d));
+        let source = travel(&Ray::new(p, d), true);
         if source.hit.is_none() {
             let same_cell = primary.last.is_some() && primary.last == source.first;
             let turns = primary.crossings + source.crossings - u32::from(same_cell);
             *arrival = (turns, h.colour * sky(d) * 0.25);
         }
     }
-    response.depends_on_zone = touched;
+    response.affected_groups = touched;
     response
 }
 
@@ -125,14 +133,20 @@ fn main() -> Result<()> {
         Ok(Some(count))
     };
     let cache_budget = take_option(&mut args, "--cache-triangles")?.unwrap_or(8_000_000);
+    let tile_leaf_size = usize::try_from(take_option(&mut args, "--tile-leaf-triangles")?.unwrap_or(16))?;
+    ensure!(tile_leaf_size > 0, "tile leaves must contain at least one triangle");
     let bounces = take_option(&mut args, "--exchange-bounces")?;
     let atlas_only = args.len() == 10 && args[9] == "--atlas-only";
-    ensure!(args.len() == 9 || atlas_only || (args.len() == 11 && args[9] == "--zone-replay"), "{USAGE}");
-    let zone = args.get(10).map(|path| zone::Zone::load(Path::new(path))).transpose()?;
-    let mode = match (bounces, zone.as_ref()) {
-        (None, None) => BakeMode::Static { atlas_only },
-        (None, Some(z)) => BakeMode::Replay(z),
-        (Some(n @ 1..=3), None) => BakeMode::Exchange { bounces: n as u32 },
+    let zone_arg = args.len() == 11 && args[9] == "--zone-replay";
+    let groups_arg = args.len() == 11 && args[9] == "--zone-groups";
+    ensure!(args.len() == 9 || atlas_only || zone_arg || groups_arg, "{USAGE}");
+    let zone = zone_arg.then(|| zone::Zone::load(Path::new(&args[10]))).transpose()?;
+    let groups = groups_arg.then(|| group_bake::load(Path::new(&args[10]))).transpose()?;
+    let mode = match (bounces, zone.as_ref(), groups.as_deref()) {
+        (None, None, None) => BakeMode::Static { atlas_only },
+        (None, Some(z), None) => BakeMode::Replay(z),
+        (None, None, Some(g)) => BakeMode::Groups(g),
+        (Some(n @ 1..=3), None, None) => BakeMode::Exchange { bounces: n as u32 },
         _ => anyhow::bail!("regional exchange accepts one to three diffuse bounces in a static field"),
     };
     let out = Path::new(&args[2]);
@@ -159,7 +173,8 @@ fn main() -> Result<()> {
     let look = vector(&args[8])?.try_normalize().context("zero look direction")?;
     ensure!(look.cross(Vec3::Y).length_squared() > 0., "look must not be vertical");
     let start = Instant::now();
-    let forest = forest::Forest::load(Path::new(&args[0]), Path::new(&args[1]), args[7].parse()?, cache_budget)?;
+    let forest =
+        forest::Forest::load(Path::new(&args[0]), Path::new(&args[1]), args[7].parse()?, cache_budget, tile_leaf_size)?;
     let build = start.elapsed().as_secs_f64();
     let stats = forest.stats();
     eprintln!("Forest ready in {build:.2}s: {stats}");
@@ -188,6 +203,7 @@ fn main() -> Result<()> {
 enum BakeMode<'a> {
     Static { atlas_only: bool },
     Replay(&'a zone::Zone),
+    Groups(&'a [zone::Zone]),
     Exchange { bounces: u32 },
 }
 fn bake_cell(
@@ -198,6 +214,9 @@ fn bake_cell(
     dir: &Path,
     build: f64,
 ) -> Result<()> {
+    if let BakeMode::Groups(groups) = mode {
+        return group_bake::bake(forest, layout, groups, dir, build);
+    }
     let zone = match mode {
         BakeMode::Replay(z) => Some(z),
         _ => None,
@@ -229,8 +248,8 @@ fn bake_cell(
                 let (rgba, turns) = exchange::solve(forest, ray, bounces);
                 (rgba, false, turns)
             } else {
-                let result = trace(forest, ray, true, zone.map(|z| (z, 0)));
-                (result.at(u32::MAX), result.depends_on_zone, 0)
+                let result = trace(forest, ray, true, zone.map(|z| (std::slice::from_ref(z), 0)));
+                (result.at(u32::MAX), result.affected_groups != 0, 0)
             }
         });
         forest.cache.check()?;
@@ -245,7 +264,9 @@ fn bake_cell(
                 Ray::new(p, d)
             };
             if !dirty.is_empty() {
-                let updates = parallel(dirty.len(), |k| trace(forest, ray(dirty[k]), true, Some((z, 1))).at(u32::MAX));
+                let updates = parallel(dirty.len(), |k| {
+                    trace(forest, ray(dirty[k]), true, Some((std::slice::from_ref(z), 1))).at(u32::MAX)
+                });
                 for (i, updated) in dirty.into_iter().zip(updates) {
                     let old = pixels[i];
                     if updated.map(f32::to_bits) != old.map(f32::to_bits) {
@@ -258,7 +279,9 @@ fn bake_cell(
             }
             refresh_seconds += t.elapsed().as_secs_f64();
             let t = Instant::now();
-            let reference = parallel(pixels.len(), |i| trace(forest, ray(i), true, Some((z, 1))).at(u32::MAX));
+            let reference = parallel(pixels.len(), |i| {
+                trace(forest, ray(i), true, Some((std::slice::from_ref(z), 1))).at(u32::MAX)
+            });
             ensure!(reference == pixels, "selective update differs from full bake on face {face}");
             validation_seconds += t.elapsed().as_secs_f64();
         }
@@ -311,8 +334,9 @@ fn bake_cell(
             + up * ((1. - 2. * (y as f32 + 0.5) / h as f32) * 0.57735))
             .normalize();
         let (_, _, t) = layout.cell.exit(eye, d).unwrap();
-        let reference = trace(forest, Ray::new(eye + d * t, d), false, zone.map(|z| (z, 1))).at(u32::MAX);
-        let regional = trace(forest, Ray::new(eye + d * t, d), true, zone.map(|z| (z, 1)));
+        let reference =
+            trace(forest, Ray::new(eye + d * t, d), false, zone.map(|z| (std::slice::from_ref(z), 1))).at(u32::MAX);
+        let regional = trace(forest, Ray::new(eye + d * t, d), true, zone.map(|z| (std::slice::from_ref(z), 1)));
         let cached = sample(layout, eye, d, |f, x, y| Vec3::from_slice(&faces[f][(y * width + x) as usize])).unwrap();
         (reference, regional, cached)
     });

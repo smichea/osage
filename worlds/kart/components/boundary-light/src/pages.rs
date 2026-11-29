@@ -93,19 +93,20 @@ struct WorkingSet {
 }
 pub struct Cache {
     budget: u64,
+    leaf_size: usize,
     state: RwLock<WorkingSet>,
     clock: AtomicU64,
     failure: OnceLock<String>,
 }
 
 impl Cache {
-    pub fn new(budget: u64) -> Self {
-        Self { budget, state: Default::default(), clock: AtomicU64::new(0), failure: OnceLock::new() }
+    pub fn new(budget: u64, leaf_size: usize) -> Self {
+        Self { budget, leaf_size, state: Default::default(), clock: AtomicU64::new(0), failure: OnceLock::new() }
     }
 
     pub fn stats(&self) -> serde_json::Value {
         let s = self.state.read().unwrap();
-        serde_json::json!({"triangle_budget":self.budget,"resident_triangles":s.triangles,"peak_resident_triangles":s.peak,
+        serde_json::json!({"triangle_budget":self.budget,"triangles_per_leaf":self.leaf_size,"resident_triangles":s.triangles,"peak_resident_triangles":s.peak,
            "loads":s.loads,"evictions":s.evictions})
     }
 
@@ -140,7 +141,7 @@ impl Cache {
                 state.evictions += 1;
             }
             let mut load = || -> Result<Prototype> {
-                let mut meshes = read_cached(&tile.file, tile.triangles, &mut state.textures)?;
+                let mut meshes = read_cached(&tile.file, tile.triangles, &mut state.textures, self.leaf_size)?;
                 ensure!(meshes.len() == 1, "tile roots changed");
                 let mesh = meshes.pop().unwrap();
                 ensure!(

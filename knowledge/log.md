@@ -2,9 +2,9 @@
 
 ## 2026-11-29
 
-* [Incoming light on kart camera cells](/algorithms/kart-boundary-light.md) now supports multiple diffuse reflections and two-state pose patches for a trackside spectator.
+* [Incoming light on kart camera cells](/algorithms/kart-boundary-light.md) now supports multiple diffuse reflections and [independent two-pose spectator groups](/algorithms/kart-spectator-poses.md), including their mutual occlusion.
 
-* [Paging triangle geometry for a light-field bake](/algorithms/paged-light-geometry.md) checks over a billion distinct triangles with a bounded cache and compares tiled Pinewood trees with the original glTF.
+* [Paging triangle geometry for a light-field bake](/algorithms/paged-light-geometry.md) checks over a billion distinct triangles with a bounded cache, groups triangles into BVH leaves on reload, and compares a 96-person stand and tiled Pinewood trees with independent static geometry.
 
 * [The kart boundary-light module](/modules/kart-boundary-light.md) can bake [incoming light on camera cells](/algorithms/kart-boundary-light.md) from its instanced tree geometry. The replay measures visible and indirect changes from a moving mesh.
 
