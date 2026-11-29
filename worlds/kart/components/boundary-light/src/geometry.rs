@@ -12,8 +12,8 @@ use parry3d::{
 };
 use std::{
     collections::HashMap,
-    path::{Component, Path},
-    sync::Arc,
+    path::{Component, Path, PathBuf},
+    sync::{Arc, Weak},
 };
 
 pub fn relative(name: &str) -> Result<&Path> {
@@ -114,23 +114,30 @@ impl Part {
         let [a, b, c] = idx.map(|i| self.pos[i]);
         let ab = b - a;
         let ac = c - a;
-        let p = ray.dir.cross(ac);
-        let det = ab.dot(p);
+        // Camera-to-surface distances can span thousands of tiny triangles. Form
+        // the edge predicates before rounding to the precision of the stored field.
+        let origin = ray.origin.as_dvec3();
+        let dir = ray.dir.as_dvec3();
+        let a64 = a.as_dvec3();
+        let ab64 = b.as_dvec3() - a64;
+        let ac64 = c.as_dvec3() - a64;
+        let p = dir.cross(ac64);
+        let det = ab64.dot(p);
         if det == 0. {
             return None;
         }
-        let from = ray.origin - a;
+        let from = origin - a64;
         let u = from.dot(p) / det;
         if !(0. ..=1.).contains(&u) {
             return None;
         }
-        let q = from.cross(ab);
-        let v = ray.dir.dot(q) / det;
+        let q = from.cross(ab64);
+        let v = dir.dot(q) / det;
         if v < 0. || u + v > 1. {
             return None;
         }
-        let w = Vec3::new(1. - u - v, u, v);
-        let t = ac.dot(q) / det;
+        let w = Vec3::new((1. - u - v) as f32, u as f32, v as f32);
+        let t = (ac64.dot(q) / det) as f32;
         if t < lo || t >= hi {
             return None;
         }
@@ -221,8 +228,14 @@ fn triangle_tree(pos: &[Vec3], faces: &[[u32; 3]]) -> Bvh {
     )
 }
 
+pub type TextureCache = HashMap<PathBuf, Weak<RgbaImage>>;
+
 /// The Pinewood export uses one textured mesh per glTF root and chooses a variant per placement.
 pub fn read_variants(path: &Path, budget: u64) -> Result<Vec<Prototype>> {
+    read_cached(path, budget, &mut TextureCache::new())
+}
+
+pub fn read_cached(path: &Path, budget: u64, textures: &mut TextureCache) -> Result<Vec<Prototype>> {
     ensure!(budget > 0, "empty mesh fragment budget");
     let file = gltf::Gltf::open(path).with_context(|| path.display().to_string())?;
     let base = path.parent().context("model folder")?;
@@ -233,14 +246,13 @@ pub fn read_variants(path: &Path, budget: u64) -> Result<Vec<Prototype>> {
             buffer::Source::Bin => buffers.push(file.blob.clone().context("missing GLB buffer")?),
         }
     }
-    let mut textures = HashMap::new();
     let mut variants = Vec::new();
     let scene = file.default_scene().or_else(|| file.scenes().next()).context("missing scene")?;
     for node in scene.nodes() {
         ensure!(node.children().next().is_none(), "Pinewood tree variant must be a single mesh root");
         let mesh = node.mesh().context("empty tree root")?;
         let mut m = Affine3A::from_mat4(Mat4::from_cols_array_2d(&node.transform().matrix()));
-        m.translation = Default::default(); // As in osage-props, centre side-by-side variants on their own origins.
+        m.translation = Default::default(); // Placement tracks the root offset separately for paged geometry.
         let normal_matrix = m.matrix3.inverse().transpose();
         let mut parts = Vec::new();
         let mut bounds = Aabb::new_invalid();
@@ -284,10 +296,14 @@ pub fn read_variants(path: &Path, budget: u64) -> Result<Vec<Prototype>> {
                 let gltf::image::Source::Uri { uri, .. } = image.source() else {
                     anyhow::bail!("expected external tree texture")
                 };
-                if !textures.contains_key(uri) {
-                    textures.insert(uri.to_owned(), Arc::new(image::open(base.join(relative(uri)?))?.into_rgba8()));
-                }
-                paint.texture = Some(textures[uri].clone());
+                let file = base.join(relative(uri)?);
+                paint.texture = Some(if let Some(image) = textures.get(&file).and_then(Weak::upgrade) {
+                    image
+                } else {
+                    let image = Arc::new(image::open(&file)?.into_rgba8());
+                    textures.insert(file, Arc::downgrade(&image));
+                    image
+                });
                 uv_set = info.tex_coord();
                 if let Some(t) = info.texture_transform() {
                     paint.scale = t.scale().into();
@@ -323,6 +339,27 @@ pub fn read_variants(path: &Path, budget: u64) -> Result<Vec<Prototype>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grazing_ray_at_a_tile_corner_reaches_the_surface() {
+        let hash = |x: u32, z: u32| (x.wrapping_mul(2654435761) ^ z.wrapping_mul(2246822519)).wrapping_mul(3266489917);
+        let p =
+            |x: u32, z: u32| Vec3::new(x as f32 / 32., -6. + (hash(x, z) >> 24) as f32 / 255. * 0.02, z as f32 / 32.);
+        let vertices = vec![p(0, 0), p(0, 1), p(1, 0)];
+        let triangles = vec![[0, 1, 2]];
+        let tree = triangle_tree(&vertices, &triangles);
+        let part = Part {
+            pos: vertices.into(),
+            normals: Default::default(),
+            uv: Default::default(),
+            triangles,
+            tree,
+            paint: Paint { texture: None, scale: Vec2::ONE, offset: Vec2::ZERO, turn: 0., factor: [1.; 4], cutoff: 0. },
+        };
+        let ray = Ray::new(Vec3::new(4., 0., 6.), Vec3::new(-0.42640144, -0.6396022, -0.6396022));
+        assert!(part.surface(&ray, 0, 0., 20.).is_some(), "triangle corner");
+        assert!(part.hit(&ray, 0., 20.).is_some(), "triangle bounds");
+    }
+
     #[test]
     fn camera_can_fit_in_an_empty_corner_of_a_mesh_box() {
         let pos = vec![Vec3::ZERO, 10. * Vec3::X, 10. * Vec3::Z];

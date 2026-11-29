@@ -81,3 +81,86 @@ fn standing_occluder_refresh_matches_every_texel_including_indirect_light() {
     assert!(z["affected_samples"].as_u64().unwrap() < z["total_samples"].as_u64().unwrap() / 2);
     eprintln!("{z}");
 }
+
+#[test]
+fn two_tiles_with_one_resident_slot_match_a_resident_scene() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("chunk")).unwrap();
+    fs::write(root.join("chunks.txt"), "chunk\n").unwrap();
+    let pose = |x: f32| [x, -2., 0., 0., 0., 0., 1., 1.];
+    let mut resident = Vec::new();
+    let mut tile_paths = Vec::new();
+    for (name, x, colour) in [("red", -4., [1., 0., 0., 1.]), ("green", 4., [0., 1., 0., 1.])] {
+        box_model(root, name, [3.5, 0.1, 8.], colour);
+        let file = format!("{name}.gltf");
+        resident.push(json!({"path":file,"variants":false,"places":[pose(x)]}));
+        let mut gltf: Value = serde_json::from_slice(&fs::read(root.join(&file)).unwrap()).unwrap();
+        gltf["nodes"][0]["translation"] = json!([x, -2., 0.]);
+        let tile = format!("{name}-tile.gltf");
+        fs::write(root.join(&tile), serde_json::to_vec(&gltf).unwrap()).unwrap();
+        tile_paths.push(tile);
+    }
+    fs::write(root.join("track.tiles.json"), json!({"version":1,"variants":[tile_paths]}).to_string()).unwrap();
+    let bake = |out: &str, models: Value| {
+        fs::write(root.join("chunk/scene.json"), json!({"at":[0,0,0,0,0,0,1],"models":models}).to_string()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_kart-light-bake"))
+            .current_dir(root)
+            .args([
+                ".",
+                ".",
+                out,
+                "-1,-1,-1",
+                "2",
+                "2",
+                "8",
+                "24",
+                "0,-0.2,-1",
+                "--atlas-only",
+                "--cache-triangles",
+                "12",
+            ])
+            .output()
+            .unwrap()
+    };
+    let baseline = bake("resident", json!(resident));
+    assert!(baseline.status.success(), "{}", String::from_utf8_lossy(&baseline.stderr));
+    let mut packed = Vec::new();
+    for (name, x) in [("red", -4.), ("green", 4.)] {
+        let dir = format!("packed-{name}");
+        let result = Command::new(env!("CARGO_BIN_EXE_kart-light-bake"))
+            .current_dir(root)
+            .args(["--tile-model", &format!("{name}.gltf"), &dir, "3"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let desc: Value = serde_json::from_slice(&fs::read(root.join(&dir).join("model.tiles.json")).unwrap()).unwrap();
+        assert!(desc["variants"][0].as_array().unwrap().len() >= 4);
+        packed.push(json!({"path":format!("{dir}/model.tiles.json"),"variants":false,"places":[pose(x)]}));
+    }
+    let converted = bake("converted", packed.into());
+    assert!(converted.status.success(), "{}", String::from_utf8_lossy(&converted.stderr));
+    let models = json!([{"path":"track.tiles.json","variants":false,"places":[[0,0,0,0,0,0,1,1]]}]);
+    let result = bake("paged", models.clone());
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    for face in 0..6 {
+        let path = format!("face-{face}.mask-rgba32f");
+        assert!(
+            fs::read(root.join("converted").join(&path)).unwrap()
+                == fs::read(root.join("resident").join(&path)).unwrap(),
+            "converted face {face}"
+        );
+        assert_eq!(
+            fs::read(root.join("paged").join(&path)).unwrap(),
+            fs::read(root.join("resident").join(&path)).unwrap()
+        );
+    }
+    let report: Value = serde_json::from_slice(&fs::read(root.join("paged/field.json")).unwrap()).unwrap();
+    assert_eq!(report["geometry_cache"]["peak_resident_triangles"], 12);
+    assert!(report["geometry_cache"]["evictions"].as_u64().unwrap() > 0);
+    fs::remove_file(root.join("red.bin")).unwrap();
+    let failed = bake("incomplete", models);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("red-tile.gltf"));
+    assert!(!root.join("incomplete").exists());
+}

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::geometry::{Hit, Prototype, read_variants, relative};
+use super::pages::{self, Cache, Tile};
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
 use parry3d::{
@@ -29,8 +30,27 @@ struct Instance {
     model: usize,
     bounds: Aabb,
 }
+enum Source {
+    Resident(Prototype),
+    Paged(Tile),
+}
+impl Source {
+    fn bounds(&self) -> Aabb {
+        match self {
+            Self::Resident(m) => m.bounds,
+            Self::Paged(t) => t.bounds,
+        }
+    }
+    fn triangles(&self) -> u64 {
+        match self {
+            Self::Resident(m) => m.triangles,
+            Self::Paged(t) => t.triangles,
+        }
+    }
+}
 pub struct Forest {
-    models: Vec<Prototype>,
+    models: Vec<Source>,
+    pub cache: Cache,
     trees: Vec<Instance>,
     index: Bvh,
     regions: Vec<Region>,
@@ -92,11 +112,11 @@ fn partition(
     bounds: Aabb,
     ids: Vec<usize>,
     trees: &[Instance],
-    models: &[Prototype],
+    models: &[Source],
     budget: u64,
     out: &mut Vec<Region>,
 ) -> Partition {
-    let weight = |ids: &[usize]| ids.iter().map(|&i| models[trees[i].model].triangles).sum::<u64>();
+    let weight = |ids: &[usize]| ids.iter().map(|&i| models[trees[i].model].triangles()).sum::<u64>();
     let cost = weight(&ids);
     if cost > budget && ids.len() > 1 {
         let extent = bounds.maxs - bounds.mins;
@@ -129,7 +149,7 @@ fn partition(
     let mut group = Vec::new();
     let mut triangles = 0;
     for id in ids {
-        let n = models[trees[id].model].triangles;
+        let n = models[trees[id].model].triangles();
         if !group.is_empty() && n > budget.saturating_sub(triangles) {
             jobs.push(Job::new(std::mem::take(&mut group), trees, triangles));
             triangles = 0;
@@ -152,8 +172,8 @@ fn pose(p: &[f32], scale: f32) -> Result<(Affine3A, Quat)> {
     Ok((Affine3A::from_scale_rotation_translation(Vec3::splat(scale), q, Vec3::from_slice(p)), q))
 }
 impl Forest {
-    pub fn load(chunks: &Path, assets: &Path, budget: u64) -> Result<Self> {
-        ensure!(budget > 0, "empty region budget");
+    pub fn load(chunks: &Path, assets: &Path, budget: u64, cache_budget: u64) -> Result<Self> {
+        ensure!(budget > 0 && cache_budget > 0, "empty triangle budget");
         let list = std::fs::read_to_string(chunks.join("chunks.txt"))?;
         let mut models = Vec::new();
         let mut trees = Vec::new();
@@ -173,10 +193,19 @@ impl Forest {
                 }
                 if !loaded.contains_key(&m.path) {
                     let mut pieces = Vec::new();
-                    for variant in read_variants(&assets.join(relative(&m.path)?), budget)? {
-                        let start = models.len();
-                        models.extend(variant.fragments(budget));
-                        pieces.push(start..models.len());
+                    let path = assets.join(relative(&m.path)?);
+                    if m.path.ends_with(".tiles.json") {
+                        for variant in pages::catalogue(&path, budget, cache_budget)? {
+                            let start = models.len();
+                            models.extend(variant.into_iter().map(Source::Paged));
+                            pieces.push(start..models.len());
+                        }
+                    } else {
+                        for variant in read_variants(&path, budget)? {
+                            let start = models.len();
+                            models.extend(variant.fragments(budget).into_iter().map(Source::Resident));
+                            pieces.push(start..models.len());
+                        }
                     }
                     variants += pieces.len();
                     loaded.insert(m.path.clone(), pieces);
@@ -188,10 +217,14 @@ impl Forest {
                     let place = world * local;
                     placements += 1;
                     for model in pieces[i % pieces.len()].clone() {
+                        let place = match &models[model] {
+                            Source::Paged(tile) => place * Affine3A::from_translation(tile.offset),
+                            Source::Resident(_) => place,
+                        };
                         let bounds =
-                            Aabb::from_points(models[model].bounds.vertices().map(|p| place.transform_point3(p)));
+                            Aabb::from_points(models[model].bounds().vertices().map(|p| place.transform_point3(p)));
                         trees.push(Instance { inverse: place.inverse(), rot: turn * rot, model, bounds });
-                        faces += models[model].triangles;
+                        faces += models[model].triangles();
                     }
                 }
             }
@@ -200,29 +233,46 @@ impl Forest {
         let index = Bvh::from_iter(BvhBuildStrategy::Binned, trees.iter().enumerate().map(|(i, t)| (i, t.bounds)));
         let mut regions = Vec::new();
         let partition = partition(index.root_aabb(), (0..trees.len()).collect(), &trees, &models, budget, &mut regions);
-        Ok(Self { models, trees, index, regions, partition, faces, placements, variants, chunks: coverage })
+        Ok(Self {
+            models,
+            cache: Cache::new(cache_budget),
+            trees,
+            index,
+            regions,
+            partition,
+            faces,
+            placements,
+            variants,
+            chunks: coverage,
+        })
     }
     pub fn forest_free(&self, cell: osage_kart_boundary_light::Cell) -> bool {
         let lo = Vec3::from(cell.min);
         let world = Aabb::new(lo, lo + cell.side);
         !self.index.intersect_aabb(&world).any(|i| {
             let tree = &self.trees[i as usize];
-            self.models[tree.model].intersects_box(world, tree.inverse)
+            self.query(tree.model, |m| m.intersects_box(world, tree.inverse)).unwrap_or(false)
         })
     }
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({
             "instances":self.placements,"placed_fragments":self.trees.len(),"variants":self.variants,"prototype_fragments":self.models.len(),
-            "unique_triangles":self.models.iter().map(|m|m.triangles).sum::<u64>(), "instanced_triangles":self.faces,
+            "unique_triangles":self.models.iter().map(Source::triangles).sum::<u64>(), "instanced_triangles":self.faces,
             "regions":self.regions.len(), "max_region_triangles":self.regions.iter().map(|r|r.triangles).max(),
             "jobs":self.regions.iter().map(|r|r.jobs.len()).sum::<usize>(),
             "max_job_triangles":self.regions.iter().flat_map(|r|&r.jobs).map(|job|job.triangles).max()
         })
     }
+    fn query<T>(&self, id: usize, f: impl Fn(&Prototype) -> T) -> Option<T> {
+        match &self.models[id] {
+            Source::Resident(m) => Some(f(m)),
+            Source::Paged(tile) => self.cache.query(id, tile, f),
+        }
+    }
     fn tree_hit(&self, i: usize, ray: &Ray, lo: f32, hi: f32) -> Option<Hit> {
         let tree = &self.trees[i];
         let local = Ray::new(tree.inverse.transform_point3(ray.origin), tree.inverse.transform_vector3(ray.dir));
-        let mut hit = self.models[tree.model].hit(&local, lo, hi)?;
+        let mut hit = self.query(tree.model, |m| m.hit(&local, lo, hi))??;
         hit.normal = tree.rot * hit.normal;
         if hit.normal.dot(ray.dir) > 0. {
             hit.normal = -hit.normal

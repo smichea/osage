@@ -2,6 +2,8 @@
 
 ## 2026-11-29
 
+* [Paging triangle geometry for a light-field bake](/algorithms/paged-light-geometry.md) checks over a billion distinct triangles with a bounded cache and compares tiled Pinewood trees with the original glTF.
+
 * [The kart boundary-light module](/modules/kart-boundary-light.md) can bake [incoming light on camera cells](/algorithms/kart-boundary-light.md) from its instanced tree geometry. The replay measures visible and indirect changes from a moving mesh.
 
 ## 2026-11-26

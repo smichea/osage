@@ -5,6 +5,8 @@
 mod exchange;
 mod forest;
 mod geometry;
+mod pack;
+mod pages;
 mod route;
 mod zone;
 
@@ -15,7 +17,7 @@ use osage_kart_boundary_light::{CameraCells, Cell, Layout, sample};
 use parry3d::query::Ray;
 use std::{io::BufWriter, path::Path, time::Instant};
 
-const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --atlas-only]";
+const USAGE: &str = "kart-light-bake CHUNKS_DIR ASSETS_DIR NEW_OUTPUT_DIR CELL_MIN_X,Y,Z|@CELLS_JSON SIDE_M POSITIONS DIRECTIONS TRIANGLES_PER_REGION LOOK_X,Y,Z [--zone-replay ZONE_JSON | --atlas-only] [--cache-triangles COUNT]";
 fn vector(s: &str) -> Result<Vec3> {
     let components = s.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>, _>>()?;
     ensure!(components.len() == 3 && components.iter().all(|v| v.is_finite()), "expected finite X,Y,Z");
@@ -109,10 +111,20 @@ fn save(path: &Path, w: u32, h: u32, pixels: &[Vec3]) -> Result<()> {
     Ok(image.save(path)?)
 }
 fn main() -> Result<()> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--tile-model") {
+        return pack::run(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "--track-cells") {
         return route::write(&args[1..]);
     }
+    let cache_budget = if let Some(index) = args.iter().position(|a| a == "--cache-triangles") {
+        let count = args.get(index + 1).context("missing cache budget")?.parse::<u64>()?;
+        args.drain(index..=index + 1);
+        count
+    } else {
+        8_000_000
+    };
     let atlas_only = args.len() == 10 && args[9] == "--atlas-only";
     ensure!(args.len() == 9 || atlas_only || (args.len() == 11 && args[9] == "--zone-replay"), "{USAGE}");
     let zone = args.get(10).map(|path| zone::Zone::load(Path::new(path))).transpose()?;
@@ -140,7 +152,7 @@ fn main() -> Result<()> {
     let look = vector(&args[8])?.try_normalize().context("zero look direction")?;
     ensure!(look.cross(Vec3::Y).length_squared() > 0., "look must not be vertical");
     let start = Instant::now();
-    let forest = forest::Forest::load(Path::new(&args[0]), Path::new(&args[1]), args[7].parse()?)?;
+    let forest = forest::Forest::load(Path::new(&args[0]), Path::new(&args[1]), args[7].parse()?, cache_budget)?;
     let build = start.elapsed().as_secs_f64();
     let stats = forest.stats();
     eprintln!("Forest ready in {build:.2}s: {stats}");
@@ -192,6 +204,7 @@ fn bake_cell(
             let result = trace(forest, Ray::new(p, d), true, zone.map(|z| (z, 0)));
             (result.at(u32::MAX), result.depends_on_zone)
         });
+        forest.cache.check()?;
         let mut pixels: Vec<_> = first.iter().map(|r| r.0).collect();
         if let Some(z) = zone {
             let dirty: Vec<_> = first.iter().enumerate().filter_map(|(i, r)| r.1.then_some(i)).collect();
@@ -229,6 +242,8 @@ fn bake_cell(
         "version":2,"encoding":Encoding::SkyMask,"face_bytes":packed_bytes,"track":"forest", "chunks":forest.chunks,"forest_free_cell":forest.forest_free(layout.cell),
         "layout":layout,"forest":stats,"build_seconds":build,"bake_seconds":bake
     });
+    forest.cache.check()?;
+    report["geometry_cache"] = forest.cache.stats();
     if atlas_only {
         std::fs::write(dir.join("field.json"), serde_json::to_vec_pretty(&report)?)?;
         return Ok(());
@@ -308,6 +323,8 @@ fn bake_cell(
             report["forest_free_cell"] = false.into();
         }
     }
+    forest.cache.check()?;
+    report["geometry_cache"] = forest.cache.stats();
     std::fs::write(dir.join("field.json"), serde_json::to_vec_pretty(&report)?)?;
     eprintln!("Baked {width} x {width} texels per face in {bake:.2}s");
     Ok(())

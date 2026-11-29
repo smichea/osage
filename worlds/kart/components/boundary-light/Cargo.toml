@@ -29,3 +29,7 @@ bake = ["dep:osage-kart-tracks", "dep:osage-kart-physics", "dep:gltf", "dep:imag
 name = "kart-light-bake"
 path = "src/main.rs"
 required-features = ["bake"]
+
+[[example]]
+name = "tiled_surface"
+required-features = ["bake"]
