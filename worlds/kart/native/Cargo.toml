@@ -57,3 +57,6 @@ default = ["sound"]
 sound = ["bevy/audio", "dep:osage-kart-sound", "dep:lewton", "osage-music/bevy", "osage-voice/bevy", "osage-voice/device"]
 # Ray-traced light at T4 (D-093): Bevy Solari, on hardware that traces rays.
 raytracing = ["osage-render/raytracing"]
+
+[dev-dependencies]
+tempfile = "3.27"

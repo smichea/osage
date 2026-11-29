@@ -100,10 +100,85 @@ impl Encoding {
     }
 }
 
+/// Reversible changes to decoded, little-endian RGBA32F texels, in face-major order.
+pub const POSE_PATCH: &str = "pose.delta";
+pub struct PosePatchWriter<W: Write> {
+    output: W,
+    texels: u32,
+    previous: Option<u32>,
+}
+impl<W: Write> PosePatchWriter<W> {
+    pub fn new(mut output: W, texels: u32) -> Result<Self> {
+        output.write_all(b"KPD1")?;
+        output.write_all(&texels.to_le_bytes())?;
+        Ok(Self { output, texels, previous: None })
+    }
+    pub fn change(&mut self, index: u32, from: [f32; 4], to: [f32; 4]) -> Result<()> {
+        ensure!(index < self.texels && self.previous.is_none_or(|p| p < index), "invalid pose change index");
+        self.output.write_all(&index.to_le_bytes())?;
+        for (a, b) in from.into_iter().zip(to) {
+            self.output.write_all(&(a.to_bits() ^ b.to_bits()).to_le_bytes())?;
+        }
+        self.previous = Some(index);
+        Ok(())
+    }
+    pub fn finish(mut self) -> Result<()> {
+        self.output.flush()?;
+        Ok(())
+    }
+}
+
+/// Check the entire patch before touching the atlas. Applying it twice restores the original bits.
+pub fn apply_pose_patch(reader: impl Read, atlas: &mut [u8]) -> Result<usize> {
+    ensure!(atlas.len().is_multiple_of(16), "invalid decoded atlas");
+    let texels = atlas.len() / 16;
+    let limit = 8 + 20 * u64::try_from(texels)?;
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() >= 8 && &bytes[..4] == b"KPD1" && u32::from_le_bytes(bytes[4..8].try_into()?) as usize == texels,
+        "pose patch layout mismatch"
+    );
+    let (entries, tail) = bytes[8..].as_chunks::<20>();
+    ensure!(tail.is_empty() && entries.len() <= texels, "invalid pose patch length");
+    let index = |r: &[u8; 20]| u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;
+    let mut previous = None;
+    for r in entries {
+        let i = index(r);
+        ensure!(i < texels && previous.is_none_or(|p| p < i), "invalid pose change index");
+        previous = Some(i);
+    }
+    for r in entries {
+        let start = index(r) * 16;
+        for (dst, mask) in atlas[start..start + 16].iter_mut().zip(&r[4..]) {
+            *dst ^= mask;
+        }
+    }
+    Ok(entries.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Cell;
+    #[test]
+    fn a_pose_patch_is_reversible_and_rejects_a_bad_tail_before_writing() {
+        let before = [0.1, 0.2, 0.3, -1.0];
+        let after = [0.4, 0.5, 0.6, 4.2];
+        let mut bytes = Vec::new();
+        let mut patch = PosePatchWriter::new(&mut bytes, 1).unwrap();
+        patch.change(0, before, after).unwrap();
+        patch.finish().unwrap();
+        let original: Vec<_> = before.into_iter().flat_map(f32::to_le_bytes).collect();
+        let mut atlas = original.clone();
+        assert_eq!(apply_pose_patch(bytes.as_slice(), &mut atlas).unwrap(), 1);
+        assert_eq!(atlas, after.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>());
+        apply_pose_patch(bytes.as_slice(), &mut atlas).unwrap();
+        assert_eq!(atlas, original);
+        bytes.push(0);
+        assert!(apply_pose_patch(bytes.as_slice(), &mut atlas).is_err());
+        assert_eq!(atlas, original);
+    }
     #[test]
     fn mixed_sky_and_surfaces_round_trip_with_odd_sample_count() {
         let layout = Layout { cell: Cell { min: [0.; 3], side: 3. }, positions: 3, directions: 3 };

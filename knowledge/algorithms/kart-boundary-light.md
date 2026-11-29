@@ -43,7 +43,7 @@ With four positions per face axis and 128 directions per angular axis, each face
 
 # Failure modes
 
-Sparse angular sampling blurs fine foliage. A single depth per texel cannot represent several overlapping silhouettes. The native material composites forest coverage over the game's live background and chooses the strongest contributing forest sample for depth. Its image can differ from the CPU reconstruction. The fixed sky and the supplied geometry determine the sources. A scene exported with only trees omits illumination from the rest of the race scene. The animation replay moves one rigid mesh between two poses. A skinned crowd and arbitrary changes outside its declared envelope require more work.
+Sparse angular sampling blurs fine foliage. A single depth per texel cannot represent several overlapping silhouettes. The native material composites forest coverage over the game's live background and chooses the strongest contributing forest sample for depth. Its image can differ from the CPU reconstruction. The fixed sky and the supplied geometry determine the sources. A scene exported with only trees omits illumination from the rest of the race scene. A moving zone can change its rigid transform and replace its source mesh. The replay stores two discrete states. Continuous skin deformation, several independently reacting zones in a single field, and movement outside the declared envelope need more work.
 
 # Alternatives
 
@@ -55,7 +55,7 @@ Compare the region walk with a global placement hierarchy using the same triangl
 
 # Reuse
 
-After exporting the forest chunks, run the baker with a new output directory. A JSON array of world-space cube minima can replace the single minimum as `@cells.json`. All listed cells share the forest build. The native client accepts either output through `OSAGE_KART_BOUNDARY_FIELD`. It keeps one resident atlas and reads another on a background task as the camera moves. A sparse grid locates the eye. On the single-camera kart bench, a move across cube faces is clipped to the connected part of the baked corridor. A starting position outside the corridor is placed at the nearest interior point. One inward-facing cube draws the resident field. The card groups preserve their original variant indices when split.
+After exporting the forest chunks, run the baker with a new output directory. A JSON array of world-space cube minima can replace the single minimum as `@cells.json`. All listed cells share the forest build. The native client accepts either output through `OSAGE_KART_BOUNDARY_FIELD`. It keeps the resident camera page and reads the next page on a background task as the camera moves. A static page has one atlas. A page with changed samples and a kart-proximity trigger has one atlas for each pose. A sparse grid locates the eye. With this field selected and one active kart camera, a move across cube faces is clipped to the connected part of the baked corridor. A starting position outside the corridor is placed at the nearest interior point. One inward-facing cube draws the resident field. The card groups preserve their original variant indices when split.
 
 ```sh
 cargo run --release -p osage-kart-boundary-light --features bake --bin kart-light-bake -- \
@@ -79,5 +79,16 @@ Append `--exchange-bounces 2` to bake the steady field by propagating light thro
 On the same 315-cell Pinewood route with two spatial positions and eight angular samples per axis, the regional solver took 104.4 s end to end with one bounce and 211.1 s with two. Peak RSS in both runs was 3.77 GiB. The extra reflection brightened at least one colour channel in 61,083 of 83,765 surface samples. All 1,890 hit masks and all depths matched. The two-bounce global reference agreed exactly on RGB and depth for 40,320 probes. The longest dependency chain took 203 turns. Timings include building the resident forest, and other tasks were running on the same machine.
 
 Append `--zone-replay zone.json` to test a pair of poses. The JSON object supplies a relative glTF `model`, a world-space `min` and `max`, and two `poses`, each translation XYZ, quaternion XYZW and positive uniform scale. The output field represents the second pose. Its report records touched samples, changes at unchanged depth, refresh time and the comparison with a full refresh.
+
+A zone can supply `second_model` when its second pose has different geometry. Both transformed meshes must fit the same world-space envelope. Each field stores the raised pose and a reversible sparse `pose.delta`. Its eight-byte header is ASCII `KPD1` followed by the decoded texel count as little-endian u32. Each record is an ascending u32 texel index and 16 bytes of bitwise XOR between the two RGBA32F values. Indices span the six faces in file order. This also permits a texel to change between a sky miss and a surface hit. The reader validates the complete record stream before applying it.
+
+The optional `kart_trigger_m` is a horizontal radius about the envelope's centre. On a changed page the kart client reconstructs both images at load time and switches the material's image handle as a racing kart enters or leaves this radius. Ghost karts do not activate the zone. Pages with zero changes keep a single image. Pose changes do not perform a disk read or retrace rays. This two-state mechanism runs independently of the crowd's individual temper and continuous movements.
+
+The native `spectator_light_zone` example exports the game's hands-on-knees figure (5,876 triangles) and standing, waving figure (6,100 triangles), with an authored palette, above a tier. In a 0.5 m cell with three positions and 192 directions per axis, the envelope selected 81,761 of 1,990,656 samples. Recomputing them changed 8,476, including 3,373 changes of light on an existing surface. All channels matched a full recomputation. The patch occupies 169,528 bytes. The game uploads two 30.4 MiB images for this changed page. A regression switches between both handles on approach and departure and exercises a delayed page read. Another reconstructs the entire other pose from the patch and compares it with a separate bake. A fixed-camera offscreen kart run at 256 × 144 on SwiftShader selected the waving image on approach and returned to the seated image on departure.
+
+```sh
+cargo run --release -p osage-kart-native --no-default-features --example spectator_light_zone -- /tmp/stand
+kart-light-bake /tmp/stand /tmp/stand /tmp/stand-field 0.75,1.15,-0.25 0.5 3 192 120000000 -1,-0.1,0 --zone-replay /tmp/stand/zone.json
+```
 
 [^regions]: [Regions and the light between them](https://github.com/smichea/osage/blob/main/design/05-regions-and-light.md).

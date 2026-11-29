@@ -12,7 +12,7 @@ mod zone;
 
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
-use osage_kart_boundary_light::storage::{Encoding, sky};
+use osage_kart_boundary_light::storage::{Encoding, POSE_PATCH, PosePatchWriter, sky};
 use osage_kart_boundary_light::{CameraCells, Cell, Layout, sample};
 use parry3d::query::Ray;
 use std::{io::BufWriter, path::Path, time::Instant};
@@ -210,6 +210,11 @@ fn bake_cell(
     let atlas_start = Instant::now();
     let mut faces = Vec::new();
     let mut packed_bytes = 0usize;
+    let mut patch = zone
+        .map(|_| -> Result<_> {
+            PosePatchWriter::new(BufWriter::new(std::fs::File::create(dir.join(POSE_PATCH))?), 6 * width * width)
+        })
+        .transpose()?;
     let mut touched_samples = 0usize;
     let mut changed_samples = 0usize;
     let mut indirect_changes = 0usize;
@@ -243,7 +248,8 @@ fn bake_cell(
                 let updates = parallel(dirty.len(), |k| trace(forest, ray(dirty[k]), true, Some((z, 1))).at(u32::MAX));
                 for (i, updated) in dirty.into_iter().zip(updates) {
                     let old = pixels[i];
-                    if updated != old {
+                    if updated.map(f32::to_bits) != old.map(f32::to_bits) {
+                        patch.as_mut().unwrap().change(face as u32 * width * width + i as u32, old, updated)?;
                         changed_samples += 1;
                         indirect_changes += usize::from(updated[3] == old[3] && old[3] >= 0.);
                     }
@@ -261,6 +267,9 @@ fn bake_cell(
         if !atlas_only {
             faces.push(pixels);
         }
+    }
+    if let Some(p) = patch {
+        p.finish()?;
     }
     let bake = atlas_start.elapsed().as_secs_f64();
     let mut report = serde_json::json!({
@@ -355,7 +364,7 @@ fn bake_cell(
         report["exchange_max_linear_rgb_distance"] = peak.into();
     }
     if let Some(z) = zone {
-        report["zone_replay"] = serde_json::json!({"min":z.bounds.mins.to_array(),"max":z.bounds.maxs.to_array(),"total_samples":6*width*width,"affected_samples":touched_samples,"changed_samples":changed_samples,"colour_changes_at_unchanged_depth":indirect_changes,"refresh_seconds":refresh_seconds,"full_pose_bake_seconds":validation_seconds,"full_pose_mismatches":0});
+        report["zone_replay"] = serde_json::json!({"pose_patch":POSE_PATCH,"stored_pose":1,"kart_trigger_m":z.kart_trigger_m,"min":z.bounds.mins.to_array(),"max":z.bounds.maxs.to_array(),"total_samples":6*width*width,"affected_samples":touched_samples,"changed_samples":changed_samples,"colour_changes_at_unchanged_depth":indirect_changes,"refresh_seconds":refresh_seconds,"full_pose_bake_seconds":validation_seconds,"full_pose_mismatches":0});
         // The replay combines a moving mesh with the forest after traversing its regions. Its turn delays
         // do not describe interactions with the moving mesh. Only steady-state comparison applies.
         for k in ["reference_settled_turn", "turns", "turn_linear_rgb_rmse"] {

@@ -11,7 +11,10 @@ use bevy::{
     shader::ShaderRef,
     transform::TransformSystems,
 };
-use osage_kart_boundary_light::{CameraCells, Layout, storage::Encoding};
+use osage_kart_boundary_light::{
+    CameraCells, Layout,
+    storage::{Encoding, POSE_PATCH, apply_pose_patch},
+};
 use osage_props::{Woods, WoodsVariants};
 use std::{
     collections::HashSet,
@@ -28,21 +31,67 @@ struct Header {
     chunks: Vec<[i32; 2]>,
     layout: Layout,
     forest_free_cell: bool,
+    zone_replay: Option<Replay>,
+}
+#[derive(serde::Deserialize)]
+struct Replay {
+    min: [f32; 3],
+    max: [f32; 3],
+    kart_trigger_m: Option<f32>,
+    stored_pose: Option<u32>,
+    pose_patch: Option<String>,
+    changed_samples: usize,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Trigger {
+    center: Vec2,
+    radius: f32,
+}
+impl Trigger {
+    fn from_header(replay: Option<&Replay>) -> Result<Option<Self>> {
+        let Some(r) = replay else { return Ok(None) };
+        let Some(radius) = r.kart_trigger_m else { return Ok(None) };
+        let (lo, hi) = (Vec3::from(r.min), Vec3::from(r.max));
+        ensure!(
+            lo.is_finite()
+                && hi.is_finite()
+                && lo.cmplt(hi).all()
+                && radius.is_finite()
+                && radius > 0.
+                && r.stored_pose == Some(1)
+                && r.pose_patch.as_deref() == Some(POSE_PATCH),
+            "invalid pose trigger"
+        );
+        Ok(Some(Self { center: (lo * 0.5 + hi * 0.5).xz(), radius }))
+    }
 }
 
+#[derive(Clone)]
 struct Page {
+    changes: usize,
     encoding: Encoding,
     dir: PathBuf,
     layout: Layout,
 }
 
+struct PageImages<T> {
+    raised: T,
+    calm: Option<T>,
+}
+impl PageImages<Image> {
+    fn upload(self, images: &mut Assets<Image>) -> PageImages<Handle<Image>> {
+        PageImages { raised: images.add(self.raised), calm: self.calm.map(|image| images.add(image)) }
+    }
+}
 #[derive(Resource)]
 pub(super) struct Field {
     pub track: String,
     pages: Vec<Page>,
     grid: CameraCells,
     resident: usize,
-    loading: Option<(usize, Task<Result<Image>>)>,
+    poses: PageImages<Handle<Image>>,
+    trigger: Option<Trigger>,
+    loading: Option<(usize, Task<Result<PageImages<Image>>>)>,
     failed: Option<usize>,
     chunks: HashSet<[i32; 2]>,
     shell: Handle<Mesh>,
@@ -76,15 +125,11 @@ impl Material for Incoming {
         AlphaMode::Blend
     }
 }
-pub(super) struct BoundaryPlugin {
-    pub confine_camera: bool,
-}
+pub(super) struct BoundaryPlugin;
 impl Plugin for BoundaryPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "boundary_woods.wesl");
-        if self.confine_camera {
-            app.add_systems(PostUpdate, confine_camera.before(TransformSystems::Propagate));
-        }
+        app.add_systems(PostUpdate, confine_camera.before(TransformSystems::Propagate));
         app.add_plugins(MaterialPlugin::<Incoming>::default()).add_systems(
             PostUpdate,
             switch
@@ -94,21 +139,33 @@ impl Plugin for BoundaryPlugin {
     }
 }
 
-fn read_image(dir: &Path, layout: Layout, encoding: Encoding) -> Result<Image> {
-    let width = layout.width()?;
+fn read_images(page: &Page) -> Result<PageImages<Image>> {
+    let width = page.layout.width()?;
     let mut data = Vec::new();
     data.try_reserve_exact(6 * width as usize * width as usize * 16)?;
     for face in 0..6 {
-        let file = std::fs::File::open(dir.join(encoding.file(face)))?;
-        encoding.append(layout, face, BufReader::new(file), &mut data)?;
+        let file = std::fs::File::open(page.dir.join(page.encoding.file(face)))?;
+        page.encoding.append(page.layout, face, BufReader::new(file), &mut data)?;
     }
-    Ok(Image::new(
-        Extent3d { width, height: width, depth_or_array_layers: 6 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba32Float,
-        RenderAssetUsages::RENDER_WORLD,
-    ))
+    let image = |bytes| {
+        Image::new(
+            Extent3d { width, height: width, depth_or_array_layers: 6 },
+            TextureDimension::D2,
+            bytes,
+            TextureFormat::Rgba32Float,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+    };
+    let calm = if page.changes > 0 {
+        let mut original = data.clone();
+        let file = std::fs::File::open(page.dir.join(POSE_PATCH))?;
+        let changed = apply_pose_patch(BufReader::new(file), &mut original)?;
+        ensure!(changed == page.changes, "pose patch disagrees with page metadata");
+        Some(image(original))
+    } else {
+        None
+    };
+    Ok(PageImages { raised: image(data), calm })
 }
 
 #[derive(serde::Deserialize)]
@@ -138,6 +195,7 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
     };
     let mut pages: Vec<Page> = Vec::new();
     let mut chunks = None;
+    let mut trigger = None;
     for path in dirs {
         let h: Header = serde_json::from_slice(&std::fs::read(path.join("field.json"))?)?;
         ensure!(
@@ -153,13 +211,16 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
             chunks.get_or_insert_with(|| coverage.clone()) == &coverage,
             "inconsistent forest coverage between camera cells"
         );
-        pages.push(Page { dir: path, layout: h.layout, encoding: h.encoding });
+        let page_trigger = Trigger::from_header(h.zone_replay.as_ref())?;
+        ensure!(*trigger.get_or_insert(page_trigger) == page_trigger, "inconsistent zone trigger between pages");
+        let changes = if page_trigger.is_some() { h.zone_replay.as_ref().unwrap().changed_samples } else { 0 };
+        pages.push(Page { changes, dir: path, layout: h.layout, encoding: h.encoding });
     }
     let grid = CameraCells::new(pages.iter().map(|p| p.layout.cell))?;
     info!(cells = pages.len(), "loaded Pinewood boundary-field headers");
     let first = &pages[0];
-    let image = read_image(&first.dir, first.layout, first.encoding)?;
-    let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    let poses = read_images(first)?.upload(&mut app.world_mut().resource_mut::<Assets<Image>>());
+    let image = poses.calm.as_ref().unwrap_or(&poses.raised).clone();
     let material = app.world_mut().resource_mut::<Assets<Incoming>>().add(incoming(first.layout, image));
     // A larger inward-facing shell keeps its geometry clear of the near clip plane at a cell boundary.
     let mut mesh = Mesh::from(Cuboid::from_length(3.));
@@ -167,6 +228,8 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
     let shell = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
     app.insert_resource(Field {
         track: "forest".into(),
+        trigger: trigger.flatten(),
+        poses,
         pages,
         grid,
         resident: 0,
@@ -269,6 +332,7 @@ type FieldCameras<'w, 's> =
 fn switch(
     mut field: ResMut<Field>,
     cameras: FieldCameras,
+    karts: Query<&crate::scene::Pose>,
     mut shells: Query<(&mut Transform, &mut GlobalTransform), With<Shell>>,
     mut objects: FieldObjects,
     mut images: ResMut<Assets<Image>>,
@@ -286,7 +350,8 @@ fn switch(
             match result {
                 Ok(image) => {
                     if let Some(mut material) = materials.get_mut(&field.material) {
-                        *material = incoming(field.pages[id].layout, images.add(image));
+                        field.poses = image.upload(&mut images);
+                        *material = incoming(field.pages[id].layout, field.poses.raised.clone());
                         field.resident = id;
                         debug!(cell = id, "camera boundary field resident");
                         let transform = Field::shell_transform(field.pages[id].layout);
@@ -312,13 +377,26 @@ fn switch(
         && field.failed != Some(id)
         && field.loading.is_none()
     {
-        let page = &field.pages[id];
-        let dir = page.dir.clone();
-        let layout = page.layout;
-        let encoding = page.encoding;
-        field.loading = Some((id, IoTaskPool::get().spawn(async move { read_image(&dir, layout, encoding) })));
+        let page = field.pages[id].clone();
+        field.loading = Some((id, IoTaskPool::get().spawn(async move { read_images(&page) })));
     }
     let visible = wanted.filter(|id| *id == field.resident);
+    if visible.is_some()
+        && let (Some(trigger), Some(calm)) = (field.trigger, field.poses.calm.as_ref())
+    {
+        let near = karts.iter().any(|pose| {
+            !pose.ghost
+                && Vec2::new(pose.kart.x, pose.kart.z).distance_squared(trigger.center)
+                    <= trigger.radius * trigger.radius
+        });
+        let wanted_image = if near { &field.poses.raised } else { calm };
+        if materials.get(&field.material).is_some_and(|m| m.radiance != *wanted_image)
+            && let Some(mut material) = materials.get_mut(&field.material)
+        {
+            material.radiance = wanted_image.clone();
+            debug!(raised = near, cell = field.resident, "boundary zone changed pose");
+        }
+    }
     for (shell, mut current) in &mut objects {
         let show = match shell {
             Some(_) => visible.is_some(),
@@ -342,12 +420,16 @@ mod tests {
             .add_systems(Update, switch);
         let layout = |x| Layout { cell: Cell { min: [x, 0., 0.], side: 9. }, positions: 2, directions: 2 };
         let layouts = [layout(0.), layout(9.)];
-        let pages =
-            layouts.iter().map(|&layout| Page { layout, encoding: Encoding::SkyMask, dir: PathBuf::new() }).collect();
+        let pages = layouts
+            .iter()
+            .map(|&layout| Page { changes: 0, layout, encoding: Encoding::SkyMask, dir: PathBuf::new() })
+            .collect();
         let grid = CameraCells::new(layouts.map(|l| l.cell)).unwrap();
         let material = app.world_mut().resource_mut::<Assets<Incoming>>().add(incoming(layouts[0], Handle::default()));
         app.insert_resource(Field {
             track: "forest".into(),
+            trigger: Some(Trigger { center: Vec2::ZERO, radius: 8. }),
+            poses: PageImages { raised: Handle::default(), calm: None },
             pages,
             grid,
             resident: 0,
@@ -375,7 +457,7 @@ mod tests {
             1,
             IoTaskPool::get().spawn(async move {
                 receive.recv().unwrap();
-                Ok(Image::default())
+                Ok(PageImages { raised: Image::default(), calm: Some(Image::default()) })
             }),
         ));
         app.update();
@@ -392,6 +474,31 @@ mod tests {
         let center = app.world().get::<GlobalTransform>(shell).unwrap().translation();
         assert_eq!(center, Vec3::new(13.5, 4.5, 4.5));
         assert_eq!(app.world().resource::<Assets<Incoming>>().get(&material).unwrap().cell.x, 9.);
+        let calm = app.world().resource::<Field>().poses.calm.clone().unwrap();
+        let raised = app.world().resource::<Field>().poses.raised.clone();
+        let selected = |app: &App| app.world().resource::<Assets<Incoming>>().get(&material).unwrap().radiance.clone();
+        assert_eq!(selected(&app), calm);
+        let driver = app
+            .world_mut()
+            .spawn(crate::scene::Pose {
+                kart: osage_kart_physics::Kart::default(),
+                color: 0,
+                held: None,
+                smoke: None,
+                trailing: false,
+                guard: 0.,
+                ghost: true,
+                cheer: false,
+            })
+            .id();
+        app.update();
+        assert_eq!(selected(&app), calm);
+        app.world_mut().get_mut::<crate::scene::Pose>(driver).unwrap().ghost = false;
+        app.update();
+        assert_eq!(selected(&app), raised);
+        app.world_mut().get_mut::<crate::scene::Pose>(driver).unwrap().kart.x = 9.;
+        app.update();
+        assert_eq!(selected(&app), calm);
         app.world_mut().spawn((osage_render::OsageCamera, Camera::default(), GlobalTransform::default()));
         app.update();
         assert_eq!(app.world().get::<Visibility>(cards), Some(&Visibility::Inherited));

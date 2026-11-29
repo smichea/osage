@@ -79,6 +79,27 @@ fn standing_occluder_refresh_matches_every_texel_including_indirect_light() {
     assert!(z["colour_changes_at_unchanged_depth"].as_u64().unwrap() > 0);
     assert!(z["changed_samples"].as_u64().unwrap() > z["colour_changes_at_unchanged_depth"].as_u64().unwrap());
     assert!(z["affected_samples"].as_u64().unwrap() < z["total_samples"].as_u64().unwrap() / 2);
+    let mut reverse = zone.clone();
+    reverse["poses"].as_array_mut().unwrap().reverse();
+    fs::write(root.join("reverse.json"), reverse.to_string()).unwrap();
+    run("first", "12", &["--zone-replay", "reverse.json"]);
+    let layout: osage_kart_boundary_light::Layout = serde_json::from_value(report["layout"].clone()).unwrap();
+    let encoding = osage_kart_boundary_light::storage::Encoding::SkyMask;
+    let decode = |name: &str| {
+        let mut bytes = Vec::new();
+        for face in 0..6 {
+            let file = fs::File::open(root.join(name).join(encoding.file(face))).unwrap();
+            encoding.append(layout, face, file, &mut bytes).unwrap();
+        }
+        bytes
+    };
+    let mut patched = decode("updated");
+    let patch = fs::File::open(root.join("updated/pose.delta")).unwrap();
+    assert_eq!(
+        osage_kart_boundary_light::storage::apply_pose_patch(patch, &mut patched).unwrap() as u64,
+        z["changed_samples"].as_u64().unwrap()
+    );
+    assert!(patched == decode("first"), "the patch restores every decoded texel of the other pose");
     eprintln!("{z}");
 }
 
