@@ -34,12 +34,13 @@ pub struct Forest {
     trees: Vec<Instance>,
     index: Bvh,
     regions: Vec<Region>,
-    region_index: Bvh,
+    partition: Partition,
     pub faces: u64,
+    placements: usize,
+    variants: usize,
     pub chunks: Vec<[i32; 2]>,
 }
 struct Region {
-    bounds: Aabb,
     jobs: Vec<Job>,
     triangles: u64,
 }
@@ -57,6 +58,35 @@ impl Job {
         Self { instances, index, triangles }
     }
 }
+enum Partition {
+    Leaf(u32),
+    Cut { axis: usize, plane: f32, children: Box<[Self; 2]> },
+}
+impl Partition {
+    /// Return immediately when a local region finds an opaque surface.
+    fn traverse(&self, ray: &Ray, lo: f32, hi: f32, visit: &mut impl FnMut(u32, f32, f32) -> bool) -> bool {
+        match self {
+            Self::Leaf(id) => visit(*id, lo, hi),
+            Self::Cut { axis, plane, children } => {
+                let speed = ray.dir[*axis];
+                if speed == 0. {
+                    // Rays on the shared plane belong to its positive child.
+                    return children[usize::from(ray.origin[*axis] >= *plane)].traverse(ray, lo, hi, visit);
+                }
+                let crossing = (*plane - ray.origin[*axis]) / speed;
+                let near = usize::from(speed < 0.);
+                let far = 1 - near;
+                if crossing <= lo {
+                    return children[far].traverse(ray, lo, hi, visit);
+                }
+                if crossing >= hi {
+                    return children[near].traverse(ray, lo, hi, visit);
+                }
+                children[near].traverse(ray, lo, crossing, visit) || children[far].traverse(ray, crossing, hi, visit)
+            }
+        }
+    }
+}
 /// The cells are disjoint. Trees straddling a cut are referenced on both sides; only hits in the ray segment count.
 fn partition(
     bounds: Aabb,
@@ -65,7 +95,7 @@ fn partition(
     models: &[Prototype],
     budget: u64,
     out: &mut Vec<Region>,
-) {
+) -> Partition {
     let weight = |ids: &[usize]| ids.iter().map(|&i| models[trees[i].model].triangles).sum::<u64>();
     let cost = weight(&ids);
     if cost > budget && ids.len() > 1 {
@@ -83,9 +113,11 @@ fn partition(
             let (mut a, mut b) = (bounds, bounds);
             a.maxs[axis] = cut;
             b.mins[axis] = cut;
-            partition(a, left, trees, models, budget, out);
-            partition(b, right, trees, models, budget, out);
-            return;
+            let children = Box::new([
+                partition(a, left, trees, models, budget, out),
+                partition(b, right, trees, models, budget, out),
+            ]);
+            return Partition::Cut { axis, plane: cut, children };
         }
     }
     // Interlocking crowns may make another geometric cut expensive. Bound the remaining
@@ -106,7 +138,9 @@ fn partition(
         triangles += n;
     }
     jobs.push(Job::new(group, trees, triangles));
-    out.push(Region { bounds, jobs, triangles: cost })
+    let id = out.len() as u32;
+    out.push(Region { jobs, triangles: cost });
+    Partition::Leaf(id)
 }
 
 fn pose(p: &[f32], scale: f32) -> Result<(Affine3A, Quat)> {
@@ -125,6 +159,8 @@ impl Forest {
         let mut trees = Vec::new();
         let mut loaded = BTreeMap::new();
         let mut faces = 0;
+        let mut placements = 0;
+        let mut variants = 0;
         let mut coverage = Vec::new();
         for line in list.lines() {
             let id = line.split_whitespace().next().context("blank chunk name")?;
@@ -136,29 +172,35 @@ impl Forest {
                     continue;
                 }
                 if !loaded.contains_key(&m.path) {
-                    let from = models.len();
-                    models.extend(read_variants(&assets.join(relative(&m.path)?))?);
-                    loaded.insert(m.path.clone(), from..models.len());
+                    let mut pieces = Vec::new();
+                    for variant in read_variants(&assets.join(relative(&m.path)?), budget)? {
+                        let start = models.len();
+                        models.extend(variant.fragments(budget));
+                        pieces.push(start..models.len());
+                    }
+                    variants += pieces.len();
+                    loaded.insert(m.path.clone(), pieces);
                 }
-                let variants = loaded[&m.path].clone();
-                ensure!(m.variants || variants.len() == 1, "multi-root whole model is unsupported in this forest bake");
+                let pieces = &loaded[&m.path];
+                ensure!(m.variants || pieces.len() == 1, "multi-root whole model is unsupported in this forest bake");
                 for (i, p) in m.places.iter().enumerate() {
-                    let model = variants.start + i % variants.len();
                     let (local, rot) = pose(p, p[7])?;
                     let place = world * local;
-                    let bounds = Aabb::from_points(models[model].bounds.vertices().map(|p| place.transform_point3(p)));
-                    trees.push(Instance { inverse: place.inverse(), rot: turn * rot, model, bounds });
-                    faces += models[model].triangles;
+                    placements += 1;
+                    for model in pieces[i % pieces.len()].clone() {
+                        let bounds =
+                            Aabb::from_points(models[model].bounds.vertices().map(|p| place.transform_point3(p)));
+                        trees.push(Instance { inverse: place.inverse(), rot: turn * rot, model, bounds });
+                        faces += models[model].triangles;
+                    }
                 }
             }
         }
         ensure!(!trees.is_empty(), "empty forest");
         let index = Bvh::from_iter(BvhBuildStrategy::Binned, trees.iter().enumerate().map(|(i, t)| (i, t.bounds)));
         let mut regions = Vec::new();
-        partition(index.root_aabb(), (0..trees.len()).collect(), &trees, &models, budget, &mut regions);
-        let region_index =
-            Bvh::from_iter(BvhBuildStrategy::Binned, regions.iter().enumerate().map(|(i, r)| (i, r.bounds)));
-        Ok(Self { models, trees, index, regions, region_index, faces, chunks: coverage })
+        let partition = partition(index.root_aabb(), (0..trees.len()).collect(), &trees, &models, budget, &mut regions);
+        Ok(Self { models, trees, index, regions, partition, faces, placements, variants, chunks: coverage })
     }
     pub fn forest_free(&self, cell: osage_kart_boundary_light::Cell) -> bool {
         let lo = Vec3::from(cell.min);
@@ -170,7 +212,7 @@ impl Forest {
     }
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({
-            "instances":self.trees.len(), "variants":self.models.len(),
+            "instances":self.placements,"placed_fragments":self.trees.len(),"variants":self.variants,"prototype_fragments":self.models.len(),
             "unique_triangles":self.models.iter().map(|m|m.triangles).sum::<u64>(), "instanced_triangles":self.faces,
             "regions":self.regions.len(), "max_region_triangles":self.regions.iter().map(|r|r.triangles).max(),
             "jobs":self.regions.iter().map(|r|r.jobs.len()).sum::<usize>(),
@@ -200,24 +242,10 @@ impl Forest {
                 .and_then(|(i, _)| self.tree_hit(i as usize, ray, 0., f32::MAX));
             return Leg { hit, crossings: 0, first: None, last: None };
         }
-        let outer = self.region_index.root_aabb();
-        let mut segments: Vec<_> = self
-            .region_index
-            .leaves(|n| segment(n.aabb(), ray, f32::MAX).is_some())
-            .filter_map(|i| {
-                let bounds = self.regions[i as usize].bounds;
-                // A ray lying exactly on a shared plane belongs to the positive-side cell.
-                if (0..3).any(|k| ray.dir[k] == 0. && ray.origin[k] == bounds.maxs[k] && bounds.maxs[k] < outer.maxs[k])
-                {
-                    return None;
-                }
-                let (lo, hi) = segment(bounds, ray, f32::MAX)?;
-                (hi > lo).then_some((lo, hi, i))
-            })
-            .collect();
-        segments.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
-        let mut leg = Leg { hit: None, crossings: 0, first: segments.first().map(|s| s.2), last: None };
-        for (lo, hi, id) in segments {
+        let mut leg = Leg { hit: None, crossings: 0, first: None, last: None };
+        let Some((lo, hi)) = segment(self.index.root_aabb(), ray, f32::MAX) else { return leg };
+        self.partition.traverse(ray, lo, hi, &mut |id, lo, hi| {
+            leg.first.get_or_insert(id);
             visit(id);
             leg.crossings += 1;
             leg.last = Some(id);
@@ -239,10 +267,8 @@ impl Forest {
                     leg.hit = Some(hit);
                 }
             }
-            if leg.hit.is_some() {
-                break;
-            }
-        }
+            leg.hit.is_some()
+        });
         leg
     }
 }
@@ -272,4 +298,25 @@ pub fn segment(bounds: Aabb, r: &Ray, limit: f32) -> Option<(f32, f32)> {
         }
     }
     Some((lo, hi.next_up().min(limit)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shared_plane_ownership_and_early_stop() {
+        let partition =
+            Partition::Cut { axis: 0, plane: 0., children: Box::new([Partition::Leaf(0), Partition::Leaf(1)]) };
+        let walk = |origin: Vec3, dir: Vec3, stop: bool| {
+            let mut seen = Vec::new();
+            partition.traverse(&Ray::new(origin, dir), 0., 2., &mut |id, lo, hi| {
+                seen.push((id, lo, hi));
+                stop
+            });
+            seen
+        };
+        assert_eq!(walk(Vec3::ZERO, Vec3::Y, false), [(1, 0., 2.)]);
+        assert_eq!(walk(Vec3::X, -Vec3::X, false), [(1, 0., 1.), (0, 1., 2.)]);
+        assert_eq!(walk(-Vec3::X, Vec3::X, true), [(0, 0., 1.)]);
+    }
 }

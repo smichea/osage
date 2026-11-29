@@ -45,22 +45,34 @@ fn standing_occluder_refresh_matches_every_texel_including_indirect_light() {
     let zone =
         json!({"model":"spectator.gltf","min":[-1,-2,-6],"max":[1,2,-4],"poses":[pose(0.,-1.,-5.),pose(0.,0.6,-5.)]});
     fs::write(root.join("zone.json"), zone.to_string()).unwrap();
-    let run = |out: &str, extra: &[&str]| {
+    let run = |out: &str, budget: &str, extra: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_kart-light-bake"))
             .current_dir(root)
-            .args([".", ".", out, "-1,-1,-1", "2", "3", "24", "12", "0,-0.2,-1"])
+            .args([".", ".", out, "-1,-1,-1", "2", "3", "24", budget, "0,-0.2,-1"])
             .args(extra)
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         serde_json::from_slice::<Value>(&fs::read(root.join(out).join("field.json")).unwrap()).unwrap()
     };
-    let base = run("static", &[]);
+    let base = run("static", "12", &[]);
     assert_eq!(base["partition_hit_mismatches"], 0);
     assert!(base["reference_settled_turn"].as_u64().unwrap() > 0);
     assert_eq!(base["partition_max_linear_rgb_distance"], 0.0);
     assert_eq!(base["turn_linear_rgb_rmse"][7], 0.0);
-    let report = run("updated", &["--zone-replay", "zone.json"]);
+    let fragmented = run("fragmented", "3", &[]);
+    assert_eq!(fragmented["forest"]["max_job_triangles"], 3);
+    assert_eq!(fragmented["forest"]["instances"], 3);
+    assert!(fragmented["forest"]["placed_fragments"].as_u64().unwrap() > 3);
+    assert_eq!(fragmented["partition_hit_mismatches"], 0);
+    for face in 0..6 {
+        let name = format!("face-{face}.mask-rgba32f");
+        assert_eq!(
+            fs::read(root.join("static").join(&name)).unwrap(),
+            fs::read(root.join("fragmented").join(name)).unwrap()
+        );
+    }
+    let report = run("updated", "12", &["--zone-replay", "zone.json"]);
     assert_eq!(report["partition_hit_mismatches"], 0);
     let z = &report["zone_replay"];
     assert_eq!(z["full_pose_mismatches"], 0);

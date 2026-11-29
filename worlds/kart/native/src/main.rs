@@ -274,7 +274,7 @@ fn main() -> Result<()> {
         app.add_plugins(osage_humans::HumansPlugin);
     }
     if let Some(dir) = std::env::var_os("OSAGE_KART_BOUNDARY_FIELD") {
-        app.add_plugins(boundary_woods::BoundaryPlugin);
+        app.add_plugins(boundary_woods::BoundaryPlugin { confine_camera: bench });
         boundary_woods::load(&mut app, std::path::Path::new(&dir))?;
     }
     app.add_plugins(osage_hologram::HologramPlugin);

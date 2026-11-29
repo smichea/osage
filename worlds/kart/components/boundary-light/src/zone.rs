@@ -29,7 +29,8 @@ pub struct Zone {
 impl Zone {
     pub fn load(file: &Path) -> Result<Self> {
         let d: Description = serde_json::from_slice(&std::fs::read(file)?)?;
-        let mut meshes = read_variants(&file.parent().context("missing zone folder")?.join(relative(&d.model)?))?;
+        let mut meshes =
+            read_variants(&file.parent().context("missing zone folder")?.join(relative(&d.model)?), u64::MAX)?;
         ensure!(meshes.len() == 1, "zone replay requires one mesh root");
         let mesh = meshes.remove(0);
         let (lo, hi) = (Vec3::from(d.min), Vec3::from(d.max));

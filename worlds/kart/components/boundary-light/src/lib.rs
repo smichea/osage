@@ -105,6 +105,80 @@ impl CameraCells {
     fn key(&self, p: Vec3) -> [i32; 3] {
         p.to_array().map(|v| (f64::from(v) / f64::from(self.side)).floor() as i32)
     }
+    /// Keep a test camera's entire movement inside the connected part of the baked corridor.
+    pub fn confine(&self, previous: Option<Vec3>, wanted: Vec3) -> Vec3 {
+        let inside = |cell: Cell, p: Vec3| {
+            let lo = Vec3::from(cell.min);
+            let hi = Vec3::from_array((lo + cell.side).to_array().map(f32::next_down));
+            p.clamp(lo, hi)
+        };
+        let previous = previous.filter(|p| self.locate(*p).is_some());
+        if !wanted.is_finite() {
+            return previous.unwrap_or(self.cells[0].min.into());
+        }
+        let Some(start) = previous else {
+            if self.locate(wanted).is_some() {
+                return wanted;
+            }
+            return self
+                .cells
+                .iter()
+                .map(|&cell| inside(cell, wanted))
+                .min_by(|a, b| {
+                    a.as_dvec3()
+                        .distance_squared(wanted.as_dvec3())
+                        .total_cmp(&b.as_dvec3().distance_squared(wanted.as_dvec3()))
+                })
+                .unwrap();
+        };
+        let owner = self.locate(start).unwrap();
+        if self.cells[owner].contains(wanted) {
+            return wanted;
+        }
+        let from = start.as_dvec3();
+        let delta = wanted.as_dvec3() - from;
+        let mut spans = Vec::new();
+        for (id, &cell) in self.cells.iter().enumerate() {
+            let min = Vec3::from(cell.min);
+            let max = (min + cell.side).as_dvec3();
+            let min = min.as_dvec3();
+            let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+            for axis in 0..3 {
+                if delta[axis] == 0. {
+                    if from[axis] < min[axis] || from[axis] >= max[axis] {
+                        hi = -1.;
+                        break;
+                    }
+                } else {
+                    let a = (min[axis] - from[axis]) / delta[axis];
+                    let b = (max[axis] - from[axis]) / delta[axis];
+                    lo = lo.max(a.min(b));
+                    hi = hi.min(a.max(b));
+                }
+            }
+            if hi >= lo {
+                spans.push((lo, hi, id));
+            }
+        }
+        spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut reach, mut last) = (0., owner);
+        for (lo, hi, id) in spans {
+            if lo > reach {
+                break;
+            }
+            if hi > reach {
+                if lo == reach && reach > 0. && self.locate((from + delta * reach).as_vec3()).is_none() {
+                    break;
+                }
+                reach = hi;
+                last = id;
+            }
+        }
+        if reach == 1. && self.locate(wanted).is_some() {
+            return wanted;
+        }
+        inside(self.cells[last], (from + delta * reach).as_vec3())
+    }
     pub fn locate(&self, eye: Vec3) -> Option<usize> {
         self.buckets.get(&self.key(eye))?.iter().copied().find(|&i| self.cells[i].contains(eye))
     }
@@ -182,6 +256,20 @@ pub fn sample(layout: Layout, eye: Vec3, dir: Vec3, read: impl Fn(usize, u32, u3
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn confined_camera_crosses_adjacent_faces_and_stops_before_a_gap() {
+        let grid = CameraCells::new([0., 9., 27.].map(|x| Cell { min: [x, 0., 0.], side: 9. })).unwrap();
+        let at = |x| Vec3::new(x, 2., 4.);
+        assert_eq!(grid.confine(Some(at(8.)), at(14.)), at(14.));
+        assert_eq!(grid.confine(Some(at(8.)), at(30.)), at(18_f32.next_down()));
+        assert_eq!(grid.confine(None, at(-10.)), at(0.));
+        assert_eq!(grid.confine(Some(at(28.)), at(-1.)), at(27.));
+        let corner = CameraCells::new([[0., 9., 0.], [9., 0., 0.]].map(|min| Cell { min, side: 9. })).unwrap();
+        assert_eq!(
+            corner.confine(Some(Vec3::new(8., 10., 1.)), Vec3::new(10., 8., 1.)),
+            Vec3::new(9_f32.next_down(), 9., 1.)
+        );
+    }
     #[test]
     fn route_owns_shared_faces_once_and_rejects_overlaps() {
         let first = Cell { min: [-4.5, -1., -4.5], side: 9. };

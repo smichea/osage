@@ -30,6 +30,7 @@ pub fn linear(x: u8) -> f32 {
     if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
 }
 
+#[derive(Clone)]
 struct Paint {
     texture: Option<Arc<RgbaImage>>,
     scale: Vec2,
@@ -57,9 +58,9 @@ impl Paint {
 }
 
 struct Part {
-    pos: Vec<Vec3>,
-    normals: Vec<Vec3>,
-    uv: Vec<Vec2>,
+    pos: Arc<Vec<Vec3>>,
+    normals: Arc<Vec<Vec3>>,
+    uv: Arc<Vec<Vec2>>,
     triangles: Vec<[u32; 3]>,
     paint: Paint,
     tree: Bvh,
@@ -72,6 +73,42 @@ pub struct Hit {
 }
 
 impl Part {
+    fn build(
+        pos: Vec<Vec3>,
+        normals: Vec<Vec3>,
+        uv: Vec<Vec2>,
+        triangles: Vec<[u32; 3]>,
+        paint: Paint,
+        budget: u64,
+    ) -> Vec<Self> {
+        let (pos, normals, uv) = (Arc::new(pos), Arc::new(normals), Arc::new(uv));
+        let mut pending = vec![triangles];
+        let mut parts = Vec::new();
+        while let Some(mut faces) = pending.pop() {
+            if faces.len() as u64 > budget {
+                let centre = |f: [u32; 3]| (pos[f[0] as usize] + pos[f[1] as usize] + pos[f[2] as usize]) / 3.;
+                let bounds = Aabb::from_points(faces.iter().copied().map(centre));
+                let axis = (bounds.maxs - bounds.mins).max_position();
+                let mid = faces.len() / 2;
+                faces.select_nth_unstable_by(mid, |a, b| centre(*a)[axis].total_cmp(&centre(*b)[axis]).then(a.cmp(b)));
+                let right = faces.split_off(mid);
+                pending.push(right);
+                pending.push(faces);
+            } else {
+                let tree = triangle_tree(&pos, &faces);
+                parts.push(Self {
+                    pos: pos.clone(),
+                    normals: normals.clone(),
+                    uv: uv.clone(),
+                    triangles: faces,
+                    paint: paint.clone(),
+                    tree,
+                });
+            }
+        }
+        parts
+    }
+
     fn surface(&self, ray: &Ray, id: u32, lo: f32, hi: f32) -> Option<Hit> {
         let idx = self.triangles[id as usize].map(|i| i as usize);
         let [a, b, c] = idx.map(|i| self.pos[i]);
@@ -123,6 +160,32 @@ pub struct Prototype {
     pub triangles: u64,
 }
 impl Prototype {
+    /// Divide an oversized variant before placing it. Vertex streams and textures are shared by its fragments.
+    pub fn fragments(self, budget: u64) -> Vec<Self> {
+        if self.triangles <= budget {
+            return vec![self];
+        }
+        let mut fragments = Vec::new();
+        let mut parts = Vec::new();
+        let mut bounds = Aabb::new_invalid();
+        let mut count = 0;
+        for part in self.parts {
+            let n = part.triangles.len() as u64;
+            if count > budget - n {
+                fragments.push(Self { parts: std::mem::take(&mut parts), bounds, triangles: count });
+                bounds = Aabb::new_invalid();
+                count = 0;
+            }
+            let a = part.tree.root_aabb();
+            bounds.take_point(a.mins);
+            bounds.take_point(a.maxs);
+            parts.push(part);
+            count += n;
+        }
+        fragments.push(Self { parts, bounds, triangles: count });
+        fragments
+    }
+
     /// Narrow-phase check for camera cells at the edge of a rotated crown's world box.
     pub fn intersects_box(&self, world: Aabb, inverse: Affine3A) -> bool {
         let query = Aabb::from_points(world.vertices().map(|p| inverse.transform_point3(p)));
@@ -148,8 +211,19 @@ impl Prototype {
     }
 }
 
+fn triangle_tree(pos: &[Vec3], faces: &[[u32; 3]]) -> Bvh {
+    Bvh::from_iter(
+        BvhBuildStrategy::Binned,
+        faces.iter().enumerate().map(|(i, f)| {
+            let [a, b, c] = f.map(|v| pos[v as usize]);
+            (i, Aabb::new(a.min(b).min(c), a.max(b).max(c)))
+        }),
+    )
+}
+
 /// The Pinewood export uses one textured mesh per glTF root and chooses a variant per placement.
-pub fn read_variants(path: &Path) -> Result<Vec<Prototype>> {
+pub fn read_variants(path: &Path, budget: u64) -> Result<Vec<Prototype>> {
+    ensure!(budget > 0, "empty mesh fragment budget");
     let file = gltf::Gltf::open(path).with_context(|| path.display().to_string())?;
     let base = path.parent().context("model folder")?;
     let mut buffers = Vec::new();
@@ -231,18 +305,13 @@ pub fn read_variants(path: &Path) -> Result<Vec<Prototype>> {
                 tail.is_empty() && !faces.is_empty() && indices.iter().all(|&i| (i as usize) < pos.len()),
                 "invalid tree triangle indices"
             );
-            let tree = Bvh::from_iter(
-                BvhBuildStrategy::Binned,
-                faces.iter().enumerate().map(|(i, f)| {
-                    let [a, b, c] = f.map(|v| pos[v as usize]);
-                    (i, Aabb::new(a.min(b).min(c), a.max(b).max(c)))
-                }),
-            );
-            let a = tree.root_aabb();
-            bounds.take_point(a.mins);
-            bounds.take_point(a.maxs);
-            count += faces.len() as u64;
-            parts.push(Part { pos, normals, uv, triangles: faces.to_vec(), paint, tree });
+            for part in Part::build(pos, normals, uv, faces.to_vec(), paint, budget) {
+                let a = part.tree.root_aabb();
+                bounds.take_point(a.mins);
+                bounds.take_point(a.maxs);
+                count += part.triangles.len() as u64;
+                parts.push(part);
+            }
         }
         ensure!(count > 0, "empty variant");
         variants.push(Prototype { parts, bounds, triangles: count });
@@ -260,9 +329,9 @@ mod tests {
         let bounds = Aabb::from_points(pos.iter().copied());
         let tree = Bvh::from_iter(BvhBuildStrategy::Binned, [(0, bounds)]);
         let part = Part {
-            pos,
-            normals: Vec::new(),
-            uv: Vec::new(),
+            pos: pos.into(),
+            normals: Default::default(),
+            uv: Default::default(),
             triangles: vec![[0, 1, 2]],
             paint: Paint { texture: None, scale: Vec2::ONE, offset: Vec2::ZERO, turn: 0., factor: [1.; 4], cutoff: 0. },
             tree,

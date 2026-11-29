@@ -76,10 +76,15 @@ impl Material for Incoming {
         AlphaMode::Blend
     }
 }
-pub(super) struct BoundaryPlugin;
+pub(super) struct BoundaryPlugin {
+    pub confine_camera: bool,
+}
 impl Plugin for BoundaryPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "boundary_woods.wesl");
+        if self.confine_camera {
+            app.add_systems(PostUpdate, confine_camera.before(TransformSystems::Propagate));
+        }
         app.add_plugins(MaterialPlugin::<Incoming>::default()).add_systems(
             PostUpdate,
             switch
@@ -151,6 +156,7 @@ pub(super) fn load(app: &mut App, dir: &Path) -> Result<()> {
         pages.push(Page { dir: path, layout: h.layout, encoding: h.encoding });
     }
     let grid = CameraCells::new(pages.iter().map(|p| p.layout.cell))?;
+    info!(cells = pages.len(), "loaded Pinewood boundary-field headers");
     let first = &pages[0];
     let image = read_image(&first.dir, first.layout, first.encoding)?;
     let image = app.world_mut().resource_mut::<Assets<Image>>().add(image);
@@ -226,6 +232,35 @@ impl Field {
     }
 }
 
+type ChaseCamera<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Camera, &'static mut Transform),
+    (With<osage_render::OsageCamera>, Without<ChildOf>),
+>;
+fn confine_camera(
+    field: Res<Field>,
+    course: Option<Res<crate::scene::Course>>,
+    mut cameras: ChaseCamera,
+    mut previous: Local<Option<(Entity, Vec3)>>,
+) {
+    if !course.is_some_and(|c| c.0.about.id == field.track) {
+        *previous = None;
+        return;
+    }
+    let mut active = cameras.iter_mut().filter(|(_, camera, _)| camera.is_active);
+    if let Some((entity, _, mut transform)) = active.next()
+        && active.next().is_none()
+    {
+        let start = previous.filter(|(id, _)| *id == entity).map(|(_, p)| p);
+        let position = field.grid.confine(start, transform.translation);
+        transform.translation = position;
+        *previous = Some((entity, position));
+    } else {
+        *previous = None;
+    }
+}
+
 type FieldObjects<'w, 's> =
     Query<'w, 's, (Option<&'static Shell>, &'static mut Visibility), Or<(With<Shell>, With<CoveredCards>)>>;
 
@@ -253,6 +288,7 @@ fn switch(
                     if let Some(mut material) = materials.get_mut(&field.material) {
                         *material = incoming(field.pages[id].layout, images.add(image));
                         field.resident = id;
+                        debug!(cell = id, "camera boundary field resident");
                         let transform = Field::shell_transform(field.pages[id].layout);
                         for (mut local, mut global) in &mut shells {
                             *local = transform;
@@ -289,5 +325,76 @@ fn switch(
             None => visible.is_none(),
         };
         current.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osage_kart_boundary_light::Cell;
+
+    #[test]
+    fn page_crossing_switches_shell_and_split_screen_restores_the_cards() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Incoming>>()
+            .init_resource::<Assets<Image>>()
+            .add_systems(Update, switch);
+        let layout = |x| Layout { cell: Cell { min: [x, 0., 0.], side: 9. }, positions: 2, directions: 2 };
+        let layouts = [layout(0.), layout(9.)];
+        let pages =
+            layouts.iter().map(|&layout| Page { layout, encoding: Encoding::SkyMask, dir: PathBuf::new() }).collect();
+        let grid = CameraCells::new(layouts.map(|l| l.cell)).unwrap();
+        let material = app.world_mut().resource_mut::<Assets<Incoming>>().add(incoming(layouts[0], Handle::default()));
+        app.insert_resource(Field {
+            track: "forest".into(),
+            pages,
+            grid,
+            resident: 0,
+            loading: None,
+            failed: None,
+            chunks: HashSet::new(),
+            shell: Handle::default(),
+            material: material.clone(),
+        });
+        let shell =
+            app.world_mut().spawn((Shell, Transform::default(), GlobalTransform::default(), Visibility::Hidden)).id();
+        let cards = app.world_mut().spawn((CoveredCards, Visibility::Inherited)).id();
+        let camera = app
+            .world_mut()
+            .spawn((osage_render::OsageCamera, Camera::default(), GlobalTransform::from_translation(Vec3::ONE)))
+            .id();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(cards), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Visibility>(shell), Some(&Visibility::Inherited));
+
+        app.world_mut().entity_mut(camera).insert(GlobalTransform::from_translation(Vec3::new(9., 1., 1.)));
+        // Model a delayed disk read. While it is pending only the original cards may be drawn.
+        let (send, receive) = std::sync::mpsc::channel();
+        app.world_mut().resource_mut::<Field>().loading = Some((
+            1,
+            IoTaskPool::get().spawn(async move {
+                receive.recv().unwrap();
+                Ok(Image::default())
+            }),
+        ));
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(cards), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(shell), Some(&Visibility::Hidden));
+        send.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while app.world().resource::<Field>().resident != 1 {
+            assert!(std::time::Instant::now() < deadline, "page did not become resident");
+            app.update();
+            std::thread::yield_now();
+        }
+        assert_eq!(app.world().get::<Visibility>(shell), Some(&Visibility::Inherited));
+        let center = app.world().get::<GlobalTransform>(shell).unwrap().translation();
+        assert_eq!(center, Vec3::new(13.5, 4.5, 4.5));
+        assert_eq!(app.world().resource::<Assets<Incoming>>().get(&material).unwrap().cell.x, 9.);
+        app.world_mut().spawn((osage_render::OsageCamera, Camera::default(), GlobalTransform::default()));
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(cards), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(shell), Some(&Visibility::Hidden));
     }
 }
