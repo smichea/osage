@@ -52,6 +52,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [osage-sound-analysis](modules/osage-sound-analysis.md) - What a stereo recording tells of where its sounds are, measured the same way whatever made it — true peak, loudness by BS.1770-4, octaves, level and time differences between the ears, a tone's Doppler shift, a passage.
 * [osage-sound-web](modules/osage-sound-web.md) - osage-sound in a browser: the engine as WebAssembly with a small C interface, played in an AudioWorklet whose render quantum is its block, each block made when the output needs it with every pose told until then.
 * [osage-region-link](modules/region-link.md) - The message contract between the replication gateway and a region server, the same in one process and across machines.
+* [osage-gaze](modules/osage-gaze.md) - Where a player looks, or points their head, from an ordinary webcam — features read from face landmarks, a calibration in closed form, a filter with two states, and the bench that measures them.
 
 ## Rendering techniques
 
@@ -138,6 +139,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Contact voices](algorithms/contact-voices.md) - Which contacts get one of a few voices — only one that reaches the ears by a real way, and only from a voice heard less — with each contact's strength and grain drawn from whose contact it is.
 * [Feedback delay reverberation](algorithms/feedback-delay-reverb.md) - Eight prime-length lines mixed by a Householder matrix, each keeping per turn what a decay at 250 Hz, 1 kHz and 4 kHz asks of its three bands, solved for gently parted bands and capped at twice the longest decay.
 * [Loudness mastering](algorithms/loudness-mastering.md) - A render made into a file without falsifying it: faded ends, one gain to a BS.1770 loudness capped by a true-peak ceiling, triangular dither, 16 bits.
+* [Closed-form gaze calibration](algorithms/closed-form-gaze-calibration.md) - Fits one person's map from what is read of their eyes to a point of the screen, as a ridge regression solved in one step from a few looks at known targets.
+* [Filter with two states](algorithms/fixation-gated-filter.md) - Steadies a stream of gaze points by averaging while the eye rests and forgetting at once when it jumps.
 
 ## Oracles
 
@@ -146,6 +149,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Physics golden file](oracles/physics-golden.md) - Proves that the kart physics gives the same bits natively and in WebAssembly, which exact prediction relies on.
 * [Soundscape verify](oracles/soundscape-verify.md) - Proves that a render of a scene is reproducible, does not clip, is as loud as asked, keeps a side source on its side and swaps it when the head turns, and hears the train come, pass on the right and go.
 * [Sound against another engine](oracles/sound-against-reference.md) - Measures osage's sound beside another engine's captures of the same controlled scenes, figure for figure, and judges both by a blind listening test fixed before it runs.
+* [The gaze bench](oracles/gaze-bench.md) - Measures how well each gaze estimator finds where a person looks on a dot-target task, and checks itself against a simulated person whose gaze is known.
 
 ## Elsewhere in the repository
 

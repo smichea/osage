@@ -1,5 +1,9 @@
 # Knowledge Update Log
 
+## 2026-12-08
+
+* **Creation**: Added the module [osage-gaze](/modules/osage-gaze.md), its algorithms [closed-form gaze calibration](/algorithms/closed-form-gaze-calibration.md) and [filter with two states](/algorithms/fixation-gated-filter.md), and its oracle [the gaze bench](/oracles/gaze-bench.md) (D-248).
+
 ## 2026-11-26
 
 * **Creation**: Added the algorithm [sound shared among threads](/algorithms/sound-threads.md). **Update**: [osage-sound](/modules/osage-sound.md) shares its emitters among threads, with the same samples whatever their number (issue #23, D-246).

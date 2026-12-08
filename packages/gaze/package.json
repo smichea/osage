@@ -1,0 +1,26 @@
+{
+  "name": "@osage/gaze",
+  "version": "0.1.0",
+  "private": true,
+  "description": "osage gaze: where a player looks, from an ordinary webcam \u2014 features, closed-form calibration, filter, and the bench that measures them",
+  "license": "SEE LICENSE IN ../../LICENSES/LicenseRef-osage-AGPL-3.0-or-later-with-exceptions.txt",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "test": "vitest run",
+    "analyse": "node scripts/analyse.mjs",
+    "drift": "node scripts/drift.mjs",
+    "iris": "node scripts/iris.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.3.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0"
+  }
+}
