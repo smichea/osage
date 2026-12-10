@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102420">
+  <title>Bir-Hakeim · Osage</title>
+  <link rel="stylesheet" href="/visit.css">
+  <script type="importmap">
+    {"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <header><strong>osage</strong><span>Ville-Paris</span></header>
+  <main>
+    <section aria-labelledby="title">
+      <div class="heading"><div><h1 id="title">Pont de Bir-Hakeim</h1><p>Maquette procédurale de la Seine et de Grenelle · Parcours de 1 min</p></div><a href="/block.html">Explorer l’îlot réel en 3D</a><a href="/map-context.html" target="_blank" rel="noopener">Voir le pont réel ↗</a></div>
+      <div id="stage">
+        <canvas id="scene" tabindex="0" aria-label="Vue 3D du pont. Faites glisser pour regarder autour du point de visite, utilisez la molette pour zoomer."></canvas>
+        <p id="loading" role="status">Chargement du quartier…</p>
+        <span id="shot" hidden></span>
+      </div>
+      <div class="controls">
+        <button id="play" class="primary" disabled>Lire le parcours</button>
+        <label for="timeline" class="sr">Position dans le parcours</label>
+        <input type="range" id="timeline" min="0" max="60" step="0.1" value="0" disabled>
+        <output id="time" for="timeline">0:00 / 1:00</output>
+      </div>
+      <nav id="stops" aria-label="Points de visite">
+        <button data-start="0" disabled>Vue aérienne</button>
+        <button data-start="14" disabled>Tablier du métro</button>
+        <button data-start="28" disabled>Chaussée basse</button>
+        <button data-start="44" disabled>Façade de Grenelle</button>
+      </nav>
+      <div class="detail">
+        <p id="tip">Faites glisser la vue pour examiner le quartier. La molette permet de zoomer.</p>
+        <div id="interaction" hidden><button id="door" disabled>Ouvrir la porte</button><span id="door-state" role="status"></span></div>
+      </div>
+    </section>
+  </main>
+  <noscript>Activez JavaScript pour parcourir la scène.</noscript>
+  <script type="module" src="/visit.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Du pont à Grenelle · Osage</title>
+  <link rel="stylesheet" href="/visit.css">
+  <script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+  <style>
+    #map {position:relative;overflow:hidden;background:#e2ece6;border-radius:8px}
+    #map canvas {height:clamp(340px,57vh,760px)}
+    .map-label {position:absolute;top:0;left:0;pointer-events:none;font-size:.77rem;line-height:1.2;font-weight:650;color:#133c33;background:#fffcf1eb;padding:4px 7px;border-radius:4px;white-space:nowrap}
+    #progress {width:min(280px,35vw);accent-color:#c9ec9a}
+    #description {margin:.8em 0 .3em}
+    #measure,.note {color:#c6d7cf;font-size:.9rem;margin:.35em 0 .65em}
+    #sources {margin-top:.8rem;font-size:.9rem}
+    #sources a,.heading a {color:#d5ecc2}
+    .toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+    #location {display:block;overflow-wrap:anywhere}
+    #north {position:absolute;top:10px;right:12px;background:#fffcf1eb;padding:4px 8px;color:#183930;font-weight:700;border-radius:5px}
+    #north span {display:inline-block}
+  </style>
+</head>
+<body>
+  <header><strong>osage</strong><span>Ville-Paris</span></header>
+  <main>
+    <div class="heading"><div><h1>Du pont à Grenelle</h1><p>Les contours réels du bâti et les hauteurs de l’IGN.</p></div><a href="/">Retour à la visite jouable</a></div>
+    <div id="map">
+      <canvas id="district" tabindex="0" aria-label="Carte en relief du pont de Bir-Hakeim et des bâtiments de Grenelle"></canvas>
+      <span class="map-label" id="bridge-label" hidden>Pont de Bir-Hakeim</span>
+      <span class="map-label" id="poi-label" hidden>Maison de la Culture du Japon</span>
+      <div id="north" hidden><span>↑</span> N</div>
+      <p id="loading" role="status">Chargement de l’îlot cartographié…</p>
+    </div>
+    <div class="toolbar">
+      <button id="fly" class="primary" disabled>Survoler l’îlot</button>
+      <label for="progress" class="sr">Position du survol</label><input type="range" id="progress" min="0" max="20" step=".1" value="0" disabled>
+      <output id="clock" for="progress">0 / 20 s</output>
+      <button id="plan" disabled>Vue en plan</button>
+      <button id="focus" disabled>Voir le bâtiment</button>
+    </div>
+    <p id="description"><strong id="name">Bâtiment au repère de la Maison de la Culture du Japon</strong></p>
+    <p id="measure" aria-live="polite"></p>
+    <p class="note">Cliquez sur un bâtiment pour lire sa hauteur. Faites glisser pour tourner et utilisez la molette pour zoomer. Les cinq bâtiments sans hauteur restent au sol.</p>
+    <p class="note">Les volumes ont un toit plat et partagent un sol horizontal. Le pont est figuré par son emprise au sol. <a style="color:inherit" href="/map-context.html">Voir les photographies du pont</a>.</p>
+    <div id="sources"><a href="https://www.data.gouv.fr/datasets/bd-topo-r">IGN · BD TOPO</a> et <a href="https://data.iledefrance.fr/explore/dataset/patrimoine-fluvial-remarquable-des-bords-de-seine-et-de-marne/table/?q=75056155">Institut Paris Region · inventaire fluvial</a> — Licence Ouverte · extraction du 7 décembre 2026.</div>
+  </main>
+  <script type="module" src="/block.js"></script>
+</body>
+</html>

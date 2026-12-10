@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# A pavement bollard, drawn from a plain description: no model, plan or
+# photograph was copied. Metres, z up, its foot at the origin: a turned
+# cast-iron post 1.08 m high, a collar under a ball of 10 cm.
+bollard = revolve([(0,0),(0.045,0),(0.045,0.02),(0.038,0.03),(0.038,0.90),(0.046,0.91),(0.046,0.94),(0.028,0.96),(0.028,0.985),(0.0433,1.005),(0.05,1.03),(0.0433,1.055),(0.025,1.0733),(0.0087,1.0792),(0,1.08)], segs=24)
+  | mat("cast_iron", color=(0.09,0.15,0.11), metallic=0.8, roughness=0.55)
