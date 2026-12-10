@@ -126,19 +126,63 @@ def regions(footprint,pts,labels,terrace_index,terrace_buffer_m=.5):
     by_class=defaultdict(list)
     for cell,label in zip(cells.geoms,labels,strict=True):
         by_class[int(label)].append(transform(cell,inv))
-    # Use the same precision grid and noded shared boundaries for top, bottom and
-    # risers. This also preserves the vertices where original facade materials change.
-    boundaries=[footprint.boundary]
+    # Reserved windows are empty of measurements: the fit never samples inside
+    # them, so the Voronoi split across the window interior is invented by the
+    # nearest seed, not by observation. Each window is replaced by a 3x3 grid of
+    # sub-cells around the read-back points; each sub-cell takes the level of
+    # the region that covers the most of it. The geometry stays mechanically
+    # derived; the window interior is not assumed flat.
+    boxes=[Polygon([(wx-RADIUS,wz-RADIUS),(wx+RADIUS,wz-RADIUS),(wx+RADIUS,wz+RADIUS),(wx-RADIUS,wz+RADIUS)])
+           for wx,wz in RESERVED]
+    region_geoms={}
     for k,cells_for_class in by_class.items():
         region=set_precision(union_all(cells_for_class),PRECISION).intersection(footprint)
         if k==terrace_index:
             region=set_precision(region.intersection(hull),PRECISION)
-        boundaries.append(region.boundary)
-    lines=union_all(boundaries,grid_size=PRECISION)
+        region_geoms[int(k)]=region
+    sub_cells=[]
+    for (wx,wz),box in zip(RESERVED,boxes,strict=True):
+        centres=[(wx+dx,wz+dz) for dx in (-.75,0,.75) for dz in (-.75,0,.75)]
+        for cell in voronoi_polygons(MultiPoint(centres),extend_to=box,ordered=True).geoms:
+            clipped=set_precision(cell.intersection(footprint),PRECISION)
+            if clipped.area>=.001:
+                sub_cells.append((box,cell,clipped))
+    exterior={}
+    for k,region in region_geoms.items():
+        kept=region
+        for box in boxes:
+            if kept.intersects(box):
+                kept=kept.difference(box)
+        exterior[k]=set_precision(kept,PRECISION)
+    # Use the same precision grid and noded shared boundaries for top, bottom and
+    # risers. This also preserves the vertices where original facade materials change.
+    boundaries=[footprint.boundary]
+    for k,ext in exterior.items():
+        if not ext.is_empty:
+            boundaries.append(ext.boundary)
+    lines=union_all([*boundaries,*[cell.boundary for _,cell,_ in sub_cells]],grid_size=PRECISION)
     faces=[]
     for f in polygonize([lines]).geoms:
         site=f.representative_point()
         if not footprint.covers(site):
+            continue
+        box_match=[box for box in boxes if box.contains(site)]
+        if box_match:
+            box=box_match[0]
+            sub=[sc for sc in sub_cells if sc[0] is box and sc[2].contains(site)]
+            if not sub:
+                sub=[max([sc for sc in sub_cells if sc[0] is box],key=lambda sc:sc[2].intersection(f).area)]
+            cell=sub[0][2]
+            area={}
+            for k,region in region_geoms.items():
+                inter=region.intersection(cell).area
+                if inter>0:
+                    area[k]=area.get(k,0)+inter
+            if not area:
+                continue
+            label=max(area,key=lambda k:(area[k],-k))
+            if label>=0:
+                faces.append((orient_polygons(f),label))
             continue
         # recover the source Voronoi label, using the partition's actual jitter.
         q=np.array(site.coords[0])@basis.T
