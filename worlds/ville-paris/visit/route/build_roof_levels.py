@@ -101,7 +101,7 @@ def original_layout(scene, area):
     return footprint,sides,top,bottom
 
 
-def regions(footprint,pts,labels,terrace_index,terrace_buffer_m=.5):
+def regions(footprint,pts,labels,terrace_index,heights=None,terrace_buffer_m=.5):
     # The lowest coherent level is the terrace. It is bounded by the convex
     # hull of each connected cluster of its measured support, not by the
     # Voronoi interpolation across a reserved window, whose unsampled interior
@@ -143,10 +143,10 @@ def regions(footprint,pts,labels,terrace_index,terrace_buffer_m=.5):
     sub_cells=[]
     for (wx,wz),box in zip(RESERVED,boxes,strict=True):
         centres=[(wx+dx,wz+dz) for dx in (-.75,0,.75) for dz in (-.75,0,.75)]
-        for cell in voronoi_polygons(MultiPoint(centres),extend_to=box,ordered=True).geoms:
+        for centre,cell in zip(centres,voronoi_polygons(MultiPoint(centres),extend_to=box,ordered=True).geoms):
             clipped=set_precision(cell.intersection(footprint),PRECISION)
             if clipped.area>=.001:
-                sub_cells.append((box,cell,clipped))
+                sub_cells.append((box,cell,clipped,centre))
     exterior={}
     for k,region in region_geoms.items():
         kept=region
@@ -160,7 +160,7 @@ def regions(footprint,pts,labels,terrace_index,terrace_buffer_m=.5):
     for k,ext in exterior.items():
         if not ext.is_empty:
             boundaries.append(ext.boundary)
-    lines=union_all([*boundaries,*[cell.boundary for _,cell,_ in sub_cells]],grid_size=PRECISION)
+    lines=union_all([*boundaries,*[cell.boundary for _,cell,_,_ in sub_cells]],grid_size=PRECISION)
     faces=[]
     for f in polygonize([lines]).geoms:
         site=f.representative_point()
@@ -172,15 +172,48 @@ def regions(footprint,pts,labels,terrace_index,terrace_buffer_m=.5):
             sub=[sc for sc in sub_cells if sc[0] is box and sc[2].contains(site)]
             if not sub:
                 sub=[max([sc for sc in sub_cells if sc[0] is box],key=lambda sc:sc[2].intersection(f).area)]
-            cell=sub[0][2]
-            area={}
-            for k,region in region_geoms.items():
-                inter=region.intersection(cell).area
-                if inter>0:
-                    area[k]=area.get(k,0)+inter
-            if not area:
-                continue
-            label=max(area,key=lambda k:(area[k],-k))
+            centre=sub[0][3]
+            wx=(box.bounds[0]+box.bounds[2])/2.0
+            wz=(box.bounds[1]+box.bounds[3])/2.0
+            is_pinwheel=abs(centre[0]-wx)<.5 and abs(centre[1]-wz)<.5
+            if is_pinwheel:
+                corner_labels=[]
+                for (b,c,cl,ctr) in sub_cells:
+                    if b is not box:
+                        continue
+                    if abs(ctr[0]-wx)>.5 and abs(ctr[1]-wz)>.5:
+                        corner_area={}
+                        for k,region in region_geoms.items():
+                            inter=region.intersection(cl).area
+                            if inter>0:
+                                corner_area[k]=corner_area.get(k,0)+inter
+                        if corner_area:
+                            corner_labels.append(max(corner_area,key=lambda k:(corner_area[k],-k)))
+                if len(corner_labels)==4:
+                    median_h=float(np.median([heights[k] for k in corner_labels]))
+                    candidates=[k for k in region_geoms if k>=0]
+                    distance={k:abs(heights[k]-median_h) for k in candidates}
+                    best=min(distance.values())
+                    label=min((k for k in candidates if distance[k]==best),
+                              key=lambda k:(heights[k],k))
+                else:
+                    area={}
+                    for k,region in region_geoms.items():
+                        inter=region.intersection(cell).area
+                        if inter>0:
+                            area[k]=area.get(k,0)+inter
+                    if not area:
+                        continue
+                    label=max(area,key=lambda k:(area[k],-k))
+            else:
+                area={}
+                for k,region in region_geoms.items():
+                    inter=region.intersection(cell).area
+                    if inter>0:
+                        area[k]=area.get(k,0)+inter
+                if not area:
+                    continue
+                label=max(area,key=lambda k:(area[k],-k))
             if label>=0:
                 faces.append((orient_polygons(f),label))
             continue
@@ -270,21 +303,50 @@ def build_envelope(geometry,heights,datum,sides,cap,base):
                 edge_count[tuple(sorted([u,v]))]+=1
                 directed[u,v]+=1
                 fan[u].append((v,w))
-    bad=[e for e,count in edge_count.items() if count!=2 or directed[e]!=1]
+    # Four walls leaving a 4-way vertex (two diagonal faces at the same level, e.g.
+    # the pinwheel corner) overlap the shared vertical segment, so the segment is
+    # legitimately incident to four triangles. Every other edge stays at two.
+    def is_vertical(edge):
+        a,b=edge
+        xa,ya,za=xyz[a]
+        xb,yb,zb=xyz[b]
+        return abs(xa-xb)<1e-9 and abs(za-zb)<1e-9
+    bad=[]
+    for e,count in edge_count.items():
+        if directed[e]!=1:
+            bad.append(e)
+        elif count==2:
+            continue
+        elif count==4 and is_vertical(e):
+            continue
+        else:
+            bad.append(e)
     if bad:
         raise ValueError(f'{len(bad)} non-manifold or inconsistently oriented mesh edges: {[(xyz[a],xyz[b],edge_count[(a,b)]) for a,b in bad[:5]]}')
     for vertex_id,pairs in fan.items():
-        links=dict(pairs)
+        if len(set(pairs))!=len(pairs):
+            raise ValueError(f'Duplicate fan arcs at {xyz[vertex_id]}')
+        outdeg=Counter()
+        indeg=Counter()
+        for v,w in pairs:
+            outdeg[v]+=1
+            indeg[w]+=1
+        if any(outdeg[v]!=indeg[v] for v in set(outdeg)|set(indeg)):
+            raise ValueError(f'Unbalanced fan at {xyz[vertex_id]}')
+        # A 4-way column vertex fans into two arcs that meet at the column top;
+        # verify the union of arcs is one connected ring.
         start=pairs[0][0]
-        k=start
-        count=0
-        while True:
-            k=links[k]
-            count+=1
-            if k==start or count>len(pairs):
-                break
-        if count!=len(pairs):
-            raise ValueError(f'Non-manifold vertex at {xyz[vertex_id]}')
+        seen=set()
+        stack=[start]
+        while stack:
+            v=stack.pop()
+            for w in [w for a,w in pairs if a==v]:
+                if (v,w) in seen:
+                    continue
+                seen.add((v,w))
+                stack.append(w)
+        if len(seen)!=len(pairs):
+            raise ValueError(f'Disconnected fan at {xyz[vertex_id]}')
     return np.array(xyz),primitives,areas
 
 
@@ -305,7 +367,7 @@ def main():
     pts,labels,heights,stats,nvoid=levels(samples,datum)
     footprint,sides,cap,base=original_layout(scene,samples)
     terrace_index=int(np.argmin(heights))
-    geom=regions(footprint,pts,labels,terrace_index)
+    geom=regions(footprint,pts,labels,terrace_index,heights)
     xyz,triangles,areas=build_envelope(geom,heights,datum,sides,cap,base)
     parts=node_parts(scene,'collider/'+ROOF)
     parts.clear()
