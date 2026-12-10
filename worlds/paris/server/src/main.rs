@@ -32,6 +32,7 @@ fn main() -> anyhow::Result<()> {
     let mut street: Option<PathBuf> = None;
     let mut light_listen = "0.0.0.0:7883".to_owned();
     let mut horizon = 2.0f32;
+    let mut content_url = String::new();
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -39,6 +40,7 @@ fn main() -> anyhow::Result<()> {
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
+            "--content-url" => content_url = args.next().context("--content-url needs a URL")?,
             _ => rest.push(arg),
         }
     }
@@ -76,6 +78,24 @@ fn main() -> anyhow::Result<()> {
     http::serve(listener, tiles_folder, need)?;
     eprintln!("paris: light on port {port}, {horizon} s ahead");
     let world = ParisWorld { walk: Arc::new(walk), walkers, light_port: port, horizon };
-    let config = Config { world_name: "osage-paris".to_owned(), tick_hz: TICK_HZ, ..Config::default() };
+    // The cooked local origin of the Grenelle visit: the geodetic facts and
+    // the local frame convention (X east, Y up, Z south) are recorded in
+    // worlds/ville-paris/visit/export-block.md. They are the cooked facts,
+    // not a fresh survey. The height is the NGF-IGN69 datum every visit
+    // measures against. The local convention is not yet mapped to
+    // `EarthFrame.orientation` (open: see design/decisions.md).
+    let earth_frame = Some(osage_proto::v0::EarthFrame {
+        latitude_deg: 48.8557191467,
+        longitude_deg: 2.28755943222,
+        height_m: 36.78,
+        orientation: None,
+    });
+    let config = Config {
+        world_name: "osage-paris".to_owned(),
+        tick_hz: TICK_HZ,
+        content_base_url: content_url,
+        earth_frame,
+        ..Config::default()
+    };
     osage_server::cli::run_with(world, config, rest)
 }

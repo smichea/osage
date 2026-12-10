@@ -235,12 +235,12 @@ impl Gateway {
         let world = WorldDescriptor {
             name: self.config.world_name.clone(),
             tick_rate_hz: self.tick_hz,
-            content_base_url: String::new(),
+            content_base_url: self.config.content_base_url.clone(),
             source_offer: Some(SourceOffer {
                 url: self.config.source_url.clone(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             }),
-            earth_frame: None,
+            earth_frame: self.config.earth_frame,
         };
         ServerMessage {
             message: Some(server_message::Message::Welcome(Welcome {
