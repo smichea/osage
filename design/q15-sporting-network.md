@@ -255,3 +255,18 @@ python3 worlds/ville-paris/check-score-delivery.py "$out/webtransport"
 ```
 
 The local sources are `bench/out/agent-roadmap/s5-regional-score-q-0/receipt.json` (SHA-256 `c922699ac6e58dda50c9de569ccb02017b7b044d2526941fc8c01eaa0086a2b0`) and `s5-regional-score-q-4/receipt.json` under the same parent (`77de8e24650405fa24a614bf91a4c7045a391dac109a8b53c3aec369f7db41c3`). Each cell contains the latency observations for every revision. [Score trace analysis](../worlds/ville-paris/check-tag-score.py) · [QUIC recipient attribution](../worlds/ville-paris/check-score-delivery.py)
+
+## Reliable pose traffic at two and eight players
+
+Two local simulators each admitted half the moving players and one unanchored observer. The oracle warmed up each population, sent two numbered walking steps per player per tick and read 48 ticks on every socket, first under public visibility and then with the ordinary spatial policy. All players remained close enough to see one another. The public observers saw the players, while each spatial observer saw the global objects. The measurements are serialized protobuf envelope bytes at the SDK. [Reproduction and timing scope](../knowledge/algorithms/shared-region-tick.md#oracle)
+
+| Players + two observers | Mean reliable B/tick, explicit scale | Mean reliable B/tick, unit scale omitted | Reduction |
+|---|---:|---:|---:|
+| 2, public | 767.00 | 563.00 | 26.6% |
+| 8, public | 5,438.75 | 3,908.75 | 28.1% |
+| 2, spatial | 532.25 | 396.25 | 25.6% |
+| 8, spatial | 4,499.75 | 3,241.75 | 28.0% |
+
+These totals include all recipients. At eight players a nearby player's reliable average fell from 543.875 to 390.875 B/tick, or 11,726 B/s at 30 Hz after the change. Motion datagram volume was identical in both versions. For a nearby player in spatial mode it added 13,573 B/s, making 25,299 B/s across both channels before transport framing. The Q14 16,000 B/s comparison applies to volatile traffic. Counting both channels is necessary to budget the whole sporting session. [Q14 bandwidth measurements](q14-region-interest.md)
+
+Two repetitions of each encoding delivered 5,376 complete observed views in total. After the change, per-region update p95 ranged from 7.96 to 21.45 ms on the shared host. These short runs establish a payload saving. Their timing variability leaves the CPU effect unresolved. The comparison receipt is `bench/out/agent-roadmap/regional-sport-load/comparison.json`, SHA-256 `74016a62fd86071431ad9e942cd67864b21ce590c4568801bd285e4b7e18b26e`.
