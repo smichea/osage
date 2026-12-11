@@ -15,7 +15,10 @@
 //! [`Owner`] receives that session's intents and leaves with it. World
 //! systems go in [`RegionSet::World`].
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU16,
+};
 
 pub mod schema;
 
@@ -43,6 +46,11 @@ pub fn server_time_us() -> u64 {
 
 /// A world's rules: a Bevy plugin plus the component types it adds.
 pub trait WorldModule: Plugin {
+    /// Opt into per-session spatial replication. Existing worlds share the full region.
+    fn spatial_interest(&self) -> Option<SpatialInterest> {
+        None
+    }
+
     /// Reliable actions handled by this world. Unknown names are rejected by the region.
     fn actions(&self) -> &'static [&'static str] {
         &[]
@@ -132,6 +140,50 @@ encoded_map!(Volatile);
 /// The session whose intents drive this entity; the entity leaves with it.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Owner(pub u64);
+
+/// Spatial replication in the region's local X/Z plane. The square around an
+/// anchor includes cells within `radius_cells` on either axis.
+#[derive(Clone, Copy, Debug)]
+pub struct SpatialInterest {
+    pub cell_metres: NonZeroU16,
+    pub radius_cells: u8,
+}
+
+/// World-selected audience of a replicated entity. In a spatial world an
+/// entity without this component is hidden, including from its owner.
+#[derive(Component, Clone, Debug)]
+pub struct ReplicatedVisibility {
+    pub reach: Reach,
+    pub audience: Audience,
+}
+
+/// Which selectors can include an authorized entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Global,
+    Nearby,
+    NearbyOrSubscribed,
+}
+
+#[derive(Clone, Debug)]
+pub enum Audience {
+    Everyone,
+    Sessions(BTreeSet<u64>),
+}
+
+impl Audience {
+    pub fn permits(&self, session: u64) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::Sessions(sessions) => sessions.contains(&session),
+        }
+    }
+}
+
+/// World-selected anchor entity ID per session. The region resolves its
+/// authoritative transform and checks its audience before using its cells.
+#[derive(Resource, Default)]
+pub struct InterestAnchors(pub BTreeMap<u64, u64>);
 
 /// The current region tick, as stamped on state datagrams.
 #[derive(Resource, Default, Clone, Copy, Debug)]

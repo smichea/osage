@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
     let mut light_listen = "0.0.0.0:7883".to_owned();
     let mut horizon = 2.0f32;
     let mut content_url = String::new();
+    let mut spatial_interest = false;
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -45,6 +46,7 @@ fn main() -> anyhow::Result<()> {
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
+            "--visit-spatial-interest" => spatial_interest = true,
             "--visit-manifest" => visit_manifest = Some(args.next().context("--visit-manifest needs a file")?.into()),
             "--content-url" => content_url = args.next().context("--content-url needs a URL")?,
             _ => rest.push(arg),
@@ -77,8 +79,12 @@ fn main() -> anyhow::Result<()> {
             content_base_url: content_url,
             ..Config::default()
         };
+        if spatial_interest {
+            return osage_server::cli::run_with(osage_world_paris::SpatialParis(world), config, rest);
+        }
         return osage_server::cli::run_with(world, config, rest);
     }
+    anyhow::ensure!(!spatial_interest, "--visit-spatial-interest requires --visit-manifest");
     anyhow::ensure!(door_path.is_none(), "--visit-door-store requires --visit-manifest");
     let street = match street {
         Some(folder) => folder,
