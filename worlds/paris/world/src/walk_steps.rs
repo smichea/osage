@@ -59,6 +59,14 @@ impl Authority {
         true
     }
 
+    pub(crate) fn advance_one(&mut self, walk: &Walk, feet: &mut Vec3, heading: &mut f32) -> bool {
+        let Some(input) = self.pending.pop_front() else { return false };
+        *feet = walk.step(*feet, &input, DT);
+        *heading = input.heading;
+        self.applied += 1;
+        true
+    }
+
     pub(crate) fn advance(&mut self, walk: &Walk, feet: &mut Vec3, heading: &mut f32, seconds: f32) {
         // Tick jitter can delay a packet. Only elapsed simulation time pays for catch-up.
         if seconds <= 0. {
@@ -68,10 +76,9 @@ impl Authority {
         // Recover an interrupted input stream over several world ticks. Taking all
         // saved credit in one tick could move a capsule over a metre between snapshots.
         for _ in 0..(self.credit as usize).min(4) {
-            let Some(input) = self.pending.pop_front() else { break };
-            *feet = walk.step(*feet, &input, DT);
-            *heading = input.heading;
-            self.applied += 1;
+            if !self.advance_one(walk, feet, heading) {
+                break;
+            }
             self.credit -= 1.;
         }
     }

@@ -159,3 +159,24 @@ Reproduce both conditions with the same populated-corridor command and executabl
 
 
 A separate five-second-per-phase S5/WT compatibility run enabled both CPU placement and pose recording. It verified 32 sessions, checked thread masks 39 times, and retained 1,148 authoritative ticks and 1,142 received envelopes for the first player, including 4,718 accepted passer transforms. The observer had zero foreign references. The older two-player command form also ran with both features, and the pre-scheduling executable at `85041b2` worked with the updated driver on both spatial and public WebSocket trials. The combined run receipt has SHA-256 `87ea361c3f8f720a9eecd13b53d83d13fb02147e92e6fb66b7d1a7e812794d46`, and its pose trace has SHA-256 `613bd18c5aa4729291d75ebd97df063e6cebffff424e5bd5534b3ece6a220287`.
+
+## Two 60 Hz walker substeps on the populated quay
+
+The original corridor clients send `paris.stroll/1`. In the original Paris schedule, each 30 Hz region tick ran the controlled walkers' height-grid collision and the autonomous passers' avoidance once using the elapsed Bevy frame time. The 60 Hz input prediction path only served clients that sent numbered inputs. The visit server now offers `--visit-fixed-walk`. The matching corridor driver flag `--fixed-walk` runs two interleaved 1/60 s steps of the actual walkers and passers before each replication. This is Paris kinematic collision on the height grid. Rigid-body contacts and the mapped boulevard junction require separate fixtures.
+
+One S5/WebTransport trial used the same 31 player sessions, unanchored observer and 32 quay passers. All 65 replicated entities were present on every measured tick. The server coordinator, Bevy pool and gateway used CPUs 4–7; the load generator used CPUs 0–3 and 8–11. The driver audited the thread placement 86 times. The shared laptop had concurrent builds, with one-minute load averages of 31.47 at entry and 25.01 at exit. This trial measures the workload and its clock on this host. The four-dedicated-vCPU gate remains open.
+
+| 20 s phase | Region ticks / actual substeps | Simulated seconds | Player / passer body steps | Distance travelled by all players / passers (m) | Observed ticks/s | Tick wall p95 / p99 (ms) | Region + Bevy CPU p99 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Stationary players | 595 / 1,190 | 19.833 | 36,890 / 38,080 | 0.00 / 840.39 | 29.75 | 22.17 / 30.09 | 7.56 |
+| Moving players | 560 / 1,120 | 18.667 | 34,720 / 35,840 | 2,306.58 / 798.28 | 28.00 | 44.55 / 67.26 | 7.94 |
+
+Every measured tick reported two completed substeps, 1/30 s simulated, 62 controlled-walker steps and 64 passer steps. The driver counts the body steps and distances inside the two movement systems. Fixed time advances with completed ticks, including on a late host. Over the 40 s of observation, the region advanced 38.5 s of simulation. The 25 ms wall budget was exceeded on 20 stationary and 85 moving ticks. During the moving tick at the wall p99, the coordinator ran for 0.90 ms and spent 15.98 ms runnable, and the Bevy workers used 5.70 ms of CPU and accumulated 87.40 ms of overlapping runnable waits. The worst player received 13,694 / 13,865 state B/s at p95 across one-second windows; the observer received zero foreign entity references.
+
+Add `--fixed-walk --policy spatial --profile s5 --transport wt --players 31 --seconds 20 --server-cpus 4-7 --client-cpus 0-3,8-11` to the populated-corridor command above on this host. Source revision `09dc5b0`, release executable SHA-256 `d4157e7166970a2bfb58004e3316846e1af765f8104c67726d333b8e69b27495`, JSON receipt SHA-256 `70a5ba4acc647b6f49e4cef5019823572b4d38cbf7f5dc4ea656489f594d29a4`.
+
+### Recovery of numbered player inputs
+
+The quay profile above uses ordinary velocity intents. A separate region-harness regression runs the production `Prediction` and numbered `paris.walk_steps/1` inputs on a flat grid at walking speed (1.4 m/s). After ten warmup ticks, the harness drops every input for two seconds and then immediately delivers input and snapshots for three seconds. The client continues generating 60 inputs per second. Both schedules reach the bounded history of 48 unacknowledged commands during the loss.
+
+The original scheduler can spend stored credit on four commands per region tick. It returned to its pre-cut lag of one command after 23 ticks (0.767 s); the final predicted-to-authoritative distance was 0.02333 m. The fixed scheduler consumed two commands per tick during recovery while the player generated two more. It still had 46 outstanding after three seconds, representing 0.767 s and 1.07334 m on the straight route. Fixed walk remains opt-in. Qualifying numbered players for the 0.10 m prediction target and post-outage recovery requires a way to drain or reconcile this backlog plus a new transport trial. Reproduce with `cargo test -p osage-paris-server --test fixed_walk -- --nocapture`.

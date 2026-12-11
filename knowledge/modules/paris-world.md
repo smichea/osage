@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/paris/world
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, streaming, light]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-18T13:40:00Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:11:38Z" }
 ---
 
 # Purpose
@@ -29,7 +29,9 @@ With `paris-server --visit-manifest PATH --visit-spatial-interest`, the shared v
 
 The street header can supply endpoint pairs, for example `"patrols": [[[1,1],[5,1]]]` in horizontal X/Z metres. A resident may instead carry its own horizontal collision radius in metres, for example `{"ends":[[2,3],[12,3]],"collision_radius_m":0.35}`. The replicated walker advertises a custom radius. An absent radius denotes 0.20 m, as used by legacy endpoint pairs and controlled players. The server [finds a supported route around static obstacles](/algorithms/walk-grid-routing.md) for each pair. Without the field, a grid with space for two crossing routes near the entrance gets two [autonomous passers](/algorithms/pedestrian-encounters.md). It advances them after player movement and replicates their transforms and walker appearance. Only session walkers request light tiles.
 
-Admission runs between the player step and the passer step (D-233). A joining body must clear the current positions of people at the entrance and the positions assigned earlier in the same tick. Paris tries the session's preferred spiral, the start, then supported grid centres within 3.8 m of it, nearest first. When all candidates are occupied, the session receives world updates and waits in arrival order. Leaving cancels its pending admission. A map with no valid entrance can keep every player waiting indefinitely. [Server admission](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/arrivals.rs)
+In the default schedule, admission runs between the player step and the passer step (D-233). A joining body must clear the current positions of people at the entrance and the positions assigned earlier in the same tick. Paris tries the session's preferred spiral, the start, then supported grid centres within 3.8 m of it, nearest first. When all candidates are occupied, the session receives world updates and waits in arrival order. Leaving cancels its pending admission. A map with no valid entrance can keep every player waiting indefinitely. [Server admission](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/arrivals.rs)
+
+With `paris-server --visit-manifest FILE --content-url URL/ --visit-fixed-walk`, the region admits arrivals once and advances all controlled walkers and autonomous passers twice before replicating. Each substep uses 1/60 s of simulated time for the walk-grid collision and crowd avoidance. The second substep sees the positions and velocities from the first. Numbered inputs apply at most one queued command per substep. After a two-second interruption this limits recovery during continuous 60 Hz input; the three-second recovery test observed 46 outstanding commands and 1.07 m between client prediction and authority. The shared visit requires a 30 Hz region with this option. The populated-corridor driver selects the same schedule with `--fixed-walk` and checks body counts, distances and simulated time at each measured tick. [Walk schedule](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/fixed_walk.rs)
 
 Run `cargo test -p osage-paris-server --test arrivals` to replay two observers joining a street at different times, 32 simultaneous player arrivals and a single-place entrance. With the Bistro grid installed, set `OSAGE_PARIS_WALK_DIR` to its directory and pass `-- --include-ignored` to include the exported street.
 

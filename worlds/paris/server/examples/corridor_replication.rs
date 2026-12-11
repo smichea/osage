@@ -20,10 +20,12 @@ use osage_server::{
     Config,
     world::{
         Replicated, SpatialInterest, TypeSpec, WorldModule,
-        bevy::prelude::{App, First, Last, Plugin, Query, With},
+        bevy::prelude::{App, First, Last, Plugin, Query, Res, With},
     },
 };
-use osage_world_paris::{ParisWorld, SpatialParis, TICK_HZ, Walkers, door::DoorStore, proto, types};
+use osage_world_paris::{
+    FixedParisWalk, ParisWorld, SpatialParis, TICK_HZ, WalkTick, Walkers, door::DoorStore, proto, types,
+};
 use prost::Message;
 use serde_json::{Value, json};
 use std::{
@@ -39,6 +41,7 @@ struct TickSample {
     elapsed_us: u64,
     entities: usize,
     cpu: tick_profile::Cpu,
+    walk: Option<WalkTick>,
 }
 
 #[derive(Clone, Default)]
@@ -66,10 +69,19 @@ impl<W: WorldModule> Plugin for Measured<W> {
         let before = start.clone();
         let samples = self.samples.clone();
         app.add_systems(First, move |_: NonSendMarker| before.lock().unwrap().begin().expect("begin region tick"));
-        app.add_systems(Last, move |_: NonSendMarker, population: Query<(), With<Replicated>>| {
-            let (end, elapsed_us, cpu) = start.lock().unwrap().end().expect("end region tick");
-            samples.0.lock().unwrap().push(TickSample { end, elapsed_us, entities: population.iter().count(), cpu });
-        });
+        app.add_systems(
+            Last,
+            move |_: NonSendMarker, population: Query<(), With<Replicated>>, walk: Option<Res<WalkTick>>| {
+                let (end, elapsed_us, cpu) = start.lock().unwrap().end().expect("end region tick");
+                samples.0.lock().unwrap().push(TickSample {
+                    end,
+                    elapsed_us,
+                    entities: population.iter().count(),
+                    walk: walk.map(|w| *w),
+                    cpu,
+                });
+            },
+        );
     }
 }
 
@@ -100,10 +112,45 @@ fn start<W: WorldModule>(
         .spawn(move || {
             tick_profile::pin_server().expect("region affinity");
             let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
-            osage_server::cli::run_with(Measured { world, samples, globals, manifest, trace }, config, [])
-                .expect("gateway and region");
+            let world = Measured { world, samples, globals, manifest, trace };
+            if fixed_walk() {
+                osage_server::cli::run_with(FixedParisWalk(world), config, [])
+            } else {
+                osage_server::cli::run_with(world, config, [])
+            }
+            .expect("gateway and region");
         })
         .expect("region thread");
+}
+
+fn fixed_walk() -> bool {
+    std::env::var_os("OSAGE_CORRIDOR_FIXED_WALK").is_some()
+}
+
+fn measured_walk(ticks: &[&TickSample], players: usize, movement: bool) -> Result<Option<Value>> {
+    if !fixed_walk() {
+        return Ok(None);
+    }
+    let mut total = WalkTick::default();
+    for tick in ticks {
+        let step = tick.walk.context("fixed walk did not run")?;
+        ensure!(
+            step.substeps == 2 && (step.simulated_seconds - 1. / f64::from(TICK_HZ)).abs() < 1e-8,
+            "wrong number or duration of physical substeps"
+        );
+        ensure!(step.player_steps == 2 * players && step.passer_steps == 2 * 32, "missing walker substep");
+        total.substeps += step.substeps;
+        total.player_steps += step.player_steps;
+        total.passer_steps += step.passer_steps;
+        total.simulated_seconds += step.simulated_seconds;
+        total.player_distance_m += step.player_distance_m;
+        total.passer_distance_m += step.passer_distance_m;
+    }
+    ensure!(total.passer_distance_m > 0. && (!movement || total.player_distance_m > 0.), "missing motion");
+    Ok(Some(json!({"model":"height-grid kinematics and crowd avoidance","step_hz":2*TICK_HZ,
+        "substeps":total.substeps,"simulated_seconds":total.simulated_seconds,
+        "player_steps":total.player_steps,"passer_steps":total.passer_steps,
+        "player_distance_m":total.player_distance_m,"passer_distance_m":total.passer_distance_m})))
 }
 
 fn position(world: &World, entity: Option<u64>) -> Option<[f32; 2]> {
@@ -382,7 +429,7 @@ async fn main() -> Result<()> {
         let population = measured.iter().map(|tick| tick.entities).collect::<std::collections::BTreeSet<_>>();
         ensure!(population.iter().copied().eq([32 + 2 + players]), "wrong replicated population: {population:?}");
         timing.push(json!({"phase":name,"ticks":micros.len(),"scheduler":tick_profile::summarise(&measured,phase.as_secs_f64()),"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99),
-          "max_us":micros.last(),"replicated_entities":population}));
+          "max_us":micros.last(),"walk_physics":measured_walk(&measured,players,i==1)?,"replicated_entities":population}));
     }
     println!(
         "CORRIDOR {}",
