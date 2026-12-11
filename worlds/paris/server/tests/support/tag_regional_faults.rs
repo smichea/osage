@@ -88,6 +88,13 @@ async fn a_tag_committed_before_shooter_loss_replays_on_the_new_connection() {
     let committed = score(&t.b, target);
     assert_eq!((committed.times_tagged, committed.last_tag_revision), (1, 1));
     stop(&mut t.a_process);
+    // Retrieve the original decision on the surviving gateway while A is still down.
+    let mut alternate = Peer::connect(&mut t.b_process, t.b_address, Role::Player, "left").await;
+    assert_eq!(alternate.identity, t.a.identity);
+    queue(&mut alternate, actor, 303, &shot).await;
+    t.site.release();
+    let alternate_receipt = reply(&mut alternate, 303).await;
+    assert_eq!(alternate_receipt.status(), ActionStatus::Ok, "{alternate_receipt:?}");
     replace_shooter(&mut t).await;
     t.site.release();
     tokio::join!(t.a.at(t.site.tick), t.b.at(t.site.tick));
@@ -96,6 +103,7 @@ async fn a_tag_committed_before_shooter_loss_replays_on_the_new_connection() {
     t.site.release();
     let (r, ()) = tokio::join!(reply(&mut t.a, 302), t.b.at(t.site.tick));
     assert_eq!(r.status(), ActionStatus::Ok, "{r:?}");
+    assert_eq!(r.result, alternate_receipt.result, "receipt bytes must survive a change of gateway and process");
     let outcome = proto::TagResult::decode(r.result.as_slice()).unwrap();
     assert_eq!(outcome.decision(), proto::tag_result::Decision::Tagged);
     assert_eq!((outcome.target, outcome.revision, outcome.commit_tick), (target, 1, commit_tick));
