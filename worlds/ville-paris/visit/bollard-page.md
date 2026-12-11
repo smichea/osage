@@ -40,3 +40,18 @@ node worlds/ville-paris/visit/route/check-bollard-contact.mjs "$MANIFEST" sdk-wa
 node worlds/ville-paris/visit/route/check-bollard-contact.mjs "$MANIFEST" sdk-walk.log \
   target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm
 ```
+
+## Keyboard prediction in the shipped Wasm
+
+Run the page oracle twice with a built application root containing the Wasm and the bundled worker. Each invocation creates a fresh browser profile, region, journal and isolated loopback network.
+
+```sh
+python3 worlds/ville-paris/check-bollard-page.py "$BUILT_ROOT" "$SERVER" "$MANIFEST" "$OUTPUT/main" --motion
+python3 worlds/ville-paris/check-bollard-page.py "$BUILT_ROOT" "$SERVER" "$MANIFEST" "$OUTPUT/worker" --motion --walk-worker
+```
+
+After the two framebuffer captures at the original camera, Chromium focuses the walk canvas and sends trusted W+A input toward the fallen post. The CDP observer hashes the bytes passed to the actual WebAssembly compiler, checks the resulting module's identity at instantiation and records the original `motion_step` return buffer. In worker mode the page passes this same module to the production worker. Its own debugger context checks that its instance uses the module delivered in that message. The observer delegates each export call to the original implementation. The Wasm, regional server and worker bundle execute from their regular paths. [Motion observer](route/observe-bollard-kernel.mjs)
+
+On manifest `25453c59cb3ae019b072d4c05d54819b46c2966173e7f8b45f83f0968fb38949`, each predictor recorded seven nearby calls returning horizontal motion during keyboard input. The first call started 0.415 m from the upright anchor on the main thread and 0.396 m from it in the worker. Both used the detached geometry, and both sessions recovered bollard 1001 at revision one after reload. This counts export invocations during prediction, including possible pending-input replay. Authoritative accuracy at numbered server acknowledgements is covered separately by the paired replay.
+
+The receipts are `bench/out/agent-roadmap/grenelle-mutable-bollard/page-motion-keys-{main,worker}/receipt.json`. The application binary `target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm` had SHA-256 `84f52de31e30121b1ab7d80580397cc4f528a4a923c71bb48d20086302c16ee5`, the worker `bench/out/walk-worker/walk-worker.bundle.js` had `9be57c95b4c5577420d22d09183e210136e43e594f066f95908bcd85bb86aabd`, and the server used for both sessions (`bench/out/agent-roadmap/grenelle-mutable-bollard/paris-server-with-contact`) had `fc19185c54969ae39c40aa9432341894e8fcc703c4b06837f216aa57a9075658`.

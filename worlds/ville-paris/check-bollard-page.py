@@ -28,6 +28,7 @@ def main():
         parser.add_argument(name, type=lambda s: Path(s).resolve())
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--walk-worker", action="store_true", help="Use the production worker for local walk prediction")
+    parser.add_argument("--motion", action="store_true", help="Trace trusted keyboard steps inside the application Wasm")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.inside:
@@ -50,7 +51,7 @@ def main():
         TOOLS["wait_http"](site + "/route.html", host)
         flags = [args.server, "--visit-manifest", args.manifest, "--content-url", site + "/"]
         ledger = tmp / "ledger"
-        journal = tmp / "bollard"
+        journal = tmp / "bollard.json"
         subprocess.run([*flags, "--create-entity-id-ledger", ledger, "1000", "32"], check=True, capture_output=True)
         region = TOOLS["managed"](stack, args.output / "region.log", *flags, "--visit-fixed-walk", "--trust-dev-issuer",
                                   "--entity-id-ledger", ledger, "--visit-bollard-store", journal,
@@ -60,6 +61,9 @@ def main():
                                          "A1", "osage-paris", "60"], text=True).strip()
         browser = TOOLS["start_browser"](stack, args, tmp, "bollard")
         probe = HERE / "visit/route/check-bollard-page.mjs"
+        wasm = args.built_root / "target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm"
+        if args.motion:
+            env["OSAGE_BOLLARD_WASM_SHA256"] = digest(wasm)
         out = subprocess.check_output(["node", probe, TOOLS["DEBUGGER"], site, TOOLS["GATEWAY"], recipe, args.output,
                                        "worker" if args.walk_worker else "main"],
                                       text=True, env=dict(env, OSAGE_BOLLARD_CREDENTIAL=token), timeout=130)
@@ -74,6 +78,9 @@ def main():
         if args.walk_worker:
             worker = args.built_root / "bench/out/walk-worker/walk-worker.bundle.js"
             report["worker_sha256"] = hashlib.sha256(worker.read_bytes()).hexdigest()
+        if args.motion:
+            report["motion"].update(wasm_path=str(wasm), server_path=str(args.server),
+                                    observer_sha256=digest(probe.with_name("observe-bollard-kernel.mjs")))
         report["screenshots_sha256"] = {label: digest(args.output / f"{label}.png")
                                         for label in ("anchored", "detached", "rejoined")}
         report["probe_sha256"] = digest(probe)

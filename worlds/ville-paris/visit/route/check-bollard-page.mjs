@@ -3,13 +3,16 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {kernelObserver,driveToBollard} from './observe-bollard-kernel.mjs';
 import {openTab} from './browser-tab.mjs';
 
 const [debug,site,gateway,recipeFile,out,mode]=process.argv.slice(2);
 const spec=JSON.parse(await readFile(recipeFile,'utf8'));
 const token=process.env.OSAGE_BOLLARD_CREDENTIAL;
 const errors=[];
+const kernel=process.env.OSAGE_BOLLARD_WASM_SHA256 && kernelObserver();
 const tab=await openTab(debug,(method,event)=>{
+  kernel?.event(method,event);
   if(method==='Runtime.exceptionThrown')errors.push(event.exceptionDetails.exception?.description||event.exceptionDetails.text);
 });
 const {call,evaluate,waitFor}=tab;
@@ -149,6 +152,7 @@ async function sample(label,revision) {
 try {
   await call('Runtime.enable');await call('Page.enable');
   await call('Emulation.setDeviceMetricsOverride',{width:960,height:640,deviceScaleFactor:1,mobile:false});
+  if(kernel)await kernel.install(tab);
   const url=new URL('/route.html',site);url.search=new URLSearchParams({world:gateway,transport:'websocket'});
   if(mode==='worker')url.searchParams.set('walk-worker','1');
   await call('Page.navigate',{url:url.href});await enter();await sample('anchored','0');
@@ -163,6 +167,7 @@ try {
   assert.notEqual(data.anchored.maskSha256,data.detached.maskSha256);
   assert(data.anchored.eye.every((v,i)=>Math.abs(v-data.detached.eye[i])<.001));
   assert.deepEqual(data.anchored.camera,data.detached.camera);
+  if(kernel)data.motion=await driveToBollard(tab,kernel,mode,process.env.OSAGE_BOLLARD_WASM_SHA256,spec,data.detached);
   await call('Page.reload',{ignoreCache:false});await enter();await sample('rejoined','1');
   assert.notEqual(data.rejoined.session,data.anchored.session);
   assert(data.rejoined.states.some(s=>s.kind==='entityEnter'&&s.target===action.target&&s.revision==='1'));

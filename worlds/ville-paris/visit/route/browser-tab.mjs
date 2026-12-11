@@ -15,10 +15,10 @@ export async function openTab(debug, onEvent) {
     pending.delete(event.id);
     event.error ? reject(Error(event.error.message)) : resolve(event.result);
   };
-  function call(method, params={}) {
+  function call(method, params={}, sessionId) {
     return new Promise((resolve, reject) => {
       pending.set(++next,{resolve,reject});
-      socket.send(JSON.stringify({id:next,method,params}));
+      socket.send(JSON.stringify({id:next,method,params,sessionId}));
     });
   }
   async function evaluate(expression) {
