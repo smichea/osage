@@ -347,3 +347,26 @@ fn operator_probes_report_contention_without_reading_an_uncommitted_view() {
     assert_eq!(WalkerCoordinator::try_status(path()).unwrap(), status);
     assert_eq!(WalkerCoordinator::try_owner_at(path(), 77, 11).unwrap_err().kind(), io::ErrorKind::NotFound);
 }
+
+#[test]
+fn stopping_an_independent_peer_interrupts_a_contended_update_without_writing() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+    let site = Site::new();
+    let mut cfg = site.b.clone();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    cfg.cancel = Some(cancelled.clone());
+    let old = fs::read(&site.path).unwrap();
+    let _holder = site.a.file.transaction().unwrap();
+    let (send, done) = std::sync::mpsc::sync_channel(1);
+    let thread = std::thread::spawn(move || {
+        let result: io::Result<()> = cfg.update(|_| panic!("cancelled update ran under a foreign lock"));
+        send.send(result).unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(10));
+    cancelled.store(true, Ordering::Release);
+    let error = done.recv_timeout(Duration::from_secs(2)).expect("worker stopped under contention").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    thread.join().unwrap();
+    assert_eq!(fs::read(&site.path).unwrap(), old);
+}

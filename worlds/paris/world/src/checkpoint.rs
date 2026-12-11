@@ -62,6 +62,10 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+/// A dedicated peer world contains one already-admitted imported actor and cannot allocate IDs.
+#[derive(Resource)]
+pub(crate) struct ImportedLedger(pub [u8; 16]);
+
 fn binding(world: &World) -> io::Result<([u8; 32], [u8; 16])> {
     if !world.contains_resource::<WalkTick>() {
         return Err(invalid("walker checkpoint requires fixed Paris walking"));
@@ -70,8 +74,11 @@ fn binding(world: &World) -> io::Result<([u8; 32], [u8; 16])> {
         .get_resource::<Light>()
         .and_then(|l| l.manifest_sha256)
         .ok_or_else(|| invalid("missing walker manifest"))?;
-    let (namespace, _) =
-        world.resource::<EntityIds>().recovery_namespace().ok_or_else(|| invalid("missing walker ID ledger"))?;
+    let namespace = world
+        .get_resource::<EntityIds>()
+        .and_then(|ids| ids.recovery_namespace().map(|(ns, _)| ns))
+        .or_else(|| world.get_resource::<ImportedLedger>().map(|binding| binding.0))
+        .ok_or_else(|| invalid("missing walker ID ledger"))?;
     Ok((manifest, namespace))
 }
 
@@ -203,7 +210,10 @@ impl WalkerCheckpoint {
                 return Err(invalid("walker checkpoint conflicts with a local identity"));
             }
         } else {
-            world.resource::<EntityIds>().validate_shared_id(namespace, self.actor)?;
+            world
+                .get_resource::<EntityIds>()
+                .ok_or_else(|| invalid("worker cannot admit another walker"))?
+                .validate_shared_id(namespace, self.actor)?;
         }
         let transform = transform_from_proto(&self.transform);
         let ids = *world.resource::<Ids>();

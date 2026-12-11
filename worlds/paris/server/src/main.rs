@@ -85,14 +85,15 @@ fn main() -> anyhow::Result<()> {
     let mut contact_region = None;
     let mut contact_store: Option<PathBuf> = None;
     let mut walker_region = None;
+    let mut independent_peer = false;
     let mut walker_store: Option<PathBuf> = None;
     let mut tick_file = None;
     let mut ledger_path = None;
     let mut tag_history = None;
     let mut tag_region = None;
     let mut pair_tag_changes = false;
-    let mut tag_peer = None;
     let mut tick_group = false;
+    let mut tag_peer = None;
     let mut tag_gate_region = None;
     let mut tag_course: Option<PathBuf> = None;
     let mut tag_store: Option<PathBuf> = None;
@@ -132,8 +133,8 @@ fn main() -> anyhow::Result<()> {
                 anyhow::ensure!(tag_history.is_none(), "duplicate --visit-tag-history");
                 tag_history = Some(PathBuf::from(args.next().context("--visit-tag-history needs a file")?));
             }
-            "--visit-tag-pair-writes" => pair_tag_changes = true,
             "--visit-tag-tick-group" => tick_group = true,
+            "--visit-tag-pair-writes" => pair_tag_changes = true,
             "--visit-tag-region" => {
                 anyhow::ensure!(tag_region.is_none(), "duplicate --visit-tag-region");
                 tag_region = Some(args.next().context("--visit-tag-region needs a name")?);
@@ -161,6 +162,7 @@ fn main() -> anyhow::Result<()> {
                 anyhow::ensure!(contact_store.is_none(), "duplicate --visit-contact-store");
                 contact_store = Some(args.next().context("--visit-contact-store needs a journal path")?.into());
             }
+            "--visit-walker-independent-peer" => independent_peer = true,
             "--visit-walker-region" => {
                 anyhow::ensure!(walker_region.is_none(), "duplicate --visit-walker-region");
                 walker_region = Some(args.next().context("--visit-walker-region needs a logical region name")?);
@@ -197,9 +199,9 @@ fn main() -> anyhow::Result<()> {
         "tag requires both --visit-tag-course and --visit-tag-store"
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
+    anyhow::ensure!(!(tick_group && pair_tag_changes), "choose one score grouping mode");
     anyhow::ensure!(
         !(pair_tag_changes || tick_group) || (tag_region.is_some() && tag_course.is_some()),
-    anyhow::ensure!(!(tick_group && pair_tag_changes), "choose one score grouping mode");
         "--visit-tag-pair-writes needs a regional sporting visit"
     );
     let regional_tag = regional_tag::RegionalTag::configured(
@@ -245,6 +247,10 @@ fn main() -> anyhow::Result<()> {
             );
         }
     }
+    anyhow::ensure!(
+        !independent_peer || walker_store.is_some() && contact_store.is_none() && tag_course.is_none(),
+        "--visit-walker-independent-peer requires a walker store and a visit without sporting or contact simulation"
+    );
     if walker_store.is_some() {
         anyhow::ensure!(
             fixed_walk && visit_manifest.is_some(),
@@ -297,13 +303,16 @@ fn main() -> anyhow::Result<()> {
             _ => None,
         };
         let handoff = match (walker_store, walker_region) {
-            (Some(store), Some(region)) => Some(WalkerCoordinator::open(
-                store,
-                region,
-                visit.digest,
-                ledger_path.clone().expect("checked walker ledger"),
-                tick_file.expect("checked walker clock"),
-            )?),
+            (Some(store), Some(region)) => Some(
+                WalkerCoordinator::open(
+                    store,
+                    region,
+                    visit.digest,
+                    ledger_path.clone().expect("checked walker ledger"),
+                    tick_file.expect("checked walker clock"),
+                )?
+                .with_independent_peer(independent_peer),
+            ),
             _ => None,
         };
         let door = door_path
@@ -335,6 +344,7 @@ fn main() -> anyhow::Result<()> {
             absolute_region_deadlines: absolute_deadlines,
             websocket_nodelay: tag_course.is_some(),
             independent_pairing: pair_tag_changes.then_some(regional_tag::SCORE_PAIR),
+            independent_tick_group: tick_group.then_some(regional_tag::SCORE_PAIR),
             ..Config::default()
         };
         if let (Some(course_path), Some(journal_path)) = (tag_course, tag_store) {
@@ -344,7 +354,6 @@ fn main() -> anyhow::Result<()> {
             let mut course: TagCourse = serde_json::from_slice(&bytes)?;
             let digest = visit::hex(&visit.digest);
             course.validate(&digest).map_err(anyhow::Error::msg)?;
-            independent_tick_group: tick_group.then_some(regional_tag::SCORE_PAIR),
             let binding = format!("{digest}/{}", visit::hex(&Sha256::digest(&bytes)));
             let (store, history) = if let Some(regional) = regional_tag {
                 let (score, history) = regional.open(journal_path, &binding, &mut course)?;

@@ -419,6 +419,8 @@ pub struct WalkerCoordinator {
     context: Context,
     lease: Arc<File>,
     generation: u64,
+    independent_peer: bool,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl WalkerCoordinator {
@@ -457,7 +459,13 @@ impl WalkerCoordinator {
             mark.generation.checked_add(1).ok_or_else(|| invalid("walker region generation exhausted"))?;
         let generation = mark.generation;
         file.save(&record)?;
-        Ok(Self { file, region, context, lease: Arc::new(lease), generation })
+        Ok(Self { file, region, context, lease: Arc::new(lease), generation, independent_peer: false, cancel: None })
+    }
+
+    /// From the first verified remote image, process this non-home member's walker ticks independently.
+    pub fn with_independent_peer(mut self, enabled: bool) -> Self {
+        self.independent_peer = enabled;
+        self
     }
 
     pub fn wrap<W: WorldModule>(self, world: W) -> impl WorldModule {
@@ -792,7 +800,19 @@ impl WalkerCoordinator {
     }
 
     fn update<T>(&self, f: impl FnOnce(&mut Record) -> io::Result<T>) -> io::Result<T> {
-        let _txn = self.file.transaction()?;
+        let _txn = if self.cancel.is_some() {
+            loop {
+                self.check_running()?;
+                match self.file.try_transaction() {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(2))
+                    }
+                    result => break result?,
+                }
+            }
+        } else {
+            self.file.transaction()?
+        };
         let mut r = read(&self.file)?;
         if r.context != self.context || r.regions.get(&self.region).map(|v| v.generation) != Some(self.generation) {
             return Err(invalid("retired walker membership or journal binding"));
@@ -800,6 +820,13 @@ impl WalkerCoordinator {
         let result = f(&mut r)?;
         self.file.save(&r)?;
         Ok(result)
+    }
+
+    fn check_running(&self) -> io::Result<()> {
+        if self.cancel.as_ref().is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "walker peer stopping"));
+        }
+        Ok(())
     }
 
     fn acknowledge(&self, epoch: u64, image: &Image) -> io::Result<()> {

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Repeated ownership changes at the same line, with the traveller's real socket fixed on A.
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+
 use super::{Peer, Trial, proto};
 use osage_sdk::{components, types};
 use std::fs;
@@ -46,6 +49,15 @@ async fn crossing_line(site: &mut Trial, a: &mut Peer, reference: &mut Peer, act
 #[tokio::test]
 async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_tick() {
     let count = std::env::var("OSAGE_WALKER_TRANSFERS").map(|value| value.parse::<u64>().unwrap()).unwrap_or(4);
+    crossings(count, false).await;
+}
+
+#[tokio::test]
+async fn independent_peer_becomes_owner_again_and_retires_only_the_departed_traveller() {
+    crossings(3, true).await;
+}
+
+async fn crossings(count: u64, independent: bool) {
     assert!(count >= 2, "the short trial includes a complete A-B-A round trip");
     let mut site = Trial::new();
     let ((_source, mut a), (_single_region, mut reference)) =
@@ -57,7 +69,13 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
     assert_eq!(reference.actor(&who), actor);
     a.check_manifest(&site.manifest);
     let (direction, line, mut applied) = crossing_line(&mut site, &mut a, &mut reference, actor).await;
-    let (_destination, mut b) = site.start(Some("B"), "resident").await;
+    let (_destination, mut b, _) = site
+        .start_with(Some("B"), "resident", |command| {
+            if independent {
+                command.arg("--visit-walker-independent-peer");
+            }
+        })
+        .await;
     let local_session = a.session.welcome().session_id;
     assert_eq!(local_session, b.session.welcome().session_id);
     let mut resident = None;
@@ -89,6 +107,11 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
         }
 
         // Four stationary substeps on the source; the fifth command, that starts to cross, is already in its FIFO.
+        if independent && epoch == 3 {
+            // B's resident has the same numeric session as the traveller on A.
+            // Its ingress must never seed the imported actor's numbered stream.
+            b.steps(actor, applied + 1, &[reverse(movement); 5]).await;
+        }
         let prefix = [stop, stop, stop, stop, movement];
         tokio::join!(a.steps(actor, applied + 1, &prefix), reference.steps(actor, applied + 1, &prefix));
         if let Some(id) = resident {
@@ -116,9 +139,11 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
             let control = reference.pose(actor);
             assert_eq!(control.0.applied, applied + 2 * (offset + 1));
             assert_eq!(a.actor(&who), actor);
-            assert_eq!(b.actor(&who), actor);
+            if !independent || b.world.entities().any(|id| id == actor) {
+                assert_eq!(b.actor(&who), actor);
+                assert_eq!(b.pose(actor), control, "destination at epoch {epoch}, tick {}", site.tick);
+            }
             assert_eq!(a.pose(actor), control, "home at epoch {epoch}, tick {}", site.tick);
-            assert_eq!(b.pose(actor), control, "destination at epoch {epoch}, tick {}", site.tick);
             if epoch > 1 {
                 assert_eq!(b.pose(other).0.applied, 6 * (epoch - 2) + 2 * (offset + 1), "resident input");
             }
@@ -128,6 +153,15 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
             assert!(side > 0.01, "wrong side of crossing at epoch {epoch}, tick {}: {distance} m", site.tick);
         }
         applied += 6;
+        if independent {
+            timeout(Duration::from_secs(3), async {
+                while site.status()["regions"]["B"] != site.tick {
+                    sleep(Duration::from_millis(2)).await;
+                }
+            })
+            .await
+            .expect("walker worker caught up to the final released tick");
+        }
         let status = site.status();
         assert_eq!(status["epoch"].as_u64(), Some(epoch + 1), "{status}");
         assert_eq!(status["confirmed_tick"].as_u64(), Some(site.tick), "{status}");
@@ -158,4 +192,19 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
         resident.unwrap(),
         site.tick
     );
+    if independent {
+        assert_eq!(site.status()["owner"], "B");
+        drop(a);
+        let local = resident.unwrap();
+        let before = b.pose(local).0.applied;
+        b.steps(local, before + 1, &[direction; 4]).await;
+        for offset in [2, 4] {
+            site.release();
+            b.at(site.tick).await;
+            assert_eq!(b.pose(local).0.applied, before + offset);
+        }
+        assert!(site.status()["ended_tick"].is_u64(), "home socket departure must end the imported actor");
+        assert!(!b.world.entities().any(|id| id == actor));
+        assert_eq!(b.actor(&b.identity), local);
+    }
 }

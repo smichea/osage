@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+mod peer;
+
 use super::*;
 use crate::{
     Grid, Ids, Striding, WalkTick,
@@ -98,6 +100,7 @@ fn home_alive(cfg: &WalkerCoordinator, r: &Record, op: &Operation) -> io::Result
 // ends the actor even when ownership has returned to that gateway's own region.
 fn wait(cfg: &WalkerCoordinator, tick: u64, ready: impl Fn(&Record, &Operation) -> bool) -> io::Result<Record> {
     loop {
+        cfg.check_running()?;
         let rec = read(&cfg.file)?;
         let op = rec.operation.as_ref().ok_or_else(|| invalid("missing active walker transfer"))?;
         if op.ended.is_some() {
@@ -151,6 +154,11 @@ fn startup(world: &mut World) {
         Ok(())
     })
     .expect("cannot finish walker startup");
+    if cfg.independent_peer
+        && let Some(op) = read(&cfg.file).unwrap().operation
+    {
+        peer::start_if_ready(world, &cfg, &op, tick).expect("initialize independent walker peer");
+    }
 }
 
 fn resume(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {
@@ -189,24 +197,30 @@ fn resume(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<(
         if op.ended.is_some() {
             return remove_remote(world, op.actor);
         }
-        if op.owner() == cfg.region && op.epoch() > 1 {
-            let Some(entity) = activate(world, cfg, next)? else { return Ok(()) };
-            // At admission only this actor replays an already released slot.
-            let grid = world.resource::<Grid>().0.clone();
-            let pose = world.resource::<Ids>().walk_pose;
-            let mut q = world.query::<(&mut Striding, &mut Transform, &mut Volatile)>();
-            let (mut state, mut transform, mut volatile) = q.get_mut(world, entity).map_err(io::Error::other)?;
-            for _ in 0..2 {
-                let dt = crate::walk_steps::DT;
-                let from = transform.translation;
-                crate::move_numbered(&mut state.steps, &grid, &mut transform, &mut volatile, pose, dt, true);
-                state.velocity = (transform.translation - from) / dt;
-            }
-            finish_owner(world, cfg, next, entity, true)?;
-        } else {
-            mirror(world, cfg, next)?;
-        }
+        advance_remote(world, cfg, op, next)?;
         last = next;
+    }
+    Ok(())
+}
+
+/// Advance exactly one confirmed or input-sealed remote tick. Startup recovery and the
+/// independent peer run the same two physical substeps and the same fenced confirmation.
+fn advance_remote(world: &mut World, cfg: &WalkerCoordinator, op: &Operation, next: u64) -> io::Result<()> {
+    if op.owner() == cfg.region && op.epoch() > 1 {
+        let Some(entity) = activate(world, cfg, next)? else { return finish_peer(cfg, next) };
+        let grid = world.resource::<Grid>().0.clone();
+        let pose = world.resource::<Ids>().walk_pose;
+        let mut q = world.query::<(&mut Striding, &mut Transform, &mut Volatile)>();
+        let (mut state, mut transform, mut volatile) = q.get_mut(world, entity).map_err(io::Error::other)?;
+        for _ in 0..2 {
+            let dt = crate::walk_steps::DT;
+            let from = transform.translation;
+            crate::move_numbered(&mut state.steps, &grid, &mut transform, &mut volatile, pose, dt, true);
+            state.velocity = (transform.translation - from) / dt;
+        }
+        finish_owner(world, cfg, next, entity, true)?;
+    } else {
+        mirror(world, cfg, next)?;
     }
     Ok(())
 }
@@ -257,6 +271,10 @@ fn before(
     mut intents: Local<MessageCursor<IntentReceived>>,
     mut leaves: Local<MessageCursor<Left>>,
 ) {
+    if let Some(peer) = world.get_resource::<peer::Peer>() {
+        peer.release(world.resource::<Tick>().0);
+        return;
+    }
     let cfg = world.resource::<WalkerCoordinator>().clone();
     let tick = world.resource::<Tick>().0;
     let walk_type = world.resource::<Ids>().walk_steps;
@@ -443,6 +461,10 @@ fn mirror(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<(
 }
 
 fn after(world: &mut World) {
+    if world.contains_resource::<peer::Peer>() {
+        peer::project(world).expect("independent walker peer projection");
+        return;
+    }
     let cfg = world.resource::<WalkerCoordinator>().clone();
     let tick = world.resource::<Tick>().0;
     let r = read(&cfg.file).expect("read walker handoff");
@@ -466,6 +488,7 @@ fn after(world: &mut World) {
         } else if cfg.region != op.owner() && (op.epoch() > 1 || tick == op.capture_tick || tick == op.boundary_tick())
         {
             mirror(world, &cfg, tick).expect("cannot mirror walker pose");
+            peer::start_if_ready(world, &cfg, op, tick).expect("initialize independent walker peer");
             return;
         }
     }
