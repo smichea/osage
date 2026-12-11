@@ -44,7 +44,7 @@ pub struct WalkTick {
 }
 
 impl WalkTick {
-    /// Observe authoritative player and passer transforms after each 60 Hz movement step.
+    /// Observe player and passer transforms after each scheduled regional 60 Hz movement step.
     /// Inside this system, `substeps + 1` is the one-based step within the current region tick.
     pub fn after_substep<M>(app: &mut App, systems: impl IntoScheduleConfigs<ScheduleSystem, M>) {
         app.add_systems(WalkSubstep, systems.after(passers::advance));
