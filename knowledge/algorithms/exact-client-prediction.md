@@ -78,6 +78,8 @@ Rollback of the whole world on the client (as SuperTuxKart does) predicts contac
 
 `a_client_predicts_its_kart_exactly` in the kart world's tests: 600 steps with a drift and a wall, then server and client states compared for equality. Run by `cargo test -p osage-world-kart`.
 
+Paris applies the same rule to its walk grid. The client retains up to 24 steps, sends up to 12 consecutive steps starting with the oldest unacknowledged one, and integrates the same 30 Hz movement on both ends. At capacity the predictor holds its feet and keeps resending until an acknowledgement releases space. The authority keeps up to four steps of elapsed-time credit for bursts. A missing input stalls the queue. A mismatch corrects the capsule on the receiving frame, then the camera offset decays at 12 per second, snapping for offsets greater than a metre. Run `cargo test -p osage-world-paris walk_steps` for the deterministic delayed-collider trial and see the [Paris native client](/modules/paris-native.md) for the WebSocket and WebTransport oracle.
+
 # Reuse
 
 Any server-authoritative game with a deterministic simulation can use it. The rule that transfers: **the server waits rather than guesses**.
