@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# A tree grate, drawn from a plain description: no model, plan or photograph
+# was copied. Metres, z up, lying on the ground round the origin: a cast-iron
+# square of 1.2 m, 3 cm thick, a round opening of 40 cm for the trunk,
+# sixteen slots round it, its upper rim chamfered.
+_slot = box(0.30, 0.025, 0.1, at=(0.38, 0, 0))
+grate = box(1.2, 1.2, 0.03, z0=0)
+  | cut(cyl(0.2, 0.2))
+  | cut(_slot | radial(16))
+  | bevel(top_rim, 0.004)
+  | mat("cast_iron", color=(0.09,0.15,0.11), metallic=0.8, roughness=0.55)

@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
+
+const canvas=document.querySelector('#walk');
+const status=document.querySelector('#status');
+const query=new URLSearchParams(location.search);
+const audit=query.has('audit');
+const keys=new Set();
+const pressed=['KeyW','KeyZ','KeyS','KeyA','KeyQ','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+
+async function readJson(name) {
+  const r=await fetch('/route/data/'+name);
+  if (!r.ok) throw Error('Ressource indisponible : '+name);
+  return r.json();
+}
+
+async function start() {
+  const [path,mesh]=await Promise.all([readJson('route-path.json'),readJson('contact.json')]);
+  const walker=await createWalker(path,mesh);
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:!audit,powerPreference:'low-power'});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color(0xafc4d3);
+  scene.add(new THREE.HemisphereLight(0xfff4dd,0x96a6ad,2.3));
+  const sun=new THREE.DirectionalLight(0xfff0d6,2.2);
+  sun.position.set(-80,140,35);
+  scene.add(sun);
+  // The small collision response is enough to draw an interim walking surface.
+  const preview=new THREE.Group();
+  const previewMaterials=new Map();
+  for (const shape of mesh.shapes) {
+    const colour=({'collider/road':0x50565a,'collider/quay':0xd1c9b9,'collider/rail':0x747c79})[shape.name] ?? 0xa99b83;
+    if (!previewMaterials.has(colour)) previewMaterials.set(colour,new THREE.MeshLambertMaterial({color:colour,side:THREE.DoubleSide}));
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(shape.positions,3));
+    geo.setIndex(shape.indices);
+    geo.computeVertexNormals();
+    preview.add(new THREE.Mesh(geo,previewMaterials.get(colour)));
+  }
+  scene.add(preview);
+  const camera=new THREE.PerspectiveCamera(64,1,.1,900);
+  camera.rotation.order='YXZ';
+  const forward=path.bridge_direction_xz;
+  let yaw=Math.atan2(-forward[0],-forward[1]), pitch=.03;
+  let visual=false;
+  let current=walker.move(0,0), distance=0;
+  function move(dx,dz) {
+    const next=walker.move(dx,dz);
+    distance+=Math.hypot(next.x-current.x,next.z-current.z);
+    current=next;
+  }
+  const names={'collider/road':'Chaussée du pont','collider/quay':'Passage du quai','collider/rail':'Tablier du métro'};
+  function draw() {
+    camera.rotation.set(pitch,yaw,0,'YXZ');
+    camera.position.set(current.x,current.y+1.65,current.z);
+    renderer.render(scene,camera);
+    const metres=Math.round(distance);
+    document.querySelector('#distance').value=metres+' m parcouru'+(metres>1?'s':'');
+    document.querySelector('#surface').textContent=names[current.support] || (current.support ? 'Bâtiment' : 'En l’air');
+  }
+  function resize() {
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    renderer.setSize(w,h,false);
+    camera.aspect=w/h;
+    camera.updateProjectionMatrix();
+    draw();
+  }
+  const observer=new ResizeObserver(resize);
+  observer.observe(canvas);
+  resize();
+  document.querySelector('#start').disabled=false;
+  document.querySelector('#start').onclick=()=>location.reload();
+  status.textContent='Appuis prêts. Chargement du décor du quartier…';
+  async function loadVisual() {
+    const response=await fetch('/route/data/route.glb');
+    if (!response.ok) throw Error('Fichier GLB indisponible.');
+    const bytes=await response.arrayBuffer();
+    const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    const hex=Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+    if (hex!==path.scene_sha256) throw Error('Le décor a changé. Revenez au départ pour reprendre le trajet.');
+    return new GLTFLoader().parseAsync(bytes,'/route/data/');
+  }
+  const load=loadVisual().then(gltf=>{
+    scene.remove(preview);
+    preview.children.forEach(child=>child.geometry.dispose());
+    previewMaterials.forEach(material=>material.dispose());
+    scene.add(gltf.scene);
+    visual=true;
+    status.textContent='Façade et quartier chargés.';
+    draw();
+  }).catch(error=>{status.textContent='Chargement du décor interrompu. '+error.message;throw error;});
+  if (audit) {
+    const rows=[];
+    let travelled=0;
+    const end=path.route.at(-1).distance_m;
+    window.routeAudit={
+      loaded:()=>visual,
+      ready:()=>load.then(()=>true),
+      fixture:{digest:path.scene_sha256, end, handoff:path.handoff_m, stops:path.stops,
+               rapier:walker.version, render:renderer.getContext().getParameter(renderer.getContext().VERSION)},
+      advance(until) {
+        while (travelled < Math.min(until,end)-1e-8) {
+          const next=Math.min(travelled+speed*stepTime, end);
+          const b=pointOnRoute(path,next);
+          const dx=b[0]-current.x, dz=b[1]-current.z;
+          // Track the next footfall with walking input and limited speed reserve on slopes.
+          const scale=Math.min(1,(speed+.15)*stepTime/Math.max(1e-8,Math.hypot(dx,dz)));
+          move(dx*scale,dz*scale);
+          travelled=next;
+          rows.push([current.x,current.y,current.z,current.support,current.clearance,current.grounded,visual,
+                     travelled,Math.hypot(current.x-b[0],current.z-b[1]),b[2],dx*scale,dz*scale]);
+        }
+        draw();
+        return {ticks:rows.length, travelled,visual, support:current.support};
+      },
+      trace:()=>rows,
+    };
+    return;
+  }
+  load.catch(()=>{});
+  canvas.addEventListener('keydown',event=>{
+    if (!pressed.includes(event.code)) return;
+    keys.add(event.code);
+    event.preventDefault();
+  });
+  window.addEventListener('keyup',event=>keys.delete(event.code));
+  canvas.addEventListener('blur',()=>keys.clear());
+  window.addEventListener('blur',()=>keys.clear());
+  canvas.addEventListener('pointerdown',event=>{canvas.focus();canvas.setPointerCapture(event.pointerId)});
+  canvas.addEventListener('pointermove',event=>{
+    if (canvas.hasPointerCapture(event.pointerId)) {
+      yaw-=event.movementX*.004;
+      pitch=THREE.MathUtils.clamp(pitch-event.movementY*.004,-1.45,1.45);
+    }
+  });
+  let previous=performance.now(), accumulator=0;
+  function frame(t) {
+    accumulator+=Math.min(.15,(t-previous)/1000);
+    previous=t;
+    while (accumulator>=stepTime) {
+      const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
+      const f=held('KeyW','KeyZ','ArrowUp')-held('KeyS','ArrowDown');
+      const r=held('KeyD','ArrowRight')-held('KeyA','KeyQ','ArrowLeft');
+      const amount=speed*stepTime/Math.max(1,Math.hypot(f,r));
+      move((-f*Math.sin(yaw)+r*Math.cos(yaw))*amount,(-f*Math.cos(yaw)-r*Math.sin(yaw))*amount);
+      if (current.y < -12) {location.reload();return;}
+      accumulator-=stepTime;
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+start().catch(error=>{status.textContent=error.message; window.routeLoadError=error.message;});

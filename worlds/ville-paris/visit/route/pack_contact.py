@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Export the route's active collision nodes for the independent browser physics request."""
+import argparse
+import json
+from pathlib import Path
+import runpy
+import sys
+
+WORLD = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(WORLD))
+import paging_affine
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out
+    cooker = runpy.run_path(str(WORLD / "cook-pages.py"))
+    doc, meshes, digest = cooker["source"](out / "route.glb")
+    if json.loads((out / "route-path.json").read_text())["scene_sha256"] != digest:
+        raise ValueError("Route and scene revisions differ")
+    shapes = []
+    for index, (_, matrix) in paging_affine.world_placements(doc).items():
+        node = doc["nodes"][index]
+        if not node.get("name", "").startswith("collider/"):
+            continue
+        positions, indices = [], []
+        for part in meshes[node["mesh"]]:
+            indices.extend(len(positions) + i for i in part.indices)
+            positions.extend(paging_affine.apply(matrix, p) for p in part.positions)
+        shapes.append(dict(name=node["name"], positions=[v for p in positions for v in p], indices=indices))
+    required = {"collider/road", "collider/rail", "collider/quay"}
+    if not required.issubset(x["name"] for x in shapes):
+        raise ValueError("Missing route supports")
+    data = dict(scene_sha256=digest, shapes=shapes)
+    (out / "contact.json").write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    print(len(shapes), "colliders;", sum(len(s["indices"])//3 for s in shapes), "triangles")
+
+
+if __name__ == "__main__":
+    main()

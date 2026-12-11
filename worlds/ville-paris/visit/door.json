@@ -1,0 +1,18 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "MIT OR Apache-2.0",
+  "id": "grenelle-door",
+  "hinge": [183.764, 4.2, -56.75],
+  "size": [1.8, 3.5, 0.12],
+  "angle_deg": -74,
+  "eye": [186.464, 6.25, -50],
+  "target": [184.664, 6.0, -56.75],
+  "parts": [
+    {"leaf": false, "size": [2.2, 3.75, 0.11], "center": [0.9, 1.8, -0.13], "rgb": [197, 184, 153]},
+    {"leaf": false, "size": [1.8, 3.5, 0.07], "center": [0.9, 1.75, -0.06], "rgb": [23, 44, 43]},
+    {"leaf": true, "size": [1.8, 3.5, 0.12], "center": [0.9, 1.75, 0], "rgb": [39, 102, 93]},
+    {"leaf": true, "size": [1.53, 1.295, 0.03], "center": [0.9, 2.38, 0.06], "rgb": [69, 122, 113]},
+    {"leaf": true, "size": [1.53, 1.015, 0.03], "center": [0.9, 0.91, 0.06], "rgb": [48, 92, 83]},
+    {"leaf": true, "size": [0.22, 0.05, 0.09], "center": [1.6, 1.02, 0.11], "rgb": [227, 199, 126]}
+  ]
+}

@@ -1,0 +1,77 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Le pont réel · Bir-Hakeim · Osage</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #183630; background: #f5f4ef; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; padding: clamp(20px, 5vw, 60px); max-width: 900px; }
+  h1 { font-size: clamp(1.9rem, 6vw, 3.6rem); line-height: 1.06; margin: 1rem 0; }
+  h2 { font-size: 1.15rem; margin-top: 1.6rem; }
+  a { color: #145e54; text-underline-offset: 0.2em; }
+  .map { display: grid; grid-template-columns: minmax(240px, 1fr) 1fr; gap: 1.5rem; align-items: start; }
+  figure { margin: 0; }
+  .photo { margin: 1rem 0 2rem; }
+  .photo img { display: block; width: 100%; height: auto; border-radius: .3rem; }
+  .photo a { display: inline-block; }
+  .plan { position: relative; aspect-ratio: 1; border: 1px solid #aebfb9; background-color: #e6efeb;
+    background-image: linear-gradient(90deg, #c5d4cd 1px, transparent 1px), linear-gradient(#c5d4cd 1px, transparent 1px);
+    background-size: 13.8889% 13.8889%; }
+  .footprint { position: absolute; inset: 0; background: #236c60;
+    /* WGS84 long/lat from inventory 75056155. Project onto a 360 m square around
+       2.28755943222 E, 48.8557191467 N using 111320 m per degree latitude and
+       the cosine of the origin latitude for longitude.
+       (2.286528176363784,48.856550757668636), (2.288502224954634,48.85459223885939),
+       (2.288640906718222,48.85477614320776), (2.286771245615822,48.85675079654483). */
+    clip-path: polygon(29.019% 24.285%, 69.182% 84.846%, 72.003% 79.160%, 33.964% 18.099%); }
+  .plan span { position: absolute; font-weight: 600; font-size: .85rem; }
+  .north { top: 3%; right: 4%; }
+  .passy { left: 10%; top: 9%; }
+  .grenelle { right: 5%; bottom: 5%; }
+  .scale { left: 5%; bottom: 5%; width: 13.8889%; text-align: center; border-bottom: 3px solid; }
+  figcaption { font-size: .88rem; margin-top: .5rem; }
+  article p:first-child { margin-top: 0; }
+  @media (max-width: 620px) { .map { grid-template-columns: 1fr; } }
+</style>
+<body>
+<a href="./">Retour à la visite</a>
+<h1>Le pont de Bir-Hakeim</h1>
+<main>
+  <figure class="photo">
+    <img src="reference/bridge-river.jpg" width="1260" height="840" alt="Vue depuis la Seine. Un métro traverse le viaduc au-dessus du tablier routier. La tour Eiffel apparaît entre les piles.">
+    <figcaption>Depuis la Seine, repérez les arcs sous la chaussée, la rangée de colonnes et la rame sur le tablier supérieur. <a href="./?t=19">Retrouver les deux niveaux dans la visite</a>.<br>
+      Photo du 30 décembre 2025 · <a href="https://commons.wikimedia.org/wiki/File:Pont_de_Bir-Hakeim,_m%C3%A9tro_et_Tour_Eiffel,_Paris_2026.jpg">Ibex73, Wikimedia Commons</a> · <a href="https://creativecommons.org/licenses/by/4.0/deed.fr">CC BY 4.0</a> · image redimensionnée.</figcaption>
+  </figure>
+  <figure class="photo">
+    <img src="reference/bridge-road.jpg" width="1260" height="840" loading="lazy" alt="Sur le trottoir du pont, les colonnes métalliques et les lanternes du métro longent la chaussée. Le quai et les immeubles apparaissent au bout du pont.">
+    <figcaption>À hauteur de piéton, suivez l’alignement des colonnes, des luminaires et du trottoir. <a href="./?t=37">Ouvrir la chaussée dans la visite</a>.<br>
+      Photo du 9 juin 2019 · <a href="https://www.flickr.com/photos/136315829@N03/48413280456/">Steven Penton</a> · <a href="https://creativecommons.org/licenses/by/2.0/deed.fr">CC BY 2.0</a> · image redimensionnée.</figcaption>
+  </figure>
+  <h2>Le pont sur le plan</h2>
+  <div class="map">
+  <figure>
+    <div class="plan" role="img" aria-label="Emprise du pont orientée du nord-ouest, vers Passy, au sud-est, vers Grenelle. Le quadrillage mesure environ 50 mètres.">
+      <div class="footprint"></div>
+      <span class="north" aria-hidden="true">↑ Nord</span>
+      <span class="passy" aria-hidden="true">Passy</span>
+      <span class="grenelle" aria-hidden="true">Grenelle</span>
+      <span class="scale" aria-hidden="true">50 m</span>
+    </div>
+    <figcaption>Emprise au sol du pont selon l’inventaire de l’Institut Paris Region (2015, licence ouverte Etalab 2.0). Un carreau représente environ 50 m.</figcaption>
+  </figure>
+  <article>
+    <p>Depuis Grenelle, on traverse la Seine vers Passy. La ligne 6 passe au-dessus de la chaussée et des piétons.</p>
+    <p>La visite reprend cette organisation. Les hauteurs des tabliers et les façades proviennent de la maquette Osage. Le plan situe le pont à partir de l’orthophoto de 2012 et des observations de terrain de l’Institut.</p>
+    <h2>Archives photographiques</h2>
+    <p><a href="https://www.paris.fr/pages/le-pont-bir-hakeim-retrouve-une-seconde-jeunesse-cet-ete-8169">Voir le pont depuis la berge et sous le viaduc</a> · Ville de Paris</p>
+    <p><a href="https://www.parismuseescollections.paris.fr/fr/musee-carnavalet/oeuvres/vue-aerienne-de-paris-vue-generale-avec-la-seine-la-tour-eiffel-le-pont-de">Observer les deux rives depuis les airs en 1960–1961</a> · Roger Henrard, musée Carnavalet</p>
+    <h2>Source du plan</h2>
+    <p><a href="reference/bridge.geojson" download> Télécharger l’emprise en GeoJSON</a> · <a href="https://data.iledefrance.fr/explore/dataset/patrimoine-fluvial-remarquable-des-bords-de-seine-et-de-marne/table/?q=75056155">Fiche de l’ouvrage 75056155</a> · <a href="https://institutparisregion.fr/fileadmin/DataStorage/IauEtVous/CartesEtDonnees/cartesetdonnees/opendata/MetaPDF/Patrimoine_Fluvial_Remarquable.pdf">Méthode et échelle</a>.</p>
+  </article>
+  </div>
+</main>
+</body>
+</html>

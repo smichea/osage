@@ -1,0 +1,11 @@
+SPDX-FileCopyrightText: L'Institut Paris Region
+SPDX-License-Identifier: etalab-2.0
+
+Patrimoine fluvial remarquable des bords de Seine et de Marne, feature 75056155.
+Inventory date 2015. Data processed by the regional portal on 31 May 2021.
+Source: https://data.iledefrance.fr/api/explore/v2.1/catalog/datasets/patrimoine-fluvial-remarquable-des-bords-de-seine-et-de-marne/records?where=elem_patri%3D%27Pont+de+Bir-Hakeim%27&limit=2
+Source response SHA-256: 9eabb94b1d3e822f515fe995bdc485bd177f075deb613aca5054b4a17bc0edb0
+Metadata: https://institutparisregion.fr/fileadmin/DataStorage/IauEtVous/CartesEtDonnees/cartesetdonnees/opendata/MetaPDF/Patrimoine_Fluvial_Remarquable.pdf
+Licence: https://www.etalab.gouv.fr/wp-content/uploads/2017/04/ETALAB-Licence-Ouverte-v2.0.pdf
+Osage retained the geographic polygon from the filtered API response and a subset of attributes.
+Coordinates are longitude and latitude. The regional inventory provides no deck elevations.

@@ -1,0 +1,9 @@
+SPDX-FileCopyrightText: Institut national de l'information géographique et forestière (IGN)
+SPDX-License-Identifier: etalab-2.0
+
+IGN BD TOPO, retrieved 7 December 2026 from https://data.geopf.fr/wfs/ows.
+Four WFS 2.0 GetFeature requests and the SHA-256 of each original response are
+stored in the sources member of block.geojson. The derivative retains the XY
+coordinates and source object identifiers, removes other attributes and Z values,
+and keeps the named cultural site from the fourth query. Height values in metres
+are from the building attributes. Elevation above sea level is not displayed.

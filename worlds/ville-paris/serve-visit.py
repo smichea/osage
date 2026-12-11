@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+"""Serve the Bir-Hakeim visit and its shared door on the loopback interface."""
+
+import argparse
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
+from urllib.parse import urlsplit
+
+
+WORLD = Path(__file__).resolve().parent
+THREE = WORLD.parents[1] / "node_modules" / "three"
+FILES = {
+    "/": WORLD / "visit/index.html",
+    "/assets/bir-hakeim.glb": WORLD / "fixtures/bir-hakeim.glb",
+}
+for name in ("visit.js", "visit.css", "door.json", "map-context.html", "block.html", "block.js",
+             "reference/bridge-river.jpg", "reference/bridge-road.jpg",
+             "reference/bridge.geojson", "reference/block.geojson"):
+    FILES["/" + name] = WORLD / "visit" / name
+for name in ("build/three.module.js", "build/three.core.js", "examples/jsm/loaders/GLTFLoader.js",
+             "examples/jsm/utils/BufferGeometryUtils.js", "examples/jsm/utils/SkeletonUtils.js",
+             "examples/jsm/controls/OrbitControls.js"):
+    FILES["/three/" + name] = THREE / name
+ROUTE = WORLD / "visit/route"
+ROUTE_OUT = WORLD.parents[1] / "bench/out/grenelle-route"
+FILES["/route.html"] = ROUTE / "route.html"
+FILES["/rapier/rapier.es.js"] = THREE.parent / "@dimforge/rapier3d-compat/rapier.es.js"
+for name in ("walker.js", "client.js"):
+    FILES["/route/" + name] = ROUTE / name
+ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
+for name in ROUTE_ARTIFACTS:
+    FILES["/route/data/" + name] = ROUTE_OUT / name
+
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+        ".css": "text/css", ".glb": "model/gltf-binary", ".json": "application/json",
+        ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
+
+
+class Door:
+    def __init__(self, path):
+        self.path = path
+        self.lock = Lock()
+        self.state = {"id": "grenelle-door", "open": False, "revision": 0}
+        if path.exists():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if (saved.get("id") != self.state["id"] or type(saved.get("open")) is not bool
+                    or type(saved.get("revision")) is not int or saved["revision"] < 0):
+                raise ValueError(f"Invalid door state in {path}")
+            self.state = saved
+
+    def update(self, opened=None):
+        with self.lock:
+            if opened is not None and opened != self.state["open"]:
+                next_state = dict(self.state, open=opened, revision=self.state["revision"] + 1)
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile(dir=self.path.parent, delete=False) as tmp:
+                    temp_path = Path(tmp.name)
+                try:
+                    temp_path.write_text(json.dumps(next_state), encoding="utf-8")
+                    os.replace(temp_path, self.path)
+                finally:
+                    temp_path.unlink(missing_ok=True)
+                self.state = next_state
+            return self.state
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_bytes(self, data, mime):
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/state":
+            self.send_bytes(json.dumps(self.server.door.update()).encode(), MIME[".json"])
+            return
+        file = FILES.get(path)
+        if file is None or not file.is_file():
+            self.send_error(404)
+            return
+        self.send_bytes(file.read_bytes(), MIME[file.suffix])
+
+    def do_POST(self):
+        if self.path != "/door":
+            self.send_error(404)
+            return
+        origin = self.headers.get("Origin")
+        if origin and origin != "http://" + self.headers.get("Host", ""):
+            self.send_error(403)
+            return
+        if self.headers.get_content_type() != "application/json":
+            self.send_error(415)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 256:
+                raise ValueError
+            payload = json.loads(self.rfile.read(length))
+            if type(payload) is not dict or type(payload.get("open")) is not bool:
+                raise ValueError
+        except (ValueError, UnicodeError):
+            self.send_error(400)
+            return
+        try:
+            state = self.server.door.update(payload["open"])
+        except OSError:
+            self.send_error(500, "Could not save door state")
+            return
+        self.send_bytes(json.dumps(state).encode(), MIME[".json"])
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--port", type=int, default=8765)
+    args.add_argument("--route-dir", type=Path, help="Use a different cooked pedestrian route")
+    args.add_argument("--state-file", type=Path,
+                      default=WORLD.parents[1] / "bench/out/bir-hakeim-visit/door.json")
+    options = args.parse_args()
+    if options.route_dir:
+        for name in ROUTE_ARTIFACTS:
+            FILES["/route/data/" + name] = options.route_dir / name
+    with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
+        server.door = Door(options.state_file)
+        print(f"Bir-Hakeim visit at http://127.0.0.1:{server.server_port}/", flush=True)
+        server.serve_forever()

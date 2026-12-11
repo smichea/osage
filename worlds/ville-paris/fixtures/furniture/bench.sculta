@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# A public bench, drawn from a plain description: no model, plan or
+# photograph was copied. Metres, z up; the bench runs 1.8 m along y, its
+# depth along x, the middle of its feet at the origin. Two cast-iron sides
+# cut from one outline, a bar between them, five oak slats to sit on and
+# three to lean on, 12 degrees back.
+_side = extrude2d([(0.00,0.00),(0.06,0.00),(0.07,0.38),(0.40,0.36),(0.44,0.00),(0.50,0.00),(0.47,0.40),(0.56,0.85),(0.51,0.86),(0.42,0.44),(0.02,0.44)], 0, 0.05)
+  | rot(90, 0, 0)
+  | move(-0.28, 0, 0)
+  | mat("cast_iron", color=(0.09,0.15,0.11), metallic=0.8, roughness=0.55)
+side_a = _side | move(0, -0.80, 0)
+side_b = _side | move(0, 0.85, 0)
+stretcher = cyl(0.015, 1.60, axis=y, at=(-0.03, 0, 0.20))
+  | mat("cast_iron", color=(0.09,0.15,0.11), metallic=0.8, roughness=0.55)
+seat = [box(0.065, 1.80, 0.025, at=(-0.225 + 0.08*i, 0, 0.4525)) for i in range(5)]
+  | mat("oak", color=(0.45,0.30,0.16), roughness=0.7)
+back = [box(0.025, 1.80, 0.09, at=(0.1278 + 0.09*(0.30+0.28*k), 0, 0.4426 + 0.42*(0.30+0.28*k)), rot=(0, 12.1, 0)) for k in range(3)]
+  | mat("oak", color=(0.45,0.30,0.16), roughness=0.7)

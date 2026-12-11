@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# What each material of the pieces is to contact and to sound (design/08),
+# by the name the scripts give it. Written here by hand, of the order one
+# expects of the material: not measured, and no claim rests on them.
+
+[oak]
+friction = 0.55
+restitution = 0.15
+absorption = [0.10, 0.08, 0.07]
+transmission = [0.02, 0.01, 0.0]
+scattering = 0.2
+
+[cast_iron]
+friction = 0.45
+restitution = 0.10
+absorption = [0.02, 0.02, 0.03]
+transmission = [0.0, 0.0, 0.0]
+scattering = 0.1
