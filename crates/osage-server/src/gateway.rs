@@ -166,7 +166,8 @@ impl Gateway {
             owner: identity.responsible.clone().unwrap_or_default(),
         };
         // The route first: the region may answer as soon as it hears of the session.
-        self.router.lock().expect("router").open(session, out.clone());
+        let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
+        self.router.lock().expect("router").open_with_snapshot_tick_floor(session, out.clone(), snapshot_tick_floor);
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");
 

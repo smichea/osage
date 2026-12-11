@@ -266,3 +266,41 @@ async fn the_welcome_carries_the_worlds_content_url_and_earth_frame() {
     assert_eq!(world_descriptor.content_base_url, "https://assets.example.invalid/grenelle");
     assert!(world_descriptor.earth_frame.unwrap() == earth_frame);
 }
+
+#[tokio::test]
+async fn snapshot_capability_is_selected_per_connection() {
+    use osage_sdk::v0::{EntityEnter, server_message};
+
+    async fn next_enter(session: &mut osage_sdk::Session) -> EntityEnter {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let envelope = session.next_message().await.unwrap().unwrap();
+                if let Some(server_message::Message::EntityEnter(enter)) = envelope.message {
+                    return enter;
+                }
+            }
+        })
+        .await
+        .expect("entity snapshot")
+    }
+
+    let url = start_server_with_webtransport();
+    let mut legacy = hello("legacy", "0", Role::Observer, Tier::T0Headless);
+    legacy.capabilities.as_mut().unwrap().snapshot_tick_floor = false;
+    let mut old = connect_websocket(&url, legacy).await.unwrap();
+    assert!(next_enter(&mut old).await.snapshot_tick.is_none());
+
+    let mut current = connect(&url, hello("current", "0", Role::Player, Tier::T0Headless)).await.unwrap();
+    assert_eq!(current.transport(), Transport::WebTransport);
+    let cube = next_enter(&mut current).await;
+    let avatar = next_enter(&mut current).await;
+    assert_ne!(cube.entity, avatar.entity);
+    assert_eq!(
+        cube.snapshot_tick.unwrap() + 1,
+        avatar.snapshot_tick.unwrap(),
+        "join sees the preceding tick, new avatar sees the completed world tick"
+    );
+    let also_avatar = next_enter(&mut old).await;
+    assert_eq!(also_avatar.entity, avatar.entity);
+    assert!(also_avatar.snapshot_tick.is_none(), "legacy broadcast omits the negotiated field");
+}
