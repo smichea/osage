@@ -21,18 +21,15 @@ use anyhow::{Result, anyhow, ensure};
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 use osage_humans::{Body, Human, HumansPlugin, Move, Outfit, Skeleton, Tone};
 
+#[path = "support/pavement.rs"]
+mod pavement_profile;
+
 // Road and raised pavement from the same collision triangles used to measure shoe clearance.
 fn pavement(point: Vec3, backward: bool) -> Option<f32> {
-    let triangles = [(-2., 40., 0.), (2.15, 4.65, 0.15)].into_iter().flat_map(|(start, end, y)| {
-        let a = [-2., y, start];
-        let b = [2., y, start];
-        let c = [2., y, end];
-        let d = [-2., y, end];
-        [[a, c, b], [a, d, c]]
-    });
     let x = point.x;
     let z = if backward { -point.z } else { point.z };
-    osage_objects::first_hit([x, 1., z], [x, -1., z], triangles).map(|distance| 1. - distance as f32)
+    osage_objects::first_hit([x, 1., z], [x, -1., z], pavement_profile::horizontal_faces())
+        .map(|distance| 1. - distance as f32)
 }
 
 fn main() -> Result<()> {
@@ -85,7 +82,8 @@ fn main() -> Result<()> {
         }
     }
     if curb {
-        let strip = if backward { [-4.65, -2.15, 0.15] } else { [2.15, 4.65, 0.15] };
+        let [start, end, height] = pavement_profile::STRIP;
+        let strip = if backward { [-end, -start, height] } else { pavement_profile::STRIP };
         app.insert_resource(
             osage_humans::FootGround::new(0.2, move |p| pavement(p, backward))
                 .with_surface_lift(move |face, range| strip::strip_lift(face, strip, range)),

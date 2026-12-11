@@ -49,3 +49,22 @@ Both runs used the S4 bridge visit `27dcb01d` and contact object `b0f777d0`. The
 | Wet asphalt, 0.48 | 23.498 m / 3.217 s | 1.026° / 0.009° | 2,080–4,047 N | 5.8 mm | 2.256 m |
 
 The two fresh admissions per surface gave byte-identical JSON traces on this host. At the end of initial settlement the chassis speed was below 0.001 m/s. All 2,020 dry and 2,336 wet wheel hits lay on their reported road triangles to within 0.001 mm. Removing a wheel slot, shortening the stationary interval, suppressing the powered restart, giving a wheel a nonfinite coordinate or displacing a hit by one metre each caused the attester to fail. [Receipt mutation checks](https://github.com/smichea/osage/blob/main/worlds/ville-paris/test_road_braking.py)
+
+## Where a kerb can be tested
+
+The dry vehicle manifest above binds the road mesh to the visible S4 scene. Its road has 228 upward faces, 20 underside faces and 44 vertical faces. Every vertical span measures 1.600000 m to rounding, matching the deck fascia. The maximum top gradient is 6.224%. Across 1,095 pairs of touching or overlapping top-face projections, the largest height discrepancy is 0.00000013 m. The checker evaluates the common vertices and edge intersections of each pair, where the extrema of the planar height difference occur. An adjacent pair with a deliberately omitted 0.15 m riser exercises the discontinuity detector. This covers the drivable road mesh of this manifest. The original fixture's two 0.48 m-wide decorative edge boxes terminate 0.62 m below the deck surface. The road correction uses a central plateau and linear side ramps. The recipe records that the kerb breaklines were unmeasured. These inputs provide no surveyed kerb height and width for a Grenelle vehicle crossing. [Fixture construction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/fixtures/make_sector.py) · [Surface correction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/correct_surfaces.py)
+
+The engineering control shares the pedestrian stride fixture's 0.15 m raised strip, 2.50 m deep along the approach and 4.00 m across. Four vertical sides close the strip for the chassis. From rest, the production solver settles for 120 steps and crosses with throttle and brake regulating speed toward 1.4 m/s. Three seconds of full braking follow the crossing. Each trial repeats from a new chassis with identical serialized samples.
+
+| Approach | First top step, FL / FR / RL / RR | Maximum centre rise | Peak absolute pitch / roll | Peak single-wheel load |
+| --- | --- | ---: | ---: | ---: |
+| Flat control, straight | none | 0.013 mm | 0.82° / <0.001° | 3,733 N |
+| Raised, straight | 174 / 174 / 283 / 283 | 82.05 mm | 4.07° / <0.001° | 7,553 N |
+| Raised, 5° | 172 / 177 / 281 / 287 | 81.30 mm | 3.98° / 1.38° | 9,045 N |
+
+The independent check reconstructs entry and exit per wheel and validates all 7,369 hits against the finite triangles. On the straight drop each wheel briefly loses support for six drive steps. Wheel suspension uses rays along chassis down, so an upright tyre's circular leading edge meeting a vertical riser ahead of its axle is outside the model. This exercise measures the suspension and hull response to sampled support heights. The raised strip has no geographic attribution. [Physics replay](https://github.com/smichea/osage/blob/main/worlds/paris/server/examples/road_kerb.rs) · [Geometry and contact checks](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-road-kerb.py)
+
+```sh
+cargo run --offline -p osage-paris-server --example road_kerb > engineering.json
+python3 worlds/ville-paris/check-road-kerb.py "$DRY_MANIFEST" engineering.json
+```
