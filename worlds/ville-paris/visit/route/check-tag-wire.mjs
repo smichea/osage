@@ -471,8 +471,12 @@ async function openClients(gateway, transport, credentials, playground, peerGate
         const s = p.player(peers.b.mine);
         return Number(s?.timesTagged) === tags && Number(s?.lastTagRevision) === revision;
       }), 'B target and observer see score while A remains disconnected');
+      const otherA = extras.filter(extra => extra.region === 'A');
+      await timeout(() => otherA.every(extra => extra.hits.get(revision) === tags),
+          'independent A sockets receive the point during the shooter outage');
       old.session.send({case:'timeSync',value:{clientTimeUs:42n}});
-      return {pending:!old.results.has(lost.submitted.id),score:tags,revision};
+      return {pending:!old.results.has(lost.submitted.id),score:tags,revision,
+        otherA:otherA.map(extra => ({actor:extra.actor,count:extra.hits.get(revision)}))};
     },
     play,
     scores,
@@ -483,7 +487,7 @@ async function openClients(gateway, transport, credentials, playground, peerGate
     sendCut: () => {
       old = peers.a;
       lost.submitted = issue(lost);
-      return Number(lost.op.sequence);
+      return {epoch:Number(lost.op.epoch),actor:String(lost.actor),sequence:Number(lost.op.sequence),viewTick:Number(lost.op.viewTick)};
     },
     closeCut: () => {
       if (old.results.has(lost.submitted.id)) throw Error('Reply arrived before disconnect');
@@ -527,14 +531,14 @@ try {
       [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
   await tab.waitFor('window.tagFirstConnected');
   const wsPort = new URL(gateway).port;
-  let actorPort;
-  if (transport === 'websocket') {
-    const sockets = execFileSync('ss', ['-Htn', 'state', 'established', 'dport', '=', ':' + wsPort],
-                                 {encoding: 'utf8'}).trim().split('\n');
-    assert.equal(sockets.length, 1, 'only the first participant has connected to the game');
-    actorPort = sockets[0].match(/127\.0\.0\.1:(\d+)\s+127\.0\.0\.1:/)?.[1];
-    assert.ok(actorPort, 'the actor socket has a loopback source port');
-  }
+  const tcp = transport === 'websocket';
+  const proto = tcp ? 'tcp' : 'udp', cutPort = tcp ? wsPort : route.wtPort;
+  const sockets = execFileSync('ss', [tcp ? '-Htn' : '-Hun', 'state', 'established', 'dport', '=', ':' + cutPort],
+      {encoding:'utf8'}).trim().split('\n');
+  assert.equal(sockets.length, 1, 'only the first participant has connected to the game');
+  const clientPort = sockets[0].match(/127\.0\.0\.1:(\d+)\s+127\.0\.0\.1:/)?.[1];
+  assert.ok(clientPort, 'the shooter has a connected loopback socket');
+  const actorPort = tcp && clientPort;
   await tab.evaluate('window.tagContinueAdmission=true');
   await joining;
   const subjects = await tab.evaluate('tag.ids()');
@@ -630,35 +634,35 @@ try {
       'at least eight exact selection views independently received on all three regional sockets');
   await sleep(140);
   await tab.evaluate('tag.prepareCut()');
-  const serverPort = new URL(gateway).port, proto = transport === 'websocket' ? 'tcp' : 'udp';
-  const cutPort = transport === 'websocket' ? serverPort : route.wtPort;
   execFileSync('nft', ['-f', '-'], {
     input: `table inet tag_cut {\nchain incoming {\ntype filter hook input priority 0; policy accept;\n${
-        proto} sport ${cutPort} counter drop\n}\n}\n`
+        proto} sport ${cutPort} ${proto} dport ${clientPort} counter drop\n}\n}\n`
   });
   let drops, oldActor, committed, heldMs, pendingAtB, upstreamDrops;
   try {
-    const seq = await tab.evaluate('tag.sendCut()');
+    const operation = await tab.evaluate('tag.sendCut()');
+    console.log(JSON.stringify({stage:'cut-submitted',operation,proto,clientPort,cutPort}));
     const deadline = Date.now() + 3000;
     do {
       const durable = JSON.parse(await readFile(journalFile, 'utf8'));
       const j = route.peerGateway ? durable.score : durable;
-      if (j.revision === last + 1) {
-        const o = Object.values(j.players).flatMap(p => p.outcomes).find(o => o.sequence === seq);
-        if (o) {
-          committed = o.result;
-          break;
-        }
+      const receipt = Object.values(j.players).flatMap(p => p.outcomes).find(o =>
+        o.sequence === operation.sequence && o.epoch === operation.epoch && String(o.actor) === operation.actor);
+      if (receipt) {
+        assert.ok(!receipt.rejection, 'Disconnected request rejected: ' + receipt.rejection);
+        assert.equal(j.revision, last + 1, 'Disconnected request advanced the score exactly once');
+        committed = receipt.result;
+        break;
       }
       await sleep(3);
     } while (Date.now() < deadline);
-    assert.ok(committed?.length, 'The disconnected request must first commit');
+    assert.ok(committed?.length, 'No durable outcome for disconnected request ' + JSON.stringify(operation));
     if (tracingQuic) await sleep(550);  // Give QUIC recovery a positive control while every server reply is dropped.
     if (route.peerGateway) {
       execFileSync('nft',['-f','-'],{input:`table inet tag_uplink {
 chain incoming {
 type filter hook input priority 1; policy accept;
-${proto} dport ${cutPort} counter drop
+${proto} sport ${clientPort} ${proto} dport ${cutPort} counter drop
 }
 }
 `});
@@ -722,7 +726,7 @@ ${proto} dport ${cutPort} counter drop
     expiredDuringPlay,
     stale,
     before,
-    cut: {oldActor, drops, upstreamDrops, committed, heldMs, pendingAtB, cutScoreObservations, replySeenBeforeDisconnect: false},
+    cut: {socket:{proto,serverPort:Number(cutPort),clientPort:Number(clientPort)},oldActor, drops, upstreamDrops, committed, heldMs, pendingAtB, cutScoreObservations, replySeenBeforeDisconnect: false},
     retry,
     final,
     journalRevision: journal.revision

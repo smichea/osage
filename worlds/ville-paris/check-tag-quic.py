@@ -274,6 +274,11 @@ def audit(cell):
     background = len(trial.get('backgroundPlayers',[]))
     client = client_trace(cell/'netlog.json', endpoints, trial['retry'].get('duplicateSessionRefusals',0),
                           background,trial.get('admissions'))
+    cut = trial['cut'].get('socket')
+    if cut:
+        expected = (f"127.0.0.1:{cut['clientPort']}", f"127.0.0.1:{cut['serverPort']}")
+        if cut['proto'] != 'udp' or client['endpoint'] != expected:
+            raise ValueError('Firewall tuple differs from the original shooter QUIC socket')
     server = server_trace(cell/'server.log', endpoints,background)
     rows = [classify(r,client,server) for r in sorted([*trial['rounds'],*trial.get('expiredDuringPlay',[])],
                                                       key=lambda r:r['sequence'])]
