@@ -61,6 +61,9 @@ def measure(path, oracle, events, fixed, step_rows=None):
             stamps.setdefault(s['n'], (s['server'], s['t']))
     ticks = defaultdict(lambda: dict(enqueued=0, applied=0, calls=0))
     admitted = arrived = 0
+    # A cut can fall between the two physical substeps of a region tick.
+    # Service statistics compare only ticks which finished before the cut.
+    unfinished = {e['tick'] for e in events if e['stage']=='applied' and e['time']-origin>=cut}
     for event in events:
         t = event['time'] - origin
         if t >= cut:
@@ -71,6 +74,8 @@ def measure(path, oracle, events, fixed, step_rows=None):
                 if n in inputs:
                     inputs[n]['gateway'] = t
             arrived = max(arrived, last)
+            continue
+        if event['tick'] in unfinished:
             continue
         tick = ticks[event['tick']]
         if stage == 'queued':

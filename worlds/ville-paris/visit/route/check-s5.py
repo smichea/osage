@@ -422,6 +422,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.static_replay and not args.bin_dir:
         parser.error("--bin-dir is required for live visits")
+    if args.deadline_clock:
+        client = args.source / "worlds/ville-paris/visit/route/client.js"
+        if "function scheduleDeadline()" not in client.read_text():
+            parser.error("--deadline-clock needs the experimental browser source (commit 16cd4f3) in --source")
     if args.long_walk and not args.walk_start_stop:
         parser.error("--long-walk requires --walk-start-stop")
     if (args.deadline_clock or args.sustained_recovery or args.walk_start_stop or args.confirmed_idle) and not args.prediction:

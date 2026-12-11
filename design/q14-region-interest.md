@@ -237,3 +237,35 @@ A deterministic test removes the transport and host scheduling from this compari
 Set `RUST_LOG=info,osage_input_timing=trace` when running the browser `check-s5.py --prediction --split-content-origin --spatial-interest` command, once with `--fixed-walk` and once without it. Run `python3 worlds/ville-paris/visit/route/check-walk-queue.py OUTPUT` in each output directory. The diagnostic logs only numerical session, actor, tick and queue information. It does not change input acceptance, ordering or physics.
 
 Measured source `c72597c`, release server SHA-256 `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`. Raw receipt SHA-256 in run order: ordinary 1 `14a527d2cd4802a9a9ee57237484ba70d22f6d0417669b04d1997c68e4f67d18`, fixed 1 `8613a863e72d6301dd4af233c76692c48028c7372335f19668452a31b3958803`, fixed 2 `2918ed6374510291d9fcc0125e5ebe5120d063db1905c8141ae2841efba5cccc`, ordinary 2 `00bfb44adccb4ce2c438be1127c7bfdab26e62c42373877332b50c0e9ab5c6bb`.
+
+### Browser input deadlines during continuous fixed-clock walking
+
+One producer hypothesis was tested: wake at the next 1/60 s deadline, preserving elapsed simulation time after late callbacks. The ordinary browser uses a repeating timer and caps an individual elapsed interval at 100 ms. The candidate scheduled its next timeout from the clock's remaining fraction and sampled any due steps before a control change. Both used confirmed idle, the same bounded sequenced input history, identical collision/replication and two real server substeps per tick. They used the same instrumented release region, manifest, split content origin and S5 traffic configuration. Each trial included two eight-second walks, separated by a stop and stationary turn, then a network outage, sustained recovery and final release. The experiment ran control, candidate, candidate, control on the shared host.
+
+Each pair of values gives the first / second walk. Statistics use an interior wall-time window starting 0.5 s into each walk and ending 0.3 s before its end. A batch is the number of newly numbered steps submitted on one browser clock callback. Horizontal speeds below derive from physical coordinates, including the effect of corrections.
+
+| Timer trial | Link | Numbered steps/s | Multi-step callbacks | Local speed (m/s) | Region speed (m/s) | Input queue p50 (ms) | Submission to region state p50 (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Interval 1 | WS | 60.20 / 59.45 | 25% / 32% | 1.418 / 1.390 | 1.374 / 1.372 | 138 / 112 | 197 / 171 |
+| Interval 1 | WT | 58.01 / 56.91 | 37% / 37% | 1.359 / 1.328 | 1.332 / 1.326 | 132 / 101 | 177 / 158 |
+| Deadline 1 | WS | 54.21 / 60.11 | 23% / 27% | 1.295 / 1.400 | 1.236 / 1.367 | 104 / 124 | 161 / 175 |
+| Deadline 1 | WT | 59.93 / 60.04 | 2% / 4% | 1.404 / 1.400 | 1.389 / 1.379 | 67 / 101 | 120 / 152 |
+| Deadline 2 | WS | 60.11 / 60.12 | 32% / 22% | 1.400 / 1.401 | 1.333 / 1.361 | 201 / 166 | 252 / 213 |
+| Deadline 2 | WT | 59.95 / 59.92 | 17% / 5% | 1.399 / 1.401 | 1.368 / 1.383 | 100 / 100 | 155 / 143 |
+| Interval 2 | WS | 59.28 / 60.46 | 32% / 21% | 1.389 / 1.412 | 1.370 / 1.386 | 101 / 69 | 159 / 126 |
+| Interval 2 | WT | 60.56 / 59.95 | 16% / 14% | 1.417 / 1.400 | 1.377 / 1.388 | 103 / 67 | 162 / 118 |
+
+The candidate demonstrably smoothed the first WT trial at full walking speed. Its queue still waited 67–101 ms at p50. The first deadline WS walk saturated the 48-command history before the outage. Its next 48 moving samples went unnumbered while draining. The resulting 54.21 commands/s and 1.295 m/s exclude that walk as evidence of an improvement at normal speed. Three submitted commands across the two deadline WS trials were still unobserved at the pre-cut boundary at ages of at least 302 ms. The queue percentiles omit those three right-censored commands. Every trial ultimately acknowledged its last numbered command, preserved contiguous numbering and replicated the stationary turn. One deadline WS repeat was still retransmitting an outstanding prefix during the final half-second before restart (29 sends, no new numbers). No steady walking window met the 10 cm simultaneous p95 target. The timer change was reverted in `bfc39a0`.
+
+**Observed service bound.** For an accepted sequence number `n`, let `A(n)` be the region tick that first queued it and `T(n)` the earliest tick that can apply it in order on the two-slot FIFO. With no predecessor constraint for the first two inputs, `T(n) = max(A(n), T(n−2) + 1)`. The predicted tick equalled the actual application tick for all **7,912** inputs observed in complete pre-cut ticks. The trace also checked that every included tick ran both walker substeps. A cut between two substeps excludes that boundary tick.
+
+In the first 7.187 s measurement window of the second deadline WS trial, the client numbered 432 moving inputs while maintaining 1.400 m/s. The region completed 209 ticks. Even with every slot occupied, it could apply at most 418 inputs, so the total number issued but not yet applied had to grow by at least 14. It grew by 22 as eight slots went unused. The authority advanced at 1.333 m/s. The first deadline WT window used all 430 available slots and still produced 432 inputs. Delaying submission can relocate outstanding work to the client. It cannot recover service slots under the same arrival and tick history. This bound concerns the observed host schedule and leaves the dedicated 30 Hz reference measurement open.
+
+To repeat the experiment, select a browser checkout at `16cd4f3` with the usual local SDK and Chromium dependencies. Run the browser S5 driver with `RUST_LOG=info,osage_input_timing=trace`, that checkout in `--source`, the local manifest and instrumented server, plus `--prediction --sustained-recovery --walk-start-stop --long-walk --confirmed-idle --fixed-walk --split-content-origin --spatial-interest`. Add `--deadline-clock` for the candidate. Run `python3 worlds/ville-paris/visit/route/check-walk-clock.py OUTPUT` on each completed receipt. The release server SHA-256 was `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`.
+
+| Matched receipt | SHA-256 |
+|---|---|
+| Interval 1 | `69cb93211bfcbd80e4232f6eef60ce3f5d28b3aac89c2bc161500ede1abe1c94` |
+| Deadline 1 | `6504e0813562f650d9f91e383a091964f4328870cd63b67252e73f0bd189bbc2` |
+| Deadline 2 | `93246f450954911915d69a82b17c39e60b0079e0d59ef7f99b7199cafe346e43` |
+| Interval 2 | `69ef56c0cba13c318b6b9aa6c0265cdaaab330c0bddf5281c33334720b571209` |
