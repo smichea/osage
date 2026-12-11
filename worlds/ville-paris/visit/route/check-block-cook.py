@@ -62,6 +62,28 @@ def transfer(site, folder, manifest, known):
     return result
 
 
+def native_publication(source, directories, routes):
+    # The codec oracle verifies all references, including shared and nested model resources.
+    sys.path.insert(0, str(source))
+    try:
+        inventory = runpy.run_path(str(source / "check-collision-codec.py"))["inventory"]
+    finally:
+        sys.path.pop(0)
+    versions = []
+    for directory, route in zip(directories, routes, strict=True):
+        index = directory / "index.json"
+        doc = json.loads(index.read_bytes())
+        if doc["source_sha256"] != digest(route / "route.glb"):
+            raise ValueError(f"{index} belongs to a different source scene")
+        files = inventory(directory, doc)
+        files["index.json"] = (index.stat().st_size, digest(index))
+        versions.append(files)
+    previous, current = versions
+    changed = {name: size for name, (size, sha) in current.items() if previous.get(name) != (size, sha)}
+    return dict(previous_files=len(previous), current_files=len(current),
+                reused_files=len(current)-len(changed), new_bytes=sum(changed.values()), changed=changed)
+
+
 def timed(command):
     cpu = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
@@ -163,6 +185,9 @@ def run(args):
     if args.geometry_variant:
         receipt["edit"] = {"edited_input_hashes": {name: digest(args.geometry_variant / name) for name in route_inputs}}
         receipt["cache"] = "Geometry edit and repeat reuse the initial store and HTTP cache. Fresh control starts empty."
+    if args.page_directories:
+        receipt["native_pages"] = native_publication(source, args.page_directories,
+                                                     (args.route, args.geometry_variant))
     if args.keep_work:
         args.keep_work.mkdir(parents=True, exist_ok=False)
         workspace = nullcontext(args.keep_work)
@@ -260,6 +285,8 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("."))
+    parser.add_argument("--page-directories", nargs=2, type=Path, metavar=("PREVIOUS", "EDITED"),
+                        help="Compare the verified native pages reachable from two geometry revisions")
     parser.add_argument("--unchanged-walk-grid", action="store_true",
                         help="Require a geometry edit to change only the visual, contact, route and manifest")
     inputs = parser.add_mutually_exclusive_group(required=True)
@@ -271,6 +298,8 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--trials", type=int, default=5)
     args = parser.parse_args()
+    if args.page_directories and not args.geometry_variant:
+        parser.error("--page-directories requires --geometry-variant")
     if args.unchanged_walk_grid and not args.geometry_variant:
         parser.error("--unchanged-walk-grid requires --geometry-variant")
     if args.geometry_variant and not args.route:
