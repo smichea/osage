@@ -91,7 +91,7 @@ export function installTagView(visit,scene,canvas,signal) {
       if (game.regional) camera.position.set(feet.x,feet.y+1.65,feet.z);
       if (game.regional) group.userData.viewTick=String(image.tick);
       camera.getWorldDirection(direction);
-      frame={actor:game.actor,epoch:game.epoch,tick:image.tick,membership:image.membership,
+      frame={actor:game.actor,epoch:game.epoch,tick:image.tick,generation:image.generation,assembledAt:image.assembledAt,
              origin:{x:camera.position.x,y:camera.position.y,z:camera.position.z},
              direction:{x:direction.x,y:direction.y,z:direction.z}};
     } else frame=undefined;

@@ -14,16 +14,18 @@ const uint=s=>typeof s==='string' && /^(0|[1-9][0-9]{0,19})$/.test(s) && BigInt(
 // accompanying stamped poses can arrive on either side of that marker.
 export function displayFrames() {
   let marker, ready;
-  let membership = 0;
+  let generation = 0;
+  function invalidate() { generation++; ready=undefined; marker=undefined; }
+  const fresh=(image,now)=>image && now-image.assembledAt<200;
   const poses = new Map();
   return {
-    membershipChanged() { membership++; ready=undefined; marker=undefined; },
+    membershipChanged:invalidate,
     forget(id) { poses.delete(id); },
     pose(id, value) {
       if (value?.complete && value.pose?.translation) poses.set(id, value);
       else poses.delete(id);
     },
-    mark(value) { marker=value; if (!value?.complete) ready=undefined; },
+    mark(value) { if (value?.complete) marker=value; else invalidate(); },
     assemble(members, now) {
       if (!marker?.complete || !marker.tick || ready?.tick===marker.tick) return;
       const objects=new Map();
@@ -32,9 +34,10 @@ export function displayFrames() {
         if (pose?.tick!==marker.tick) return;
         objects.set(id,{...member, transform:pose.pose});
       }
-      ready={tick:marker.tick, objects, membership, at:now};
+      ready={tick:marker.tick, objects, generation, assembledAt:now};
     },
-    current(now) { return ready && now-ready.at<200 ? ready : undefined; },
+    current(now) { return fresh(ready,now) ? ready : undefined; },
+    selectable(frame,now) { return ready && frame.generation===generation && fresh(frame,now); },
   };
 }
 
@@ -119,7 +122,7 @@ export function sportingVisit(world,session,type,notify) {
     if (!pending) {
       if (!state || !mine || frame?.actor!==mine || frame.epoch!==state.epoch || !frame.tick ||
           !point(frame.origin) || !point(frame.direction)) return;
-      if (regional && regional.current(performance.now())?.membership!==frame.membership) return;
+      if (regional && !regional.selectable(frame,performance.now())) return;
       const bytes=toBinary(attempt,create(attempt,{epoch:state.epoch,sequence:next,viewTick:frame.tick,
         origin:frame.origin,direction:frame.direction}));
       const op={actor:String(mine),bytes:encode(bytes)};
