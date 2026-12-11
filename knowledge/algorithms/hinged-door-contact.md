@@ -60,6 +60,8 @@ Three fresh two-process admission trials exercised autonomous A with clocked B, 
 
 A separate Linux SDK test transfers one walker between regions while its home is at 104 and the ceiling has already reached 106. The new owner still stops the walker at z = 0.522500 m at ticks 105 and 106 after the open receipt. At 107 both connections report z = 0.475833 m. Run `cargo test -p osage-paris-server --test visit_region_ids the_new_walker_owner_applies_the_door_revision_at_its_original_tick -- --nocapture`. [Transfer fixture and assertions](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_clock_boundary.rs)
 
+The delayed two-client trial opens the door while walking inputs are in flight. The server logs the actual panel and foot for every numbered fixed substep. Each browser records its original prediction and each replay. Compare positions at equal command numbers to distinguish an old prediction from the local foot after reconciliation. In the four S5 visits all 1,101 moving commands were accounted for, including substeps between the 504 published acknowledgements received for those inputs. [S5 procedure and measurements](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/door-network.md)
+
 # Reuse
 
 Supply the hinge, leaf dimensions and frame angles in the same coordinate system as the foot positions. Pass the durable state applicable to the movement being evaluated, including during replay. The native and Wasm callers use the same solver. [Wasm interface](https://github.com/smichea/osage/blob/main/worlds/paris/walk-motion/src/web.rs)

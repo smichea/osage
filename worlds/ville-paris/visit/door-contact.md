@@ -3,6 +3,8 @@
 
 # Walking against the courtyard door
 
+For movement under latency and packet loss, the [two-visitor S5 trial](door-network.md) pairs pre-correction positions with both the regional substeps and the acknowledgements each browser actually receives.
+
 The live trial uses the populated courtyard manifest and the fixed-step Paris region. A signed-in visitor walks from the bridge to the passage using the ordinary keyboard controls. A second signed-in visitor observes the same panel and its revisions. Run each movement predictor against a fresh region and journal.
 
 ```sh
