@@ -19,7 +19,7 @@ use std::{
     collections::BTreeMap,
     fs::{File, TryLockError},
     io::{self, Seek, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -633,6 +633,10 @@ impl WalkerCoordinator {
         let epoch = op.epoch();
         file.save(&r)?;
         Ok(epoch)
+    }
+
+    pub(crate) fn contact_binding(&self) -> (&Path, &Path, &Path, [u8; 32]) {
+        (&self.context.journal, &self.context.ledger, &self.context.clock, self.context.manifest)
     }
 
     /// Certify a locally sampled body after the handoff's movement systems have

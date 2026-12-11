@@ -48,6 +48,7 @@ impl Solver {
                     loop {
                         match store.resolve(wanted.load(Ordering::Acquire)) {
                             Ok(()) => break,
+                            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => break,
                             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                                 if queue.recv_timeout(CHECK) == Err(RecvTimeoutError::Disconnected) {
                                     return;
@@ -130,13 +131,9 @@ fn sample(
 ) {
     let Some(assignment) = &frame.assignment else { return };
     let ids = assignment.actors;
-    let local = assignment.local;
     let substep = clock.substeps as usize;
     for (id, transform, body, proxy, owner) in &walkers {
         let Some(index) = ids.iter().position(|actor| *actor == id.0) else { continue };
-        if !local[index] {
-            continue;
-        }
         let observed = if proxy.is_some() {
             Err("walker is a proxy on its assigned contact region")
         } else if owner.is_some_and(|o| frame.departed.contains(&o.0)) {
@@ -158,35 +155,39 @@ fn finish(world: &mut World) {
     let Some(pair) = &frame.assignment else { return };
     let store = world.resource::<ContactStore>();
     let ns = world.resource::<EntityIds>().recovery_namespace().expect("contact entity namespace").0;
-    for i in 0..2 {
-        if !pair.local[i] {
-            continue;
-        }
-        let actor = pair.actors[i];
-        let authority = match world
-            .get_resource::<WalkerCoordinator>()
-            .map(|walker| walker.contact_authority(actor, tick))
-            .transpose()
-        {
-            Ok(Some(Some((name, epoch)))) if name == store.region => Ok(epoch),
-            Ok(Some(Some(_))) => Err("contact actor moved to a different simulation region"),
-            Ok(_) => Ok(1),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Err("no confirmed walker ownership at contact tick"),
+    let walker = world.get_resource::<WalkerCoordinator>();
+    for (i, actor) in pair.actors.iter().copied().enumerate() {
+        let result = walker.map(|walker| store.certify(walker, actor, tick)).transpose();
+        let (proof, unavailable) = match result {
+            Ok(Some(Some(proof))) if proof.region == store.region => (Some(proof), None),
+            Ok(Some(Some(_))) => continue,
+            Ok(_) if pair.local[i] => (None, None),
+            Ok(_) => continue,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let assigned = store.assignment(tick).expect("contact ownership after walker departure");
+                if !assigned.is_some_and(|a| a.local[i]) {
+                    continue;
+                }
+                (None, Some("no confirmed walker ownership at contact tick"))
+            }
             Err(err) => panic!("reading contact walker ownership: {err}"),
         };
         for (step, slots) in frame.slots.iter().enumerate() {
             let substep = step as u8 + 1;
-            let sample = slots[i].unwrap_or(Err("assigned contact walker is absent"));
-            match sample.and_then(|sample| authority.map(|epoch| (sample, epoch))) {
-                Ok((body, epoch)) => {
-                    store.observe(actor, tick, substep, ns, epoch, body.feet, body.velocity, body.radius)
-                }
-                Err(reason) => store.missing(actor, tick, substep, reason),
+            let sample = match unavailable {
+                Some(reason) => Err(reason),
+                None => slots[i].unwrap_or(Err("assigned contact walker is absent")),
+            };
+            match (&proof, sample) {
+                (Some(p), Ok(b)) => store.observe_at(p, substep, ns, b.feet, b.velocity, b.radius),
+                (Some(p), Err(reason)) => store.missing_at(p, substep, reason),
+                (None, Ok(b)) => store.observe(actor, tick, substep, ns, 1, b.feet, b.velocity, b.radius),
+                (None, Err(reason)) => store.missing(actor, tick, substep, reason),
             }
             .expect("seal contact body substep");
         }
     }
-    let pair = world.resource_mut::<Frame>().assignment.take();
+    let pair = store.assignment(tick).expect("contact solve authority after certification");
     publish(world, tick, pair.as_ref());
 }
 
