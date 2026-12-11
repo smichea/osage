@@ -234,7 +234,9 @@ impl TagTrial {
             actors: [0; 2],
             reference_actors: [0; 2],
         };
-        t.advance(1).await;
+        // Scoped entry snapshots are reliable and carry individual entity floors.
+        // A subsequent gate update also supplies the ordinary SDK clock datagram.
+        t.advance(if scoped { 2 } else { 1 }).await;
         assert!(t.b_address.ip().is_loopback());
         for process in [&mut t.a_process, &mut t.b_process, &mut t.r_process] {
             assert!(process.0.try_wait().unwrap().is_none());
