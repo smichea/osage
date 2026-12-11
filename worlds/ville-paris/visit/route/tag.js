@@ -10,12 +10,44 @@ const encode=bytes=>btoa(String.fromCharCode(...bytes));
 const decode=text=>Uint8Array.from(atob(text),c=>c.charCodeAt(0));
 const uint=s=>typeof s==='string' && /^(0|[1-9][0-9]{0,19})$/.test(s) && BigInt(s)<=maxId;
 
+// A reliable world marker closes the set of visible entities for a tick. The
+// accompanying stamped poses can arrive on either side of that marker.
+export function displayFrames() {
+  let marker, ready;
+  let membership = 0;
+  const poses = new Map();
+  return {
+    membershipChanged() { membership++; ready=undefined; marker=undefined; },
+    forget(id) { poses.delete(id); },
+    pose(id, value) {
+      if (value?.complete && value.pose?.translation) poses.set(id, value);
+      else poses.delete(id);
+    },
+    mark(value) { marker=value; if (!value?.complete) ready=undefined; },
+    assemble(members, now) {
+      if (!marker?.complete || !marker.tick || ready?.tick===marker.tick) return;
+      const objects=new Map();
+      for (const [id, member] of members) {
+        const pose=poses.get(id);
+        if (pose?.tick!==marker.tick) return;
+        objects.set(id,{...member, transform:pose.pose});
+      }
+      ready={tick:marker.tick, objects, membership, at:now};
+    },
+    current(now) { return ready && now-ready.at<200 ? ready : undefined; },
+  };
+}
+
 export function sportingVisit(world,session,type,notify) {
   const player=type('paris.v1.TagPlayer'), gate=type('paris.v1.TagGate');
   const attempt=type('paris.v1.TagAttempt'), result=type('paris.v1.TagResult');
   if (!world.typeId(playerType) || !world.typeId(gateType) || !player || !gate || !attempt || !result) return;
   const identity=session.welcome.identity;
+  const displayType='paris.tag_display/1';
+  const regional=world.typeId(displayType) ? displayFrames() : undefined;
+  const display=regional && type('paris.v1.TagDisplay'), worldSchema=regional && type('paris.v1.World');
   const objects=new Map();
+  let worldId;
   let key, sequence=0n, pending, sent=false, mine, state, tick=0n, message='', last;
   function save(n,op) {
     sessionStorage.setItem(key,JSON.stringify({sequence:String(n),pending:op??null}));
@@ -49,12 +81,33 @@ export function sportingVisit(world,session,type,notify) {
     const msg=envelope.message;
     if (msg.case==='state' && msg.value.tick>tick) tick=msg.value.tick;
     if (msg.case==='entityEnter' && msg.value.snapshotTick>tick) tick=msg.value.snapshotTick;
-    for (const id of new Set(events.map(e=>e.entity))) {
+    for (const event of events) {
+      const id=event.entity;
+      if (regional && event.kind==='entered' && world.get(id,'paris.world/1',worldSchema)) worldId=id;
+      if (regional && id===worldId) {
+        if (event.kind==='left' || event.kind==='entered') regional.mark(undefined);
+        if (event.kind==='changed' && event.typeName===displayType) regional.mark(world.get(id,displayType,display));
+        continue;
+      }
+      if (regional && event.kind==='changed' && ![displayType,playerType,gateType].includes(event.typeName)) continue;
       const p=world.get(id,playerType,player), g=world.get(id,gateType,gate);
-      const t=(p || g) && world.get(id,types.transform,components.TransformSchema);
-      if (t?.translation && (p || g?.halfExtents)) objects.set(id,{player:p,gate:g,transform:t});
-      else objects.delete(id);
+      const existing=objects.has(id);
+      if (regional) {
+        if (p || g?.halfExtents) {
+          objects.set(id,{player:p,gate:g});
+          if (event.kind==='entered' || event.typeName===displayType) regional.pose(id,world.get(id,displayType,display));
+        } else {
+          regional.forget(id);
+          objects.delete(id);
+        }
+        if (existing!==objects.has(id) || (existing && event.kind==='entered')) regional.membershipChanged();
+      } else {
+        const t=(p || g) && world.get(id,types.transform,components.TransformSchema);
+        if (t?.translation && (p || g?.halfExtents)) objects.set(id,{player:p,gate:g,transform:t});
+        else objects.delete(id);
+      }
     }
+    if (regional) regional.assemble(objects,performance.now());
     state=objects.get(mine)?.player;
     if (before?.timesTagged!==state?.timesTagged || before?.lastTagRevision!==state?.lastTagRevision ||
         before?.epoch!==state?.epoch || before?.lastActionRevision!==state?.lastActionRevision) notify();
@@ -66,6 +119,7 @@ export function sportingVisit(world,session,type,notify) {
     if (!pending) {
       if (!state || !mine || frame?.actor!==mine || frame.epoch!==state.epoch || !frame.tick ||
           !point(frame.origin) || !point(frame.direction)) return;
+      if (regional && regional.current(performance.now())?.membership!==frame.membership) return;
       const bytes=toBinary(attempt,create(attempt,{epoch:state.epoch,sequence:next,viewTick:frame.tick,
         origin:frame.origin,direction:frame.direction}));
       const op={actor:String(mine),bytes:encode(bytes)};
@@ -98,7 +152,9 @@ export function sportingVisit(world,session,type,notify) {
     notify();
     return true;
   }
-  return {open,update,send,receive,objects,get actor(){return mine;},get epoch(){return state?.epoch;},get tick(){return tick;},
+  return {open,update,send,receive,regional:Boolean(regional),
+    displayed(){return regional ? regional.current(performance.now()) : {tick,objects};},
+    get actor(){return mine;},get epoch(){return state?.epoch;},get tick(){return tick;},
     get waitingId(){return sent ? maxId-sequence : undefined;},
     status(){return {state,pending:Boolean(pending),sent,canWrite:Boolean(key),message,last};}};
 }

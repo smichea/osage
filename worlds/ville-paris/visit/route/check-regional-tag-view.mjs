@@ -1,0 +1,172 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+// Inspect the real route's completed WebGL renders and drive its normal UI.
+// The second client may move the remote participant; it never submits a tag.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {openTab} from './browser-tab.mjs';
+import {walkToWaypoint} from './tag-wire-walk.mjs';
+
+const [debug,site,gatewayA,gatewayB,transport,waypointFile]=process.argv.slice(2);
+const [credentialA,credentialB]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
+const waypoint=JSON.parse(await readFile(waypointFile,'utf8'));
+const tab=await openTab(debug);
+const {evaluate,waitFor,call}=tab;
+const invoke=(fn,...args)=>evaluate('('+fn.toString()+')('+args.map(x=>JSON.stringify(x)).join(',')+')');
+
+async function inspectRoute() {
+  const {Session}=await import('@osage/sdk');
+  const {createFileRegistry,fromBinary}=await import('@bufbuild/protobuf');
+  const THREE=await import('three');
+  const a=window.court={attempts:[]};
+  for(const [selector,event] of [['#tag-action','click'],['#walk','keydown']]) {
+    document.querySelector(selector).addEventListener(event,e=>{
+      if(event==='click'||e.code==='Space')a.trusted=e.isTrusted;
+    },true);
+  }
+  const send=Session.prototype.send, deliver=Session.prototype.deliver;
+  Session.prototype.send=function(m) {
+    if(m.case==='actionRequest' && m.value.action==='paris.tag/1'){
+      const files=this.welcome.schemas.descriptors.file;
+      const schemas=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
+      const args=fromBinary(schemas.getMessage('paris.v1.TagAttempt'),m.value.arguments);
+      a.attempts.push({request:String(m.value.requestId),view:String(args.viewTick),actor:String(m.value.target),
+        origin:[args.origin.x,args.origin.y,args.origin.z],direction:[args.direction.x,args.direction.y,args.direction.z],
+        transport:this.transport,submitted:performance.now(),trusted:a.trusted,frame:a.frame});
+    }
+    return send.call(this,m);
+  };
+  Session.prototype.deliver=function(e) {
+    const m=e.message;
+    if(m.case==='actionResult') {
+      const shot=a.attempts.findLast(s=>s.request===String(m.value.requestId));
+      if(shot)shot.answer={status:m.value.status,reason:m.value.reason,time:performance.now()};
+    }
+    return deliver.call(this,e);
+  };
+  const dev=window.__THREE_DEVTOOLS__=new EventTarget();
+  dev.addEventListener('observe',({detail:renderer})=>{
+    if(!renderer.isWebGLRenderer)return;
+    const render=renderer.render;
+    renderer.render=function(scene,camera) {
+      const group=scene.children.find(c=>c.name==='sporting-visit');
+      const shapes=group?.children??[], drawn=new Set(), hooks=new Map();
+      for(const mesh of shapes){
+        const after=mesh.onAfterRender;
+        hooks.set(mesh,after);
+        mesh.onAfterRender=function(...args){ drawn.add(this); return after.apply(this,args); };
+      }
+      const result=render.call(this,scene,camera);
+      for(const [mesh,after] of hooks)mesh.onAfterRender=after;
+      a.camera=camera.position.toArray();
+      const player=shapes.find(m=>m.name==='tag-player/'+a.target), gate=shapes.find(m=>m.name.startsWith('tag-gate/'));
+      a.frame=undefined;
+      if(!player||!gate||!drawn.has(player)||!drawn.has(gate)||!group.userData.viewTick)return result;
+      const direction=camera.getWorldDirection(new THREE.Vector3());
+      const ray=new THREE.Ray(camera.position,direction);
+      const distance=mesh=>{
+        const p=ray.intersectBox(new THREE.Box3().setFromObject(mesh),new THREE.Vector3());
+        return p ? p.distanceTo(ray.origin) : Infinity;
+      };
+      const targetHit=distance(player), gateHit=distance(gate);
+      const projected=player.position.clone().project(camera);
+      if(Math.abs(projected.x)>1 || Math.abs(projected.y)>1 || Math.abs(projected.z)>1)return result;
+      const delta=player.position.clone().sub(camera.position);
+      a.frame={view:String(group.userData.viewTick),playerTick:String(player.userData.viewTick),gateTick:String(gate.userData.viewTick),
+        player:player.name,gate:gate.name,distance:Math.hypot(delta.x,delta.z),feet:player.position.toArray(),
+        gatePosition:gate.position.toArray(),origin:camera.position.toArray(),direction:direction.toArray(),
+        pitch:camera.rotation.x,yaw:camera.rotation.y,
+        aimPitch:Math.atan2(delta.y,Math.hypot(delta.x,delta.z)),aimYaw:Math.atan2(-delta.x,-delta.z),
+        expected:gateHit<=100 && gateHit<=targetHit ? 2 : targetHit<=100 ? 1 : 3,at:performance.now()};
+      return result;
+    };
+  });
+}
+
+async function secondPlayer(url,transport,credential) {
+  const {connect,hello,withIdentity,types,v0,components,World}=await import('@osage/sdk');
+  const {create,createFileRegistry,toBinary}=await import('@bufbuild/protobuf');
+  const session=await connect(url,withIdentity(hello('regional-court-target','1',v0.Role.PLAYER,v0.Tier.T1_MINIMAL),credential),{transport});
+  if(session.transport!==transport)throw Error('Unexpected target transport '+session.transport);
+  const world=new World(session.welcome), files=session.welcome.schemas.descriptors.file;
+  const registry=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
+  const stroll=registry.getMessage('paris.v1.Stroll'), score=registry.getMessage('paris.v1.TagPlayer');
+  const b=window.remote={session}, id=()=>world.controlledBy(session.welcome.identity.perWorldId);
+  let seq=0n;
+  b.feet=()=>{const p=world.get(id(),types.transform,components.TransformSchema)?.translation;return p&&[p.x,p.y,p.z]};
+  b.walk=(forward,heading)=>session.sendIntent(++seq,id(),world.typeId('paris.stroll/1'),
+    toBinary(stroll,create(stroll,{forward,heading,run:true})));
+  b.score=()=>{const p=world.get(id(),'paris.tag_player/1',score);return p&&[Number(p.timesTagged),Number(p.lastTagRevision)]};
+  session.onMessage(m=>{world.apply(m);if(id())window.court.target=String(id());});
+}
+
+async function drag(dx,dy) {
+  if(!dx&&!dy)return;
+  const pt=await evaluate("(()=>{const r=document.querySelector('#walk').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...pt});
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...pt,button:'left',buttons:1,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:pt.x+dx,y:pt.y+dy,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:pt.x+dx,y:pt.y+dy,button:'left',clickCount:1});
+}
+
+async function shoot(expected,keyboard) {
+  const until=Date.now()+40000;
+  while(Date.now()<until) {
+    await waitFor(`court.frame?.expected===${expected} && !document.querySelector('#tag-action').disabled`);
+    const before=await evaluate('court.attempts.length');
+    if(keyboard) {
+      await call('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
+      await call('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+    } else {
+      const pt=await evaluate("(()=>{const r=document.querySelector('#tag-action').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
+      await call('Input.dispatchMouseEvent',{type:'mousePressed',...pt,button:'left',clickCount:1});
+      await call('Input.dispatchMouseEvent',{type:'mouseReleased',...pt,button:'left',clickCount:1});
+    }
+    const sent=await evaluate('court.attempts.length');
+    if(sent===before)continue;
+    await waitFor(`court.attempts[${before}]?.answer`);
+    const shot=await evaluate(`court.attempts[${before}]`);
+    assert(shot.trusted && shot.frame,'trusted tag on the real canvas/button must have a rendered frame');
+    assert.equal(shot.transport,transport);
+    assert.equal(shot.view,shot.frame.view);
+    assert.equal(shot.view,shot.frame.playerTick);
+    assert.equal(shot.view,shot.frame.gateTick);
+    for(const k of ['origin','direction'])for(let i=0;i<3;i++)assert(Math.abs(shot[k][i]-shot.frame[k][i])<1e-5,k);
+    assert(shot.frame.distance>=99.8 && shot.frame.distance<=100.2,JSON.stringify(shot.frame));
+    if(shot.answer.status===2 && ['view tick expired','tag cooldown','view tick unavailable'].includes(shot.answer.reason))continue;
+    assert.equal(shot.answer.status,1,JSON.stringify(shot));
+    const ui=await evaluate("({...document.querySelector('#tag-status').dataset})");
+    assert.equal(Number(ui.decision),shot.frame.expected,JSON.stringify({shot,ui}));
+    if(Number(ui.decision)===1)assert.equal(ui.target,shot.frame.player.split('/')[1]);
+    if(Number(ui.decision)===expected)return {shot,ui};
+  }
+  throw Error('No retained displayed result '+expected);
+}
+
+try {
+  await call('Emulation.setDeviceMetricsOverride',{width:640,height:480,deviceScaleFactor:1,mobile:false});
+  const url=new URL('/route.html',site);
+  url.search=new URLSearchParams({world:gatewayA,transport});
+  await call('Page.navigate',{url:url.href});
+  await waitFor("document.querySelector('#join-visit')?.hidden===false");
+  await invoke(inspectRoute);
+  await evaluate("document.querySelector('#credential').value="+JSON.stringify(credentialA)+";document.querySelector('#join-visit').requestSubmit()");
+  await invoke(secondPlayer,gatewayB,transport,credentialB);
+  await waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && remote.feet() && court.camera");
+  const walk=await evaluate('('+walkToWaypoint.toString()+')('+JSON.stringify(waypoint.goal)+','+
+    JSON.stringify(waypoint.bridgeOffset)+',()=>court.camera,remote.feet,remote.walk)');
+  await waitFor('court.frame?.distance>=99.8');
+  const f=await evaluate('court.frame');
+  await drag(Math.round(Math.atan2(Math.sin(f.yaw-f.aimYaw),Math.cos(f.yaw-f.aimYaw))/.004),
+             Math.round((f.pitch-f.aimPitch)/.004));
+  const clear=await shoot(1,false);
+  await evaluate("document.querySelector('#walk').focus()");
+  const blocked=await shoot(2,true);
+  await waitFor('remote.score()?.[0]>=1');
+  console.log(JSON.stringify({transport,walk,clear,blocked,targetScore:await evaluate('remote.score()'),
+    attempts:await evaluate("court.attempts.map(({view,frame,answer})=>({view,rendered:frame?.expected,answer}))")}));
+} catch(e) {
+  console.error(await evaluate("JSON.stringify({status:document.querySelector('#status')?.textContent,tag:document.querySelector('#tag-status')?.textContent,target:window.court?.target,frame:window.court?.frame,shots:window.court?.attempts?.slice(-2)})"));
+  throw e;
+} finally {await tab.close();}

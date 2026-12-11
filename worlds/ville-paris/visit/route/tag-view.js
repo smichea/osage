@@ -60,11 +60,12 @@ export function installTagView(visit,scene,canvas,signal) {
   },{once:true});
   return camera=>{
     if (!camera) {frame=undefined; paint(); return;}
+    const image=game?.displayed();
     for (const [id,m] of meshes) {
-      if (!game?.objects.has(id) || game.actor===id) {group.remove(m); meshes.delete(id);}
+      if (!image?.objects.has(id) || game.actor===id) {group.remove(m); meshes.delete(id);}
     }
-    if (!game) return;
-    for (const [id,entity] of game.objects) {
+    if (!game || !image) {frame=undefined; paint(); return;}
+    for (const [id,entity] of image.objects) {
       if (id===game.actor) continue;
       const isGate=Boolean(entity.gate);
       let m=meshes.get(id);
@@ -75,6 +76,7 @@ export function installTagView(visit,scene,canvas,signal) {
         m.userData.gate=isGate;
         meshes.set(id,m); group.add(m);
       }
+      m.userData.viewTick=image.tick;
       const t=entity.transform, p=t.translation;
       m.position.set(p.x,p.y+(isGate ? 0 : .925),p.z);
       if (t.rotation) m.quaternion.set(t.rotation.x,t.rotation.y,t.rotation.z,t.rotation.w);
@@ -84,9 +86,12 @@ export function installTagView(visit,scene,canvas,signal) {
       }
     }
     const old=frame?.actor;
-    if (game.actor && game.epoch && game.tick) {
+    const feet=image.objects.get(game.actor)?.transform.translation;
+    if (game.actor && game.epoch && image.tick && (!game.regional || feet)) {
+      if (game.regional) camera.position.set(feet.x,feet.y+1.65,feet.z);
+      group.userData.viewTick=image.tick;
       camera.getWorldDirection(direction);
-      frame={actor:game.actor,epoch:game.epoch,tick:game.tick,
+      frame={actor:game.actor,epoch:game.epoch,tick:image.tick,membership:image.membership,
              origin:{x:camera.position.x,y:camera.position.y,z:camera.position.z},
              direction:{x:direction.x,y:direction.y,z:direction.z}};
     } else frame=undefined;
