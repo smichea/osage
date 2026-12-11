@@ -201,7 +201,8 @@ fn address(directory: &File, journal: &Path, region: &str) -> io::Result<PathBuf
     hash.update(region.as_bytes());
     // Both peers resolve this pathname relative to their own pinned directory
     // descriptor. Even a long absolute journal path fits in sockaddr_un.
-    Ok(PathBuf::from(format!("/proc/self/fd/{}/{:x}.sock", directory.as_raw_fd(), hash.finalize())))
+    let digest: String = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(PathBuf::from(format!("/proc/self/fd/{}/{digest}.sock", directory.as_raw_fd())))
 }
 
 struct Endpoint {
