@@ -5,7 +5,7 @@
 
 The visit has two independent sound controls. **Son des pas** follows the visitor's grounded movement. **Écouter les pas dans le passage** plays a stationary synthetic source on the street side of the threshold. This source plays continuously while the listener is inside the authored acoustic cells. Its position is fixed in the manifest. It is distinct from the animated people walking on the mapped route.
 
-The browser trial admits a writer and a passive reader over local authenticated WebSockets. The writer walks from the bridge to the threshold by keyboard, clicks both sound controls and stops on the courtyard side. Both clients receive the same reliable door states while the writer opens and recloses the door. With the same closed revision, the writer walks back to the street-side room. The route's ordinary visual door has no moving walk-grid collider. This exercise measures the sound path and the visitor's position on each side.
+The browser trial admits a writer and a passive reader over local authenticated WebSockets. The writer walks from the bridge to the street side of the threshold by keyboard, opens the door (revision 1), enables both sound controls, crosses and closes the door (2). From the courtyard, the writer listens while the door is closed, open (3) and reclosed (4). Finally the writer opens the door again (5), crosses back into the source's room and closes it (6) before measuring the direct sound. Both clients observe all seven states of the same entity. The same-side acoustic control therefore uses a closed leaf after a physical crossing through the open doorway.
 
 ```sh
 built=../osage
@@ -29,7 +29,7 @@ node worlds/ville-paris/visit/route/live-door-audio.mjs \
 
 The native room renderer supplies an independent comparison using the actual world-space ear and source positions. [Native replay and yaw compensation](courtyard-door.md#listening-during-the-browser-visit)
 
-## Recorded Grenelle visit
+## Historical recording before walking collision
 
 Chromium 155.0.8059.84 used SwiftShader with both `--mute-audio` and `--disable-audio-output`. Authenticated sessions 1 and 2 observed door entity 1035. Five complete remote attacks were recorded at each of four stationary observations.
 

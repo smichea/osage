@@ -137,12 +137,14 @@ export function liveDoorAudio(geometry,built,out,digest){
       phases.push({name,revision,...start,listener_local_m:local,startFrame,endFrame,events});
       await writeFile(join(out,'live-progress.json'),JSON.stringify(phases,null,2)+'\n');
     },
-    async finish(tab,walk){
+    async crossToSource(tab,walk){
       await tab.evaluate("document.querySelector('#walk').focus()");
-      // Stop in the street-side room, away from the source itself, with the same revision 2.
+      // Reach the street-side room while the panel is open.
       const t=.82,goal=geometry.hinge_m.map((_v,i)=>geometry.rooms[0].origin_m[i]+t*(geometry.source_m[i]-geometry.rooms[0].origin_m[i]));
       await walk.go([goal[0],goal[2]]);
-      await this.phase(tab,'same-side',2);await sleep(150);
+    },
+    async finish(tab,revision){
+      await this.phase(tab,'same-side',revision);await sleep(150);
       const tracks=await tab.evaluate('doorAudioTape.tracks');
       const raws={};
       for(const key of ['remote','local']){

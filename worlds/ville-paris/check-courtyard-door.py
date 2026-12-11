@@ -100,11 +100,13 @@ def main():
         persisted = json.loads(journal.read_bytes())
         assert bytes(persisted["manifest_sha256"]).hex()==args.manifest.stem and persisted["owner"]==region_name
         door = persisted["door"]
-        assert str(door["identity"]["entity"])==record["entity"] and door["revision"]==2 and not door["open"]
+        final_revision = 6 if args.live_audio else 2
+        assert str(door["identity"]["entity"])==record["entity"] and door["revision"]==final_revision and not door["open"]
         assert list(door["writers"])==principals[:1]
         incarnations = list(door["writers"][principals[0]].values())
         assert len(incarnations)==1
-        assert [(r["sequence"],r["revision"],r["desired"],r["accepted"]) for r in incarnations[0]]==[(1,1,True,True),(2,2,False,True)]
+        assert [(r["sequence"],r["revision"],r["desired"],r["accepted"]) for r in incarnations[0]]==[
+            (r,r,r%2==1,True) for r in range(1,final_revision+1)]
         (args.output/"journal.json").write_bytes(journal.read_bytes())
         record.update(server_sha256=sha(args.server),journal_sha256=sha(journal),probe_sha256=probe_sha,
                       browser=subprocess.check_output([args.browser,"--version"],text=True).strip())
@@ -117,7 +119,7 @@ def main():
             record.update(audio_backend_flags=required_flags, live_audio_sha256=sha(args.output / "live-audio.json"),
                           live_bands_sha256=sha(args.output / "live-bands.json"))
         (args.output/"door-states.json").write_text(json.dumps(record,indent=2)+"\n")
-        print(f"Two clients confirmed door {record['entity']} at closed/open/closed revisions 0, 1, 2.")
+        print(f"Two clients confirmed door {record['entity']} through closed revision {final_revision}.")
 
 
 if __name__=="__main__":

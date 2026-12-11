@@ -112,22 +112,30 @@ try{
     await walk.aim([door.target[0],door.target[2]]);
   }finally{await walk.keys([]);}
   await pause(450);
-  if(live)await live.activate(writer,walk);
+  async function toggle(revision) {
+    await writer.evaluate("document.querySelector('#door-action').scrollIntoView({block:'center'})");
+    await writer.waitFor("!document.querySelector('#door-action').disabled");
+    await click(writer,'#door-action');
+    await Promise.all([state(writer,revision),state(reader,revision)]);
+    await writer.waitFor('doorRead.mesh?.angle_deg==='+((revision%2)?door.angle_deg:0));
+  }
+  const first=live?2:0;
+  if(live){
+    await toggle(1);
+    await live.activate(writer,walk);
+  }
   const states=[],witness=[];
-  for(const [revision,open] of [[0,false],[1,true],[2,false]]){
-    if(revision){
-      await writer.evaluate("document.querySelector('#door-action').scrollIntoView({block:'center'})");
-      await writer.waitFor("!document.querySelector('#door-action').disabled");
-      await click(writer,'#door-action');
-    }
+  for(const [index,open] of [[0,false],[1,true],[2,false]]){
+    const revision=first+index;
+    if(revision)await toggle(revision);
     const [a,b]=await Promise.all([state(writer,revision),state(reader,revision)]);
-    const s=a.states.at(-1),other=b.states.at(-1),label=['closed','opened','closed-again'][revision];
+    const s=a.states.at(-1),other=b.states.at(-1),label=['closed','opened','closed-again'][index];
     assert.equal(s.open,open);assert.equal(s.owner,region);assert.equal(s.epoch,'1');assert.equal(s.id,door.id);
     assert.equal(other.entity,s.entity);assert.equal(other.revision,s.revision);assert.equal(other.open,s.open);
     assert.equal(a.manifest,digest);assert.equal(b.manifest,digest);
     const expectedAngle=open?door.angle_deg:0;
     await writer.waitFor('doorRead.mesh?.angle_deg==='+expectedAngle);
-    if(live)await live.phase(writer,['closed','open','reclosed'][revision],revision);
+    if(live)await live.phase(writer,['closed','open','reclosed'][index],revision);
     const pixels=await capture(writer,label),mesh=await writer.evaluate('doorRead.mesh');
     assert(distance(mesh.hinge,door.hinge)<1e-6);assert(distance(a.serverHinge,door.hinge)<.001);
     assert(Math.abs(mesh.frame_yaw_deg-door.frame_yaw_deg)<1e-6);
@@ -138,18 +146,25 @@ try{
     states.push({...s,angle_deg:expectedAngle,mesh,pixels,writer_distance_m:near,writer_pose:a.pose});
     witness.push(other);
   }
-  if(live)await live.finish(writer,walk);
-  const a=await state(writer,2),b=await state(reader,2);
-  for(const s of [a,b])assert.deepEqual(s.states.map(v=>[v.entity,v.revision,v.open]),[[states[0].entity,'0',false],[states[0].entity,'1',true],[states[0].entity,'2',false]]);
+  if(live){
+    await toggle(5);
+    await live.crossToSource(writer,walk);
+    await toggle(6);
+    await live.finish(writer,6);
+  }
+  const finalRevision=live?6:2,entity=states[0].entity;
+  const a=await state(writer,finalRevision),b=await state(reader,finalRevision);
+  const history=Array.from({length:finalRevision+1},(_,rev)=>[entity,String(rev),rev%2===1]);
+  for(const s of [a,b])assert.deepEqual(s.states.map(v=>[v.entity,v.revision,v.open]),history);
   assert.equal(a.session.length,1);assert.equal(b.session.length,1);assert.notEqual(a.session[0],b.session[0]);
-  assert.deepEqual(a.clicks,[true,true]);assert.deepEqual(b.clicks,[]);
-  assert.deepEqual(a.actions.map(q=>[q.action,q.target]),Array(2).fill(['paris.door.set/1',states[0].entity]));
-  assert.deepEqual(a.answers.map(q=>[q.id,q.status,q.revision]),[['1',1,'1'],['2',1,'2']]);
+  assert.deepEqual(a.clicks,Array(finalRevision).fill(true));assert.deepEqual(b.clicks,[]);
+  assert.deepEqual(a.actions.map(q=>[q.action,q.target]),Array(finalRevision).fill(['paris.door.set/1',entity]));
+  assert.deepEqual(a.answers.map(q=>[q.id,q.status,q.revision]),history.slice(1).map(([,rev])=>[rev,1,rev]));
   assert.equal(b.actions.length,0);assert.equal(b.answers.length,0);
   assert(states[0].pixels.changed_pixels>64 && states[2].pixels.changed_pixels>64,'closed leaf did not contribute visible pixels');
   assert.notEqual(states[0].pixels.normal_sha256,states[1].pixels.normal_sha256);
   const record={version:1,manifest_sha256:digest,region,principal:a.principal,session:a.session[0],entity:states[0].entity,id:door.id,
     door_sha256:manifest.files.door.sha256,acoustics_sha256:manifest.files.doorAcoustics.sha256,states,
-    witness:{principal:b.principal,session:b.session[0],states:witness},actions:a.actions,receipts:a.answers};
+    witness:{principal:b.principal,session:b.session[0],states:witness,history:b.states},history:a.states,actions:a.actions,receipts:a.answers};
   await writeFile(join(out,'page-states.json'),JSON.stringify(record,null,2)+'\n');
 }finally{for(const tab of tabs.reverse())await tab.close();}
