@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {openTab} from './browser-tab.mjs';
+import {crossBoundary} from './tag-view-boundary.mjs';
 import {transferTarget} from './tag-view-handoff.mjs';
 import {walkToWaypoint} from './tag-wire-walk.mjs';
 
@@ -29,13 +30,14 @@ async function inspectRoute() {
   const send=Session.prototype.send, deliver=Session.prototype.deliver;
   Session.prototype.send=function(m) {
     if(m.case==='actionRequest' && m.value.action==='paris.tag/1'){
+      if(!a.shooter) {a.shooter=this; this.closed().then(()=>{a.shooterClosed=true;});}
       const files=this.welcome.schemas.descriptors.file;
       const schemas=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
       const args=fromBinary(schemas.getMessage('paris.v1.TagAttempt'),m.value.arguments);
       a.resultSchema=schemas.getMessage('paris.v1.TagResult');
       a.attempts.push({request:String(m.value.requestId),view:String(args.viewTick),actor:String(m.value.target),session:String(this.welcome.sessionId),
         origin:[args.origin.x,args.origin.y,args.origin.z],direction:[args.direction.x,args.direction.y,args.direction.z],
-        transport:this.transport,submitted:performance.now(),trusted:a.trusted,frame:a.frame});
+        sameSocket:this===a.shooter,transport:this.transport,submitted:performance.now(),trusted:a.trusted,frame:a.frame});
     }
     return send.call(this,m);
   };
@@ -70,7 +72,7 @@ async function inspectRoute() {
         drawn:drawn.has(m),position:m.position.toArray(),ndc:m.position.clone().project(camera).toArray()})),
         camera:a.camera,angles:[camera.rotation.y,camera.rotation.x]};
       a.frame=undefined;
-      if(!player||!gate||!drawn.has(player)||!drawn.has(gate)||!group.userData.viewTick)return result;
+      if(!player||!gate||!drawn.has(player)||!drawn.has(gate)||!group.userData.viewTick){a.observeRender?.();return result;}
       const direction=camera.getWorldDirection(new THREE.Vector3());
       const ray=new THREE.Ray(camera.position,direction);
       const distance=mesh=>{
@@ -87,6 +89,7 @@ async function inspectRoute() {
         pitch:camera.rotation.x,yaw:camera.rotation.y,
         aimPitch:Math.atan2(delta.y,Math.hypot(delta.x,delta.z)),aimYaw:Math.atan2(-delta.x,-delta.z),
         expected:gateHit<=100 && gateHit<=targetHit ? 2 : targetHit<=100 ? 1 : 3,at:performance.now()};
+      a.observeRender?.(a.frame);
       if(a.firstTargetTick && !a.firstTargetFrame && Number(a.frame.view)>=a.firstTargetTick)a.firstTargetFrame=a.frame;
       return result;
     };
@@ -103,6 +106,7 @@ async function secondPlayer(url,transport,credential) {
   const stroll=registry.getMessage('paris.v1.Stroll'), score=registry.getMessage('paris.v1.TagPlayer');
   const walkSteps=registry.getMessage('paris.v1.WalkSteps'),walkPose=registry.getMessage('paris.v1.WalkPose');
   const b=window.remote={session}, id=()=>world.controlledBy(session.welcome.identity.perWorldId);
+  session.closed().then(()=>{b.closed=true;});
   let seq=0n;
   b.feet=()=>{const p=world.get(id(),types.transform,components.TransformSchema)?.translation;return p&&[p.x,p.y,p.z]};
   b.walk=(forward,heading)=>session.sendIntent(++seq,id(),world.typeId('paris.stroll/1'),
@@ -130,7 +134,7 @@ async function drag(dx,dy) {
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:pt.x+dx,y:pt.y+dy,button:'left',clickCount:1});
 }
 
-async function shoot(expected,keyboard,boundary) {
+async function shoot(expected,keyboard,boundary,minDistance=99.8) {
   const until=Date.now()+40000;
   while(Date.now()<until) {
     if(boundary){
@@ -164,7 +168,7 @@ async function shoot(expected,keyboard,boundary) {
     assert.equal(shot.view,shot.frame.playerTick);
     assert.equal(shot.view,shot.frame.gateTick);
     for(const k of ['origin','direction'])for(let i=0;i<3;i++)assert(Math.abs(shot[k][i]-shot.frame[k][i])<1e-5,k);
-    assert(shot.frame.distance>=99.8 && shot.frame.distance<=100.2,JSON.stringify(shot.frame));
+    assert(shot.frame.distance>=minDistance && shot.frame.distance<=100.2,JSON.stringify(shot.frame));
     if(!boundary && shot.answer.status===2 && ['view tick expired','tag cooldown','view tick unavailable'].includes(shot.answer.reason))continue;
     assert.equal(shot.answer.status,1,JSON.stringify(shot));
     await waitFor("document.querySelector('#tag-status').dataset.revision==="+JSON.stringify(shot.answer.revision));
@@ -206,8 +210,9 @@ try {
   await evaluate("document.querySelector('#walk').focus()");
   const blocked=await shoot(2,true);
   await waitFor('remote.score()?.[0]>=1');
-  const handoff=process.env.OSAGE_TAG_HANDOFF &&
-    await transferTarget(JSON.parse(process.env.OSAGE_TAG_HANDOFF),tab,shoot,clear);
+  const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
+  const handoff=config && (config.boundary ? await crossBoundary(config,waypoint,tab,shoot,clear) :
+    await transferTarget(config,tab,shoot,clear));
   console.log(JSON.stringify({transport,walk,clear,blocked,handoff,targetScore:await evaluate('remote.score()'),
     attempts:await evaluate("court.attempts.map(({view,frame,answer})=>({view,rendered:frame?.expected,answer}))")}));
 } catch(e) {

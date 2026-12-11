@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {setTimeout as pause} from 'node:timers/promises';
+
+// Records only what Chromium drew. Distances are signed metres from a fixed
+// cross-section of the route in the manifest's local coordinate system.
+function observe(line) {
+  const audit=court.boundary={};
+  court.observeRender=frame=>{
+    const now=performance.now(), enabled=!document.querySelector('#tag-action').disabled;
+    if(!frame) {
+      if(audit.final && !audit.hidden && !enabled)
+        audit.hidden={at:now,ageMs:now-audit.final.at,enabled,visible:court.scene.shapes.length,
+          sceneStatus:document.querySelector('#status').textContent};
+      return;
+    }
+    if(audit.last?.tick===frame.view)return;
+    const [x,,z]=frame.origin;
+    const signed=(x-line.point[0])*line.normal[0]+(z-line.point[1])*line.normal[1];
+    const row={tick:frame.view,x,z,signed,at:now,enabled,target:frame.player};
+    if(!audit.first)audit.first=row;
+    if(!audit.crossing && audit.last?.signed<0 && signed>=0)audit.crossing=[audit.last,row];
+    audit.last=row;
+    if(audit.waiting && Number(row.tick)===audit.waiting)audit.final=row;
+  };
+}
+
+export async function crossBoundary(config,waypoint,tab,shoot,original) {
+  const {evaluate,waitFor,call}=tab;
+  const cli=(cmd,...args)=>execFileSync(config.server,[cmd,config.journal,...args.map(String)],
+    {encoding:'utf8',timeout:5000}).trim();
+  const status=()=>JSON.parse(cli('walker-transfer-status'));
+  const clock=async()=>Number(await readFile(config.clock,'utf8'));
+  const actor=original.shot.actor;
+  const principal=await evaluate('court.shooter.welcome.identity.perWorldId');
+  const connections=()=>evaluate('({shooter:String(court.shooter.welcome.sessionId),target:String(remote.session.welcome.sessionId),targetActor:court.target,open:!court.shooterClosed&&!remote.closed})');
+  const before=await connections(), previousScore=await evaluate('remote.score()');
+  assert(before.open && before.shooter===original.shot.session);
+  const length=Math.hypot(...waypoint.bridgeOffset), normal=waypoint.bridgeOffset.map(v=>v/length);
+  // Keep the plane tied to the surveyed course path even if admission jitters.
+  const point=waypoint.goal.map((v,i)=>v-waypoint.bridgeOffset[i]+0.5*normal[i]);
+  const line={point,normal};
+  await evaluate('('+observe.toString()+')('+JSON.stringify(line)+')');
+  await waitFor('court.boundary.first');
+  assert((await evaluate('court.boundary.first.signed'))<0,'shooter starts on source side');
+  await evaluate("document.querySelector('#walk').focus()");
+  const key=(type,code,key,virtual)=>call('Input.dispatchKeyEvent',{type,code,key,windowsVirtualKeyCode:virtual});
+  await key('keyDown','KeyW','w',87);
+  try {await waitFor('court.boundary.crossing');} finally {await key('keyUp','KeyW','w',87);}
+  const crossing=await evaluate('court.boundary.crossing');
+  assert(Number(crossing[1].tick)>Number(crossing[0].tick));
+  assert(crossing[1].signed-crossing[0].signed<1,'walked through the plane in consecutive drawn samples');
+  const capture=await clock()+12, boundary=capture+1, first=boundary+1;
+  await evaluate('court.boundary.waiting='+boundary);
+  cli('transfer-walker','A','B',actor,principal,capture,1);
+  // Let the clock continue. Only the operator's decision is delayed. The
+  // barrier keeps both simulations at their last completed tick meanwhile.
+  const deadline=Date.now()+5000;
+  let prepared;
+  do {
+    prepared=status();
+    if(prepared.target_ready && prepared.ack_tick===boundary)break;
+    await pause(12);
+  } while(Date.now()<deadline);
+  assert.equal(prepared.ack_tick,boundary);
+  assert.equal(prepared.owner,'A');
+  await waitFor('court.boundary.final && court.boundary.hidden && !court.frame && document.querySelector("#tag-action").disabled');
+  const timed=await evaluate('({last:court.boundary.final,hidden:court.boundary.hidden})');
+  assert.equal(timed.last.target,'tag-player/'+before.targetActor);
+  assert(timed.last.enabled && !timed.hidden.enabled && timed.hidden.visible===0,JSON.stringify(timed));
+  assert(timed.hidden.ageMs>0 && timed.hidden.sceneStatus.includes('quartier chargés'));
+  const attempts=await evaluate('court.attempts.length');
+  await key('keyDown','Space',' ',32);
+  await key('keyUp','Space',' ',32);
+  await pause(120);
+  assert.equal(await evaluate('court.attempts.length'),attempts,'a blank frame sent no action');
+  assert.deepEqual(await connections(),before);
+  assert.deepEqual(await evaluate('remote.score()'),previousScore);
+  const beforeCommit=await clock();
+  assert(beforeCommit>first,'operator clock advanced while the decision was outstanding');
+  assert.equal(status().first_target_tick,null);
+  assert.equal(cli('commit-walker',first,1),'2');
+  const subsequent=await shoot(1,true,undefined,95);
+  const owner=tick=>JSON.parse(cli('walker-owner-at',actor,tick));
+  const source=owner(boundary), destination=owner(first), adjudicated=owner(Number(subsequent.ui.tick));
+  assert.equal(source.owner,'A'); assert.equal(source.epoch,1);
+  assert.equal(destination.owner,'B'); assert.equal(destination.epoch,2);
+  assert.equal(adjudicated.owner,'B');
+  assert(subsequent.shot.sameSocket && subsequent.shot.session===before.shooter);
+  assert.equal(subsequent.shot.actor,actor);
+  assert.equal(subsequent.ui.target,before.targetActor);
+  await waitFor('remote.score()?.[1]==='+Number(subsequent.ui.revision));
+  const score=await evaluate('remote.score()');
+  assert.equal(score[0],previousScore[0]+1);
+  assert.deepEqual(await connections(),before);
+  return {line,crossing,capture,boundary,first,beforeCommit,source,destination,adjudicated,timed,
+    blankSpaceRequests:0,connections:before,previousScore,score,subsequent};
+}
