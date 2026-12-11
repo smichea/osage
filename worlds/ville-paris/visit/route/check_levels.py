@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from check_correction import compare_surfaces, control_patches, dump, recorded, roof_observations, xy
 from height_controls import map_point
+from sample_roof import elevations_at
 
 
 # Even checkerboard of the old 6 m lattice shifted by (3, 3) m, footprint margin
@@ -23,23 +24,30 @@ HIGH_LOCAL_RELIEF = 1.0
 
 def check_training(out, fit):
     positions = [(cell["x"], cell["z"]) for cell in fit["cells"]]
-    queried = []
+    checked = 0
     for source in fit["source_urls"]:
         file = out / "mns-samples" / source["file"]
-        if hashlib.sha256(file.read_bytes()).hexdigest() != source["sha256"]:
+        raw = file.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != source["sha256"]:
             raise ValueError(f"Fitting response digest differs: {file}")
         query = parse_qs(urlsplit(source["url"]).query)
         lon, lat = query["lon"][0].split("|"), query["lat"][0].split("|")
-        queried.extend(xy((float(a), float(b))) for a,b in zip(lon,lat,strict=True))
-    for point, raw in zip(positions, queried, strict=True):
-        if max(abs(u-v) for u,v in zip(point,raw)) > .001:
-            raise ValueError("Training grid and actual request coordinates differ")
+        for a, b, response in zip(lon, lat, json.loads(raw)["elevations"], strict=True):
+            lon_lat = float(a), float(b)
+            if checked >= len(positions) or max(abs(u-v) for u,v in zip(positions[checked], xy(lon_lat))) > .001:
+                raise ValueError("Training grid and actual request coordinates differ")
+            cell = fit["cells"][checked]
+            if any(cell[field] != height for field, height in elevations_at(response, *lon_lat).items()):
+                raise ValueError(f"Training height differs from cached response at {cell['x']}, {cell['z']}")
+            checked += 1
+    if checked != len(positions):
+        raise ValueError("Training cell count differs from fitting responses")
     if len(positions) < 10:
         raise ValueError("Missing roof fitting coordinates")
     closest = min(max(abs(x-u),abs(z-v)) for x,z in positions for u,v in CENTRES)
     if closest <= MASK_HALF_WIDTH:
         raise ValueError(f"Roof fitting entered a reserved window ({closest} m in Chebyshev distance)")
-    return dict(sample_count=len(positions), nearest_fit_sample_chebyshev_m=closest,
+    return dict(sample_count=len(positions), verified_fitting_response_rows=checked, nearest_fit_sample_chebyshev_m=closest,
                 min_to_test_sample_lower_bound_m=closest - max(OFFSETS),
                 verified_fitting_source_batches=len(fit["source_urls"]))
 

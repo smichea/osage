@@ -1,13 +1,20 @@
 # SPDX-FileCopyrightText: The osage contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Exercise independent reserved roof patches with different surrounding levels."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from urllib.parse import urlencode
 from unittest.mock import patch
 
 import numpy as np
 from shapely import LineString, Point, box
 
 import build_roof_levels as roof
+from check_levels import check_training
+from height_controls import map_point
 
 
 class RoofWindowCoverage(unittest.TestCase):
@@ -40,6 +47,31 @@ class RoofWindowCoverage(unittest.TestCase):
                 _, _, areas, four_way = roof.build_envelope(squares, heights, 0., sides, 0, 1)
                 self.assertEqual(sum(areas.values()), 4.)
                 self.assertEqual(four_way, expected)
+
+    def test_training_heights_match_the_cached_response_at_each_position(self):
+        cells = [dict(x=x, z=0, mns_m=60+x, mnt_m=36) for x in range(10)]
+        coords = [map_point(cell['x'], cell['z']) for cell in cells]
+        lon, lat = zip(*coords)
+        query = urlencode(dict(lon='|'.join(map(str, lon)), lat='|'.join(map(str, lat))))
+        response = [dict(lon=x, lat=y, measures=[
+            dict(title='IGN - MNS - France Métropolitaine', z=cell['mns_m']),
+            dict(title='IGN - MNT - France Métropolitaine', z=cell['mnt_m'])])
+            for (x, y), cell in zip(coords, cells)]
+        raw = json.dumps(dict(elevations=response)).encode()
+        batch = dict(file='batch.json', url='https://example.invalid/?'+query,
+                     sha256=hashlib.sha256(raw).hexdigest())
+        fit = dict(cells=cells, source_urls=[batch])
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            (out/'mns-samples').mkdir()
+            (out/'mns-samples'/batch['file']).write_bytes(raw)
+            self.assertEqual(check_training(out, fit)['verified_fitting_response_rows'], len(cells))
+            for key in ('mns_m', 'mnt_m'):
+                with self.subTest(field=key):
+                    cells[1][key] += 1
+                    with self.assertRaisesRegex(ValueError, 'Training height differs'):
+                        check_training(out, fit)
+                    cells[1][key] -= 1
 
 
 if __name__ == "__main__":

@@ -24,6 +24,19 @@ def contains(x, z, ring):
     return inside
 
 
+def elevations_at(response, lon, lat):
+    if max(abs(response['lon']-lon), abs(response['lat']-lat)) > 1e-6:
+        raise ValueError('Unexpected elevation response coordinates')
+    result = {}
+    for product, field in (('MNS', 'mns_m'), ('MNT', 'mnt_m')):
+        heights = [m['z'] for m in response['measures']
+                   if f' - {product} - France Métropolitaine' in m['title']]
+        if len(heights) != 1 or not 0 < heights[0] < 150:
+            raise ValueError(f'Unavailable {product} at {lon}, {lat}')
+        result[field] = heights[0]
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('footprint', type=Path)
@@ -62,15 +75,7 @@ def main():
         buf = path.read_bytes()
         sources.append(dict(url=url,file=path.name,sha256=hashlib.sha256(buf).hexdigest()))
         for (x,z), (lon,lat), r in zip(coords,geo,json.loads(buf)['elevations'],strict=True):
-            if max(abs(r['lon']-lon),abs(r['lat']-lat))>1e-6:
-                raise ValueError('Unexpected input order')
-            values = {}
-            for k in ('MNS','MNT'):
-                matches=[m['z'] for m in r['measures'] if f' - {k} - France Métropolitaine' in m['title']]
-                if len(matches)!=1 or not 0<matches[0]<150:
-                    raise ValueError(f'Unavailable {k} at {x}, {z}')
-                values[k] = matches[0]
-            rows.append(dict(x=x,z=z,mns_m=values['MNS'],mnt_m=values['MNT']))
+            rows.append(dict(x=x, z=z, **elevations_at(r, lon, lat)))
     receipt=dict(building=feature['properties']['cleabs'],footprint_xz=ring,source='IGN LiDAR HD, 2023-03-03, 0.5 m surface and terrain grids',
                  licence='etalab-2.0',vertical='IGN69',source_urls=sources,cells=rows,reserved_centres_xz=RESERVED,
                  exclusion_half_width_m=RADIUS,method='Integer 1 m grid inside footprint, no samples in closed reserved squares.')
