@@ -137,7 +137,9 @@ pub fn summarise(ticks: &[&super::TickSample], seconds: f64) -> Value {
         json!({"p50":at(50),"p95":at(95),"p99":at(99),"max":values.last()})
     }
     let gaps = ticks.windows(2).map(|w| w[1].end.duration_since(w[0].end).as_micros() as u64).collect::<Vec<_>>();
-    let mut report = json!({"ticks_per_s":ticks.len() as f64/seconds,"end_to_end_period_us":pct(gaps)});
+    let span = ticks.first().zip(ticks.last()).map(|(a, b)| b.end.duration_since(a.end).as_micros() as u64);
+    let mut report = json!({"ticks_per_s":ticks.len() as f64/seconds,"end_to_end_period_us":pct(gaps),
+                            "first_to_last_us":span});
     if std::env::var_os("OSAGE_CORRIDOR_PROFILE_TICKS").is_some() {
         let values = |get: fn(&super::TickSample) -> u64| pct(ticks.iter().map(|t| get(t)).collect());
         report["counter_read_wall_us"] = values(|t| t.cpu.sampling_us);

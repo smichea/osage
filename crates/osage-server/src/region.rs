@@ -48,7 +48,7 @@ const BRIDGE_TYPES: [u32; 4] = [schema::DEVICE, schema::MEASUREMENTS, schema::TR
 /// A region on its end of a link to the gateway (`osage-region-link`): it
 /// tells the gateway it is ready, then reads what the gateway sends once a
 /// tick and answers with messages addressed to sessions.
-pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModule) -> App {
+pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModule, absolute: bool) -> App {
     let tick = Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
     let spatial = world.spatial_interest().map(Spatial::new);
     let schemas = schema.bundle();
@@ -59,7 +59,8 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
     };
     let _ = link.to_gateway.send(ready);
     let mut app = App::new();
-    app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(tick)))
+    let wait = if absolute { Duration::ZERO } else { tick };
+    app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(wait)))
         .insert_resource(WorldActions(world.actions()))
         .insert_resource(Inbox(link.from_gateway))
         .insert_resource(schema)
@@ -86,6 +87,9 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
                 .in_set(RegionSet::Replicate),
         )
         .add_plugins(world);
+    if absolute {
+        crate::deadline::install(&mut app, tick);
+    }
     app
 }
 

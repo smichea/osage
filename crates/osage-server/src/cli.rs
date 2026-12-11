@@ -90,7 +90,12 @@ pub fn run_with(
             tracing::info!(%address, "region waiting for its gateway");
             let (stream, gateway) = links.accept()?;
             tracing::info!(%gateway, "gateway linked");
-            crate::run_region(network::region_end(stream)?, config.tick_hz, world);
+            crate::run_region_with_clock(
+                network::region_end(stream)?,
+                config.tick_hz,
+                world,
+                config.absolute_region_deadlines,
+            );
             Ok(())
         }
         (None, Some(address)) => {
