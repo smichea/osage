@@ -3,6 +3,11 @@
 
 //! Shared visit door, replicated by the region and committed by one writer.
 
+mod authority;
+#[cfg(test)]
+mod tests;
+
+use authority::{Authority, Member, Shared, Stored};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -33,7 +38,7 @@ struct Journal {
     writers: BTreeMap<String, BTreeMap<String, VecDeque<Outcome>>>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct DoorIdentity {
     namespace: [u8; 16],
     store: PathBuf,
@@ -42,6 +47,10 @@ struct DoorIdentity {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Outcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_epoch: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_region: Option<String>,
     sequence: u64,
     desired: bool,
     expected: u64,
@@ -54,13 +63,21 @@ impl Outcome {
         if !self.accepted {
             return Err((ActionStatus::Rejected, "stale door revision"));
         }
-        Ok(proto::DoorState { id: ID.into(), open: self.desired, revision: self.revision, ..Default::default() })
+        Ok(proto::DoorState {
+            id: ID.into(),
+            open: self.desired,
+            revision: self.revision,
+            owner_epoch: self.owner_epoch,
+            owner_region: self.owner_region.clone(),
+        })
     }
 }
 
 #[derive(Clone, Resource)]
 pub struct DoorStore {
     file: JournalFile,
+    member: Option<Member>,
+    authority: Option<Authority>,
     journal: Journal,
     hinge: [f32; 3],
 }
@@ -68,13 +85,34 @@ pub struct DoorStore {
 impl DoorStore {
     pub fn open(path: PathBuf) -> io::Result<Self> {
         let file = JournalFile::open(path)?;
-        let journal = file.read()?.unwrap_or_default();
+        let journal = match file.read()? {
+            Some(Stored::Shared(_)) => return Err(io::Error::other("door journal requires shared region mode")),
+            Some(Stored::Exclusive(journal)) => journal,
+            None => Journal::default(),
+        };
+        Self::with_journal(file, None, journal)
+    }
+
+    /// Join the single shared door journal for one mapped visit. The first region
+    /// that activates the door commits its identity and ownership together.
+    pub fn open_region(path: PathBuf, region: String, manifest_sha256: [u8; 32], ledger: PathBuf) -> io::Result<Self> {
+        let file = JournalFile::shared(path)?;
+        let member = Member::join(&file, region, manifest_sha256, ledger.canonicalize()?)?;
+        Self::with_journal(file, Some(member), Journal::default())
+    }
+
+    /// Commit a transfer only after the destination acknowledges the exact live snapshot.
+    pub fn transfer(path: PathBuf, from: &str, to: &str, expected_epoch: u64) -> io::Result<u64> {
+        authority::transfer(&JournalFile::shared(path)?, from, to, expected_epoch)
+    }
+
+    fn with_journal(file: JournalFile, member: Option<Member>, journal: Journal) -> io::Result<Self> {
         #[derive(Deserialize)]
         struct BuiltinDoor {
             hinge: [f32; 3],
         }
         let fixture: BuiltinDoor = serde_json::from_str(include_str!("../../../ville-paris/visit/door.json"))?;
-        Ok(Self { file, journal, hinge: fixture.hinge })
+        Ok(Self { file, member, authority: None, journal, hinge: fixture.hinge })
     }
 
     /// Place the replicated transform at the cooked hinge from the selected visit manifest.
@@ -90,33 +128,116 @@ impl DoorStore {
     }
 
     fn entity(&mut self, ids: &mut EntityIds) -> io::Result<Replicated> {
+        if self.member.is_none() {
+            let new = self.journal.identity.is_none() && ids.recovery_namespace().is_some();
+            let id = self.assign_or_restore(ids, false)?;
+            if new {
+                self.file.save(&self.journal)?;
+            }
+            return Ok(id);
+        }
+        if ids.recovery_namespace().is_none() {
+            return Err(io::Error::other("shared door requires a durable entity ID ledger"));
+        }
+        let _txn = self.file.transaction()?;
+        let member = self.member.as_ref().expect("shared region");
+        match self.file.read()? {
+            Some(Stored::Shared(record)) => {
+                if record.authority.manifest_sha256 != member.manifest_sha256
+                    || record.authority.ledger != member.ledger
+                    || record.door.identity.is_none()
+                {
+                    return Err(io::Error::other("shared door manifest, ledger path or identity mismatch"));
+                }
+                self.file.sync_directory()?;
+                self.journal = record.door;
+                self.authority = Some(record.authority);
+                let id = self.assign_or_restore(ids, true)?;
+                self.acknowledge()?;
+                Ok(id)
+            }
+            legacy => {
+                if let Some(Stored::Exclusive(journal)) = legacy {
+                    self.journal = journal;
+                }
+                self.authority =
+                    Some(Authority::initial(member.name.clone(), member.manifest_sha256, member.ledger.clone()));
+                let id = self.assign_or_restore(ids, true)?;
+                self.file.save(&Shared { authority: self.authority.clone().unwrap(), door: &self.journal })?;
+                self.acknowledge()?;
+                Ok(id)
+            }
+        }
+    }
+
+    fn assign_or_restore(&mut self, ids: &mut EntityIds, shared: bool) -> io::Result<Replicated> {
         match (ids.recovery_namespace(), &self.journal.identity) {
             (None, None) => ids.try_next_id(),
             (Some((namespace, prior)), Some(saved)) => {
                 if saved.namespace != namespace
-                    || saved.store != self.file.canonical_path()?
-                    || saved.entity.get() > prior
+                    || saved.store != self.file.path()
+                    || (!shared && saved.entity.get() > prior)
                 {
                     return Err(io::Error::other(
                         "door journal does not belong to this entity ID ledger, range or store",
                     ));
+                }
+                if shared {
+                    ids.validate_shared_id(saved.namespace, saved.entity.get())?;
                 }
                 Ok(Replicated(saved.entity.get()))
             }
             (None, Some(_)) => Err(io::Error::other("door journal requires its original entity ID ledger")),
             (Some((namespace, _)), None) => {
                 let entity = ids.try_next_id()?;
-                let mut next = self.journal.clone();
-                next.identity = Some(DoorIdentity {
+                self.journal.identity = Some(DoorIdentity {
                     namespace,
-                    store: self.file.canonical_path()?,
+                    store: self.file.path().to_owned(),
                     entity: entity.0.try_into().expect("entity allocator issues positive IDs"),
                 });
-                self.file.save(&next)?;
-                self.journal = next;
                 Ok(entity)
             }
         }
+    }
+
+    // Every shared read takes the transaction lock. The region guard prevents an
+    // exclusive writer from racing even while no transaction is in progress.
+    fn refresh_locked(&mut self) -> io::Result<()> {
+        let current = self.authority.as_ref().expect("activated shared door");
+        let record: Shared<Journal> =
+            self.file.read()?.ok_or_else(|| io::Error::other("missing shared door journal"))?;
+        if record.door.identity != self.journal.identity
+            || record.authority.manifest_sha256 != current.manifest_sha256
+            || record.authority.ledger != current.ledger
+            || record.authority.position < current.position
+            || record.authority.epoch < current.epoch
+        {
+            return Err(io::Error::other("shared door journal identity changed or position went backwards"));
+        }
+        if record.authority.position != current.position {
+            // A killed coordinator may have renamed the record immediately before its
+            // directory sync. Finish that commit before acknowledging the observed position.
+            self.file.sync_directory()?;
+        }
+        self.journal = record.door;
+        self.authority = Some(record.authority);
+        Ok(())
+    }
+
+    fn acknowledge(&mut self) -> io::Result<()> {
+        self.member.as_mut().expect("shared region").acknowledge(
+            self.journal.identity.as_ref().expect("activated identity"),
+            self.authority.as_ref().expect("shared door"),
+        )
+    }
+
+    fn refresh(&mut self) -> io::Result<()> {
+        if self.member.is_some() {
+            let _txn = self.file.transaction()?;
+            self.refresh_locked()?;
+            self.acknowledge()?;
+        }
+        Ok(())
     }
 
     fn state(&self) -> proto::DoorState {
@@ -124,7 +245,8 @@ impl DoorStore {
             id: ID.into(),
             open: self.journal.open,
             revision: self.journal.revision,
-            ..Default::default()
+            owner_epoch: self.authority.as_ref().map(|a| a.epoch.get()),
+            owner_region: self.authority.as_ref().map(|a| a.owner.clone()),
         }
     }
 
@@ -144,6 +266,22 @@ impl DoorStore {
         if args.incarnation.is_empty() || args.incarnation.len() > 128 || request.request_id == 0 {
             return Err((ActionStatus::Rejected, "invalid operation key"));
         }
+        // This guard encompasses the live owner/epoch check, deduplication, journal
+        // rename and durable completion. The coordinator takes the identical lock.
+        let _txn = if self.member.is_some() {
+            let guard = self.file.transaction().map_err(persistence_error)?;
+            self.refresh_locked().map_err(persistence_error)?;
+            let authority = self.authority.as_ref().expect("activated door");
+            if authority.owner != self.member.as_ref().expect("shared region").name {
+                return Err((ActionStatus::Rejected, "door region is not the current owner"));
+            }
+            if args.expected_owner_epoch != Some(authority.epoch.get()) {
+                return Err((ActionStatus::Rejected, "stale or missing door owner epoch"));
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let sequence = request.request_id;
         if let Some(previous) =
             self.journal.writers.get(&action.principal).and_then(|values| values.get(&args.incarnation))
@@ -165,20 +303,37 @@ impl DoorStore {
             next.revision = next.revision.checked_add(1).ok_or((ActionStatus::Failed, "door revision exhausted"))?;
             next.open = desired;
         }
-        let outcome = Outcome { sequence, expected, desired, revision: next.revision, accepted };
+        let outcome = Outcome {
+            sequence,
+            expected,
+            desired,
+            revision: next.revision,
+            accepted,
+            owner_epoch: self.authority.as_ref().map(|a| a.epoch.get()),
+            owner_region: self.authority.as_ref().map(|a| a.owner.clone()),
+        };
         let answer = outcome.answer();
         let records = next.writers.entry(action.principal.clone()).or_default().entry(args.incarnation).or_default();
         records.push_back(outcome);
         if records.len() > RETAINED {
             records.pop_front();
         }
-        self.file.save(&next).map_err(|error| {
-            tracing::error!(%error, "could not persist shared door");
-            (ActionStatus::Failed, "door persistence failed")
-        })?;
+        if let Some(current) = &self.authority {
+            let mut authority = current.clone();
+            authority.advance().map_err(persistence_error)?;
+            self.file.save(&Shared { authority: authority.clone(), door: &next }).map_err(persistence_error)?;
+            self.authority = Some(authority);
+        } else {
+            self.file.save(&next).map_err(persistence_error)?;
+        }
         self.journal = next;
         answer
     }
+}
+
+fn persistence_error(error: io::Error) -> (ActionStatus, &'static str) {
+    tracing::error!(%error, "could not read or commit shared door");
+    (ActionStatus::Failed, "door persistence failed")
 }
 
 #[derive(Component)]
@@ -201,16 +356,13 @@ fn handle(
     mut door: Single<(&Replicated, &mut Discrete), With<Door>>,
     schema: Res<Schema>,
 ) {
+    let before = (store.journal.revision, store.authority.as_ref().map(|a| a.epoch));
     for action in requests.read().filter(|action| action.request.action == SET) {
-        let revision = store.journal.revision;
         let mut result = ActionResult { request_id: action.request.request_id, ..default() };
         match store.apply(action, door.0.0) {
             Ok(state) => {
                 result.status = ActionStatus::Ok.into();
                 result.result = state.encode_to_vec();
-                if store.journal.revision != revision {
-                    door.1.set(schema.id(types::DOOR).expect("door registered"), &store.state());
-                }
             }
             Err((status, reason)) => {
                 result.status = status.into();
@@ -218,5 +370,9 @@ fn handle(
             }
         }
         replies.write(WorldActionReply { session: action.session, result });
+    }
+    store.refresh().expect("cannot refresh shared door");
+    if before != (store.journal.revision, store.authority.as_ref().map(|a| a.epoch)) {
+        door.1.set(schema.id(types::DOOR).expect("door registered"), &store.state());
     }
 }

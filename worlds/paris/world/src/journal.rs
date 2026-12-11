@@ -19,11 +19,25 @@ pub(super) struct JournalFile {
 
 impl JournalFile {
     pub(super) fn open(path: PathBuf) -> io::Result<Self> {
+        Self::with_lock(path, false)
+    }
+
+    pub(super) fn shared(path: PathBuf) -> io::Result<Self> {
+        Self::with_lock(path, true)
+    }
+
+    fn with_lock(path: PathBuf, shared: bool) -> io::Result<Self> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }
-        let writer = File::options().create(true).truncate(false).write(true).open(sibling(&path, ".lock"))?;
-        writer.try_lock().map_err(io::Error::other)?;
+        let name = path.file_name().ok_or_else(|| io::Error::other("missing journal filename"))?;
+        let path = parent_directory(&path).canonicalize()?.join(name);
+        let writer = lock_file(&sibling(&path, ".lock"))?;
+        if shared {
+            writer.try_lock_shared().map_err(io::Error::other)?;
+        } else {
+            writer.try_lock().map_err(io::Error::other)?;
+        }
         Ok(Self { path, _writer: Arc::new(writer) })
     }
 
@@ -35,15 +49,34 @@ impl JournalFile {
         }
     }
 
-    pub(super) fn canonical_path(&self) -> io::Result<PathBuf> {
-        let parent = parent_directory(&self.path).canonicalize()?;
-        let name = self.path.file_name().ok_or_else(|| io::Error::other("missing journal filename"))?;
-        Ok(parent.join(name))
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn sync_directory(&self) -> io::Result<()> {
+        File::open(parent_directory(&self.path))?.sync_all()
+    }
+
+    pub(super) fn transaction(&self) -> io::Result<File> {
+        let guard = lock_file(&sibling(&self.path, ".transaction.lock"))?;
+        guard.lock()?;
+        Ok(guard)
+    }
+
+    pub(super) fn member_path(&self, region: &str) -> PathBuf {
+        sibling(&self.path, &format!(".member-{region}"))
     }
 
     pub(super) fn save(&self, value: &impl Serialize) -> io::Result<()> {
         let temporary = sibling(&self.path, ".pending");
-        let mut file = File::create(&temporary)?;
+        // The caller owns the lifetime writer lock or the shared transaction lock.
+        // Discard an interrupted preparation without following a stale symlink.
+        match fs::remove_file(&temporary) {
+            Ok(()) => (),
+            Err(err) if err.kind() == ErrorKind::NotFound => (),
+            Err(err) => return Err(err),
+        }
+        let mut file = File::options().create_new(true).write(true).open(&temporary)?;
         serde_json::to_writer(&mut file, value)?;
         file.flush()?;
         file.sync_all()?;
@@ -55,6 +88,10 @@ impl JournalFile {
         directory.sync_all().expect("cannot synchronize committed visit journal directory");
         Ok(())
     }
+}
+
+pub(super) fn lock_file(path: &Path) -> io::Result<File> {
+    File::options().create(true).truncate(false).read(true).write(true).open(path)
 }
 
 fn parent_directory(path: &Path) -> &Path {
