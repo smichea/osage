@@ -30,23 +30,28 @@ export class WalkPrediction {
 
   step(input) {
     if (this.draining) return;
-    if (this.confirmedIdle && !input.forward && !input.right) {
-      const next=this.applied+BigInt(this.pending.length)+1n;
-      if (!this.idle || this.idle.heading!==input.heading || this.idle.run!==Boolean(input.run)) {
-        this.idle={first:next,heading:input.heading,run:Boolean(input.run),stable:false};
+    let checkSupport=false;
+    if (this.confirmedIdle) {
+      if (input.forward || input.right) {
+        this.idle=null;
+      } else {
+        if (!this.idle || this.idle.heading!==input.heading || this.idle.run!==Boolean(input.run)) {
+          this.idle={first:this.applied+BigInt(this.pending.length)+1n,heading:input.heading,
+                     run:Boolean(input.run),stable:false};
+        }
+        if (this.idle.stable && this.position.grounded && this.applied>=this.idle.first) return;
+        checkSupport=!this.idle.stable || !this.position.grounded;
       }
-      if (this.idle.stable && this.position.grounded && this.applied>=this.idle.first) return;
-      if (!this.idle.stable || !this.position.grounded) {
-        const before=this.position;
-        this.position=this.walker.move(0,0);
-        this.idle.stable=this.position.grounded &&
-          Math.hypot(this.position.x-before.x,this.position.y-before.y,this.position.z-before.z)<.001;
-      }
-    } else {
-      this.idle=null;
-      this.move(input);
     }
     this.pending.push(input);
+    if (checkSupport) {
+      const before=this.position;
+      this.position=this.walker.move(0,0);
+      this.idle.stable=this.position.grounded &&
+        Math.hypot(this.position.x-before.x,this.position.y-before.y,this.position.z-before.z)<.001;
+    } else {
+      this.move(input);
+    }
     // At capacity, let the region consume the entire old window. A partial
     // acknowledgement frees packet space but does not resume production.
     if (this.pending.length === 48) this.draining = true;

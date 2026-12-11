@@ -39,7 +39,7 @@ def server_trace(path):
     return actors
 
 
-def measure(path, oracle, events, fixed):
+def measure(path, oracle, events, fixed, step_rows=None):
     trace = json.loads(path.read_text())
     origin = trace['timeOrigin']
     cut = trace['beforeCut']
@@ -128,7 +128,9 @@ def measure(path, oracle, events, fixed):
                     first_end_pending=selected[0]['pending'], last_end_pending=selected[-1]['pending'])
     idle=[n for n in rows if start-500 <= inputs[n]['local'] < start]
     walk=[n for n in rows if start+500 <= inputs[n]['local'] and inputs[n]['moving']]
-    assert idle and len(walk)>=60 and rows[first]['queued_ahead']>=0
+    assert (idle or step_rows is not None) and len(walk)>=60 and rows[first]['queued_ahead']>=0
+    if step_rows is not None:
+        step_rows.update(rows)
     series=[t for _,t in sorted(ticks.items()) if 'end' in t]
     next_snapshot=next(n for n in sorted(stamps) if n>=first)
     return dict(transport=oracle['transport'], actor=oracle['actor'], first_moving_input=rows[first],
