@@ -16,6 +16,8 @@
 mod arrivals;
 pub mod door;
 mod passers;
+mod spatial;
+pub use spatial::SpatialParis;
 pub mod tiles;
 pub mod walk;
 

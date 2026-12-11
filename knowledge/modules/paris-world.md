@@ -13,6 +13,8 @@ generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-18T13:40:00Z" }
 
 A small world to show a street as real as a photograph, walked on foot, where a client draws in 3D only what is around its walker and receives all else as the light coming into it (D-136), taken inside the walker's cube (D-137).
 
+With `paris-server --visit-manifest PATH --visit-spatial-interest`, the shared visit exposes its descriptor and door globally. An admitted player anchors a three-by-three neighbourhood of 32 m cells on its authoritative walker. A headless observer without a walker still sees the shared door. An explicit entity subscription cannot follow an out-of-range Paris walker. [Spatial membership](/algorithms/spatial-membership.md)
+
 # Concepts
 
 - **Walk grid:** cells of a quarter metre over the street, each with the height of its ground, or none where nobody stands; made from the street's model by `tools/bistro/export.py`.

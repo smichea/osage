@@ -70,6 +70,9 @@ pub enum ToGateway {
     /// The region is up: the schemas of its world and its tick rate, which
     /// the gateway gives every session in its `Welcome`. Sent once, first.
     Ready { schemas: SchemaBundle, tick_hz: u32 },
+    /// A scoped region needs a gateway that can carry addressed reliable State.
+    /// Older gateway decoders reject this handshake before admitting sessions.
+    ReadySpatial { schemas: SchemaBundle, tick_hz: u32 },
     /// The region has taken the session in: from here on it receives
     /// broadcasts.
     Joined { session: u64 },
@@ -166,7 +169,7 @@ impl<T: From<Delivery>> Router<T> {
     /// is ignored here.
     pub fn deliver(&mut self, message: ToGateway) {
         match message {
-            ToGateway::Ready { .. } => {}
+            ToGateway::Ready { .. } | ToGateway::ReadySpatial { .. } => {}
             ToGateway::Joined { session } => {
                 if let Some(route) = self.routes.get_mut(&session) {
                     route.joined = true;
@@ -257,6 +260,9 @@ impl ToGateway {
         use wire::to_gateway::Kind;
         let kind = match self.clone() {
             Self::Ready { schemas, tick_hz } => Kind::Ready(wire::Ready { schemas: Some(schemas), tick_hz }),
+            Self::ReadySpatial { schemas, tick_hz } => {
+                Kind::ReadySpatial(wire::Ready { schemas: Some(schemas), tick_hz })
+            }
             Self::Joined { session } => Kind::Joined(session),
             Self::Left { session } => Kind::Left(session),
             Self::Send { session, message } => Kind::Send(wire::Send { session, message: Some(message) }),
@@ -272,6 +278,9 @@ impl ToGateway {
         use wire::to_gateway::Kind;
         Ok(match wire::ToGateway::decode(bytes)?.kind.ok_or_else(|| anyhow!("empty message to the gateway"))? {
             Kind::Ready(ready) => Self::Ready { schemas: ready.schemas.unwrap_or_default(), tick_hz: ready.tick_hz },
+            Kind::ReadySpatial(ready) => {
+                Self::ReadySpatial { schemas: ready.schemas.unwrap_or_default(), tick_hz: ready.tick_hz }
+            }
             Kind::Joined(session) => Self::Joined { session },
             Kind::Left(session) => Self::Left { session },
             Kind::Send(send) => Self::Send {
@@ -341,7 +350,7 @@ mod wire {
 
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct ToGateway {
-        #[prost(oneof = "to_gateway::Kind", tags = "1, 2, 3, 4, 5, 6")]
+        #[prost(oneof = "to_gateway::Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
         pub kind: Option<to_gateway::Kind>,
     }
 
@@ -350,6 +359,8 @@ mod wire {
         pub enum Kind {
             #[prost(message, tag = "1")]
             Ready(super::Ready),
+            #[prost(message, tag = "7")]
+            ReadySpatial(super::Ready),
             #[prost(uint64, tag = "2")]
             Joined(u64),
             #[prost(uint64, tag = "3")]
@@ -432,6 +443,7 @@ mod tests {
         }
         let to_gateway = [
             ToGateway::Ready { schemas: SchemaBundle { url: "u".to_owned(), ..Default::default() }, tick_hz: 30 },
+            ToGateway::ReadySpatial { schemas: Default::default(), tick_hz: 30 },
             ToGateway::Joined { session: 1 },
             ToGateway::Left { session: 1 },
             ToGateway::Send { session: 4, message: server("one") },

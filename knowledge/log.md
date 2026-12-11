@@ -2,6 +2,8 @@
 
 ## 2026-12-11
 
+* [Spatial replication membership](/algorithms/spatial-membership.md) documents the opt-in region policy and its scoped Paris visit.
+
 * [Ville-Paris](/modules/ville-paris.md) now runs the same walking pedestrian and bridge geometry in the viewer and in its fixed-rate joint trace (D-256).
 
 * The [Paris client](/modules/paris-native.md) uses [stride steering](/algorithms/stride-heading.md) to turn the legs along the street while the chest retains its animated orientation (D-255).

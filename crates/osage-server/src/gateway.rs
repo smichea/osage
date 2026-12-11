@@ -70,7 +70,9 @@ pub(crate) struct Gateway {
 pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -> Result<()> {
     let GatewayEnd { to_region, mut from_region } = link;
     let (schemas, tick_hz) = match from_region.recv().await {
-        Some(ToGateway::Ready { schemas, tick_hz }) => (schemas, tick_hz),
+        Some(ToGateway::Ready { schemas, tick_hz } | ToGateway::ReadySpatial { schemas, tick_hz }) => {
+            (schemas, tick_hz)
+        }
         Some(_) => return Err(anyhow!("the region spoke before it was ready")),
         None => return Err(anyhow!("the region stopped before it was ready")),
     };
