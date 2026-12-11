@@ -2,11 +2,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import {connect,World,types,components,v0} from '@osage/sdk';
 import {create,createFileRegistry,fromBinary,toBinary} from '@bufbuild/protobuf';
+import {bollardSession} from './bollard-session.js';
+import {bollardPlacement} from './bollard-pose.js';
 import {createWalker} from './walker.js';
 import {WalkPrediction,stepTime} from './prediction.js';
 
 let session, world, who, actor, grant, pose, stepSchema, poseSchema, stepId;
 let walker, prediction, confirmedIdle, enabled=false, timer, next, offsetTime;
+let bollard, bollardShape, bollardRow, placeBollard;
+function installBollard() {
+  if (!walker || !bollardShape) return;
+  placeBollard = bollardPlacement(walker,bollardShape);
+  placeBollard(bollardRow);
+}
 let closing=false;
 let input={forward:0,right:0,heading:0}, travelled=0, outstanding=false, dirty=false;
 const period=stepTime*1000;
@@ -51,6 +59,7 @@ function activate() {
 }
 function envelope(e) {
   const events=world.apply(e);
+  bollard?.update(events);
   if(events.some(ev=>ev.kind!=='changed' || ev.typeName===types.controller)) {
     const mine=who ? world.controlledBy(who) : undefined;
     if(actor!==mine){actor=mine;pose=undefined;activate();}
@@ -69,6 +78,10 @@ async function open({url,hello,options}) {
   const files=session.welcome.schemas.descriptors.file;
   const registry=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
   world=new World(session.welcome);
+  bollard = bollardSession(world,session,name=>registry.getMessage(name),row=>{
+    bollardRow = row;
+    placeBollard?.(row);
+  });
   stepSchema=registry.getMessage('paris.v1.WalkSteps');poseSchema=registry.getMessage('paris.v1.WalkPose');
   stepId=world.typeId('paris.walk_steps/1');who=session.welcome.identity?.perWorldId;
   post('welcome',{welcome:session.welcome,transport:session.transport});
@@ -79,7 +92,8 @@ async function open({url,hello,options}) {
 self.onmessage=async({data:{type,data}})=>{
   try {
     if(type==='open') await open(data);
-    if(type==='scene'){walker=await createWalker(data.path,data.mesh);confirmedIdle=data.confirmedIdle;activate();}
+    if(type==='scene'){walker=await createWalker(data.path,data.mesh);confirmedIdle=data.confirmedIdle;installBollard();activate();}
+    if(type==='bollardShape'){bollardShape=data;installBollard();}
     if(type==='grant'){grant=data;activate();}
     if(type==='input') input=data;
     if(type==='enabled' && enabled!==data){enabled=data;schedule();}

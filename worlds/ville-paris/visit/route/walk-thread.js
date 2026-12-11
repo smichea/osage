@@ -5,7 +5,7 @@ import {RefusedError,Session} from '@osage/sdk';
 // The page keeps its existing replica, journals and action handlers. The sole
 // transport belongs to the worker, which also receives every authoritative pose.
 export function walkThread(signal) {
-  let worker, scene, grant, input, enabled=false, latest;
+  let worker, scene, bollardShape, grant, input, enabled=false, latest;
   const post=(type,data)=>worker?.postMessage({type,data});
   async function open(url,hello,options) {
     const thread=new Worker('/route/walk-worker.bundle.js',{type:'module'});
@@ -42,11 +42,13 @@ export function walkThread(signal) {
     };
     post('open',{url,hello,options});
     if(scene) post('scene',scene);
+    if(bollardShape) post('bollardShape',bollardShape);
     post('enabled',enabled);
     if(input) post('input',input);
     return joined.promise;
   }
   return {open,
+    bollardGeometry(shape){bollardShape=shape;post('bollardShape',shape);},
     scene(path,mesh,confirmedIdle){scene={path,mesh,confirmedIdle};post('scene',scene);},
     grant(id){if(grant!==id){grant=id;latest=undefined;post('grant',id);}},
     input(state){input=state;post('input',state);},

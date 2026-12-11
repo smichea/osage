@@ -74,12 +74,8 @@ export async function createWalker(path, mesh) {
     world.updateSceneQueries();
     downward = -.6;
   }
-  function movableMesh(name, positions, indices) {
-    const vertices = new Float32Array(positions.count * 3);
-    for (let i = 0; i < positions.count; i++) {
-      vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
-    }
-    const desc = RAPIER.ColliderDesc.trimesh(vertices, Uint32Array.from(indices.array));
+  function movableMesh(name, vertices, indices) {
+    const desc = RAPIER.ColliderDesc.trimesh(vertices, indices);
     let collider;
     return {
       place(position, rotation) {

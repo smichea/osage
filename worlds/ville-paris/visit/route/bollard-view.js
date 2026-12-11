@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import * as THREE from 'three';
+import {bollardPlacement} from './bollard-pose.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
-export async function installBollard(content, walker, scene, signal) {
+export async function installBollard(content, walker, scene, signal, thread) {
   const [spec, bytes] = await Promise.all([content.json('bollard'), content.file('bollardModel')]);
   const finite = (v, size) => Array.isArray(v) && v.length === size && v.every(Number.isFinite);
   if (spec.version !== 1 || spec.id !== 'grenelle-bollard' || spec.model_sha256 !== content.sha256('bollardModel') ||
@@ -22,30 +22,23 @@ export async function installBollard(content, walker, scene, signal) {
   root.visible = false;
   scene.add(root);
   // The fixture declares the very same indexed mesh for presentation and collision.
-  const collider = walker.movableMesh(spec.id, mesh.geometry.attributes.position, mesh.geometry.index);
-  let applied;
-  function update(row) {
-    if (!row) {
-      applied = undefined;
-      root.visible = false;
-      collider.hide();
-      return;
-    }
-    const {state, anchor, model} = row;
-    if (model !== spec.model_sha256 || Math.hypot(...[anchor.x,anchor.y,anchor.z].map((v,i)=>v-spec.anchor_m[i])) > 0.001) {
-      throw Error('La borne publiée diffère de sa géométrie locale.');
-    }
-    if (applied === state.revision) return;
-    root.position.fromArray(state.detached ? spec.detached_pivot_m : spec.anchor_m);
-    if (state.detached) root.quaternion.fromArray(spec.detached_rotation_xyzw);
-    else root.quaternion.identity();
-    collider.place(root.position,root.quaternion);
-    root.visible = true;
-    applied = state.revision;
-    root.userData.revision = String(applied);
+  const positions = mesh.geometry.attributes.position;
+  const vertices = new Float32Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i++) {
+    vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i*3);
   }
+  const shape = {spec, vertices, indices:Uint32Array.from(mesh.geometry.index.array)};
+  thread?.bollardGeometry(shape);
+  const update = bollardPlacement(walker,shape,(position,rotation,revision)=>{
+    root.visible = Boolean(position);
+    if (position) {
+      root.position.copy(position);
+      root.quaternion.set(rotation.x,rotation.y,rotation.z,rotation.w);
+      root.userData.revision = String(revision);
+    }
+  });
   signal.addEventListener('abort',()=>{
-    collider.hide();
+    update();
     root.removeFromParent();
     mesh.geometry.dispose();
     mesh.material.dispose();
