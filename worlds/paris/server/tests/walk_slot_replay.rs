@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 // Run-length encoding of every numbered physical row in the preserved WebSocket capture.
 // SHA-256 b9292b98c6e5dbb8ba2df7ee16a2e33db030c543641bc591a59a0947cb4266e8.
-// The source script used Up, release, a stationary turn and Up again; neither strafe nor run was used.
+// The source script used forward, release, a stationary turn and forward again; neither strafe nor run was used.
 fn recorded(sequence: u64) -> proto::Stroll {
     assert!((1..=506).contains(&sequence));
     proto::Stroll {
