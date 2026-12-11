@@ -10,9 +10,9 @@ import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protob
 import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt';
 import {components, FrameReader, types, v0, World} from '../../packages/sdk-ts/dist/index.js';
 
-const [controlDir, candidateDir, descriptor, mode] = process.argv.slice(2);
-assert(descriptor && (!mode || mode === '--self-control'),
-  'expected CONTROL_DIR CANDIDATE_DIR PARIS_DESCRIPTOR_SET [--self-control]');
+const [controlDir, candidateDir, descriptor, ...options] = process.argv.slice(2);
+assert(descriptor && options.every(o => ['--self-control', '--witness'].includes(o)),
+  'expected CONTROL_DIR CANDIDATE_DIR PARIS_DESCRIPTOR_SET [--self-control] [--witness]');
 const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const readReport = dir => JSON.parse(readFileSync(join(dir, 'capture.json')));
 const control = readReport(controlDir), candidate = readReport(candidateDir);
@@ -33,8 +33,8 @@ function readFrames(file, expectedBytes) {
     total += bytes.length;
   }
   assert.equal(reader.bufferedBytes, 0, file);
-  assert.equal(total, expectedBytes, file);
-  return {messages, sha256: createHash('sha256').update(bytes).digest('hex')};
+  if (expectedBytes !== undefined) assert.equal(total, expectedBytes, file);
+  return {messages, framedBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
 }
 
 function socketFrames(dir, cell, socket) {
@@ -63,6 +63,26 @@ function socketFrames(dir, cell, socket) {
   return {ticks, sha256: {reliable: reliable.sha256, state: state.sha256}};
 }
 
+function prefilterFrames(dir, cell, socket) {
+  const meta = socket.reference_state;
+  assert(meta && meta.session === socket.session_id, 'unmatched prefilter session');
+  assert.equal(meta.first_tick, cell.first_tick);
+  assert.equal(meta.last_tick, cell.first_tick + cell.ticks - 1);
+  const capture = readFrames(join(dir, 'reference', meta.file));
+  assert.equal(capture.messages.length, meta.frames, meta.file);
+  assert.equal(capture.framedBytes, meta.framed_bytes, meta.file);
+  const ticks = Array.from({length: cell.ticks}, () => []);
+  let envelopeBytes = 0;
+  for (const msg of capture.messages) {
+    assert.equal(msg.message.case, 'state', meta.file);
+    const i = Number(msg.message.value.tick) - cell.first_tick;
+    assert(i >= 0 && i < ticks.length, meta.file);
+    ticks[i].push(msg);
+    envelopeBytes += toBinary(v0.ServerMessageSchema, msg).length;
+  }
+  return {ticks, envelopeBytes, sha256: capture.sha256};
+}
+
 function replica(cell, socket) {
   const schemas = {types: [
     {id: socket.corpus.display, name: 'paris.tag_display/1'},
@@ -80,13 +100,13 @@ function replica(cell, socket) {
   return world;
 }
 
-function stateKeys(rows) {
-  const seen = new Set();
+function stateValues(rows) {
+  const seen = new Map();
   for (const msg of rows) {
     for (const {entity, component} of msg.message.value.values) {
       const key = entity + '/' + component.type;
       assert(!seen.has(key), 'duplicate state component ' + key);
-      seen.add(key);
+      seen.set(key, component.value);
     }
   }
   return seen;
@@ -120,22 +140,35 @@ for (const cell of candidate.cells) {
     if (socket.projected_mirrors) assert.equal(socket.projected_source_id, socket.corpus.display);
     const baseFrames = socketFrames(controlDir, baseline, ref);
     const frames = socketFrames(candidateDir, cell, socket);
+    const witness = options.includes('--witness') ? prefilterFrames(candidateDir, cell, socket) : undefined;
     const legacy = replica(baseline, ref), normal = replica(cell, socket), reversed = replica(cell, socket);
-    let projections = 0, controlledWalkSamples = 0;
+    let projections = 0, controlledWalkSamples = 0, differentSelectionTicks = 0;
+    let flagBytes = 0;
     for (const [i, frame] of frames.ticks.entries()) {
-      const before = baseFrames.ticks[i], context = socket.corpus.file + ' tick ' + (cell.first_tick + i);
-      const expected = stateKeys(before.state), actual = stateKeys(frame.state);
-      assert(before.reliable.every(m => !m.message.value.projectsTransform), context);
+      const separate = baseFrames.ticks[i], context = socket.corpus.file + ' tick ' + (cell.first_tick + i);
+      const before = witness ? {reliable: frame.reliable, state: witness.ticks[i]} : separate;
+      const expected = stateValues(before.state), actual = stateValues(frame.state);
+      const effectiveKeys = new Set(actual.keys());
+      assert(separate.reliable.every(m => !m.message.value.projectsTransform), context);
+      if (witness) {
+        const other = stateValues(separate.state);
+        if (expected.size !== other.size || [...expected.keys()].some(k => !other.has(k))) differentSelectionTicks++;
+        for (const [key, value] of actual) assert.deepEqual(value, expected.get(key), context + ' ' + key);
+      }
       for (const m of frame.reliable) {
         const change = m.message.value;
         if (!change.projectsTransform) continue;
         const id = String(change.entity), key = id + '/' + socket.state_corpus.transform;
         assert(socket.projected_mirrors && owners.has(id) && owners.get(id) !== socket.region, context);
-        assert(!actual.has(key), 'duplicate projected Transform at ' + context);
-        actual.add(key);
+        assert(!effectiveKeys.has(key), 'duplicate projected Transform at ' + context);
+        effectiveKeys.add(key);
+        const unmarked = create(v0.ServerMessageSchema, {message: {
+          case: 'componentChanged', value: {...change, projectsTransform: false},
+        }});
+        flagBytes += toBinary(v0.ServerMessageSchema, m).length - toBinary(v0.ServerMessageSchema, unmarked).length;
         projections++;
       }
-      assert.deepEqual(actual, expected, context);
+      assert.deepEqual(effectiveKeys, new Set(expected.keys()), context);
       if (socket.controlled_actor) {
         const walk = state => state.flatMap(m => m.message.value.values).find(v =>
           String(v.entity) === String(socket.controlled_actor) && v.component.type === socket.state_corpus.walk_pose);
@@ -157,14 +190,16 @@ for (const cell of candidate.cells) {
       }
     }
     results.push({scope: cell.scope, players: cell.players, region: socket.region, role: socket.role,
-      socket: socket.corpus.file, negotiated: Boolean(socket.projected_mirrors), projections, controlledWalkSamples,
+      socket: socket.corpus.file, negotiated: Boolean(socket.projected_mirrors), projections, controlledWalkSamples, differentSelectionTicks,
       ticks: cell.ticks, controlBytes: ref.reliable_bytes.sum + ref.state_bytes.sum,
       candidateBytes: socket.reliable_bytes.sum + socket.state_bytes.sum,
-      sha256: {control: baseFrames.sha256, candidate: frames.sha256}});
+      flagBytes, sameSelectionBytesWithoutProjection: witness
+        ? witness.envelopeBytes + socket.reliable_bytes.sum - flagBytes : undefined,
+      sha256: {control: baseFrames.sha256, candidate: frames.sha256, prefilter: witness?.sha256}});
   }
 }
 assert(results.length && results.some(s => s.controlledWalkSamples > 0));
-if (mode === '--self-control') {
+if (options.includes('--self-control')) {
   assert(results.every(s => !s.negotiated && !s.projections && s.candidateBytes === s.controlBytes));
 } else {
   assert(results.some(s => s.negotiated && s.projections > 0), 'candidate never projected a Transform');
@@ -173,17 +208,23 @@ const totals = new Map();
 for (const row of results) {
   const key = JSON.stringify([row.scope, row.players, row.role, row.negotiated]);
   const group = totals.get(key) ?? {scope: row.scope, players: row.players, role: row.role,
-    negotiated: row.negotiated, sockets: 0, receiverTicks: 0, controlBytes: 0, candidateBytes: 0, projections: 0};
+    negotiated: row.negotiated, sockets: 0, receiverTicks: 0, controlBytes: 0, candidateBytes: 0, projections: 0, differentSelectionTicks: 0};
   group.sockets++;
   group.receiverTicks += row.ticks;
   group.controlBytes += row.controlBytes;
   group.candidateBytes += row.candidateBytes;
+  if (row.sameSelectionBytesWithoutProjection !== undefined) {
+    group.sameSelectionBytesWithoutProjection = (group.sameSelectionBytesWithoutProjection ?? 0) + row.sameSelectionBytesWithoutProjection;
+  }
   group.projections += row.projections;
+  group.differentSelectionTicks += row.differentSelectionTicks;
   totals.set(key, group);
 }
 const groups = [...totals.values()].map(g => ({...g,
-  savedBytesPerReceiverTick: (g.controlBytes - g.candidateBytes) / g.receiverTicks}));
-console.log(JSON.stringify({transport: candidate.transport, inputSha256: {
+  savedBytesPerReceiverTick: (g.controlBytes - g.candidateBytes) / g.receiverTicks,
+  sameSelectionNetBytesPerReceiverTick: g.sameSelectionBytesWithoutProjection === undefined ? undefined :
+    (g.sameSelectionBytesWithoutProjection - g.candidateBytes) / g.receiverTicks}));
+console.log(JSON.stringify({transport: candidate.transport, sameSessionWitness: options.includes('--witness'), inputSha256: {
   control: digest(join(controlDir, 'capture.json')), candidate: digest(join(candidateDir, 'capture.json')),
   descriptors: digest(descriptor),
 }, groups, sockets: results}, null, 2));
