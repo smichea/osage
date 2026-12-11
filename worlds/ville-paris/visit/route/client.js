@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {visitConditions} from './conditions.js';
 import {WalkPrediction} from './prediction.js';
 import {installTagView} from './tag-view.js';
 import {installDoor} from '../door-mesh.js';
@@ -129,11 +130,7 @@ async function start() {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!audit,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
   const scene=new THREE.Scene();
-  scene.background=new THREE.Color(0xafc4d3);
-  scene.add(new THREE.HemisphereLight(0xfff4dd,0x96a6ad,2.3));
-  const sun=new THREE.DirectionalLight(0xfff0d6,2.2);
-  sun.position.set(-80,140,35);
-  scene.add(sun);
+  const conditions=visitConditions(scene,mesh,query.get('condition') ?? 'day',document.querySelector('#visit-condition'),signal);
   // The small collision response is enough to draw an interim walking surface.
   const preview=new THREE.Group();
   const previewMaterials=new Map();
@@ -189,6 +186,7 @@ async function start() {
     if (graphicsLost || signal.aborted) return;
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
+    conditions.draw(camera);
     drawTag?.(camera);
     district && district.draw(camera,canvas.height);
     renderer.render(scene,camera);
@@ -253,6 +251,7 @@ async function start() {
     preview.children.forEach(child=>child.geometry.dispose());
     previewMaterials.forEach(material=>material.dispose());
     scene.add(gltf.scene);
+    conditions.visual(gltf.scene);
     visual=true;
     showSceneStatus('Façade et quartier chargés.');
     draw();

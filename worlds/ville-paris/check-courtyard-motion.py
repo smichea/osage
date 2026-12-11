@@ -21,6 +21,7 @@ def main():
     for name in ("built_root", "manifest", "output"):
         parser.add_argument(name, type=lambda s: Path(s).resolve())
     parser.add_argument("--views", action="store_true", help="Also capture the loaded visit at four fixed viewpoints")
+    parser.add_argument("--conditions", action="store_true", help="Compare visual conditions on the ordinary page")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -67,6 +68,12 @@ def main():
                 ["node", HERE / "visit/route/check-courtyard-views.mjs", TOOLS["DEBUGGER"], site,
                  args.manifest.stem, args.output],
                 check=True, timeout=90,
+            )
+        if args.conditions:
+            subprocess.run(
+                ["node", HERE / "visit/route/check-conditions.mjs", TOOLS["DEBUGGER"], site,
+                 args.manifest.stem, args.output],
+                check=True, timeout=120,
             )
         TOOLS["stop_browser"](chrome)
 
