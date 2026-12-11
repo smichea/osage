@@ -26,7 +26,7 @@ export function passerScope(prepare,enter,leave,report,clock=()=>performance.now
   const slots=new Map();
   function update(id,row) {
     let slot=slots.get(id);
-    if(slot && (!row || row.look!==slot.row.look)) {
+    if(slot && (!row || row.look!==slot.row.look || row.player!==slot.row.player)) {
       if(slot.instance) leave(slot.instance);
       slots.delete(id); slot=null;
     }

@@ -101,7 +101,7 @@ class TestSocket extends EventTarget {
       }
       this.deliver('welcome', {identity:{level,perWorldId:who}, world:{contentBaseUrl:base},
         schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'},
-          {id:3,name:types.controller},{id:4,name:types.transform},{id:5,name:'paris.walk_steps/1'},{id:6,name:'paris.walk_pose/1'}]}});
+          {id:3,name:types.controller},{id:4,name:types.transform},{id:5,name:'paris.walk_steps/1'},{id:6,name:'paris.walk_pose/1'},{id:7,name:'paris.walker/1'}]}});
       const section={entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]};
       const leaf={entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n,ownerEpoch:advertisedOwnerEpoch,
         ownerRegion:advertisedOwnerEpoch===undefined?undefined:'A'})}]};
@@ -126,6 +126,19 @@ try {
   const transform = {type:4,value:encode(components.TransformSchema,{translation:{x:10,y:2,z:3}})};
   const grantSocket=sockets[0];
   assert.deepEqual(grantSocket.displayOffer,[]);
+  const walker = {type:7,value:encode(registry.getMessage('paris.v1.Walker'),{look:71n})};
+  const other = {type:3,value:encode(components.ControllerSchema,{perWorldId:'another-tab'})};
+  const walkers = new Map();
+  grantSocket.deliver('entityEnter',{entity:71n,components:[walker,transform,other]});
+  visit.onDistrictWalker((id,row)=>{if(row) walkers.set(id,row); else walkers.delete(id);});
+  assert.equal(walkers.get(71n)?.player,true);
+  assert.equal(walkers.get(71n).look,71n);
+  grantSocket.deliver('componentChanged',{entity:71n,component:controller});
+  assert.equal(walkers.has(71n),false);
+  grantSocket.deliver('componentChanged',{entity:71n,component:other});
+  assert.equal(walkers.get(71n)?.pose.translation.x,10);
+  grantSocket.deliver('entityLeave',{entity:71n});
+  assert.equal(walkers.size,0);
   grantSocket.deliver('entityEnter',{entity:8n,components:[controller]});
   assert.equal(grants.at(-1)[0],undefined);
   grantSocket.deliver('state',{tick:12n,values:[{entity:8n,component:transform}]});

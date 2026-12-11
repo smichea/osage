@@ -51,7 +51,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   const initial = Promise.withResolvers();
   let active, state, target, pending, confirmation, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
-  let tagListener, passerListener, bollardListener;
+  let tagListener, walkerListener, bollardListener;
   const tagView=()=>tagListener?.(active?.tag,Boolean(active));
   let actor, lastWalkPose, walkListener, supportsWalk = false;
   function setWalk(next, pose) {
@@ -162,17 +162,23 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
         supportsWalk = Boolean(stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId);
         active = {session, doorAvailable, setSchema, stepSchema, stepId, writable:false, journal:null};
         const walkerSchema = type('paris.v1.Walker');
-        active.passers = new Map();
-        active.updatePasser = (id,tick) => {
+        active.walkers = new Set();
+        active.updateWalker = (id,tick) => {
           const walker = walkerSchema && world.get(id,'paris.walker/1',walkerSchema);
-          const pose = walker?.passerBy && world.get(id,types.transform,components.TransformSchema);
+          // Sporting visits already draw other players at their certified display tick.
+          const owner = walker && !walker.passerBy && !active.tag &&
+            world.get(id,types.controller,components.ControllerSchema)?.perWorldId;
+          const player = Boolean(owner && owner !== identity?.perWorldId);
+          const pose = (walker?.passerBy || player) && world.get(id,types.transform,components.TransformSchema);
           if (pose?.translation) {
-            const row = {look:walker.look,pose,tick};
-            active.passers.set(id,row);
-            passerListener?.(id,row);
-          } else if (active.passers.delete(id)) passerListener?.(id);
+            active.walkers.add(id);
+            walkerListener?.(id,{look:walker.look,pose,tick,player});
+          } else if (active.walkers.delete(id)) walkerListener?.(id);
         };
-        active.passerSnapshot = () => {for (const id of world.entities()) active.updatePasser(id);};
+        active.walkerSnapshot = () => {
+          if (walkerListener && digest && sessionDigest===digest)
+            for (const id of world.entities()) active.updateWalker(id,world.tick);
+        };
         active.tag = sportingVisit(world,session,type,tagView);
         active.bollard = bollardSession(world,session,type,row=>bollardListener?.(row));
         if (!doorAvailable && !active.tag && !active.bollard) throw Error('Le monde ne fournit pas les composants de la visite.');
@@ -213,10 +219,10 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
             const events = world.apply(envelope);
             active.tag?.update(events,envelope);
             active.bollard?.update(events);
-            if (passerListener) {
+            if (walkerListener && digest && sessionDigest===digest) {
               const updated = new Set(events.filter(e=>e.kind!=='changed' || e.typeName==='paris.walker/1' ||
-                e.typeName===types.transform).map(e=>e.entity));
-              for (const id of updated) active.updatePasser(id,m.case==='state' ? m.value.tick : m.value?.snapshotTick);
+                e.typeName===types.transform || e.typeName===types.controller).map(e=>e.entity));
+              for (const id of updated) active.updateWalker(id,m.case==='state' ? m.value.tick : m.value?.snapshotTick);
             }
 
             if (supportsWalk) {
@@ -255,7 +261,8 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
                       message = 'Lecture seule · journal de cet onglet indisponible';
                     }
                   }
-                  if (!sessionDigest) active.tag?.open(gateway,next);
+                  const firstSection = !sessionDigest;
+                  if (firstSection) active.tag?.open(gateway,next);
                   sessionDigest = next;
                   if (!doorAvailable) message = '';
                   tagView();
@@ -265,6 +272,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
                     contentReady = true;
                     initial.resolve({base:welcome.world?.contentBaseUrl, digest});
                   }
+                  if (firstSection) active.walkerSnapshot();
                   view();
                 }
               }
@@ -297,7 +305,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       } finally {
         unsubscribe?.();
         if (stopped && session) { try {session.close();} catch {} }
-        for (const id of active?.passers.keys() ?? []) passerListener?.(id);
+        for (const id of active?.walkers ?? []) walkerListener?.(id);
         bollardListener?.(undefined);
         active = state = target = confirmation = sessionDigest = undefined;
         setWalk(undefined, undefined);
@@ -314,7 +322,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
     detachBollard() {
       if (!stopped && sceneReady && digest && sessionDigest===digest) active?.bollard?.send(pending?.requestId, active.tag?.waitingId);
     },
-    onPasser(listener) {passerListener=listener; if (listener) active?.passerSnapshot();},
+    onDistrictWalker(listener) {walkerListener=listener; if (listener) active?.walkerSnapshot();},
     onTag(listener) {tagListener=listener; tagView();},
     get tagReady() {return Boolean(!stopped && active?.tag && sceneReady && digest && sessionDigest===digest);},
     tag(frame) {

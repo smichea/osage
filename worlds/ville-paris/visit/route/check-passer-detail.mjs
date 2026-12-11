@@ -60,7 +60,7 @@ if(process.argv[2]) {
       async file(k){if(k.startsWith('district/lod/')) await held.promise;return bytes(k);}};
     const scene=new THREE.Scene(),abort=new AbortController();
     let publish;
-    const view=installDistrictWalkers({onPasser:cb=>publish=cb},content,scene,abort.signal,e=>errors.push(e),true);
+    const view=installDistrictWalkers({onDistrictWalker:cb=>publish=cb},content,scene,abort.signal,e=>errors.push(e),true);
     const row=z=>({look:0n,tick:1n,pose:{translation:{x:0,y:0,z}}});
     const until=async predicate=>{
       const started=performance.now();

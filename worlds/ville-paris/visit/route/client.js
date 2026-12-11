@@ -266,24 +266,27 @@ async function start() {
     const rows=[];
     let travelled=0;
     const end=path.route.at(-1).distance_m;
+    function walkerPixels(players,actor) {
+      if (!district) return 0;
+      draw();
+      const gl=renderer.getContext(), w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
+      const read=()=>{const bytes=new Uint8Array(w*h*4); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);return bytes;};
+      const withWalkers=read();
+      try {
+        district.visible(false,players,actor);
+        renderer.render(scene,camera);
+        const empty=read();
+        let pixels=0;
+        for(let i=0;i<empty.length;i+=4) if(empty[i]!==withWalkers[i] || empty[i+1]!==withWalkers[i+1] ||
+          empty[i+2]!==withWalkers[i+2]) pixels++;
+        return pixels;
+      } finally {district.visible(true,players,actor);renderer.render(scene,camera);}
+    }
     window.routeAudit={
       district:()=>{draw();return district ? district.sample() : [];},
-      districtPixels() {
-        if (!district) return 0;
-        draw();
-        const gl=renderer.getContext(), w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
-        const read=()=>{const bytes=new Uint8Array(w*h*4); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);return bytes;};
-        const withWalkers=read();
-        try {
-          district.visible(false);
-          renderer.render(scene,camera);
-          const empty=read();
-          let pixels=0;
-          for(let i=0;i<empty.length;i+=4) if(empty[i]!==withWalkers[i] || empty[i+1]!==withWalkers[i+1] ||
-            empty[i+2]!==withWalkers[i+2]) pixels++;
-          return pixels;
-        } finally {district.visible(true);renderer.render(scene,camera);}
-      },
+      players:()=>{draw();return district ? district.sample(true) : [];},
+      districtPixels:()=>walkerPixels(false),
+      playerPixels:id=>walkerPixels(true,id),
       loaded:()=>visual,
       ready:()=>load.then(()=>true),
       fixture:{digest:path.scene_sha256, end, handoff:path.handoff_m, stops:path.stops,

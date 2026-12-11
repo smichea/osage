@@ -253,7 +253,7 @@ export function installDistrictWalkers(visit,content,scene,signal,report,audit=f
   let prepare,last,frame=0;
   const scope=passerScope(look=>(prepare??=library(content,signal,report,audit))(look),(id,slot)=>{
     const model=slot.instance;
-    model.root.name='district-passer/'+id;
+    model.root.name=(slot.row.player ? 'district-player/' : 'district-passer/')+id;
     if(audit) model.root.traverse(n=>{if(n.isSkinnedMesh) n.onAfterRender=(_renderer,_scene,_camera,geo,_material,group)=>{
       if(slot.frame!==frame) {slot.frame=frame;slot.triangles=0;}
       const size=geo.index?.count??geo.attributes.position.count;
@@ -263,8 +263,8 @@ export function installDistrictWalkers(visit,content,scene,signal,report,audit=f
     };});
     scene.add(model.root);
   },model=>{scene.remove(model.root);model.dispose();},e=>{if(!signal.aborted) report(e.message);});
-  visit.onPasser(scope.update);
-  signal.addEventListener('abort',()=>{visit.onPasser(undefined);scope.clear();},{once:true});
+  visit.onDistrictWalker(scope.update);
+  signal.addEventListener('abort',()=>{visit.onDistrictWalker(undefined);scope.clear();},{once:true});
   const forward=new THREE.Vector3(), relative=new THREE.Vector3();
   return {draw(camera,framebufferHeight){
     frame++;
@@ -285,8 +285,13 @@ export function installDistrictWalkers(visit,content,scene,signal,report,audit=f
       }
       slot.clip=slot.instance.animate(strideSpeed(slot,now),dt);
     }
-  },visible(value){for(const slot of scope.slots.values()) if(slot.instance) slot.instance.root.visible=value;},
-  sample:()=>Array.from(scope.slots,([id,s])=>{
+  },visible(value,players=false,actor){
+    for(const [id,slot] of scope.slots) {
+      if(slot.instance && Boolean(slot.row.player)===players && (actor===undefined || String(id)===String(actor)))
+        slot.instance.root.visible=value;
+    }
+  },
+  sample:(players=false)=>Array.from(scope.slots).filter(([,s])=>Boolean(s.row.player)===players).map(([id,s])=>{
     const mesh=s.instance,leg=mesh?.body.getObjectByName('calf_l');
     let dressed=false,light=false;
     mesh?.body.traverse(n=>{if(n.isSkinnedMesh && n.name.toLowerCase().startsWith('superhero_')) {
