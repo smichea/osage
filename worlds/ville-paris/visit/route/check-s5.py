@@ -134,6 +134,8 @@ def trial(args, world_state, credential, transport, cache):
     browser = json.loads(log.read_text().splitlines()[-1])
     if browser["transport"] != transport or int(browser["confirmed"]["revision"]) != before + 1:
         raise RuntimeError("unexpected transport or revision")
+    if (cache == "cold" and browser["assetBytes"] <= 0) or (cache == "warm" and browser["assetBytes"] != 0):
+        raise RuntimeError(f"{transport} {cache} content transfer was {browser['assetBytes']} bytes")
     return {"transport": transport, "cache": cache, "cut": cut, "oracle": browser,
             "queues_before": start_queues, "queues_after": qdiscs()}
 
@@ -233,6 +235,13 @@ def measure(args):
                         continue
                     for cache in ("cold", "warm"):
                         row = trial(args, world_state, credential, transport, cache)
+                        if row["oracle"]["confirmed"]["manifest"] != digest:
+                            raise RuntimeError(f"{transport} {cache} loaded a different manifest")
+                        if report["runs"]:
+                            reference = report["runs"][0]["oracle"]["walk"]
+                            for field in ("input_sha256", "trace_sha256"):
+                                if row["oracle"]["walk"][field] != reference[field]:
+                                    raise RuntimeError(f"{transport} {cache} walk differs at {field}")
                         if compare:
                             row.update(runner.run(compare(row["oracle"])))
                         report["runs"].append(row)

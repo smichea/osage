@@ -4,6 +4,7 @@
 // OSAGE_VISIT_RELOAD=1 exercises tab reload and reauthentication before collecting the result.
 // node check-shared-live.mjs CDP_BASE VISIT_BASE GATEWAY [websocket|webtransport]
 import assert from 'node:assert/strict';
+import {summarizeWalk, assertSupportedWalk} from './walk-trace.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -93,6 +94,8 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     assert(['true','false'].includes(before.open));
     assert(before.status.includes(transport));
     const routeResult = await evaluate('routeAudit.advance(routeAudit.fixture.end)');
+    const walk = await evaluate('('+summarizeWalk.toString()+')(routeAudit.trace(),routeAudit.fixture)');
+    assertSupportedWalk(walk);
     await evaluate("document.querySelector('#door-action').click()");
     await waitFor("receiptAudit.dropped === 1");
     const originalRequest = await evaluate('receiptAudit.last');
@@ -125,7 +128,7 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
       const {data} = await call('Page.captureScreenshot', {format:'png'});
       await writeFile(join(process.env.OSAGE_VISIT_CAPTURE_DIR,transport+'-confirmed.png'), Buffer.from(data,'base64'));
     }
-    console.log(JSON.stringify({transport,cache,reloaded,joinMs,assetBytes,before,after,confirmed,routeResult}));
+    console.log(JSON.stringify({transport,cache,reloaded,joinMs,assetBytes,before,after,confirmed,routeResult,walk}));
   } finally {
     socket.close();
     await fetch(debug+'/json/close/'+tab.id);
