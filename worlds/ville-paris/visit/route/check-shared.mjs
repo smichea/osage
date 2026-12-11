@@ -43,7 +43,7 @@ import {openReplay} from './content.js';
   assert(positionError(prediction.position,at771)<.003);
 }
 
-// A vertical obstruction still limits the same capsule on supported ground.
+// Vertical and over-steep obstructions still limit the capsule on supported ground.
 {
   const route = {scene_sha256:'wall',route:[{xz:[0,0],y:0}]};
   const face = (name,positions) => ({name,positions,indices:[0,1,2,0,2,3]});
@@ -53,6 +53,12 @@ import {openReplay} from './content.js';
   let feet;
   for (let i=0; i<120; i++) feet=walker.move(0,1.4*stepTime);
   assert(feet.grounded && feet.z>.86 && feet.z<.91, 'capsule must stop before the solid wall');
+  const ramp = [face('floor',[-2,0,-2, -2,0,.9, 2,0,.9, 2,0,-2]),
+                face('steep',[-2,0,.9, -2,2,1.4, 2,2,1.4, 2,0,.9])];
+  const climber = await createWalker(route,{scene_sha256:'wall',shapes:ramp});
+  for (let i=0; i<120; i++) feet=climber.move(0,1.4*stepTime);
+  assert(feet.grounded && feet.support==='floor' && feet.z>.6 && feet.z<.7 && feet.y<.02,
+         'capsule must remain on the floor before the 76-degree rise');
 }
 
 const descriptors = fromBinary(FileDescriptorSetSchema, await readFile(process.argv[2]));
@@ -383,4 +389,4 @@ try {
   http.closeAllConnections();
   http.close();
 }
-console.log('Controlled walking passed the Rapier road replay and solid wall fixtures, delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');
+console.log('Controlled walking passed the Rapier road replay, wall and steep-rise fixtures, delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');
