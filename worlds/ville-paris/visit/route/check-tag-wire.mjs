@@ -10,6 +10,7 @@ import {openTab} from './browser-tab.mjs';
 const [debug, site, gateway, transport, routeFile, journalFile] = process.argv.slice(2);
 const route = JSON.parse(await readFile(routeFile, 'utf8'));
 const tab = await openTab(debug);
+const tracingQuic = process.env.OSAGE_TAG_QUIC_TRACE === '1';
 const credentials = JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
 const nft = (...args) => execFileSync('nft', args, {encoding: 'utf8'});
 
@@ -43,7 +44,7 @@ function socketWindow(actorPort, wsPort) {
 
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
 async function openClients(gateway, transport, credentials) {
-  const {components, connect, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
+  const {components, connect, frame, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
   const {create, createFileRegistry, fromBinary, toBinary} = await import('@bufbuild/protobuf');
   const wait = ms => new Promise(done => setTimeout(done, ms));
   const timeout = async (check, label, duration = 8000) => {
@@ -218,12 +219,15 @@ async function openClients(gateway, transport, credentials) {
     };
   }
   function issue(op, repeatId) {
-    const id = repeatId ?? ++request, start = performance.now();
-    peers.a.session.send({
+    const id = repeatId ?? ++request;
+    const message = {
       case: 'actionRequest',
       value: {requestId: id, target: op.actor, action: 'paris.tag/1', arguments: op.args}
-    });
-    return {id, start};
+    };
+    const framedBytes = frame(toBinary(v0.ClientMessageSchema, create(v0.ClientMessageSchema, {message}))).length;
+    const start = performance.now();
+    peers.a.session.send(message);
+    return {id, start, framedBytes};
   }
   async function answer(op, submitted) {
     const a = peers.a, r = await timeout(() => a.results.get(submitted.id), 'action reply');
@@ -245,6 +249,9 @@ async function openClients(gateway, transport, credentials) {
       gateAtView: op.sample.g,
       sequence: Number(op.op.sequence),
       actionMs: r.at - submitted.start,
+      requestFrameBytes: submitted.framedBytes,
+      startUnixMs: performance.timeOrigin + submitted.start,
+      endUnixMs: performance.timeOrigin + r.at,
       ageAtSendMs: submitted.start - op.sample.arrival,
       gateAtCommit: committed?.g,
       bytes: r.bytes
@@ -341,7 +348,7 @@ try {
   const subjects = await tab.evaluate('tag.ids()');
   assert.ok(subjects.a && subjects.b && subjects.a !== subjects.b && subjects.o === null);
   const walk = await tab.evaluate('tag.walkTo(' + JSON.stringify(route.goal) + ')');
-  const rounds = [];
+  const rounds = [], expiredDuringPlay = [];
   const windowStart = actorPort && socketWindow(actorPort, wsPort);
   for (let i = 0; i < 24; i++) {
     const mode = i % 6 === 5 ? 'miss' : 'aim', desired = mode === 'miss' ? 0 : i % 2 === 0 ? 1 : 2;
@@ -352,6 +359,12 @@ try {
     if (actorPort) {
       round.namespaceTcpRetransmits = await tcpRetransmits() - before;
       round.socketSrttMs = socketInfo(actorPort, wsPort).srttMs;
+    }
+    if (tracingQuic && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < 4) {
+      expiredDuringPlay.push(round);
+      i--;
+      await sleep(125);
+      continue;
     }
     if (round.status !== 1) throw Error('Unexpected refusal ' + JSON.stringify(round));
     assert.equal(round.decision, round.expected);
@@ -389,6 +402,7 @@ try {
       await sleep(3);
     } while (Date.now() < deadline);
     assert.ok(committed?.length, 'The disconnected request must first commit');
+    if (tracingQuic) await sleep(550);  // Give QUIC recovery a positive control while every server reply is dropped.
     oldActor = await tab.evaluate('tag.closeCut()');
     await sleep(150);
     drops = JSON.parse(nft('-j', 'list', 'table', 'inet', 'tag_cut'))
@@ -419,6 +433,7 @@ try {
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},
     walk,
     rounds,
+    expiredDuringPlay,
     stale,
     before,
     cut: {oldActor, drops, committed, replySeenBeforeDisconnect: false},
@@ -432,4 +447,15 @@ try {
   } catch {
   }
   await tab.close();
+  if (tracingQuic) {
+    const {webSocketDebuggerUrl} = await (await fetch(debug + '/json/version')).json();
+    const browser = new WebSocket(webSocketDebuggerUrl);
+    await new Promise((done, fail) => {
+      const timer = setTimeout(() => fail(Error('Chromium failed to close its NetLog')), 8000);
+      let closing = false;
+      browser.onopen = () => {closing = true; browser.send(JSON.stringify({id: 1, method: 'Browser.close'}));};
+      browser.onclose = () => {clearTimeout(timer); done();};
+      browser.onerror = e => {clearTimeout(timer); closing ? done() : fail(e);};
+    });
+  }
 }

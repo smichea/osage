@@ -86,20 +86,27 @@ def run(args):
             NETWORK['wait_http'](site+'/route.html',hosting)
             NETWORK['wait_http'](site+'/osage-sdk/index.js',hosting)
             for transport in args.transports:
+                trace = args.quic_trace and transport == 'webtransport'
                 cell_dir=args.out/transport
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
+                    region_env = dict(os.environ)
+                    if trace:
+                        region_env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
                     region=NETWORK['managed'](cell,cell_dir/'server.log',server,'--visit-manifest',args.manifest,
                         '--content-url',site+'/','--visit-tag-course',args.out/'course.json','--visit-tag-store',state,
                         '--trust-dev-issuer','--listen',f"127.0.0.1:{NETWORK['WS']}",
-                        '--webtransport',f"127.0.0.1:{NETWORK['WT']}")
+                        '--webtransport',f"127.0.0.1:{NETWORK['WT']}",env=region_env)
                     NETWORK['wait_http'](f"http://127.0.0.1:{NETWORK['WS']}/.well-known/osage/webtransport",region)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ('tag-wire-a','tag-wire-b')]
-                    NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport)
+                    chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
+                        [f'--log-net-log={cell_dir}/netlog.json'] if trace else [])
                     queues=NETWORK['qdiscs']()
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials)}
+                    if trace:
+                        env['OSAGE_TAG_QUIC_TRACE']='1'
                     command=['node',HERE/'visit/route/check-tag-wire.mjs',NETWORK['DEBUGGER'],site,NETWORK['GATEWAY'],
                              transport,args.out/'waypoint.json',state]
                     with (cell_dir/'probe.log').open('w') as log:
@@ -128,6 +135,11 @@ def run(args):
                                 percentile([r['actionMs'] - r['socketSrttMs'] for r in clean], .95), 2)
                             summary['within_socket_srtt_plus_two_ticks'] = sum(
                                 r['actionMs'] <= r['socketSrttMs'] + 2*tick_ms for r in clean)
+                    if trace:
+                        chrome.wait(timeout=10)  # Flush the NetLog footer after Browser.close.
+                        saved = runpy.run_path(str(HERE/'check-tag-quic.py'))['audit'](cell_dir)
+                        write(cell_dir/'transport.json', saved)
+                        summary['quic'] = saved['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
@@ -143,6 +155,7 @@ if __name__=='__main__':
     parser.add_argument('--sdk-root',type=Path,default=HERE.parents[1],help='Built checkout used only to serve the browser SDK')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
+    parser.add_argument('--quic-trace',action='store_true')
     parser.add_argument('--local',action='store_true')
     parser.add_argument('--inside',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()

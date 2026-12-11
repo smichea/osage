@@ -98,3 +98,38 @@ The control SHA-256 is `237c4cd05caf39a94d6f483de5c7041312b32c6173344e277f5c80e7
 A fifth S5 WebSocket cell used the operator-facing Paris path with `--visit-tag-course` and `--visit-tag-store` and the binary that enables immediate TCP send for a sporting visit. At a measured 31.63 m, all 24 ordinary decisions matched the view, including five for which a selection against the commit-time gate would have differed. Action p50/p95/max was 100.8/111.5/119.5 ms. The acting socket's smoothed RTT p95 was 95.12 ms in the 22 sampled intervals with zero namespace TCP retransmissions. P95 paired excess was 16.38 ms, and all 22 stayed within two ticks above SRTT. The cut dropped 28 packets. All three clients read score 13 and revision 25 after retry with the new session. Another functional UI run shared the laptop during this check.
 
 The executable SHA-256 is `29d49c2e8c7c5db92cc73e3f33f17931025daf8d79e135d4f3a6ac24c6747320`. The complete receipt is `bench/out/agent-roadmap/s4-ws-pacing/ordinary-sport/receipt.json`, SHA-256 `f8b6bcec940f875709da4b39339911b726bda65ea63ed43daa319f91c7ddfc6a`.
+
+## WebTransport transport RTT and reliable-stream recovery
+
+Two S5 runs used the ordinary sporting server above and Chromium 155.0.8059.84. Each run started a fresh journal, network namespace and three authenticated or observing SDK sessions. The acting player and the target stood 31.62 m apart on the same published bridge path. Each run returned 12 tags, eight blocked decisions and four misses. Both refused the separate expired view and recovered score 13, revision 25 after the reply cut and actor rejoin.
+
+| Measured interval | First run | Second run |
+|---|---:|---:|
+| Regular decisions | 24 | 24 |
+| Intervals containing repeated reliable STREAM data | 3 | 0 |
+| No unambiguous request-packet RTT with corresponding ACK delay | 5 | 3 |
+| Eligible intervals | 17 | 21 |
+| Action latency p95, all 24 | 140.5 ms | 114.4 ms |
+| QUIC packet → first ACK p95, eligible | 103.679 ms | 112.429 ms |
+| Transport RTT p95 after peer ACK delay, eligible | 99.109 ms | 94.127 ms |
+| Paired action latency minus transport RTT p95, including 2 ms guard | 59.270 ms | 35.727 ms |
+| Within one transport RTT plus two 30 Hz region ticks | 17/17 | 21/21 |
+
+The two-tick limit is 66.67 ms. All 38 attributable decisions met the limit, with 43.964 ms pooled p95 paired excess. The remaining ten sample intervals include deliberate duplicate writes, reliable-stream retransmissions or ambiguous ACK timing. Exclusions overlap. These two short trials on one shared host leave the percentile for the full population of retransmission-free actions open. The receipts retain every action duration, including the full distribution with recovery active. This transport test measures a three-client game on the 31.62 m segment.
+
+The optional runner records Chromium's default-mode NetLog and the existing send-side STREAM trace of the pinned Quinn stack (quinn 0.11.12, quinn-proto 0.11.19, wtransport 0.7.2). Both endpoints run on the same host. The harness opens the first player alone, then admits the target, observer and rejoining player in order. The analyzer binds the first Chromium WebTransport source to its UDP endpoint and the first Quinn game-stream handle, stopping at the authenticated departure. It cross-checks the offsets of 79 and 75 received byte ranges against the corresponding server sends. [Packet and range analyzer](../worlds/ville-paris/check-tag-quic.py)
+
+For each selection the browser clock records submission, SDK result arrival and the length of the ordinary framed request. The analyzer accepts a unique matching original application-stream write in one 1-RTT packet. It finds the first ACK that includes the packet number and excludes holes. The RTT sample is that packet's send time to the browser's ACK receive event, less the peer's declared ACK delay **only when this packet is the largest acknowledged by that ACK**. This measures a contemporaneous transport RTT independently of the application TimeSync and region tick. The paired comparison deducts another 2 ms from the measured RTT for integer-millisecond NetLog events and ACK-delay quantization. An ACK may arrive after the application response.
+
+On each stream, the analyzer intersects sent ranges with the bytes previously framed by that sender. Partial overlaps and repeated final offsets count. It coalesces ranges belonging to the same client packet before detecting overlaps. It excludes intervals containing repeated ranges at either endpoint or a client packet marked as a retransmission. A 3 ms guard on both sides of the action accounts for clock alignment. Over the first actor's complete session, the trace found 39 server and three client stream repeats in run one, and 32 server and five client repeats in run two. The first run includes a server repeat after timed selections. Server events describe frame construction and client events describe sends and receives. Loss of a datagram carrying only an ACK, probes without repeated data, and the network's precise reason for dropping a packet are outside the reliable-stream test.
+
+Run the same cell and regenerate the compact receipt from the retained endpoint logs with:
+
+```sh
+python3 worlds/ville-paris/check-tag-wire.py "$manifest" "$sporting_server" "$credential_issuer" "$out" \
+  --sdk-root "$built_checkout" --transports webtransport --quic-trace
+python3 worlds/ville-paris/check-tag-quic.py "$out/webtransport"
+python3 worlds/ville-paris/test_tag_quic.py
+```
+
+In the maintainer's checkout, the compact results are under `bench/out/agent-roadmap/{s4-quic-verified,s4-quic-repeat}/webtransport/transport.json`. Their SHA-256 digests are `9d82434aada5329f55bddc0aa3700f2b760929a5a14f61c1265e05c3a067118b` and `ff1717ec2f513a9b7b74fe785f48453c3684271236fdec1e14dec3a59dcfefc0`. Each binds the probe output, complete NetLog and server log. The first full game receipt has digest `b7eaaddf1356a347e922c1e9e7beeb684ed8c8695056ea6f0447a871d1416a0c`. The second, including the integrated transport summary, has digest `016f3e9b6db3d3e539b235c2e68a3a6db2433df8c2af86e133115b4c9eb35a5e`.
