@@ -35,6 +35,17 @@ pub fn frame(me: Res<Me>, actor: Res<WalkerId>, placed: Res<Placed>, mut trace: 
     if let (Some(actor), Some(prediction)) = (actor.0, me.prediction.as_ref()) {
         let us = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as u64;
         trace.row(json!({"frame":us, "entity":actor, "feet":me.feet.to_array(), "input":prediction.last_predicted(),
-                         "forward":me.stride.forward, "right":me.stride.right, "placed":placed.0}));
+                         "forward":me.stride.forward, "right":me.stride.right, "placed":placed.ready}));
     }
+}
+
+/// An explicit rate limit for reproducing the same rendering cadence in walk trials.
+#[derive(Resource)]
+pub struct RenderPeriod(pub std::time::Duration);
+
+pub fn limit_render(period: Res<RenderPeriod>, mut previous: Local<Option<std::time::Instant>>) {
+    if let Some(last) = *previous {
+        std::thread::sleep(period.0.saturating_sub(last.elapsed()));
+    }
+    *previous = Some(std::time::Instant::now());
 }

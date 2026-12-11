@@ -31,7 +31,7 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(Update, (read, shoot, film).after(Walking));
+        app.add_systems(Startup, setup).add_systems(Update, (read, credit, shoot, film).after(Walking));
     }
 
     fn finish(&self, app: &mut App) {
@@ -67,6 +67,9 @@ fn pace(device: Res<RenderDevice>, queue: Res<RenderQueue>, mut sent: Local<VecD
 #[derive(Component)]
 struct Readout;
 
+#[derive(Component)]
+struct SceneCredit;
+
 fn setup(mut commands: Commands, options: Res<Options>) {
     if options.shot.is_some() || options.film.is_some() {
         return;
@@ -82,21 +85,29 @@ fn setup(mut commands: Commands, options: Res<Options>) {
     commands.spawn((
         Text::new(
             "Walk: the arrows, Shift to run; look: W A S D (Z Q S D), or click to look with the mouse, Escape to let it go.\n\
-             Bistro: Amazon Lumberyard, Open Research Content Archive (ORCA), NVIDIA, 2017, CC BY 4.0. \
              Sky: San Giuseppe Bridge, Poly Haven, CC0.",
         ),
         text(12.0),
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.75)),
+        children![(TextSpan::new(""), SceneCredit)],
         Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), left: Val::Px(14.0), ..default() },
     ));
+}
+
+fn credit(placed: Option<Res<Placed>>, mut credits: Query<&mut TextSpan, With<SceneCredit>>) {
+    let Some(placed) = placed.filter(|placed| placed.is_changed()) else { return };
+    for mut text in &mut credits {
+        text.0 = format!(" {}", placed.credit);
+    }
 }
 
 fn read(me: Res<Me>, store: Res<Store>, placed: Option<Res<Placed>>, mut readouts: Query<&mut Text, With<Readout>>) {
     let Ok(mut text) = readouts.single_mut() else { return };
     let block = Block::of(me.eyes());
-    let street = if placed.is_some_and(|p| p.0) { "" } else { " — the street is loading" };
+    let name = placed.as_ref().map_or("Paris", |p| p.name.as_str());
+    let street = if placed.as_ref().is_some_and(|p| p.ready) { "" } else { " — the street is loading" };
     **text = format!(
-        "Paris, Bistro{street}\n{:.1}, {:.1}, {:.1} m · {:.1} m/s · block {} {} {}\nlight: {} of 30 tiles of this block · {} tiles came, {:.1} MB",
+        "{name}{street}\n{:.1}, {:.1}, {:.1} m · {:.1} m/s · block {} {} {}\nlight: {} of 30 tiles of this block · {} tiles came, {:.1} MB",
         me.feet.x,
         me.feet.y,
         me.feet.z,
@@ -139,7 +150,7 @@ fn shoot(
         }
         return;
     }
-    let street = placed.is_some_and(|p| p.0);
+    let street = placed.is_some_and(|p| p.ready);
     // The block's light has come and lights it, its probes' tiles all sent
     // (D-141) — or, never forever, a picture of what there is after a while.
     let come = store.drawn > 0 && store.received >= store.drawn && store.lit == store.block && !store.halved;

@@ -63,7 +63,11 @@ struct Around {
 
 /// Whether the street is placed, for whoever waits on it.
 #[derive(Resource, Default)]
-pub struct Placed(pub bool);
+pub struct Placed {
+    pub ready: bool,
+    pub name: String,
+    pub credit: String,
+}
 
 fn load(
     mut commands: Commands,
@@ -71,15 +75,29 @@ fn load(
     server: Res<AssetServer>,
     mut ambient: ResMut<GlobalAmbientLight>,
 ) {
-    let file = if options.street.join("route.glb").is_file() { "route.glb" } else { "bistro.gltf" };
+    let mapped = options.street.join("route.glb").is_file();
+    let file = if mapped { "route.glb" } else { "bistro.gltf" };
     info!("paris: loading street geometry {}", options.street.join(file).display());
     commands.insert_resource(Model {
-        gltf: server.load(format!("street://{file}")),
+        gltf: server
+            .load_builder()
+            .with_settings(move |settings: &mut bevy::gltf::GltfLoaderSettings| {
+                settings.include_source = mapped;
+            })
+            .load(format!("street://{file}")),
         sky: server.load(SKY),
         placed: false,
         lit: false,
     });
-    commands.init_resource::<Placed>();
+    commands.insert_resource(Placed {
+        ready: false,
+        name: if mapped { "Paris" } else { "Paris, Bistro" }.into(),
+        credit: if mapped {
+            String::new()
+        } else {
+            "Bistro: Amazon Lumberyard, Open Research Content Archive (ORCA), NVIDIA, 2017, CC BY 4.0.".into()
+        },
+    });
     // The sky lights the street (below); no light from nowhere.
     ambient.brightness = 0.0;
 }
@@ -229,7 +247,18 @@ fn place(
         info!(triangles = simplified.0, drawn = simplified.1, cell = options.ring_cell, "paris: the ring's meshes");
     }
     model.placed = true;
-    placed.0 = true;
+    if let Some(scene) = gltf.source.as_ref().and_then(|g| g.default_scene()) {
+        if let Some(name) = scene.name() {
+            placed.name = name.to_owned();
+        }
+        if let Some(extras) = scene.extras().as_ref()
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(extras.get())
+            && let Some(source) = value["source"].as_str()
+        {
+            placed.credit = source.to_owned();
+        }
+    }
+    placed.ready = true;
 }
 
 fn bounds(mesh: &Mesh) -> Option<(Vec3, Vec3)> {

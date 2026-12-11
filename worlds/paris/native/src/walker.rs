@@ -168,7 +168,7 @@ fn film(
     if options.film.is_none() {
         return;
     }
-    let ready = placed.is_some_and(|p| p.0) && store.drawn > 0;
+    let ready = placed.is_some_and(|p| p.ready) && store.drawn > 0;
     *ready_for = if ready { *ready_for + clock.delta_secs() } else { 0.0 };
     me.heading = options.heading;
     let run = options.film.as_ref().is_some_and(|f| f.run);
