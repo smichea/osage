@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 import runpy
 
-QUIC = runpy.run_path(str(Path(__file__).with_name('check-tag-quic.py')))
+HERE = Path(__file__).parent
+QUIC = runpy.run_path(str(HERE/'check-tag-quic.py'))
+BROWSER = runpy.run_path(str(HERE/'check-score-browser.py'))
 CLASSES = {'welcome', 'pose-absolute', 'pose-suffix', 'snapshot', 'other'}
 
 
@@ -127,9 +129,13 @@ def audit(cell, unconfirmed=False):
     name = 'score-stream-unconfirmed.json' if unconfirmed else 'score-stream.json'
     stream_bytes = (cell/name).read_bytes()
     stream = json.loads(stream_bytes)
-    for file in ('probe.log', 'netlog.json'):
-        if QUIC['digest'](cell/file) != stream['inputs_sha256'][file]:
-            raise ValueError(f'{file} belongs to another stream receipt')
+    # Reuse the SDK auditor's one-to-one binding of revisions, entities, component bytes and offsets.
+    browser = BROWSER['audit'](cell, unconfirmed)
+    browser_path = cell / ('score-browser-unconfirmed.json' if unconfirmed else 'score-browser.json')
+    if browser != json.loads(browser_path.read_bytes()):
+        raise ValueError('stored SDK observations differ from the reconstructed receipt')
+    if QUIC['digest'](cell/'netlog.json') != stream['inputs_sha256']['netlog.json']:
+        raise ValueError('netlog.json belongs to another stream receipt')
     trial = json.loads((cell/'probe.log').read_bytes().splitlines()[-1])
     doc = json.loads((cell/'netlog.json').read_bytes())
     connections = defaultdict(list)
