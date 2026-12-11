@@ -46,12 +46,30 @@ async fn read_until(peer: &mut Peer, ready: impl Fn(&Peer) -> bool) {
     .expect("expected state on this SDK socket at the held clock");
 }
 
+pub(super) async fn capture_at(peer: &mut Peer, tick: u64) -> bool {
+    read_until(peer, |p| marker(p).is_some_and(|m| m.tick == tick)).await;
+    marker(peer).unwrap().complete
+}
+
 #[tokio::test]
 async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
     let mut t = TagTrial::configured(true).await;
     let [_, target] = t.actors;
     let reference_target = t.reference_actors[1];
     let gate = gate_id(&t.b);
+    // An incomplete marker is terminal for its held tick. Under load a live
+    // peer can miss the display deadline, so release a new tick only after
+    // both regions explicitly report the status of the previous capture.
+    let limit = t.site.tick + 3;
+    loop {
+        let tick = t.site.tick;
+        let (a, _) = tokio::join!(capture_at(&mut t.a, tick), capture_at(&mut t.b, tick));
+        if a {
+            break;
+        }
+        assert!(tick < limit, "shooter's scoped view remains incomplete through tick {tick}");
+        t.advance(1).await;
+    }
     read_until(&mut t.a, |p| present(p, gate) && present(p, target)).await;
     assert_eq!(gate_id(&t.a), gate);
     assert!(present(&t.ra, reference_target));
