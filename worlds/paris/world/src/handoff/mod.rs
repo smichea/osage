@@ -193,7 +193,6 @@ impl Record {
                     batch.epoch = 2;
                 }
             }
-            self.context.format = Format::Walker;
         }
         if let Some(op) = &self.operation
             && (op.source_epoch == 0
@@ -206,6 +205,24 @@ impl Record {
             return Err(invalid("invalid walker home or ownership epoch"));
         }
         Ok(self)
+    }
+}
+impl Context {
+    fn promote(&mut self, file: &JournalFile, regions: &BTreeMap<String, Mark>) -> io::Result<()> {
+        if self.format == Format::Legacy {
+            // A v1 process cannot read v2 or attest that it supports the next
+            // leg. Never change its live journal format under its session.
+            for name in regions.keys() {
+                if live(file, name, None)? {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "stop all live v1 walker regions before upgrading their journal",
+                    ));
+                }
+            }
+            self.format = Format::Walker;
+        }
+        Ok(())
     }
 }
 fn read(file: &JournalFile) -> io::Result<Record> {
@@ -375,6 +392,7 @@ impl WalkerCoordinator {
             operation: None,
             history_bytes: 0,
         });
+        record.context.promote(&file, &record.regions)?;
         if record.context != context {
             return Err(invalid("walker journal manifest, path, ledger or common clock mismatch"));
         }
@@ -458,6 +476,7 @@ impl WalkerCoordinator {
                 ));
             }
         }
+        r.context.promote(&file, &r.regions)?;
         expect_epoch(expected, epoch, false)?;
         epoch.checked_add(1).ok_or_else(|| invalid("walker owner epoch exhausted"))?;
         let src = r.regions.get(&key.source).ok_or_else(|| invalid("unknown walker source region"))?;
@@ -535,6 +554,7 @@ impl WalkerCoordinator {
             file.sync_directory()?;
             return Ok(op.epoch());
         }
+        r.context.promote(&file, &r.regions)?;
         expect_epoch(expected, op.source_epoch, false)?;
         if op.first_target_tick.is_some() || op.ended.is_some() || first_target_tick != op.capture_tick + 2 {
             return Err(invalid("walker transfer is no longer pending at the requested tick"));

@@ -123,7 +123,7 @@ fn decisions_replay_read_only_across_an_aba_and_ignore_an_interrupted_archive_su
 
 #[test]
 fn a_v1_inflight_lot_keeps_its_original_home_session_and_epoch_on_upgrade() {
-    let site = Site::new();
+    let mut site = Site::new();
     WalkerCoordinator::request(site.path.clone(), "A", "B", 88, "legacy", 21).unwrap();
     site.stage(&site.b, 1);
     assert_eq!(WalkerCoordinator::commit(site.path.clone(), 23).unwrap(), 2);
@@ -141,18 +141,37 @@ fn a_v1_inflight_lot_keeps_its_original_home_session_and_epoch_on_upgrade() {
     let legacy_bytes = fs::read(&site.path).unwrap();
     assert_eq!(WalkerCoordinator::status(site.path.clone()).unwrap()["epoch"], 2);
     assert_eq!(fs::read(&site.path).unwrap(), legacy_bytes, "inspection of a v1 file is read-only");
-    let _observer = WalkerCoordinator::open(
-        site.path.clone(),
-        "observer".into(),
-        [123; 32],
-        site.dir.join("ledger"),
-        site.dir.join("clock"),
-    )
-    .unwrap();
-    let rec: Record = site.a.file.read().unwrap().unwrap();
+    let open = || {
+        WalkerCoordinator::open(
+            site.path.clone(),
+            "observer".into(),
+            [123; 32],
+            site.dir.join("ledger"),
+            site.dir.join("clock"),
+        )
+    };
+    assert!(open().is_err(), "a v2 observer must not retire live v1 processes");
+    assert_eq!(WalkerCoordinator::commit(site.path.clone(), 23).unwrap(), 2);
+    assert_eq!(fs::read(&site.path).unwrap(), legacy_bytes);
+    let mut prepared = old;
+    prepared["operation"]["first_target_tick"] = Value::Null;
+    prepared["operation"]["batch"] = Value::Null;
+    let prepared_bytes = serde_json::to_vec(&prepared).unwrap();
+    fs::write(&site.path, &prepared_bytes).unwrap();
+    let error = WalkerCoordinator::commit(site.path.clone(), 23).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    assert!(error.to_string().contains("stop all live v1"));
+    assert_eq!(fs::read(&site.path).unwrap(), prepared_bytes);
+    fs::write(&site.path, &legacy_bytes).unwrap();
+    // Release both leases without removing the fixture that stores the old record.
+    let a_generation = site.a.generation;
+    Arc::get_mut(&mut site.a.lease).unwrap().unlock().unwrap();
+    Arc::get_mut(&mut site.b.lease).unwrap().unlock().unwrap();
+    let observer = open().unwrap();
+    let rec: Record = observer.file.read().unwrap().unwrap();
     assert!(rec.context.format == Format::Walker);
     let op = rec.operation.unwrap();
-    assert_eq!((&*op.home, op.home_generation, op.home_session, op.source_epoch), ("A", site.a.generation, Some(5), 1));
+    assert_eq!((&*op.home, op.home_generation, op.home_session, op.source_epoch), ("A", a_generation, Some(5), 1));
     assert_eq!((op.owner(), op.epoch()), ("B", 2));
     assert_eq!(op.batch.unwrap().epoch, 2);
 }
