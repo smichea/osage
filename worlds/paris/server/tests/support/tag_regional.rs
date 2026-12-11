@@ -44,6 +44,15 @@ fn launch(site: &Trial, region: &str) -> (Region, SocketAddr) {
 }
 
 fn launch_config(site: &Trial, region: &str, scoped: bool) -> (Region, SocketAddr) {
+    launch_configured(site, region, scoped, |_| {})
+}
+
+fn launch_configured(
+    site: &Trial,
+    region: &str,
+    scoped: bool,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> (Region, SocketAddr) {
     let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let mut cmd = visit(&site.manifest);
     cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
@@ -72,7 +81,9 @@ fn launch_config(site: &Trial, region: &str, scoped: bool) -> (Region, SocketAdd
         .arg(&site.record);
     }
     cmd.args(["--listen", &address.to_string()]);
-    (Region(cmd.stdout(Stdio::null()).spawn().unwrap()), address)
+    cmd.stdout(Stdio::null());
+    configure(&mut cmd);
+    (Region(cmd.spawn().unwrap()), address)
 }
 
 // The mapped course uses the same bridge direction and moving box as check-tag-wire.py --bridge-100m.
@@ -538,3 +549,6 @@ async fn the_original_sporting_socket_uses_the_shooters_confirmed_pose_after_han
 
 #[path = "tag_regional_display.rs"]
 mod display;
+
+#[path = "tag_regional_load.rs"]
+mod load;

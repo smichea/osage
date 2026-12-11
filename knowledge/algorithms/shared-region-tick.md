@@ -35,7 +35,7 @@ Every continuously active region runs consecutive logical steps. Regions with th
 
 # Cost
 
-A paused region polls every four milliseconds. Each catch-up step incurs a file sample and a complete simulation update. The gap measured in ticks determines the work.
+A paused region polls every four milliseconds. Each catch-up step incurs a file sample and a complete simulation update. The gap measured in ticks determines the work. With `RUST_LOG=osage_server::shared_tick=debug`, the region emits its completed `tick` and `update_us`. The monotonic interval covers the full Bevy update, including any wait inside a world system. File polling, time held by the coordinator between updates, and subsequent socket delivery fall outside that interval.
 
 # Failure modes
 
@@ -48,6 +48,15 @@ The default server uses its local scheduler. Worlds with an absolute-deadline co
 # Oracle
 
 The server integration tests log startup, tick and virtual time during pauses and jumps. Two independent server processes admit WebSocket observers at different releases, publish the same orbit at a later common tick, and exit when the release regresses. A separate gateway rejects the region-only clock option. [Shared tick tests](https://github.com/smichea/osage/blob/main/crates/osage-server/tests/shared_tick.rs)
+
+The Paris load trial runs two regional servers with two and eight authenticated moving players, split evenly, and an unanchored observer on each gateway. It holds each measured tick until the SDK receives its complete sporting display or explicit incomplete marker. The JSON records timings by region, protobuf bytes by socket, and the number of complete displays. State datagrams are counted separately from reliable messages even on WebSocket. This weighs the simulation and replication of a nearby population with a moving gate. It excludes transport framing, encryption, and browser rendering. [Load trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_load.rs)
+
+```sh
+OSAGE_REGIONAL_LOAD_REPORT=/tmp/regional-load.json cargo test -p osage-paris-server \
+  --test visit_region_ids regional_tag::load -- --ignored --nocapture --test-threads=1
+```
+
+Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on its bridge. By default the trial generates its own walkable test grid.
 
 # Reuse
 

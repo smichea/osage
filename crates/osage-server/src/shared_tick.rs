@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 //! Drive region updates from the inclusive tick released by an external coordinator.
-use std::{fs::File, io::Read, path::Path, thread, time::Duration};
+use std::{
+    fs::File,
+    io::Read,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, ensure};
 use bevy::{
@@ -71,7 +77,15 @@ pub(super) fn run(mut app: App, path: &Path, tick_hz: u32) -> Result<()> {
         ensure!(current >= released, "shared region tick regressed from {released} to {current} in {}", path.display());
         released = current;
         if app.world().resource::<Tick>().0 < released {
+            let start = tracing::enabled!(tracing::Level::DEBUG).then(Instant::now);
             app.update();
+            if let Some(start) = start {
+                tracing::debug!(
+                    tick = app.world().resource::<Tick>().0,
+                    update_us = start.elapsed().as_micros() as u64,
+                    "shared region update"
+                );
+            }
         } else {
             thread::sleep(POLL);
         }
