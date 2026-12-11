@@ -144,7 +144,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="osage-door-resend-") as stage:
         world, built, server, assets = freeze(Path(stage), args.built_root, args.server)
         probes = {name: digest(world / "visit/route" / name) for name in PROBES}
-        report = dict(probe_files_sha256=probes, server_sha256=digest(server), manifest_sha256=digest(args.manifest),
+        audit_files = ["check-door-network-trace.py", "check-door-reconciliation.py", "check-door-walk-bytes.py"]
+        if args.paced_suffix:
+            audit_files.append("check-door-suffix-admission.py")
+        audits = {name: digest(world / name) for name in audit_files}
+        report = dict(probe_files_sha256=probes, audit_files_sha256=audits, server_sha256=digest(server), manifest_sha256=digest(args.manifest),
                       assets=assets, observer_sha256=digest(world / "visit/route/door-network-observer.mjs"),
                       scenario_sha256=digest(world / "visit/route/check-door-network.mjs"), trials=[])
         write(report_file, report)
@@ -162,6 +166,9 @@ def main():
                 result = dict(directory=name, attempt=attempt, approach_guard_ms=APPROACH_MS)
                 try:
                     trial(world, built, server, args.manifest, output, mode, transport, sender, assets)
+                    if args.paced_suffix:
+                        subprocess.run([sys.executable, world / "check-door-suffix-admission.py", output,
+                                        output / "suffix-admission.json"], check=True)
                     result["complete"] = True
                 except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
                     result.update(complete=False, error=str(exc))
