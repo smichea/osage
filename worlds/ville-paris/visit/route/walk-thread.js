@@ -4,8 +4,8 @@ import {RefusedError,Session} from '@osage/sdk';
 
 // The page keeps its existing replica, journals and action handlers. The sole
 // transport belongs to the worker, which also receives every authoritative pose.
-export function walkThread(signal) {
-  let worker, scene, bollardShape, grant, input, enabled=false, latest;
+export function walkThread(signal,onFootstep) {
+  let worker, scene, bollardShape, grant, input, enabled=false, latest, soundGeneration;
   const post=(type,data)=>worker?.postMessage({type,data});
   async function open(url,hello,options) {
     const thread=new Worker('/route/walk-worker.bundle.js',{type:'module'});
@@ -29,8 +29,12 @@ export function walkThread(signal) {
       finish(error);
     };
     thread.onmessage=({data:{type,data}})=>{
-      if(type==='error') finish(data.reason===undefined ? Error(data.message) : new RefusedError(data.reason,data.message));
-      if(type==='closed') finish(Error('Session fermée.'));
+      if(type==='error') return finish(data.reason===undefined ? Error(data.message) : new RefusedError(data.reason,data.message));
+      if(type==='closed') return finish(Error('Session fermée.'));
+      if (worker!==thread) return;
+      if(type==='footstep' && soundGeneration!==undefined && data.generation===soundGeneration && data.actor===grant) {
+        onFootstep?.(data.id,data.speed);
+      }
       if(type==='welcome') {
         session=new Session({transport:data.transport,closed:closed.promise,
           send:(bytes,volatile)=>thread.postMessage({type:'send',data:{bytes,volatile}},[bytes.buffer]),
@@ -44,6 +48,7 @@ export function walkThread(signal) {
     if(scene) post('scene',scene);
     if(bollardShape) post('bollardShape',bollardShape);
     post('enabled',enabled);
+    post('footsteps',soundGeneration);
     if(input) post('input',input);
     return joined.promise;
   }
@@ -52,6 +57,7 @@ export function walkThread(signal) {
     scene(path,mesh,confirmedIdle){scene={path,mesh,confirmedIdle};post('scene',scene);},
     grant(id){if(grant!==id){grant=id;latest=undefined;post('grant',id);}},
     input(state){input=state;post('input',state);},
+    footsteps(generation){soundGeneration=generation;post('footsteps',generation);},
     enable(value){enabled=value;post('enabled',value);},
     get latest(){return latest?.actor===grant ? latest : undefined;}};
 }

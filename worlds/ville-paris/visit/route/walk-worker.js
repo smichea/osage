@@ -5,7 +5,7 @@ import {create,createFileRegistry,fromBinary,toBinary} from '@bufbuild/protobuf'
 import {bollardSession} from './bollard-session.js';
 import {bollardPlacement} from './bollard-pose.js';
 import {createWalker} from './walker.js';
-import {WalkPrediction,stepTime} from './prediction.js';
+import {FootstepCadence,WalkPrediction,stepTime} from './prediction.js';
 
 let session, world, who, actor, grant, pose, stepSchema, poseSchema, stepId;
 let walker, prediction, confirmedIdle, enabled=false, timer, next, offsetTime;
@@ -18,6 +18,8 @@ function installBollard() {
 let closing=false;
 let input={forward:0,right:0,heading:0}, travelled=0, outstanding=false, dirty=false;
 const period=stepTime*1000;
+const cadence=new FootstepCadence();
+let soundGeneration;
 const post=(type,data)=>self.postMessage({type,data});
 function publish() {
   if (!prediction) return;
@@ -34,7 +36,15 @@ function tick() {
     const before=prediction.position;
     // Respect the same 100 ms catch-up ceiling and 60 Hz physical timestep as the page.
     next=Math.max(next,now-5*period);
-    while(next<=now){prediction.step(input);next+=period;}
+    while(next<=now){
+      const from=prediction.position;
+      prediction.step(input);
+      if (soundGeneration!==undefined) {
+        const id=cadence.advance(from,prediction.position,input.forward || input.right);
+        if (id) post('footstep',{actor,id,speed:cadence.speed,generation:soundGeneration,atUnixMs:performance.timeOrigin+performance.now()});
+      }
+      next+=period;
+    }
     const after=prediction.position;
     travelled+=Math.hypot(after.x-before.x,after.z-before.z);
     prediction.send({sendWalk(entity,first,steps) {
@@ -52,6 +62,7 @@ function schedule() {
 function activate() {
   if(walker && pose && actor!==undefined && actor===grant) {
     if(prediction?.entity===actor) return;
+    cadence.reset();
     prediction=new WalkPrediction(walker,actor,pose,{confirmedIdle});
     offsetTime=performance.now();travelled=0;publish();
   } else prediction=undefined;
@@ -96,6 +107,7 @@ self.onmessage=async({data:{type,data}})=>{
     if(type==='bollardShape'){bollardShape=data;installBollard();}
     if(type==='grant'){grant=data;activate();}
     if(type==='input') input=data;
+    if(type==='footsteps'){soundGeneration=data;cadence.reset();}
     if(type==='enabled' && enabled!==data){enabled=data;schedule();}
     if(type==='poseRead'){outstanding=false;if(dirty) publish();}
     if(type==='send'){

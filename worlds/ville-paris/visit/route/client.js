@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {visitConditions} from './conditions.js';
-import {WalkPrediction} from './prediction.js';
+import {FootstepCadence,WalkPrediction} from './prediction.js';
 import {installTagView} from './tag-view.js';
 import {installDoor} from '../door-mesh.js';
 import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
@@ -33,6 +33,55 @@ async function start() {
   let graphicsLost=false, actionEnabled=false, sceneStatus='';
   let previous=performance.now(), accumulator=0;
   const button=document.querySelector('#door-action');
+  const soundButton=document.querySelector('#footstep-audio');
+  const cadence=new FootstepCadence();
+  let createAudio, audio;
+  let soundEnabled=false, soundGeneration=0;
+  const audible=()=>soundEnabled && !document.hidden && !graphicsLost && !signal.aborted;
+  function resetSteps() {
+    cadence.reset();
+    audio?.reset();
+    ++soundGeneration;
+    thread?.footsteps(audible() ? soundGeneration : undefined);
+  }
+  function strike(id,speed) { if(id && audible()) audio.strike(id,speed); }
+  function stepSound(before,after,moving) {
+    if(!audible()) return;
+    const id=cadence.advance(before,after,moving);
+    if(id) strike(id,cadence.speed);
+  }
+  function setSound(enabled) {
+    soundEnabled=enabled;
+    soundButton.setAttribute('aria-pressed',String(enabled));
+    resetSteps();
+  }
+  function soundFailed(error) {
+    if(signal.aborted) return;
+    setSound(false);
+    showSceneStatus('Son des pas indisponible. '+error.message);
+  }
+  soundButton.addEventListener('click',async()=>{
+    soundButton.disabled=true;
+    try {
+      if (soundEnabled) {
+        setSound(false);
+        const old=audio;
+        audio=undefined;
+        await old.dispose();
+      } else {
+        if (!audio) {
+          const voice=createAudio({onError:error=>{if (voice===audio) soundFailed(error);}});
+          audio=voice;
+        }
+        if (await audio.activate() && !signal.aborted) setSound(true);
+      }
+    } catch (error) {
+      soundFailed(error);
+    } finally {
+      soundButton.disabled=signal.aborted;
+    }
+  },{signal});
+  signal.addEventListener('abort',()=>{soundButton.disabled=true;audio?.dispose();},{once:true});
   function showSceneStatus(message) {
     sceneStatus=message;
     if (!graphicsLost) status.textContent=message;
@@ -61,7 +110,7 @@ async function start() {
     const {openContent, joinVisit} = await import('./shared.js');
     if (query.get('walk-worker')==='1') {
       const {walkThread}=await import('./walk-thread.js');
-      thread=walkThread(signal);
+      thread=walkThread(signal,strike);
     }
     visitSession = joinVisit(gateway.href, transport, token, update => {
       if (update.doorAvailable!==undefined) button.hidden=!update.doorAvailable;
@@ -178,6 +227,7 @@ async function start() {
   let current=walker.move(0,0), distance=0;
   function move(dx,dz) {
     const next=walker.move(dx,dz);
+    stepSound(current,next,dx || dz);
     distance+=Math.hypot(next.x-current.x,next.z-current.z);
     current=next;
   }
@@ -309,6 +359,13 @@ async function start() {
     };
     return;
   }
+  // Older visit hosts may lack the audio runtime. Enable the gesture handler only
+  // when its module is ready, so creating/resuming AudioContext still starts at the click.
+  import('/sound/footsteps.js').then(({createFootstepAudio})=>{
+    if(signal.aborted) return;
+    createAudio=createFootstepAudio;
+    soundButton.disabled=false;
+  }).catch(()=>{soundButton.title='Son des pas indisponible sur cette visite.';});
   let walkTimer, simTime, remainder;
   const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
   function stride() {
@@ -317,8 +374,9 @@ async function start() {
   }
   function sendInput() {thread?.input(stride());}
   function refreshWorker() {
-    if (!thread) return;
     if (graphicsLost || document.hidden) keys.clear();
+    resetSteps();
+    if (!thread) return;
     sendInput();
     thread.enable(!graphicsLost && !document.hidden);
   }
@@ -334,7 +392,9 @@ async function start() {
     if (remainder<stepTime) return;
     const input=stride(), before=prediction.position;
     while (remainder>=stepTime) {
+      const from=prediction.position;
       prediction.step(input);
+      stepSound(from,prediction.position,input.forward || input.right);
       remainder-=stepTime;
     }
     distance+=Math.hypot(prediction.position.x-before.x,prediction.position.z-before.z);
@@ -342,6 +402,7 @@ async function start() {
   }
   signal.addEventListener('abort',()=>clearInterval(walkTimer),{once:true});
   visitSession?.onWalk((actor,pose) => {
+    if (prediction?.entity!==actor) {keys.clear();sendInput();resetSteps();}
     if (thread) {
       thread.grant(actor);
       if(actor===undefined) {prediction=undefined;keys.clear();sendInput();}

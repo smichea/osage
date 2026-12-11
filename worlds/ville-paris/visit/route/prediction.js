@@ -2,6 +2,23 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 export const stepTime = 1 / 60;
 
+// Only call this on a newly simulated substep. Replayed inputs and displayed camera
+// positions can change both position and distance without the walker taking a new step.
+export class FootstepCadence {
+  constructor() { this.reset(); }
+  reset() { this.metres=0; this.id=0; this.speed=0; }
+  advance(before, after, walking) {
+    if (!walking || !after.grounded) return 0;
+    const distance=Math.hypot(after.x-before.x,after.z-before.z);
+    this.metres += distance;
+    // A 60 Hz substep at walking speed is much shorter than a stride.
+    if (this.metres < 0.75) return 0;
+    this.metres -= 0.75;
+    this.speed=distance/stepTime;
+    return ++this.id;
+  }
+}
+
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
 export class WalkPrediction {

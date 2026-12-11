@@ -7,6 +7,8 @@ Append `walk-worker=1` to the shared route after building its worker bundle. The
 
 The worker runs a 60 Hz deadline timer. Each physical step uses the existing 1/60 s timestep, 1.4 m/s walking command, 24-command retransmit window and 48-command drain. A wakeup can recover at most 100 ms. A result required by the page can reach it only when the page runs. The worker allows one outstanding pose notification and combines subsequent pose updates until the page consumes it. The page renders that last display pose, with the same reconciliation decay. The page informs the worker on visibility or WebGL context changes. It clears held input on loss of focus and discards elapsed hidden time when restarting its clock.
 
+The optional **Son des pas** control enables local footfalls with an explicit gesture. Each new grounded movement substep contributes its measured horizontal distance to a 0.75 m interval. A wall, standing still or replaying an acknowledged position produces no extra step. Stopping retains the remaining distance. The worker sends each crossing with its actor, generation, speed and local timestamp to the page's audio engine. Changing actor, disconnecting, hiding the tab, losing the graphics context or muting invalidates earlier notifications. Muting closes the audio context. Run `node worlds/ville-paris/visit/route/check-footstep-cadence.mjs` with the compiled SDK to check thresholds, reconciliation and stale worker messages.
+
 ## Reproduce
 
 From the repository with the pinned npm dependencies and the compiled TypeScript SDK, build the ordinary worker and its instrumented test entry. Bundling resolves the browser dependencies in a module worker, where the page import map is unavailable.
