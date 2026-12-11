@@ -5,6 +5,10 @@ use anyhow::{Context as _, Result, bail};
 use osage_world_paris::handoff::WalkerCoordinator;
 
 pub(super) fn administer(command: &str, arguments: &[String]) -> Result<()> {
+    let try_read = matches!(command, "walker-owner-at" | "walker-transfer-status")
+        && arguments.len() > 1
+        && arguments.last().is_some_and(|s| s == "--try");
+    let arguments = if try_read { &arguments[..arguments.len() - 1] } else { arguments };
     match (command, arguments) {
         ("transfer-walker", [journal, from, to, actor, principal, capture, epoch @ ..]) if epoch.len() <= 1 => {
             let actor = actor.parse().context("invalid actor ID")?;
@@ -38,17 +42,19 @@ pub(super) fn administer(command: &str, arguments: &[String]) -> Result<()> {
         ("walker-owner-at", [journal, actor, tick]) => {
             let actor = actor.parse().context("invalid actor ID")?;
             let tick = tick.parse().context("invalid region tick")?;
-            println!("{}", WalkerCoordinator::owner_at(journal.into(), actor, tick)?);
+            let lookup = if try_read { WalkerCoordinator::try_owner_at } else { WalkerCoordinator::owner_at };
+            println!("{}", lookup(journal.into(), actor, tick)?);
         }
-        ("walker-owner-at", _) => bail!("usage: paris-server walker-owner-at JOURNAL ACTOR TICK"),
+        ("walker-owner-at", _) => bail!("usage: paris-server walker-owner-at JOURNAL ACTOR TICK [--try]"),
         ("walker-transfer-status", [journal]) => {
-            println!("{}", WalkerCoordinator::status(journal.into())?);
+            let inspect = if try_read { WalkerCoordinator::try_status } else { WalkerCoordinator::status };
+            println!("{}", inspect(journal.into())?);
         }
         ("transfer-walker", _) => {
             bail!("usage: paris-server transfer-walker JOURNAL FROM TO ACTOR PRINCIPAL CAPTURE_TICK [EXPECTED_EPOCH]")
         }
         ("commit-walker", _) => bail!("usage: paris-server commit-walker JOURNAL FIRST_TARGET_TICK [EXPECTED_EPOCH]"),
-        _ => bail!("usage: paris-server walker-transfer-status JOURNAL"),
+        _ => bail!("usage: paris-server walker-transfer-status JOURNAL [--try]"),
     }
     Ok(())
 }

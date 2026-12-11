@@ -47,6 +47,8 @@ A single process can exercise checkpoint decoding and queue resumption using a m
 
 Two live regions and a single-region SDK control compare poses and acknowledgements through the transition. The destination already hosts a locally controlled walker. [Repeated physical crossings](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_round_trips.rs) compare each input and pose while the same actor changes sides. A second [SDK test](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_return_crash.rs) kills the non-home region before and after the return decision. On Linux, the one-way trial suspends the destination after the first input batch reaches the source journal. [SDK trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_handoff.rs)
 
+The operator can append `--try` to `walker-transfer-status JOURNAL` and `walker-owner-at JOURNAL ACTOR TICK`. If another process holds the transaction lock, the command returns `{"transaction":"busy"}` without reading or certifying any journal state. If it acquires the lock, it performs the same consistent query as the ordinary command, including its errors for an absent actor or an unconfirmed tick. This bounds waiting for transaction ownership. Filesystem access and ordinary process scheduling still take time. Existing mutations and simulator transactions retain their locking semantics.
+
 # Reuse
 
 Use the operator-driven pilot for fixed Paris walkers on a shared local deployment. The static door has a separate [ownership protocol](/algorithms/door-ownership.md). [Operator procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/walker-handoff.md)

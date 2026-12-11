@@ -325,3 +325,25 @@ fn a_delayed_v1_cut_preserves_its_unexecuted_ticks_and_both_receipt_keys_in_the_
     verify();
     assert_eq!(WalkerCoordinator::owner_at(path(), 81, 30).unwrap()["epoch"], 3);
 }
+
+#[test]
+fn operator_probes_report_contention_without_reading_an_uncommitted_view() {
+    let site = Site::new();
+    let path = || site.path.clone();
+    let status = WalkerCoordinator::status(path()).unwrap();
+    let lock = site.a.file.transaction().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let status = WalkerCoordinator::try_status(path()).unwrap();
+            let owner = WalkerCoordinator::try_owner_at(path(), 77, 11).unwrap();
+            tx.send((status, owner)).unwrap();
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(2));
+        drop(lock);
+        let busy = json!({"transaction": "busy"});
+        assert_eq!(result.unwrap(), (busy.clone(), busy));
+    });
+    assert_eq!(WalkerCoordinator::try_status(path()).unwrap(), status);
+    assert_eq!(WalkerCoordinator::try_owner_at(path(), 77, 11).unwrap_err().kind(), io::ErrorKind::NotFound);
+}

@@ -667,9 +667,16 @@ impl WalkerCoordinator {
     /// the contiguous sequence of executed ticks; a decision alone cannot
     /// certify the first tick on the destination. No pose or lease is returned.
     pub fn owner_at(path: PathBuf, actor: u64, tick: u64) -> io::Result<Value> {
-        let file = JournalFile::shared(path)?;
-        let _txn = file.transaction()?;
-        let rec = read(&file)?;
+        Self::observe(path, false, |file| Self::owner_at_locked(file, actor, tick))
+    }
+
+    /// Like owner_at, but report transaction contention without waiting for its holder.
+    pub fn try_owner_at(path: PathBuf, actor: u64, tick: u64) -> io::Result<Value> {
+        Self::observe(path, true, |file| Self::owner_at_locked(file, actor, tick))
+    }
+
+    fn owner_at_locked(file: &JournalFile, actor: u64, tick: u64) -> io::Result<Value> {
+        let rec = read(file)?;
         let op = rec
             .operation
             .as_ref()
@@ -737,14 +744,38 @@ impl WalkerCoordinator {
     }
 
     pub fn status(path: PathBuf) -> io::Result<Value> {
+        Self::observe(path, false, Self::status_locked)
+    }
+
+    /// Like status, but report transaction contention without waiting for its holder.
+    pub fn try_status(path: PathBuf) -> io::Result<Value> {
+        Self::observe(path, true, Self::status_locked)
+    }
+
+    fn observe(
+        path: PathBuf,
+        try_lock: bool,
+        read_view: impl FnOnce(&JournalFile) -> io::Result<Value>,
+    ) -> io::Result<Value> {
         let file = JournalFile::shared(path)?;
-        let _txn = file.transaction()?;
-        let r = read(&file)?;
+        let _guard = if try_lock {
+            match file.try_transaction() {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(json!({"transaction": "busy"})),
+                lock => lock?,
+            }
+        } else {
+            file.transaction()?
+        };
+        read_view(&file)
+    }
+
+    fn status_locked(file: &JournalFile) -> io::Result<Value> {
+        let r = read(file)?;
         let regions: BTreeMap<_, _> = r.regions.iter().map(|(name, mark)| (name, mark.finished)).collect();
         let Some(op) = r.operation else { return Ok(json!({"phase":"idle","epoch":1,"regions":regions})) };
         let ready = match (&op.boundary, op.ack_generation, r.regions.get(&op.target)) {
             (Some(img), Some(generation), Some(mark)) if generation == mark.generation => {
-                live(&file, &op.target, Some(&ack_bytes(op.source_epoch, img)))?
+                live(file, &op.target, Some(&ack_bytes(op.source_epoch, img)))?
             }
             _ => false,
         };
