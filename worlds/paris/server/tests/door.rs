@@ -15,17 +15,38 @@ use osage_world_paris::{ParisWorld, TICK_HZ, Walkers, door::DoorStore, proto, ty
 use prost::Message;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-fn region(path: &Path) -> Harness {
+fn paris(path: &Path) -> ParisWorld {
     let walk = Walk::new(0.5, 12, 12, Vec2::splat(-3.), vec![0.; 144], Vec3::ZERO);
-    let module = ParisWorld {
+    ParisWorld {
         walk: Arc::new(walk),
         walkers: Walkers::default(),
         light_port: 0,
         horizon: 1.,
         manifest_sha256: None,
         door: Some(DoorStore::open(path.to_owned()).unwrap().at_hinge([12., 45., 67.])),
-    };
-    Harness::new(module, TICK_HZ)
+    }
+}
+
+fn region(path: &Path) -> Harness {
+    Harness::new(paris(path), TICK_HZ)
+}
+
+#[test]
+fn scoped_visit_shares_the_door_but_only_players_see_nearby_walkers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut region = Harness::new(osage_world_paris::SpatialParis(paris(&dir.path().join("door.json"))), TICK_HZ);
+    let (_, mut player) = region.join(SessionKind::Human, Role::Player, "walker");
+    let (_, mut observer) = region.join(SessionKind::Agent, Role::Observer, "reader");
+    region.run(3);
+    for (feed, walkers) in [(&mut player, true), (&mut observer, false)] {
+        let mut replica = World::new(&region.welcome());
+        while let Ok(message) = feed.try_recv() {
+            replica.apply(&message);
+        }
+        assert!(replica.entities().any(|e| replica.get::<proto::World>(e, types::WORLD).is_some()));
+        assert!(replica.entities().any(|e| replica.get::<proto::DoorState>(e, types::DOOR).is_some()));
+        assert_eq!(replica.entities().any(|e| replica.get::<proto::Walker>(e, types::WALKER).is_some()), walkers);
+    }
 }
 
 fn request(target: u64, open: bool, expected: u64) -> client_message::Message {

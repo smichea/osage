@@ -4,8 +4,12 @@
 //! Region server: authoritative simulation of one area as a headless Bevy app.
 //! The region provides the mechanisms — sessions, replication, intents routed
 //! to their entity's owner, devices — and the world module the rules
-//! ([`crate::world`]). It replicates every entity to every session; interest
-//! management by cells comes with the second region.
+//! ([`crate::world`]). Public worlds replicate to every session. A world
+//! may opt into per-session spatial interest and audiences.
+
+mod spatial;
+use crate::world::InterestAnchors;
+use spatial::Spatial;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -45,13 +49,21 @@ const BRIDGE_TYPES: [u32; 4] = [schema::DEVICE, schema::MEASUREMENTS, schema::TR
 /// tick and answers with messages addressed to sessions.
 pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModule) -> App {
     let tick = Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
-    let _ = link.to_gateway.send(ToGateway::Ready { schemas: schema.bundle(), tick_hz });
+    let spatial = world.spatial_interest().map(Spatial::new);
+    let schemas = schema.bundle();
+    let ready = if spatial.is_some() {
+        ToGateway::ReadySpatial { schemas, tick_hz }
+    } else {
+        ToGateway::Ready { schemas, tick_hz }
+    };
+    let _ = link.to_gateway.send(ready);
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(tick)))
         .insert_resource(WorldActions(world.actions()))
         .insert_resource(Inbox(link.from_gateway))
         .insert_resource(schema)
-        .insert_resource(Sessions { members: HashMap::new(), gateway: link.to_gateway })
+        .insert_resource(Sessions { members: HashMap::new(), gateway: link.to_gateway, spatial })
+        .init_resource::<InterestAnchors>()
         .init_resource::<Devices>()
         .init_resource::<PendingCommands>()
         .init_resource::<EntityIds>()
@@ -68,7 +80,9 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
         .add_systems(Update, (receive, expire_commands).chain().in_set(RegionSet::Receive))
         .add_systems(
             Update,
-            (despawn_orphans, announce, retire, publish_changes, broadcast_state).chain().in_set(RegionSet::Replicate),
+            (despawn_orphans, announce, retire, spatial::update, publish_changes, broadcast_state)
+                .chain()
+                .in_set(RegionSet::Replicate),
         )
         .add_plugins(world);
     app
@@ -90,6 +104,7 @@ struct Inbox(crossbeam_channel::Receiver<ToRegion>);
 #[derive(Resource)]
 struct Sessions {
     members: HashMap<u64, Member>,
+    spatial: Option<Spatial>,
     gateway: UnboundedSender<ToGateway>,
 }
 
@@ -98,6 +113,18 @@ impl Sessions {
     fn broadcast(&self, message: ServerMessage) {
         if !self.members.is_empty() {
             let _ = self.gateway.send(ToGateway::Broadcast { message });
+        }
+    }
+
+    fn changed(&self, entity: u64, message: ServerMessage) {
+        if let Some(scope) = &self.spatial {
+            for (&session, view) in &scope.views {
+                if view.continues(entity) {
+                    self.send(session, message.clone());
+                }
+            }
+        } else {
+            self.broadcast(message);
         }
     }
 
@@ -119,6 +146,9 @@ impl Sessions {
 
     fn leave(&mut self, session: u64) {
         self.members.remove(&session);
+        if let Some(scope) = &mut self.spatial {
+            scope.views.remove(&session);
+        }
         let _ = self.gateway.send(ToGateway::Left { session });
     }
 }
@@ -190,7 +220,7 @@ fn receive(
     mut ids: ResMut<EntityIds>,
     entities: Query<Snapshot>,
     owners: Query<&Owner>,
-    (world_actions, mut actions): (Res<WorldActions>, MessageWriter<WorldAction>),
+    (world_actions, mut actions, mut anchors): (Res<WorldActions>, MessageWriter<WorldAction>, ResMut<InterestAnchors>),
     (mut joined, mut left, mut intents): (MessageWriter<Joined>, MessageWriter<Left>, MessageWriter<IntentReceived>),
 ) {
     tick.0 += 1;
@@ -204,6 +234,9 @@ fn receive(
                     controller: member.controller.clone(),
                 });
                 sessions.join(session, member);
+                if sessions.spatial.is_some() {
+                    continue;
+                }
                 for (entity, id, transform, discrete, volatile) in &entities {
                     if index.ids.contains_key(&entity) {
                         // The world has yet to step this tick: these values include the preceding tick.
@@ -212,6 +245,7 @@ fn receive(
                 }
             }
             ToRegion::Leave { session } => {
+                anchors.0.remove(&session);
                 sessions.leave(session);
                 commands_out.0.retain(|_, pending| {
                     if pending.bridge != session {
@@ -226,6 +260,16 @@ fn receive(
                 left.write(Left { session });
             }
             ToRegion::Client { session, message } => match message {
+                client_message::Message::Subscribe(sub) if sessions.members.contains_key(&session) => {
+                    if let Some(scope) = &mut sessions.spatial {
+                        scope.views.entry(session).or_default().subscribe(sub.subscription_id, &sub.query);
+                    }
+                }
+                client_message::Message::Unsubscribe(sub) => {
+                    if let Some(view) = sessions.spatial.as_mut().and_then(|s| s.views.get_mut(&session)) {
+                        view.subscriptions.remove(&sub.subscription_id);
+                    }
+                }
                 // Only an entity's owner may send it intents; the world decides what they do.
                 client_message::Message::Intent(intent) => {
                     let Some(input) = intent.input else { continue };
@@ -297,7 +341,9 @@ fn announce(
     added: Query<Snapshot, Added<Replicated>>,
 ) {
     for (entity, id, transform, discrete, volatile) in &added {
-        sessions.broadcast(enter(id.0, transform, discrete, volatile, tick.0));
+        if sessions.spatial.is_none() {
+            sessions.broadcast(enter(id.0, transform, discrete, volatile, tick.0));
+        }
         index.ids.insert(entity, id.0);
         index.entities.insert(id.0, entity);
         commands.entity(entity).insert(DiscreteSent(discrete.map(|d| d.0.clone()).unwrap_or_default()));
@@ -309,7 +355,9 @@ fn retire(sessions: Res<Sessions>, mut index: ResMut<Index>, mut removed: Remove
     for entity in removed.read() {
         if let Some(id) = index.ids.remove(&entity) {
             index.entities.remove(&id);
-            sessions.broadcast(leave(id, LeaveReason::Destroyed));
+            if sessions.spatial.is_none() {
+                sessions.broadcast(leave(id, LeaveReason::Destroyed));
+            }
         }
     }
 }
@@ -318,17 +366,27 @@ fn retire(sessions: Res<Sessions>, mut index: ResMut<Index>, mut removed: Remove
 fn publish_changes(
     sessions: Res<Sessions>,
     mut changed: Query<(&Replicated, &Discrete, &mut DiscreteSent), Changed<Discrete>>,
+    mut removed: RemovedComponents<Discrete>,
+    mut absent: Query<(&Replicated, &mut DiscreteSent), Without<Discrete>>,
 ) {
     for (id, discrete, mut sent) in &mut changed {
         for (type_id, value) in &discrete.0 {
             if sent.0.get(type_id) != Some(value) {
-                sessions.broadcast(component_changed(id.0, *type_id, value.clone(), false));
+                sessions.changed(id.0, component_changed(id.0, *type_id, value.clone(), false));
             }
         }
         for type_id in sent.0.keys().filter(|t| !discrete.0.contains_key(t)) {
-            sessions.broadcast(component_changed(id.0, *type_id, Vec::new(), true));
+            sessions.changed(id.0, component_changed(id.0, *type_id, Vec::new(), true));
         }
         sent.0 = discrete.0.clone();
+    }
+    for entity in removed.read() {
+        if let Ok((id, mut sent)) = absent.get_mut(entity) {
+            for &type_id in sent.0.keys() {
+                sessions.changed(id.0, component_changed(id.0, type_id, Vec::new(), true));
+            }
+            sent.0.clear();
+        }
     }
 }
 
@@ -504,9 +562,34 @@ fn broadcast_state(tick: Res<Tick>, keyframe: Res<Keyframe>, sessions: Res<Sessi
     if values.is_empty() {
         return;
     }
-    sessions.broadcast(ServerMessage {
-        message: Some(server_message::Message::State(StateDatagram { tick: tick.0, server_time_us: now_us(), values })),
-    });
+    let state = StateDatagram { tick: tick.0, server_time_us: now_us(), values };
+    if let Some(scope) = &sessions.spatial {
+        let mut changes: HashMap<u64, Vec<&EntityComponent>> = HashMap::new();
+        for value in &state.values {
+            changes.entry(value.entity).or_default().push(value);
+        }
+        for (&session, view) in &scope.views {
+            let ordered = || view.continuing_ids().filter_map(|id| changes.get(id)).flatten();
+            let is_transform =
+                |v: &&&EntityComponent| v.component.as_ref().is_some_and(|c| c.r#type == schema::TRANSFORM);
+            let values: Vec<_> = ordered()
+                .filter(is_transform)
+                .chain(ordered().filter(|v| !is_transform(v)))
+                .map(|v| (*v).clone())
+                .collect();
+            if values.is_empty() {
+                continue;
+            }
+            let state = StateDatagram { tick: state.tick, server_time_us: state.server_time_us, values };
+            if sessions.members[&session].snapshot_tick_floor {
+                sessions.reply(session, server_message::Message::State(state));
+            } else {
+                let _ = sessions.gateway.send(ToGateway::SendReliableState { session, state });
+            }
+        }
+    } else {
+        sessions.broadcast(ServerMessage { message: Some(server_message::Message::State(state)) });
+    }
 }
 
 fn enter(

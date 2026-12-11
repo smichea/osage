@@ -37,7 +37,7 @@ For an old peer that requires ordered state, the region can address a `SendRelia
 
 # Invariants
 
-- **Each direction is one ordered stream.** `Ready` comes first.
+- **Each direction is one ordered stream.** A public region starts with `Ready`. A scoped region starts with `ReadySpatial`, a distinct message that requires a gateway capable of addressed reliable state. An older gateway rejects that handshake before admitting sessions.
 - **A broadcast reaches the sessions joined when it was sent.** The region sends `Joined` before anything addressed to the session. The router counts a session among the broadcast's receivers only from `Joined` to `Left`. So a session that joins late is told about each entity once, by its snapshot, and never by a broadcast from before it joined.
 - **A route closes when the region lets the session go.** Messages for a session that has left are dropped.
 - **What is not a message is refused.** Decoding an empty message, garbage or an unknown session kind is an error, not a default. Over a connection, such a frame, or one larger than 64 MiB, ends the link rather than being skipped.
@@ -57,6 +57,8 @@ The crate depends only on the protocol's types and on channels. It does not depe
 
 # Limits
 
-One gateway talks to one region, and a region serves one gateway connection: if it ends, the region does not wait for another. The link is not authenticated or encrypted (trust by default, D-038): it belongs on a private network. A broadcast goes to every member: interest management (which session sees what) comes with the second region, and will address messages to a list of sessions.
+One gateway talks to one region, and a region serves one gateway connection: if it ends, the region does not wait for another. The link is not authenticated or encrypted (trust by default, D-038): it belongs on a private network. Public-region broadcasts go to every member. A spatial world sends its lifecycle, discrete changes and volatile state to individual sessions. [Spatial membership](/algorithms/spatial-membership.md) describes the region-side selection.
+
+For spatial worlds the gateway installs a bounded sink per route. The ordinary public route continues to use its existing output channel. The scoped sink replaces obsolete volatile values and keeps the delivery instruction of each surviving value. [Spatial membership](/algorithms/spatial-membership.md)
 
 A separately deployed gateway must understand the reliable-state region message before its region emits one. An older reader closes the link on an unknown message. Older joins decode with the snapshot floor capability cleared.
