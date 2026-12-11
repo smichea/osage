@@ -34,6 +34,7 @@ assert.deepEqual(initial.relative,[-.5,1.5-1.8,-2]);
 assert.ok(Math.abs(turned.relative[0]-2)<1e-9);
 assert.ok(Math.abs(Math.hypot(...turned.relative)-Math.hypot(...initial.relative))<1e-9);
 
+const seamPaths=[];
 if (process.argv[2]) {
   const file=process.argv[2],f=JSON.parse(await readFile(file)).files;
   const load=async k=>JSON.parse(await readFile(join(dirname(dirname(file)),f[k].path)));
@@ -44,7 +45,19 @@ if (process.argv[2]) {
   assert.deepEqual(sample(centre,0,0,{...s,open:true}).energy,dry);
   assert.deepEqual(sample(cooked.source_m,0,0,s).energy,dry);
   assert.equal(sample([0,0,0],0,0,s),undefined);
-  console.log('Verified both poses and the source cell in',file);
+  // Reconstruct the actual shared face of the rotated volumes from their local bounds.
+  // The emitting room owns its closed end face, including the rounding tolerance.
+  const room=cooked.rooms[0], yaw=room.yaw_deg*Math.PI/180, c=Math.cos(yaw), t=Math.sin(yaw);
+  for (const x of [-.9,-.5,0,.5,.9]) {
+    for (const z of [-1e-7,-5e-9,0,5e-9,1e-7]) {
+      const eye=[room.origin_m[0]+c*x+t*z,room.origin_m[1]+1.65,room.origin_m[2]-t*x+c*z];
+      const row=sample(eye,0,0,s);
+      assert.deepEqual(row?.energy,z>1e-8 ? cooked.material.transmission : dry);
+      assert.deepEqual(sample(eye,0,0,{...s,open:true})?.energy,dry);
+      seamPaths.push(row);
+    }
+  }
+  console.log('Verified both poses and 25 shared-face paths in',file);
 }
 
 const button=new EventTarget(), labels={};
@@ -65,10 +78,15 @@ try {
   await click();
   assert.equal(labels['aria-pressed'],'true');
   assert.equal(paths[0].revision,'0');
-  mock.timers.tick(540);
+  // A valid path on either side or on the common face must preserve the first
+  // strike deadline. Resetting its timer would postpone the audible step.
+  mock.timers.tick(500);
+  for (const path of seamPaths) {activePath=path;control.update();}
+  mock.timers.tick(40);
+  assert.equal(resets,0);
   assert.deepEqual(strikes,[1]);
   activePath=at(0,1,open);control.update();
-  assert.equal(paths[1].revision,'1');
+  assert.equal(paths.at(-1).revision,'1');
   activePath=undefined;control.update();
   mock.timers.tick(1500);
   assert.equal(resets,1);

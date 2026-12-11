@@ -53,8 +53,10 @@ export function courtyardPath(recipe,door,content) {
   return (eye,yaw,pitch,state)=>{
     if (!state || state.id!==recipe.door_id || typeof state.open!=='boolean' || state.revision==null ||
         !point(eye) || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
-    const other=rooms[1-sourceRoom](eye);
-    if (other ? !throughPortal(source,eye) : !rooms[sourceRoom](eye)) return;
+    // The two closed volumes share one face. Own its roundoff band on the
+    // source side: a ray ending on that face need not cross the doorway.
+    const other=!rooms[sourceRoom](eye);
+    if (other && (!rooms[1-sourceRoom](eye) || !throughPortal(source,eye))) return;
     const blocked=other && (state.open ? open : closed)(source,eye);
     // Inverse of the camera's YXZ orientation. The binaural renderer uses +X
     // right, +Y up, -Z forward and computes distance attenuation and delay.
