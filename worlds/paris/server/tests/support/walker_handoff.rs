@@ -137,9 +137,23 @@ impl Peer {
         principal: &str,
         compact: bool,
     ) -> Self {
+        Self::connect_reader(process, address, role, principal, compact, false).await
+    }
+
+    async fn connect_reader(
+        process: &mut Region,
+        address: std::net::SocketAddr,
+        role: Role,
+        principal: &str,
+        compact: bool,
+        project: bool,
+    ) -> Self {
         let credential =
             TestIssuer::insecure_dev().issue("osage-paris", principal, Level::A1, Duration::from_secs(300)).unwrap();
         let mut greeting = with_identity(hello("walker-handoff", "1", role, Tier::T1Minimal), &credential);
+        if project {
+            greeting.capabilities.as_mut().unwrap().projected_transform_source = "paris.tag_display/1".into();
+        }
         if compact {
             greeting.capabilities.as_mut().unwrap().suffix_components = vec!["paris.tag_display/1".into()];
         }
@@ -156,6 +170,10 @@ impl Peer {
         .expect("gateway accepts the SDK while the shared tick is paused");
         let identity = session.welcome().identity.as_ref().unwrap().per_world_id.clone();
         let world = World::new(session.welcome());
+        assert_eq!(
+            session.welcome().projected_transform_source,
+            if project && !compact { world.types().id("paris.tag_display/1").unwrap() } else { 0 }
+        );
         if compact {
             assert_eq!(session.welcome().suffix_components, [world.types().id("paris.tag_display/1").unwrap()]);
         } else {

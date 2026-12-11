@@ -105,6 +105,8 @@ Set `OSAGE_REGIONAL_LOAD_TURNS=1` to change every walker's heading every eight t
 
 For same-socket, same-tick comparison of sporting geometry against motion datagrams, set `OSAGE_CODEC_CORPUS` and `OSAGE_POSE_STATE_CORPUS` to separate output directories with the absolute encoding. The SDK recorder preserves the datagram’s own tick independently of the reliable frame. The offline replay joins by entity on each connection, counts missing transforms and compares a wrong-tick control. [Pose duplication and reproduction](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#where-the-sporting-and-motion-channels-carry-the-same-geometry)
 
+A reader can explicitly negotiate the projection of remote sporting mirrors at the original State tick. The 48-tick comparison keeps the actual selection for each recipient before filtering, including spatial budget decisions. Its independent replay compares the union of projected and delivered ordinary components to that same connection, validates identities and preserves all controlled input acknowledgements. [Protocol, real-socket byte accounting and limitations](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#negotiated-projection-of-sporting-mirrors)
+
 Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on its bridge. By default the trial generates its own walkable test grid.
 
 # Reuse

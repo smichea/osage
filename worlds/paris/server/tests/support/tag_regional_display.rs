@@ -101,16 +101,20 @@ pub(super) async fn check_late_snapshot(reader: &mut Peer, expected: &Snapshot, 
 
 #[tokio::test]
 async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
-    check_scope_round_trip(false).await;
+    check_scope_round_trip(false, false).await;
 }
 
 #[tokio::test]
 async fn compact_scope_reentry_restores_the_legacy_pose() {
-    check_scope_round_trip(true).await;
+    check_scope_round_trip(true, false).await;
 }
 
-async fn check_scope_round_trip(compact: bool) {
-    let mut t = TagTrial::configured_reader(true, compact).await;
+#[tokio::test]
+async fn projected_scope_reentry_restores_the_absolute_pose() {
+    check_scope_round_trip(false, true).await;
+}
+async fn check_scope_round_trip(compact: bool, project: bool) {
+    let mut t = TagTrial::configured_reader_options(true, compact, project).await;
     let [_, target] = t.actors;
     let reference_target = t.reference_actors[1];
     let gate = gate_id(&t.b);
@@ -306,15 +310,19 @@ async fn a_held_neighbour_cannot_hold_each_new_walking_tick() {
 /// the sending region's absolute pose, including after the walker changes owner.
 #[tokio::test]
 async fn a_new_reader_gets_the_absolute_turn_of_a_held_walker_on_each_owner() {
-    check_late_owner_rotation(false).await;
+    check_late_owner_rotation(false, false).await;
 }
 
 #[tokio::test]
 async fn compact_reader_gets_the_absolute_turn_on_both_owners() {
-    check_late_owner_rotation(true).await;
+    check_late_owner_rotation(true, false).await;
 }
 
-async fn check_late_owner_rotation(compact: bool) {
+#[tokio::test]
+async fn projected_reader_gets_the_absolute_turn_on_both_owners() {
+    check_late_owner_rotation(false, true).await;
+}
+async fn check_late_owner_rotation(compact: bool, project: bool) {
     let mut t = TagTrial::new().await;
     let actor = t.actors[0];
     let mut received = Vec::new();
@@ -342,12 +350,13 @@ async fn check_late_owner_rotation(compact: bool) {
 
         let tick = t.site.tick;
         assert!(capture_at(&mut t.b, tick).await);
-        let mut late = Peer::connect_with_suffix(
+        let mut late = Peer::connect_reader(
             &mut t.b_process,
             t.b_address,
             Role::Observer,
             &format!("late-turn-{index}"),
             compact,
+            project,
         )
         .await;
         t.advance(1).await;
@@ -378,9 +387,19 @@ async fn check_late_owner_rotation(compact: bool) {
 #[tokio::test]
 #[ignore = "requires built packages/sdk-ts/dist and Node with WebSocket"]
 async fn mixed_typescript_readers_reconnect_on_the_same_gate() {
+    typescript_readers("suffix-readers.mjs").await;
+}
+
+#[tokio::test]
+#[ignore = "requires built packages/sdk-ts/dist and Node with WebSocket"]
+async fn projected_typescript_reader_reconnects_on_the_same_gate() {
+    typescript_readers("projected-readers.mjs").await;
+}
+
+async fn typescript_readers(experiment: &str) {
     let mut t = TagTrial::new().await;
     let directory = tempfile::tempdir().unwrap();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/experiments/suffix-readers.mjs");
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/experiments").join(experiment);
     let mut child = super::super::Region(
         std::process::Command::new("node")
             .arg(script)
@@ -405,6 +424,12 @@ async fn mixed_typescript_readers_reconnect_on_the_same_gate() {
         let heading = if stage == 1 { 0.93 } else { -0.47 };
         let turn = [proto::Stroll { heading, ..Default::default() }; 2];
         tokio::join!(t.a.steps(actor, first, &turn), t.ra.steps(t.reference_actors[0], first, &turn));
+        if experiment == "projected-readers.mjs" && stage == 2 {
+            // The reconnect must observe an actual pre-transfer mirror, before
+            // the walker checkpoint installs its non-projectable shadow.
+            t.advance(1).await;
+            t.advance(1).await;
+        }
         if stage == 2 {
             let capture = t.site.tick + 1;
             t.site.run("transfer-walker", &["A", "B", &actor.to_string(), &t.a.identity, &capture.to_string(), "1"]);

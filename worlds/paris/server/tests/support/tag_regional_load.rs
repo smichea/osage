@@ -219,30 +219,76 @@ fn commands(axis: super::Vec2, first: u64, count: u64, turns: bool) -> Vec<proto
         .collect()
 }
 
-async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -> Value {
+// Copy the gateway's unchanged pre-filter envelope for this exact recipient and
+// bounded interval. The log is opt-in and each copied envelope checks its tick.
+fn reference_state(log: &str, session: u64, first: u64, file: &std::path::Path) -> Value {
+    let last = first + TICKS - 1;
+    let mut bytes = Vec::new();
+    let mut frames = 0;
+    for line in log.lines().filter(|line| line.contains("osage_state_selection")) {
+        let field = |name| line.split_whitespace().find_map(|s| s.strip_prefix(name)).unwrap();
+        if field("session=").parse::<u64>().unwrap() != session {
+            continue;
+        }
+        let tick = field("tick=").parse::<u64>().unwrap();
+        if !(first..=last).contains(&tick) {
+            continue;
+        }
+        let hex = field("frame=");
+        let framed = hex
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(hex.len(), framed.len() * 2);
+        let packet = ServerMessage::decode_length_delimited(&framed[..]).unwrap();
+        assert!(matches!(packet.message,Some(server_message::Message::State(s)) if s.tick==tick));
+        bytes.extend(framed);
+        frames += 1;
+    }
+    let mut out = fs::File::create_new(file).unwrap();
+    std::io::Write::write_all(&mut out, &bytes).unwrap();
+    json!({"file":file.file_name().unwrap().to_str().unwrap(), "session":session, "first_tick":first,"last_tick":last,
+        "framed_bytes":bytes.len(),"frames":frames})
+}
+
+async fn population(scoped: bool, players: usize, turns: bool, encoding: &str, projection: &str) -> Value {
     let mut site = Trial::with_fixture(|root| crate::fixture_with_grid(root, 224, 20));
     let axis = course(&site);
     let mut sockets = Vec::new();
+    let witness = std::env::var_os("OSAGE_POSE_REFERENCE_CORPUS").map(std::path::PathBuf::from);
+    if let Some(directory) = &witness {
+        fs::create_dir_all(directory).unwrap();
+    }
     let mut regions = Vec::new();
     let mut logs = Vec::new();
     for label in ["A", "B"] {
         let log = site.clock.with_file_name(format!("region-{label}.log"));
         let (mut region, addr) = launch_configured(&site, label, scoped, |cmd| {
             let file = fs::File::create(&log).unwrap();
-            cmd.env("RUST_LOG", "osage_server::shared_tick=debug")
-                .env("NO_COLOR", "1")
-                .stdout(file.try_clone().unwrap())
-                .stderr(file);
+            cmd.env(
+                "RUST_LOG",
+                if witness.is_some() {
+                    "osage_server::shared_tick=debug,osage_state_selection=trace"
+                } else {
+                    "osage_server::shared_tick=debug"
+                },
+            )
+            .env("NO_COLOR", "1")
+            .stdout(file.try_clone().unwrap())
+            .stderr(file);
         });
         for i in 0..=players / 2 {
             let observer = i == players / 2;
             let compact = encoding == "all" || (encoding == "mixed" && (i % 2 == usize::from(label == "B")));
-            let peer = Peer::connect_with_suffix(
+            let project = projection == "all" || (projection == "mixed" && i % 2 == usize::from(label == "B"));
+            let peer = Peer::connect_reader(
                 &mut region,
                 addr,
                 if observer { Role::Observer } else { Role::Player },
                 &format!("load-{label}-{i}"),
                 compact,
+                project,
             )
             .await;
             sockets.push((peer, observer, label));
@@ -326,6 +372,8 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
             assert_eq!(score(peer, id).times_tagged, 0);
         }
     }
+    let reference_logs =
+        witness.as_ref().map(|_| logs.iter().map(|p| fs::read_to_string(p).unwrap()).collect::<Vec<_>>());
     let per_socket: Vec<_> = sockets
         .iter()
         .zip(&samples)
@@ -360,8 +408,8 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
             let compact = !peer.session.welcome().suffix_components.is_empty();
             assert_eq!(sample.deltas > 0, compact, "wire matches this session's negotiation");
             let mut result = json!({
-                "compact":compact,"suffix_messages":sample.deltas,"controlled_actor": actor, "received_quaternion_bits": sample.rotations, "entities": entities, "wire_breakdown": sample.attribution,
-                "region": region,
+                "projected_mirrors":peer.session.welcome().projected_transform_source!=0,"projected_source_id":peer.session.welcome().projected_transform_source,"compact":compact,"suffix_messages":sample.deltas,"controlled_actor": actor, "received_quaternion_bits": sample.rotations, "entities": entities, "wire_breakdown": sample.attribution,
+                "region": region, "session_id":peer.session.welcome().session_id,
                 "role": if *observer { "observer" } else { "player" },
                 "expected_visible_players": visible(*observer),
                 "complete_frames": row.iter().filter(|t| t.complete).count(),
@@ -373,6 +421,10 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
                 let scope = if scoped { "scoped" } else { "public" };
                 let file = format!("{scope}-{players}-{region}-{index}.pb");
                 assert!(row.iter().all(|t| t.complete));
+                if let (Some(directory),Some(logs))=(&witness,&reference_logs) {
+                    let log=&logs[usize::from(*region=="B")];
+                    result["reference_state"]=reference_state(log,peer.session.welcome().session_id,first,&directory.join(format!("before-{file}")));
+                }
                 let mut output = fs::File::create_new(dir.join(&file)).unwrap();
                 std::io::Write::write_all(&mut output, sample.corpus.as_ref().unwrap()).unwrap();
                 if let Some(directory) = &capture_state {
@@ -415,10 +467,12 @@ async fn sdk_player_density_and_replication_cost() {
     };
     let encoding = std::env::var("OSAGE_REGIONAL_LOAD_SUFFIX").unwrap_or_else(|_| "off".into());
     assert!(matches!(encoding.as_str(), "all" | "off" | "mixed"));
+    let projection = std::env::var("OSAGE_REGIONAL_LOAD_PROJECT").unwrap_or_else(|_| "off".into());
+    assert!(matches!(projection.as_str(), "all" | "mixed" | "off"));
     let mut cells = Vec::new();
     for scoped in [false, true] {
         for players in [2, 8, 16] {
-            let cell = population(scoped, players, turns, &encoding).await;
+            let cell = population(scoped, players, turns, &encoding, &projection).await;
             eprintln!(
                 "{} · {} players: {} reliable B/tick",
                 cell["scope"], players, cell["all_reliable_bytes_per_tick"]["mean"]
@@ -426,7 +480,7 @@ async fn sdk_player_density_and_replication_cost() {
             cells.push(cell);
         }
     }
-    let report = json!({"version":3,"suffix_encoding":encoding,"turn_every_eight_ticks":turns,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
+    let report = json!({"version":3,"projection":projection,"suffix_encoding":encoding,"turn_every_eight_ticks":turns,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
     if let Some(path) = std::env::var_os("OSAGE_REGIONAL_LOAD_REPORT") {
         fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     } else {

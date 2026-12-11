@@ -220,18 +220,22 @@ impl TagTrial {
     }
 
     async fn configured_reader(scoped: bool, compact: bool) -> Self {
+        Self::configured_reader_options(scoped, compact, false).await
+    }
+
+    async fn configured_reader_options(scoped: bool, compact: bool, project: bool) -> Self {
         let site = Trial::with_fixture(|root| super::super::fixture_with_grid(root, 224, 20));
         let axis = course(&site);
         let (mut a_process, address_a) = launch_config(&site, "A", scoped);
         let (mut r_process, address_r) = launch_config(&site, "R", scoped);
         let (a, ra) = tokio::join!(
-            Peer::connect_with_suffix(&mut a_process, address_a, Role::Player, "left", compact),
+            Peer::connect_reader(&mut a_process, address_a, Role::Player, "left", compact, project),
             Peer::connect(&mut r_process, address_r, Role::Player, "left")
         );
         let (mut b_process, address_b) = launch_config(&site, "B", scoped);
         let b_observer = Peer::connect(&mut b_process, address_b, Role::Observer, "watch").await;
         let (b, rb) = tokio::join!(
-            Peer::connect(&mut b_process, address_b, Role::Player, "right"),
+            Peer::connect_reader(&mut b_process, address_b, Role::Player, "right", false, project),
             Peer::connect(&mut r_process, address_r, Role::Player, "right")
         );
         let mut t = Self {
@@ -438,8 +442,17 @@ fn decoded(result: &ActionResult) -> proto::TagResult {
 
 #[tokio::test]
 async fn remote_tag_rewinds_the_gate_and_scores_the_same_100m_walk_as_one_region() {
+    check_sporting_walk(false).await;
+}
+
+#[tokio::test]
+async fn projected_mirrors_match_the_same_100m_moving_target_and_gate_after_transfer() {
+    check_sporting_walk(true).await;
+}
+
+async fn check_sporting_walk(project: bool) {
     use proto::tag_result::Decision;
-    let mut t = TagTrial::new().await;
+    let mut t = TagTrial::configured_reader_options(false, false, project).await;
     t.walk_100m().await;
     t.check_score(0, 0);
     let clear = t.next_view(false).await;
