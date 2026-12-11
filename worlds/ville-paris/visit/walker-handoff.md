@@ -42,6 +42,30 @@ paris-server walker-transfer-status "$journal"
 
 The local entity on A keeps the original socket's control grant. A sends admitted input for the tick and publishes B's confirmed pose. B simulates the same replicated ID without assigning it a B-local session number. A player's local session number can be identical in both gateways. The operator can inspect `first_target_tick` and `confirmed_tick` to distinguish the ownership decision from the latest finished movement step.
 
+## Returning the same walker to its home region
+
+Wait for both regions to finish tick 106 and for the status to report `owner=B`, `home=A`, `epoch=2` and `confirmed_tick=106`. Request the return for capture at 107. The final argument is the owner epoch observed when deciding to request the transfer.
+
+```bash
+paris-server transfer-walker "$journal" B A "$actor" "$principal" 107 2
+python3 worlds/ville-paris/visit/region-tick.py "$clock" 106 108
+paris-server walker-transfer-status "$journal"
+```
+
+Once both regions have finished 108 and A acknowledges that tick, commit the return. A enables simulation on the entity that already carries the player's control grant. B keeps a read-only replica.
+
+```bash
+paris-server commit-walker "$journal" 109 2
+python3 worlds/ville-paris/visit/region-tick.py "$clock" 108 109
+paris-server walker-transfer-status "$journal"
+```
+
+The return decision yields epoch 3. Repeat the procedure with the new owner and epoch after the next confirmed tick. A keeps receiving numbered player inputs on the same socket throughout. After A resumes simulation it holds the next update until B has consumed the preceding pose. A paused peer can therefore stall other actors in a coordinated region. The transfer succeeds again after the peer recovers. Losing the home process itself closes the original session.
+
+An exact repeat of a completed request or decision reads its historical receipt. For example, retrying the first decision for tick 106 with expected epoch 1 still returns 2 after A has recovered ownership at epoch 3. A new request made against epoch 1 is refused. Both peers must use the same journal and its adjacent `.decisions` file. Back up the pair together at a quiescent point. The active record carries only the committed length of the receipt history. A restart ignores a partial append beyond that length.
+
+When deploying the new journal format, stop both processes that use the old format before starting an upgraded region. Status and exact receipt retries can inspect a live old journal. A region admission or administrative write that would upgrade a live old journal returns an error. In a trial with two original v1 executables, both regions subsequently completed tick 101. Once they stopped, upgraded executables opened the same file in version 2. Restarting the home process ends its original socket.
+
 ## Reproduction
 
 The Rust SDK check creates its own clock and journals. Set `OSAGE_ID_TEST_MANIFEST` to test a cooked visit. With the variable unset it uses a small walkable fixture.
@@ -51,7 +75,15 @@ OSAGE_ID_TEST_MANIFEST="$manifest" cargo test --locked -p osage-paris-server \
   --test visit_region_ids walker_handoff -- --nocapture
 ```
 
-The application-level region boundary and clock are fixed by the operator in this trial. Automated spatial crossings, repeated transfers, neighbouring collision history and ownership of a physical contact are further [Q16 requirements](../../../design/07-city-scale-quality.md#q16--two-regions-with-a-single-writer-per-object).
+The application-level region boundary and clock are fixed by the operator in this trial. Automatic selection of the boundary from world geography, neighbouring collision history and ownership of a physical contact are further [Q16 requirements](../../../design/07-city-scale-quality.md#q16--two-regions-with-a-single-writer-per-object).
+
+To repeat the crossing at the same measured line on Grenelle, set the manifest and the number of crossings. The regular test uses four crossings.
+
+```bash
+OSAGE_ID_TEST_MANIFEST="$manifest" OSAGE_WALKER_TRANSFERS=1000 \
+  cargo test --locked -p osage-paris-server --test visit_region_ids \
+  walker_handoff::round_trips -- --nocapture
+```
 
 ## Grenelle transfer results
 
@@ -64,3 +96,13 @@ Separate tests killed B after its acknowledgement but before commit, immediately
 Losing A closes the traveller's original socket. Before commit, the operator receives a refusal and B removes its staged copy. After the first target confirmation, B retires the actor at its last confirmed pose. In both cases B publishes one departure and continues simulating its resident. Rejoining the same actor after loss of the home process remains open. [Source-loss tests](../../paris/server/tests/support/walker_source_crash.rs)
 
 In the early-release trial the shared clock advanced to 106 while both live regions held at 104. The independent control reached 106. The coordinator rejected 106 as the first target tick and accepted 105. Both SDK sessions then received the same poses as the control at 105, 106 and 107, through input 12. All 16 region ID and transfer tests passed on the mapped manifest. [Clock boundary test](../../paris/server/tests/support/walker_clock_boundary.rs)
+
+### Repeated crossings and loss of the outgoing owner
+
+On the same Grenelle manifest the SDK measured a reversible direction from the actual spawn and placed a line halfway between the near and far probe positions. Each leg kept the walker on the source side for the capture and acknowledgement. A previously queued stride and a newly arrived stride moved it across the line on the first target tick. An overlapping, duplicated packet on the original socket tried to replace the queued stride.
+
+The same actor 1002 on A's session 1 completed 1,000 alternating crossings and ownership decisions. A, B and the independent control agreed on transform, rotation and input acknowledgement at all 3,000 ticks. B's local resident 1034 retained its own control stream. The run ended at tick 3103, input 6004, in A at epoch 1001. The minimum measured distance from the line on the expected side was 0.023335 m. Replaying the first decision at the final crossing returned its original epoch without changing the active journal. [SDK trial](../../paris/server/tests/support/walker_round_trips.rs)
+
+A separate trial killed B after A acknowledged the return image at tick 106. The decision was refused while B was absent. B restored its checkpoint, A resumed simulation at 107 and B restarted again as a mirror. Both SDK views matched the control through 109 and input 16. A stale request from epoch 1 could not reopen the first transfer. [Return crash trial](../../paris/server/tests/support/walker_return_crash.rs)
+
+With A back at epoch 3, another trial paused B at 107 and released the clock through 112. A confirmed 108 and held it until the mirror consumed the pose. After B resumed, its SDK observed each successive tick through 112. The traveller reached input 22 and the resident input 20. Each matched an independent control. [Slow mirror trial](../../paris/server/tests/support/walker_slow_mirror.rs)

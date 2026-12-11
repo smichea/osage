@@ -25,7 +25,7 @@ Capture accepted input, identity and motion at a completed simulation tick. Comm
 
 # Method
 
-Both regions execute against an operator-released tick. A captures at the end of N, continues through N+1 and supplies a final checkpoint. The checkpoint includes the actor ID, manifest and ledger namespace, semantic components, transform, velocity, applied input and ordered pending strides. B validates the image and acknowledges its readiness. The coordinator commits the first target tick at the verified boundary. For each subsequent tick, A supplies the accepted numbered inputs and B runs the Paris movement systems. The returned pose is published through the original session.
+Both regions execute against an operator-released tick. A captures at the end of N, continues through N+1 and supplies a final checkpoint. The checkpoint includes the actor ID, manifest and ledger namespace, semantic components, transform, velocity, applied input and ordered pending strides. B validates the image and acknowledges its readiness. The coordinator commits the first target tick at the verified boundary. For each subsequent tick, A supplies the accepted numbered inputs and B runs the Paris movement systems. The returned pose is published through the original session. A return transfer uses the same procedure with the simulator and destination exchanged. The home gateway still seals inputs, retains the same control grant and can become the simulator again. Each new decision checks the current ownership epoch. A stale operation with an exact historical key returns its original receipt.
 
 # Invariants
 
@@ -33,7 +33,7 @@ There is one simulator for the transferred walker. Replicated identity and input
 
 # Cost
 
-The pilot synchronizes a shared journal and exchanges data on each active transferred tick. Each fixed tick includes two Paris movement substeps. Holding the clock holds simulation while the gateways can receive messages.
+The two processes synchronize a shared journal and exchange data on each active transferred tick. A compact receipt for each completed leg is appended to the adjacent decision log when a new leg starts. Routine updates serialize only the current leg. Historical lookups scan the committed prefix. Each fixed tick includes two Paris movement substeps. Holding the clock holds simulation while the gateways can receive messages.
 
 # Failure modes
 
@@ -45,7 +45,7 @@ A single process can exercise checkpoint decoding and queue resumption using a m
 
 # Oracle
 
-Two live regions and a single-region SDK control compare poses and acknowledgements through the transition. The destination already hosts a locally controlled walker. On Linux, the test suspends the destination after the first input batch reaches the source journal. [SDK trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_handoff.rs)
+Two live regions and a single-region SDK control compare poses and acknowledgements through the transition. The destination already hosts a locally controlled walker. [Repeated physical crossings](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_round_trips.rs) compare each input and pose while the same actor changes sides. A second [SDK test](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_return_crash.rs) kills the non-home region before and after the return decision. On Linux, the one-way trial suspends the destination after the first input batch reaches the source journal. [SDK trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_handoff.rs)
 
 # Reuse
 
