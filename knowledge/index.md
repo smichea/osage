@@ -86,6 +86,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Reusing contact geometry on a sleeping rig](algorithms/resting-contact-witnesses.md) - Preserves published witnesses while Rapier advances sleeping bodies.
 * [Settling a hanging ragdoll branch](algorithms/hanging-ragdoll-branches.md) - Follows a supported joint tree to damp the relative rotation of a freely hanging limb.
 * [Historical visibility in the Paris tag game](algorithms/paris-tag-history.md) - Resolves an avatar selection and course occlusion at one region tick.
+* [Advancing independent regions from a shared released tick](algorithms/shared-region-tick.md) - Admit late regions and release every subsequent simulation step.
 * [Durable region entity ID reservations](algorithms/entity-id-reservations.md) - Disjoint IDs for independent regions, including refill and restart.
 * [Transferring a fixed walker at a shared region tick](algorithms/walker-handoff.md) - Preserve the controlled actor and its accepted walk inputs across two live regions.
 * [Routing a door action from a stable player session](algorithms/door-action-routing.md) - Deliver a door action and receipt across regions while the walker stays on its home gateway.
