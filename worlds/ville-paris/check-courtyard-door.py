@@ -103,7 +103,9 @@ def main():
         bind = "0.0.0.0" if network else "127.0.0.1"
         region_env = os.environ.copy()
         if network:
-            region_env.update(RUST_LOG="info,osage_door_motion=trace,osage_server::gateway=info", NO_COLOR="1")
+            baseline_log = region_env.get("RUST_LOG") or "info"
+            region_env.update(RUST_LOG=f"{baseline_log},osage_door_motion=trace,osage_server::gateway=info", NO_COLOR="1")
+            network.report["region_log_filter"] = region_env["RUST_LOG"]
         region = S5["managed"](stack, args.output/"region.log", *flags, "--visit-fixed-walk", "--trust-dev-issuer",
                                "--entity-id-ledger", ledger, "--visit-door-store", journal, "--door-region", region_name,
                                "--visit-bollard-store", tmp/"bollard.json", "--webtransport", f"{bind}:{S5['WT']}" if network else "off",
