@@ -200,7 +200,7 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
         assert_eq!(a.pose(actor), reference.pose(actor));
         assert_eq!(a.pose(actor).0.applied, expected);
     }
-    let (_b, mut b) = site.start(Some("B"), "resident").await;
+    let (_target_process, mut b) = site.start(Some("B"), "resident").await;
     assert_eq!(a.session.welcome().session_id, b.session.welcome().session_id, "exercise coincident local session IDs");
     let capture = site.tick + 1;
     site.run("transfer-walker", &["A", "B", &actor.to_string(), &who, &capture.to_string()]);
@@ -235,7 +235,41 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
         if expected == 16 {
             tokio::join!(a.steps(actor, 17, &[right; 4]), reference.steps(actor, 17, &[right; 4]));
         }
+        #[cfg(target_os = "linux")]
+        if expected == 10 {
+            assert!(
+                Command::new("kill").args(["-STOP", &_target_process.0.id().to_string()]).status().unwrap().success()
+            );
+        }
         site.release();
+        #[cfg(target_os = "linux")]
+        if expected == 10 {
+            reference.at(site.tick).await;
+            timeout(Duration::from_secs(3), async {
+                while site.status()["batch_tick"].as_u64() != Some(site.tick) {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("home sealed the tick's input while B was stopped");
+            // The control has spent two physical steps; A has submitted the work but cannot confirm it.
+            assert_eq!(reference.pose(actor).0.applied, 10);
+            assert_ne!(site.status()["confirmed_tick"].as_u64(), Some(site.tick));
+            let premature = timeout(Duration::from_millis(100), async {
+                loop {
+                    let packet = a.session.next_message().await.unwrap().unwrap();
+                    a.world.apply(&packet);
+                    if a.pose(actor).0.applied > 8 {
+                        break;
+                    }
+                }
+            })
+            .await;
+            assert!(
+                Command::new("kill").args(["-CONT", &_target_process.0.id().to_string()]).status().unwrap().success()
+            );
+            assert!(premature.is_err(), "home simulated the walker while the sole owner was stopped");
+        }
         tokio::join!(a.at(site.tick), b.at(site.tick), reference.at(site.tick));
         assert_eq!(a.actor(&who), actor);
         assert_eq!(b.actor(&who), actor);
