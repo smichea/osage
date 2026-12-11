@@ -120,6 +120,7 @@ async function visit(){
   await enter(writer,creds[0],(networkMode??contactMode)==='worker',site,gateway,undefined,observe,transport,walkSend);
   await writer.evaluate('('+installPixelProbe.toString()+')()');
   await writer.waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
+  if(network)await network.requireWalkingWrites(transport);
   const marks=[];
   const walk=await keyboardWalk(writer,async row=>{
     marks.push(row);await writeFile(join(out,'approach.json'),JSON.stringify(marks)+'\n');
