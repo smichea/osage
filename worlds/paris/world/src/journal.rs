@@ -91,7 +91,29 @@ impl JournalFile {
 }
 
 pub(super) fn lock_file(path: &Path) -> io::Result<File> {
-    File::options().create(true).truncate(false).read(true).write(true).open(path)
+    // create_new never follows a pre-existing symlink, including a dangling one.
+    match File::options().create_new(true).read(true).write(true).open(path) {
+        Ok(file) => Ok(file),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => existing_lock_file(path),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn existing_lock_file(path: &Path) -> io::Result<File> {
+    let named = fs::symlink_metadata(path)?;
+    if !named.is_file() {
+        return Err(io::Error::other("journal lock must be a regular file"));
+    }
+    let file = File::options().read(true).write(true).open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = file.metadata()?;
+        if named.nlink() != 1 || opened.nlink() != 1 || (named.dev(), named.ino()) != (opened.dev(), opened.ino()) {
+            return Err(io::Error::other("journal lock was linked or replaced"));
+        }
+    }
+    Ok(file)
 }
 
 fn parent_directory(path: &Path) -> &Path {

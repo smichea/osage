@@ -175,3 +175,25 @@ fn competing_handoff_and_writer_have_only_one_winner() {
     assert_eq!(b.state().open, wrote);
     assert_eq!(b.state().owner_epoch, Some(if transferred { 2 } else { 1 }));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_member_cannot_truncate_a_linked_file() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let lock = fixture.0.join("door.json.member-A");
+    let other = fixture.0.join("other-data");
+    fs::write(&other, b"keep existing data").unwrap();
+    symlink(&other, &lock).unwrap();
+    let open = || DoorStore::open_region(fixture.path(), "A".into(), [11; 32], fixture.0.join("ledger"));
+    assert!(open().is_err());
+    fs::remove_file(&lock).unwrap();
+    fs::hard_link(&other, &lock).unwrap();
+    assert!(open().is_err());
+    assert_eq!(fs::read(&other).unwrap(), b"keep existing data");
+    fs::remove_file(&lock).unwrap();
+    let missing = fixture.0.join("unrelated");
+    symlink(&missing, &lock).unwrap();
+    assert!(open().is_err());
+    assert!(!missing.exists());
+}
