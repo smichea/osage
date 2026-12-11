@@ -62,6 +62,25 @@ class StreamRanges:
                     repeated_bytes=repeats,frames=frames)
 
 
+def match_arrivals(sent, arrived, guard):
+    """A receiver STREAM need not have the same boundaries as a Quinn STREAM.
+    Preserve every compatible source interval; packet copies cannot be identified by offset alone.
+    """
+    for arrival in arrived['frames']:
+        a,b = arrival['matching']
+        candidates = []
+        for event in sent['frames']:
+            x,y = event['matching']
+            left,right = max(x,a),min(y,b)
+            if left<right and event['at_ms']<=arrival['at_ms']+guard:
+                candidates.append(dict(at_ms=event['at_ms'],matching=[left,right]))
+        ranges = [e['matching'] for e in candidates]
+        if QUIC['merged'](ranges)!=[(a,b)]:
+            raise ValueError('received bytes without a causally compatible Quinn emission')
+        arrival['quinn_candidates'] = candidates
+        arrival['ambiguous_copy'] = sum(y-x for x,y in ranges)>b-a
+
+
 def writers(text):
     records = defaultdict(list)
     for line in text.splitlines():
@@ -166,6 +185,7 @@ def audit(cell):
                 raise ValueError('score writer precedes enqueue or failed')
             emitted = sent.cover(w['start'],w['end'])
             arrived = received.cover(w['start'],w['end'])
+            match_arrivals(emitted,arrived,GUARD)
             # NetLog's integer-millisecond monotonic clock is mapped by Chromium to Unix ms;
             # the same 3 ms guard used by the independent QUIC auditor covers the JS mapping.
             if (emitted['first_ms']+0.002 < w['before_us']/1000 or
