@@ -83,6 +83,8 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, playe
     if players != 2:
         command.append(str(players))
     env = dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1")
+    if os.getenv("OSAGE_PASSER_TRACE"):
+        env["OSAGE_PASSER_TRACE"] = str(logfile.with_suffix(".poses.json"))
     with logfile.open("w") as log:
         if "OSAGE_CORRIDOR_CLIENT_CPUS" in env:
             audit = runpy.run_path(str(HERE / "corridor_affinity.py"))
@@ -91,6 +93,7 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, playe
             result = subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=2*seconds+120)
             if result.returncode:
                 raise RuntimeError(f"Cell {policy}/{transport}/{profile} failed. See {logfile}")
+
     lines = re.sub(r"\x1b\[[0-9;]*m", "", logfile.read_text()).splitlines()
     row, = (json.loads(line.removeprefix("CORRIDOR ")) for line in lines if line.startswith("CORRIDOR "))
     outboxes = [dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", line)) for line in lines

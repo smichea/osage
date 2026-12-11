@@ -107,3 +107,30 @@ Each table row covers two 20-second phases. The bandwidth figure is the largest 
 All 248 player/phase/transport/profile measurements stayed within 16,000 B/s in this run. The scoped observer retained two global entities in each phase. Each player applied approximately 3.2–3.4 transform updates per visible passer per second. The S5 WebTransport stationary phase reached 25.175 ms at p99 against a 25 ms reference. The laptop shared CPU time with other builds. The reference uses four dedicated vCPUs and the full S3 population, including vehicles and animals. This run measures the populated quay corridor.
 
 Reproduce with the corridor runner above using `--players 31 --policy spatial`. The SHA-256 receipts are `65ec50f63c428e3c9c95cb458b3b026ddc43a1d677428a46289ce7b7f328512e` for local and `3b23c50bada15b8ca7661af46ea619e585b3c879adb9962447c2239015a3431c` for S5. The separate three-client S5 receipt is `93d9f331dab0e9eb1a5c540be764db77acade402c2bb67305ca756a63ebd00ae`.
+
+## Remote pedestrians in the 32-session corridor
+
+Two independent S5 captures per transport ran the populated ground bundle with 31 players and one unanchored observer. The capture records accepted passer updates and reliable entries and exits at the first ordinary player. It also records replicated root positions at the end of each authoritative tick on the same host. One series used a local release probe relinked against the Cargo libraries. The repeat used the ordinary Cargo release build. The observed player received 3.22–3.38 updates per visible passer per second across the eight 20-second phases.
+
+The native replay applies the captured messages at the next display frame and samples the same position buffer used by the Paris client. For a given presentation time the reference interpolates between the surrounding region ticks. A frozen frame moves the displayed root by less than 0.01 mm while the reference speed at that time exceeds 0.2 m/s. Measurements pool actor-frames while visible. The replay measures the distance to authority at the chosen presentation time and at the current frame time. Added presentation delay can bring the first error down and the second up.
+
+The repeat capture gave the following results at 60 display Hz. Each pair shows the fixed 100 ms buffer followed by the adaptive buffer. The previous and new paths extrapolate position for at most 100 ms and 0.5 m and hold the latest heading. A confirmed stop provides zero velocity; a silent stop can leave a bounded offset until the next update. Leaving visibility discards the interval history.
+
+| Transport and phase | Moving actor-frames frozen | p95 error at presentation | p95 distance from current authority |
+|---|---:|---:|---:|
+| WebSocket, plateau | 45.8% / 1.3% | 21.2 / 4.4 cm | 39.7 / 50.0 cm |
+| WebSocket, movement | 46.8% / 0.1% | 22.1 / 4.2 cm | 40.5 / 50.1 cm |
+| WebTransport, plateau | 33.3% / 2.6% | 15.5 / 5.5 cm | 33.5 / 49.7 cm |
+| WebTransport, movement | 33.5% / 0.8% | 14.9 / 4.3 cm | 33.1 / 49.5 cm |
+
+At 24 Hz in that capture, frozen-frame fractions ranged from 23.9–37.9% with the fixed delay and 0.0–2.2% with adaptation. Across both capture series, at 24 and 60 Hz every phase passed the replay gate. When the previous buffer freezes over 10% of moving frames, this gate requires at least a twofold reduction in freezes and equal or better p95 error at presentation. This measures root movement for one player's view. The display frames are simulated, so native GPU cadence and foot motion under these load conditions remain unmeasured.
+
+To produce the per-cell trace, use the populated-corridor command above with the following options, then replay one of the emitted files. A replay with a different display rate uses the same captured traffic. [Pose recorder](../worlds/paris/server/examples/support/passer_poses.rs) · [Native buffer](../worlds/paris/native/src/remote_motion.rs) · [Replay and error calculation](../worlds/paris/native/src/remote_motion/replay.rs)
+
+```sh
+OSAGE_PASSER_TRACE=1 python3 worlds/ville-paris/check-replication.py "$manifest" "$junction" \
+    target/release/examples/corridor_replication bench/out/passer-32 \
+    --policy spatial --profile s5 --transport both --players 31 --seconds 20
+OSAGE_PASSER_HZ=60 OSAGE_PASSER_REPLAY=bench/out/passer-32/s5-wt-spatial.poses.json \
+    cargo test -p osage-paris-native --bin paris corridor_pose_replay -- --ignored --nocapture
+```
