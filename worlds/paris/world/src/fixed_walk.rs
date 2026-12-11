@@ -3,7 +3,7 @@
 
 //! Two authoritative, interleaved kinematic steps per 30 Hz Paris region tick.
 use super::*;
-use bevy::ecs::schedule::ScheduleLabel;
+use bevy::ecs::{schedule::ScheduleLabel, system::ScheduleSystem};
 use osage_world_module_api::SpatialInterest;
 
 /// Opt-in wrapper for a Paris visit, including a visit using spatial interest.
@@ -41,6 +41,14 @@ pub struct WalkTick {
     pub passer_steps: usize,
     pub player_distance_m: f64,
     pub passer_distance_m: f64,
+}
+
+impl WalkTick {
+    /// Observe authoritative player and passer transforms after each 60 Hz movement step.
+    /// Inside this system, `substeps + 1` is the one-based step within the current region tick.
+    pub fn after_substep<M>(app: &mut App, systems: impl IntoScheduleConfigs<ScheduleSystem, M>) {
+        app.add_systems(WalkSubstep, systems.after(passers::advance));
+    }
 }
 
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
