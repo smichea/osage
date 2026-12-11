@@ -10,6 +10,8 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -32,8 +34,23 @@ if __name__ == "__main__":
         s5 = runpy.run_path(str(ROOT / "worlds/ville-paris/visit/route/check-s5.py"))
         s5["isolate_network"]()
         s5["netem"]()
-        subprocess.run([args.binary.resolve(), "--ignored", "--nocapture"],
-                       env={**os.environ, "OSAGE_WALK_TRANSPORT": args.inside}, check=True, timeout=60)
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "cut"
+            env = {**os.environ, "OSAGE_WALK_TRANSPORT": args.inside, "OSAGE_WALK_CUT": str(marker)}
+            with subprocess.Popen([args.binary.resolve(), "--ignored", "--nocapture"], env=env) as test:
+                try:
+                    deadline = time.monotonic() + 40
+                    while not marker.exists():
+                        if test.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError("walk did not reach the outage trial")
+                        time.sleep(0.01)
+                    cut = s5["blackout"]()
+                    print(json.dumps({"transport": args.inside, "cut": cut}), flush=True)
+                    if cut["packets_dropped"] < 1 or test.wait(timeout=30) != 0:
+                        raise RuntimeError("walk failed the outage trial")
+                finally:
+                    if test.poll() is None:
+                        test.kill()
     else:
         binary = (args.binary or test_binary()).resolve()
         for transport in ("ws", "wt"):

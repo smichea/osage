@@ -11,10 +11,10 @@ use crate::{
     walk::{Stride, Walk},
 };
 
-pub const DT: f32 = 1. / TICK_HZ as f32;
+pub const DT: f32 = 1. / (2 * TICK_HZ) as f32;
 // A full packet fits the datagram path, even with all four Stroll fields present.
-const PACKET: usize = 12;
-const HISTORY: usize = 24;
+const PACKET: usize = 24;
+const HISTORY: usize = 48;
 
 fn stride(value: &proto::Stroll) -> Option<Stride> {
     (value.forward.is_finite() && value.right.is_finite() && value.heading.is_finite()).then(|| Stride {
@@ -61,8 +61,13 @@ impl Authority {
 
     pub(crate) fn advance(&mut self, walk: &Walk, feet: &mut Vec3, heading: &mut f32, seconds: f32) {
         // Tick jitter can delay a packet. Only elapsed simulation time pays for catch-up.
-        self.credit = (self.credit + seconds / DT).min(4.);
-        while self.credit >= 1. {
+        if seconds <= 0. {
+            return;
+        }
+        self.credit = (self.credit + seconds / DT).min(HISTORY as f32);
+        // Recover an interrupted input stream over several world ticks. Taking all
+        // saved credit in one tick could move a capsule over a metre between snapshots.
+        for _ in 0..(self.credit as usize).min(4) {
             let Some(input) = self.pending.pop_front() else { break };
             *feet = walk.step(*feet, &input, DT);
             *heading = input.heading;
@@ -242,7 +247,7 @@ mod tests {
             }
             if frame % 2 == 1 {
                 let before = server;
-                authority.advance(&world, &mut server, &mut heading, DT);
+                authority.advance(&world, &mut server, &mut heading, 2. * DT);
                 if collision.is_none()
                     && server.x > 11.5
                     && before == server

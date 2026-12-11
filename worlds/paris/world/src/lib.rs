@@ -182,7 +182,7 @@ impl WorldModule for ParisWorld {
                 name: types::WALK_STEPS.into(),
                 message_type: "paris.v1.WalkSteps".into(),
                 volatile: false,
-                description: "Consecutive 30 Hz strolls for your walker, repeated until acknowledged.".into(),
+                description: "Consecutive 60 Hz strolls for your walker, repeated until acknowledged.".into(),
             },
             TypeSpec {
                 name: types::WALK_POSE.into(),

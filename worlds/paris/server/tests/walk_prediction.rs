@@ -36,7 +36,7 @@ fn grid(wall: bool) -> Walk {
 }
 
 #[tokio::test]
-#[ignore = "runs a production gateway and a 13-second walk; select WS or WT in a disposable S5 network namespace"]
+#[ignore = "runs a production gateway and a walk with a two-second network outage; select WS or WT in a disposable S5 network namespace"]
 async fn walk_through_gateway() {
     let mode = std::env::var("OSAGE_WALK_TRANSPORT").unwrap();
     let ws = mode == "ws";
@@ -88,7 +88,12 @@ async fn walk_through_gateway() {
     let mut collision = None;
     let mut worst: f32 = 0.;
     let mut settled_at = None;
-    while start.elapsed() < Duration::from_secs(13) {
+    let cut_marker = std::env::var_os("OSAGE_WALK_CUT").expect("run check-walk-s5.py");
+    let mut before_cut = None;
+    let mut peak_pending = 0;
+    let mut recovered_at = None;
+    let mut last_cut_sequence = 0;
+    while start.elapsed() < Duration::from_secs(25) {
         let local = if collision.is_some_and(|t: Instant| t.elapsed() >= Duration::from_millis(500)) {
             &*full
         } else {
@@ -99,14 +104,30 @@ async fn walk_through_gateway() {
                 let now = Instant::now();
                 let seconds = (now - previous_frame).as_secs_f32();
                 previous_frame = now;
-                let stride = Stride {right: if start.elapsed().as_secs() < 10 {1.} else {0.}, ..Default::default()};
+                let second = start.elapsed().as_secs();
+                if second >= 13 && before_cut.is_none() {
+                    before_cut = Some(last);
+                    last_cut_sequence = prediction.last_predicted();
+                    std::fs::write(&cut_marker, []).unwrap();
+                }
+                let right = if second < 10 { 1. }
+                    else if before_cut.is_some() && recovered_at.is_none() { -1. } else { 0. };
+                let stride = Stride {right, ..Default::default()};
                 if prediction.advance(local, &mut feet, stride, seconds) {
                     let (last_sent, packet) = prediction.packet().unwrap();
                     estimates.insert(prediction.last_predicted(), feet);
                     sender.send(intent(last_sent, mine, type_id, &packet)).await.unwrap();
                 }
                 frames.push((micros(), feet));
-                if collision.is_some() {
+                if before_cut.is_some() {
+                    let outstanding = prediction.last_predicted() - last.0;
+                    peak_pending = peak_pending.max(outstanding);
+                    if let Some((_, wall)) = before_cut && last.0 > last_cut_sequence
+                        && wall.distance(last.1) >= 2. && outstanding <= 12 {
+                        recovered_at.get_or_insert(now);
+                    }
+                    if recovered_at.is_some_and(|t| now.duration_since(t) > Duration::from_secs(1)) { break; }
+                } else if collision.is_some() {
                     if last.1.distance(feet + prediction.visual_offset) > 0.01 {
                         settled_at = None;
                     } else {
@@ -131,7 +152,7 @@ async fn walk_through_gateway() {
                 }
                 let before = feet;
                 prediction.reconcile(local, &mut feet, &p);
-                if collision.is_some() { worst = worst.max(before.distance(feet)); }
+                if collision.is_some() && before_cut.is_none() { worst = worst.max(before.distance(feet)); }
                 last = (p.applied, server);
             }
         }
@@ -143,14 +164,26 @@ async fn walk_through_gateway() {
     let p95 = |v: &[f32]| v[(v.len() * 95).div_ceil(100) - 1];
     let settled_at = settled_at.expect("the visual converges to within 1 cm");
     assert!(settled_at.elapsed() >= Duration::from_millis(200));
+    let (applied_before, wall) = before_cut.unwrap();
+    let resumed_metres = wall.distance(last.1);
+
+    assert_eq!(peak_pending, 48, "outage must exercise the bounded input history");
+    let recovered_ms =
+        recovered_at.expect("regain a 200 ms input window and walk two metres").duration_since(start).as_millis()
+            - 13000;
     let settle = settled_at.duration_since(collision.unwrap()).as_millis();
     println!(
-        "transport={mode} samples={} simultaneous_p95_m={:.5} same_input_p95_m={:.5} collision_max_correction_m={worst:.5} visual_settled_within_1cm_after_ms={} final_gap_m={:.5}",
+        "transport={mode} samples={} simultaneous_p95_m={:.5} same_input_p95_m={:.5} collision_max_correction_m={worst:.5} visual_settled_within_1cm_after_ms={} outage_peak_pending={peak_pending} recovered_after_cut_start_ms={recovered_ms} resumed_m={resumed_metres:.5} final_gap_m={:.5}",
         samples.len(),
         p95(&samples),
         p95(&same_input),
         settle,
         feet.distance(last.1)
+    );
+    assert!(
+        last.0 > applied_before && resumed_metres >= 2.,
+        "walk failed to resume, before={applied_before}, last={}",
+        last.0
     );
     assert!(p95(&same_input) < 0.001 && worst > 0.001 && feet.distance(last.1) < 0.001);
     assert!(p95(&samples) < 0.1, "ordinary walk exceeds the Q14 capsule error gate");

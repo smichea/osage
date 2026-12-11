@@ -53,7 +53,7 @@ message DoorSet {
   string incarnation = 4;
 }
 
-// Consecutive 30 Hz inputs. The sender repeats unacknowledged steps in order.
+// Consecutive 60 Hz inputs. The sender repeats unacknowledged steps in order.
 message WalkSteps {
   uint64 first = 1;
   repeated Stroll steps = 2;
