@@ -53,3 +53,5 @@ Local measurement receipts are stored under `bench/out/q14-web/`.
 | `final/receipt.json` | `ad6015ec50125c7d79d4606a8d7ba154fb0ef26cdc0b969eb2995222d19380d2` |
 | `committed/receipt.json` | `4508623a1b6683fc431790a28f00184402d3ab1f0510777930f8941821746a01` |
 | `corrections/receipt.json` | `ba201d549c592df6b4fcb7703bc9ae700053e3a5054be920cfaa7fb3dbe0d313` |
+
+With the walking schema negotiated, an ordinary browser holds its position and displays `En attente du piéton` until its first controlled actor has an authoritative pose. The S5 browser check delays delivery of the real control grant to the page while the independent SDK replica continues to receive it. Holding the forward arrow for at least 800 ms produced zero metres of movement and zero walk intents over eight rendered frames on WebSocket and seven on WebTransport. After delivery of the grant, the region measured 6.86 m and 6.63 m of actor movement over the full exercise, respectively. This controls for delayed admission messages. The separate capacity test exercises the region's queue when the entrance is occupied.
