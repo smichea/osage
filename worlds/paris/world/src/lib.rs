@@ -15,6 +15,9 @@
 
 mod arrivals;
 pub mod checkpoint;
+pub mod contact;
+mod contact_visit;
+pub use contact_visit::ContactVisit;
 mod fixed_walk;
 pub mod handoff;
 mod journal;
@@ -56,6 +59,7 @@ pub mod types {
     pub const WALK_STEPS: &str = "paris.walk_steps/1";
     pub const WALK_POSE: &str = "paris.walk_pose/1";
     pub const WALKER: &str = "paris.walker/1";
+    pub const CONTACT: &str = "paris.contact/1";
     pub const DOOR: &str = "paris.door/1";
     pub const WORLD: &str = "paris.world/1";
 }

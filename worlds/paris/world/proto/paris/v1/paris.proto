@@ -107,3 +107,28 @@ message TagPlayer {
 
 // Game-course obstacle. Its centre follows the ordinary replicated transform.
 message TagGate { TagAttempt.Point half_extents = 1; }
+
+// One durable edge of a geometric contact episode between two Paris walkers.
+message ContactEvent {
+  string event_id = 1;
+  string episode_id = 2;
+  string kind = 3; // begin or end
+  uint64 tick = 4;
+  uint32 substep = 5; // 1 or 2 in a fixed Paris region tick
+  repeated uint64 revisions = 6; // Low-ID participant first
+  string solver = 7;
+  uint64 solver_generation = 8;
+}
+
+// Reliable world component shared by the participating regions.
+message ContactState {
+  repeated uint64 actors = 1; // Increasing replicated IDs
+  repeated uint64 revisions = 2;
+  string phase = 3;
+  string reason = 4;
+  optional bool inside = 5; // Absent when the geometry is unknown
+  string episode_id = 6;
+  uint64 through_tick = 7;
+  uint32 through_substep = 8;
+  repeated ContactEvent events = 9;
+}
