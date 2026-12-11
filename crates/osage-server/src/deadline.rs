@@ -77,4 +77,18 @@ mod tests {
         assert_eq!(clock.delay(start + ms(349)), Duration::ZERO);
         assert_eq!(clock.delay(start + ms(350)), ms(9));
     }
+
+    #[test]
+    fn an_overslept_wait_allows_only_one_extra_immediate_update() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut clock = Deadline { period: ms(10), next: None };
+        assert_eq!(clock.delay(start), Duration::ZERO);
+        assert_eq!(clock.delay(start + ms(2)), ms(8));
+        // This wait woke 290 ms late. The outstanding tick has now run, and the
+        // next update alone can be immediate. Subsequent ticks are paced normally.
+        assert_eq!(clock.delay(start + ms(300)), Duration::ZERO);
+        assert_eq!(clock.delay(start + ms(301)), ms(9));
+        assert_eq!(clock.delay(start + ms(311)), ms(9));
+    }
 }
