@@ -219,6 +219,7 @@ def run(args, setup_inputs=inputs):
         report['suspend_incoming_target'] = True
         report['process_probe_sha256'] = digest(HERE/'visit/route/tag-incoming-suspension.mjs')
     if stream_trace:
+        report['score_browser_audit_sha256'] = digest(HERE/'check-score-browser.py')
         report['stream_audit_sha256'] = digest(HERE/'check-score-stream.py')
         report['sdk_framing_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/framing.js')
     if target_boundary or boundary_handoff:
@@ -347,6 +348,9 @@ def run(args, setup_inputs=inputs):
                         stream = runpy.run_path(str(HERE/'check-score-stream.py'))['audit'](cell_dir)
                         write(cell_dir/'score-stream.json',stream)
                         summary['score_stream_ms'] = stream['summary']
+                        browser = runpy.run_path(str(HERE/'check-score-browser.py'))['audit'](cell_dir)
+                        write(cell_dir/'score-browser.json', browser)
+                        summary['score_browser_ms'] = browser['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
