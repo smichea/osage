@@ -289,6 +289,10 @@ def run(args, setup_inputs=inputs):
                         saved = runpy.run_path(str(HERE/'check-tag-quic.py'))['audit'](cell_dir)
                         write(cell_dir/'transport.json', saved)
                         summary['quic'] = saved['summary']
+                        if score_trace:
+                            delivery = runpy.run_path(str(HERE/'check-score-delivery.py'))['audit'](cell_dir)
+                            write(cell_dir/'score-delivery.json', delivery)
+                            summary['quic_score_delivery_ms'] = delivery['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
