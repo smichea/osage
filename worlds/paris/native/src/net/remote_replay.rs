@@ -46,14 +46,15 @@ fn ordinary_replica_and_render_systems_sample_every_packet_and_reset_the_mesh_on
         .insert_resource(crate::walker::Grid(grid.into()))
         .insert_resource(Me {
             feet: Vec3::ZERO,
-            prediction: None,
-            send_steps: false,
+            network_input: None,
+            visual_offset: Vec3::ZERO,
             heading: 0.,
             pitch: 0.,
             stride: default(),
             speed: 0.,
             velocity: Vec3::ZERO,
         })
+        .init_resource::<crate::walk_clock::WalkClock>()
         .init_resource::<Time<Real>>()
         .init_resource::<Replica>()
         .init_resource::<WalkerId>()

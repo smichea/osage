@@ -198,7 +198,7 @@ fn buffer_remote(
 #[allow(clippy::too_many_arguments)]
 fn replicate(
     mut commands: Commands,
-    clock: Res<Time<Real>>,
+    presentation_time: Res<Time<Real>>,
     link: Option<Res<Link>>,
     mut replica: ResMut<Replica>,
     mut light: ResMut<LightServer>,
@@ -241,9 +241,10 @@ fn replicate(
                 let Some(world) = replica.world.as_mut() else { continue };
                 use osage_sdk::v0::server_message::Message;
                 let state = match &message.message {
-                    Some(Message::State(s)) => {
-                        Some((s.tick, replica.remote.observe(s.tick, s.server_time_us, clock.elapsed_secs_f64())))
-                    }
+                    Some(Message::State(s)) => Some((
+                        s.tick,
+                        replica.remote.observe(s.tick, s.server_time_us, presentation_time.elapsed_secs_f64()),
+                    )),
                     _ => None,
                 };
                 for event in world.apply(&message) {
