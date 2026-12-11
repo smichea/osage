@@ -36,3 +36,29 @@ Chromium on the shared laptop ran the committed visit with the sporting server t
 The additional 300 ms test delay takes effect after SDK receipt. Both first frames displayed pending before the application delivered that reply. One sample on SwiftShader at 420 × 360 measures neither the distribution nor desktop presentation. The 312.2 ms wait for a frame and the two expired views remain visible in the receipt. A run without the rendering loop measures the gateway and region separately. [Three-client wire distributions](../../../../design/q15-sporting-network.md)
 
 The captured UI source was `117c11c`, with the ordinary sporting server SHA-256 `29d49c2e8c7c5db92cc73e3f33f17931025daf8d79e135d4f3a6ac24c6747320`. The local log and receipt are under `bench/out/agent-roadmap/s4-ws-pacing/ui/`. The receipt SHA-256 is `c9286edf1c7a42c59057f93c9be7ea93269ff17810dbcc22863e4333acbd3732`.
+
+## A rendered game across two regions
+
+Open the ordinary route on gateway A with a player credential. The operator configures both named regions against the same visit, course, ID ledger, clock, geometry history and score journal. B owns the moving course gate in this trial. A displays the target and gate under B's original entity IDs. The shooter's page needs just its connection to A. [Regional server setup](../../../paris/server/sporting-visit.md)
+
+Regional sessions advertise `paris.tag_display/1`. Each visible sporting entity supplies a reliable pose stamped with its simulation tick. After admission, the browser waits for the first reliable world-marker update and matching poses for all sporting entities currently in its replica. It draws the gate, the other players and the local player's eyes from that completed view. An independent transform datagram can arrive earlier or later. While a new tick is assembling, a previous complete image can remain on screen for up to 200 ms from receipt. An incomplete world marker or a membership change clears the selectable frame. The server checks its own 200 ms rewind window at adjudication, so an image can still expire in transit. Replaying a pending operation uses the original stored bytes. [Frame assembly](tag.js) · [Three.js presentation and input](tag-view.js)
+
+The trial used public replication on the mapped Bir-Hakeim bridge. A second authenticated SDK session moved the target on B. On A, the probe watched actual Three.js draw calls for the target and gate, checked the target's projection inside the camera frustum and compared the rendered poses, eye, direction and tick against the action sent by the production button and Space key. Each fresh gateway pair returned one credited touch followed by a blocked result. B reported one received tag at revision 1. [Chromium probe](check-regional-tag-view.mjs)
+
+| S5 Chromium transport | Horizontal distance | Clear view → commit | Clear send → reply | Blocked view → commit | Blocked send → reply |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| WebTransport | 99.975 m | 1261 → 1266 | 79.5 ms | 1285 → 1290 | 106.5 ms |
+| WebSocket | 99.975 m | 1264 → 1268 | 115.8 ms | 1285 → 1290 | 103.8 ms |
+
+These are four inputs on one SwiftShader host. The separate WebSocket loopback control refused one expired selection before accepting its clear and blocked views. Spatial replication retains its configured audience and range. At 100 m it excludes an ordinary nearby-only player from the shooter's view, while a global course gate remains eligible. This bridge measurement covers public replication. [Paris interest policy](../../../paris/world/src/spatial.rs)
+
+With a built browser SDK, a sporting server, its development issuer and the full-support bridge manifest, run the following from the repository root. The network runner measures both gateway links inside its disposable S5 network namespace. Add `--local` with a separate output directory for the loopback control.
+
+```sh
+node worlds/ville-paris/visit/route/check-tag-frames.mjs
+python3 worlds/ville-paris/check-tag-wire.py "$manifest" "$server" "$issuer" "$out" \
+  --sdk-root "$built_checkout" --regional --route-view --bridge-100m \
+  --transports webtransport websocket
+```
+
+The measured manifest is `27dcb01df65a83672865ba3ef61cc3d04d7cef980a24ed232efe6c82453be922`. The S5 server SHA-256 is `8c9ef2dec693d3ca1f434a2426cfc9698f145b4baac995fa3370ceef86868dfe`. The receipt at `bench/out/agent-roadmap/s5-regional-page/bridge-s5/receipt.json` has SHA-256 `6a50dbdf89e3816421798fb1b7acd5d625f03a8d490a869fc542031bc35105f3`.
