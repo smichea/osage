@@ -55,4 +55,8 @@ OSAGE_ID_TEST_MANIFEST="$manifest" cargo test --locked -p osage-paris-server \
   --test visit_region_ids contact_trial -- --nocapture
 ```
 
+Two process-loss trials kill A immediately before and after its begin decision. In the first, both input samples survive and A's replacement commits the original 119/2 edge in generation 2 while the clock is held. In the second, the replacement publishes the existing receipt. Both public clients retain revisions [1,1] after the lost player leaves.
+
+In the Linux lag trial, B is suspended for 72 region ticks. On the mapped run A sealed 144 substeps in 2.42 s and B caught up in 3.09 s. The journal retained 128 pending pose samples and recorded the excess as an explicit gap. Both processes resolved the next tick with zero events. These are elapsed times for a shared local filesystem and a released test clock.
+
 The fixture also runs on a generated flat grid when the manifest variable is unset. It covers one operator-selected pair on a shared local filesystem. A blocker, a tag action and a score are separate S4 acceptance criteria.
