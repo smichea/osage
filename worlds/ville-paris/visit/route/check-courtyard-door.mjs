@@ -78,6 +78,7 @@ async function observe(){
     };
   });
 }
+const live=process.env.OSAGE_LIVE_DOOR_AUDIO?(await import('./live-door-audio.mjs')).liveDoorAudio(geometry,process.env.OSAGE_LIVE_DOOR_AUDIO,out,digest):undefined;
 const tabs=[];
 async function state(tab,revision){
   await tab.waitFor("doorRead.states.at(-1)?.revision==="+JSON.stringify(String(revision)));
@@ -97,7 +98,8 @@ try{
   // The reader joins first; the writer's ordinary foreground page performs the walk.
   const reader=await openTab(debug);tabs.push(reader);
   await enter(reader,creds[1],false,site,gateway,undefined,observe);
-  const writer=await openTab(debug);tabs.push(writer);
+  const writer=await openTab(debug,live?.event);tabs.push(writer);
+  if(live)await live.install(writer);
   await enter(writer,creds[0],false,site,gateway,undefined,observe);
   await writer.evaluate('('+installPixelProbe.toString()+')()');
   await writer.waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
@@ -110,6 +112,7 @@ try{
     await walk.aim([door.target[0],door.target[2]]);
   }finally{await walk.keys([]);}
   await pause(450);
+  if(live)await live.activate(writer,walk);
   const states=[],witness=[];
   for(const [revision,open] of [[0,false],[1,true],[2,false]]){
     if(revision){
@@ -124,6 +127,7 @@ try{
     assert.equal(a.manifest,digest);assert.equal(b.manifest,digest);
     const expectedAngle=open?door.angle_deg:0;
     await writer.waitFor('doorRead.mesh?.angle_deg==='+expectedAngle);
+    if(live)await live.phase(writer,['closed','open','reclosed'][revision],revision);
     const pixels=await capture(writer,label),mesh=await writer.evaluate('doorRead.mesh');
     assert(distance(mesh.hinge,door.hinge)<1e-6);assert(distance(a.serverHinge,door.hinge)<.001);
     assert(Math.abs(mesh.frame_yaw_deg-door.frame_yaw_deg)<1e-6);
@@ -134,6 +138,7 @@ try{
     states.push({...s,angle_deg:expectedAngle,mesh,pixels,writer_distance_m:near,writer_pose:a.pose});
     witness.push(other);
   }
+  if(live)await live.finish(writer,walk);
   const a=await state(writer,2),b=await state(reader,2);
   for(const s of [a,b])assert.deepEqual(s.states.map(v=>[v.entity,v.revision,v.open]),[[states[0].entity,'0',false],[states[0].entity,'1',true],[states[0].entity,'2',false]]);
   assert.equal(a.session.length,1);assert.equal(b.session.length,1);assert.notEqual(a.session[0],b.session[0]);
