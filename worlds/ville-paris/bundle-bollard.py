@@ -7,9 +7,9 @@ import argparse
 import hashlib
 import json
 import math
-from pathlib import Path
 import runpy
 import tomllib
+from pathlib import Path
 
 from visit_bundle import copy_visit_manifest, encoded, immutable
 
@@ -84,17 +84,17 @@ def cook(source, output):
     detached = max(
         road_height(road, x + py, z + pz)[0] + px for px, py, pz in part.positions
     )
-    spec = dict(
-        version=1,
-        id="grenelle-bollard",
-        anchor_m=[x, anchored, z],
-        model_sha256=model_hash,
-        detached_pivot_m=[x, detached, z],
-        detached_rotation_xyzw=[0, 0, -math.sqrt(0.5), math.sqrt(0.5)],
-        collider="collider/road",
-        support_triangle=road_height(road, x, z)[1],
-        contact_sha256=files["contact"]["sha256"],
-    )
+    spec = {
+        "version": 1,
+        "id": "grenelle-bollard",
+        "anchor_m": [x, anchored, z],
+        "model_sha256": model_hash,
+        "detached_pivot_m": [x, detached, z],
+        "detached_rotation_xyzw": [0, 0, -math.sqrt(0.5), math.sqrt(0.5)],
+        "collider": "collider/road",
+        "support_triangle": road_height(road, x, z)[1],
+        "contact_sha256": files["contact"]["sha256"],
+    }
     files["bollardModel"] = immutable(output, "objects", ".glb", raw)
     files["bollard"] = immutable(output, "objects", ".json", encoded(spec))
     return output / immutable(output, "manifests", ".json", encoded(manifest))["path"]

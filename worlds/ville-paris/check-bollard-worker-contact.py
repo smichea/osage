@@ -6,10 +6,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
@@ -66,7 +66,7 @@ def main():
         )
     logs = (args.output / "site.log").read_text()
     rays = [
-        dict(upper=a, lower=b, qz=float(q))
+        {"upper": a, "lower": b, "qz": float(q)}
         for a, b, q in re.findall(
             r"GET /route.html\?workerBollard=([.\d]+|miss),([.\d]+|miss)&zRotation=([.\d-]+) ",
             logs,
@@ -90,12 +90,12 @@ def main():
     if rays[1] != rays[2]:
         raise ValueError("worker re-entry changed a ray hit")
     sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
-    receipt = dict(
-        manifest=args.manifest.stem,
-        production_sha256=sha(bundle),
-        observed_sha256=sha(measured),
-        rays=rays,
-    )
+    receipt = {
+        "manifest": args.manifest.stem,
+        "production_sha256": sha(bundle),
+        "observed_sha256": sha(measured),
+        "rays": rays,
+    }
     (args.output / "worker-rays.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(rays)
 
