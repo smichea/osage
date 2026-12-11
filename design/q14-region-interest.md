@@ -237,3 +237,31 @@ A deterministic test removes the transport and host scheduling from this compari
 Set `RUST_LOG=info,osage_input_timing=trace` when running the browser `check-s5.py --prediction --split-content-origin --spatial-interest` command, once with `--fixed-walk` and once without it. Run `python3 worlds/ville-paris/visit/route/check-walk-queue.py OUTPUT` in each output directory. The diagnostic logs only numerical session, actor, tick and queue information. It does not change input acceptance, ordering or physics.
 
 Measured source `c72597c`, release server SHA-256 `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`. Raw receipt SHA-256 in run order: ordinary 1 `14a527d2cd4802a9a9ee57237484ba70d22f6d0417669b04d1997c68e4f67d18`, fixed 1 `8613a863e72d6301dd4af233c76692c48028c7372335f19668452a31b3958803`, fixed 2 `2918ed6374510291d9fcc0125e5ebe5120d063db1905c8141ae2841efba5cccc`, ordinary 2 `00bfb44adccb4ce2c438be1127c7bfdab26e62c42373877332b50c0e9ab5c6bb`.
+
+### Absolute deadlines on the fixed Paris region
+
+Use `--visit-fixed-walk --visit-absolute-deadlines` to select the experimental server clock. The CLI rejects this clock for a non-fixed visit and rejects a fixed tick rate other than 30 Hz. The existing relative clock remains the default. Both modes use Bevy's standard ScheduleRunnerPlugin to complete plugin loading, perform startup, update the region and return its requested exit status. The absolute mode disables the runner's relative wait and sleeps on the region thread before `First`. The First-through-Last timers therefore measure the region work with the same boundaries in either mode.
+
+After each scheduled wake, the next deadline advances by a 30 Hz period on the monotonic clock. A short delay shortens the following wait. A full missed period resets the next deadline to one period after the current time. If the operating system suspended a region that was already waiting, the outstanding tick and at most one immediately following update can run on resumption. Elapsed wall time never becomes an unbounded run of simulation updates. Both modes call the same fixed region systems and run exactly two 60 Hz substeps per update.
+
+The same release server started in one process and with separate gateway and region processes. The deterministic tests introduce two milliseconds of lateness, a large overrun and a 290 ms oversleep. A Bevy test verifies a single startup and propagation of an explicitly requested exit after three updates. The existing fixed Paris tests validate cumulative input acknowledgements, physical substeps and saturated recovery.
+
+Two control and two candidate runs used the existing corridor executable, ordinary local WebSocket, 32 passers, two players and one observer. Both phases lasted eight seconds. The region and client shared logical CPUs 4–7 on the i5-1335U. The profiler used Linux thread scheduling counters between the existing First and Last systems. The table gives the measured rate between the first and last tick endpoints and the p95 combined region and worker CPU time. The runs took place in the order shown.
+
+| Run | Player plateau (Hz) | Movement (Hz) | Movement substeps | Movement CPU p95 (ms) |
+|---|---:|---:|---:|---:|
+| Relative 1 | 29.845 | 29.791 | 476 | 3.173 |
+| Absolute 1 | 29.994 | 30.003 | 480 | 3.213 |
+| Absolute 2 | 29.981 | 30.005 | 480 | 3.172 |
+| Relative 2 | 29.876 | 29.843 | 476 | 3.156 |
+
+All eight phases executed two physical substeps for every completed region tick. Over an eight-second phase, the elapsed time between the first and last tick endpoints exceeded the nominal duration of those intervals by 32.8–55.4 ms under the relative clock. The signed range under absolute deadlines was −1.4 to +5.1 ms. Each moving player travelled 4.00004 m per simulated second under the absolute clock and 4.00007–4.00008 m under the relative clock. The two CPU observations per mode are too few to establish a performance equivalence margin.
+
+A separate absolute-clock run suspended the entire process for 1,000.258 ms with SIGSTOP/SIGCONT. The region logged tick 268 at 3.467 ms after SIGCONT and the full trace had consecutive tick numbers. The tick-end interval spanning the suspension was 1,013.061 ms. One 2.760 ms interval followed, then 33.955, 33.460, 34.403 and 32.278 ms. Network delivery and simulated time can still lag real time after a suspension.
+
+To reproduce, build `paris-server` and the `corridor_replication` example in release. Use the seeded 32-passer bundle and route from the corridor baseline. Run the command below first with `OSAGE_CORRIDOR_ABSOLUTE_DEADLINES` unset and then with it set to 1. The measured production binary has SHA-256 `23865fdce30f9c66143e76191cd0199d0c119ad7a814ed0cf06fb2ac28b0c8d4`.
+
+```sh
+OSAGE_CORRIDOR_PROFILE_TICKS=1 OSAGE_CORRIDOR_FIXED_WALK=1 OSAGE_CORRIDOR_SERVER_CPUS=4-7 \
+  taskset -c 4-7 target/release/examples/corridor_replication "$seeded_manifest" "$player_route" spatial ws 8 2
+```
