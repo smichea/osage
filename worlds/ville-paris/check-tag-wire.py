@@ -218,6 +218,9 @@ def run(args, setup_inputs=inputs):
     if suspend_incoming:
         report['suspend_incoming_target'] = True
         report['process_probe_sha256'] = digest(HERE/'visit/route/tag-incoming-suspension.mjs')
+    if stream_trace:
+        report['stream_audit_sha256'] = digest(HERE/'check-score-stream.py')
+        report['sdk_framing_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/framing.js')
     if target_boundary or boundary_handoff:
         report['target_boundary_handoff' if target_boundary else 'boundary_handoff'] = True
         if target_boundary:
