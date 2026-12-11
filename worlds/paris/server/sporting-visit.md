@@ -5,6 +5,8 @@
 
 The Paris region offers the optional `paris.tag/1` game action when the operator supplies both a course and a journal. Clients discover it through the advertised `paris.tag_player/1` component. The ordinary shared visit and its door can run independently or with the game.
 
+Sporting visits enable TCP_NODELAY on accepted WebSocket sessions. The WebSocket ABBA trial on the mapped quay measured 115.5 ms p95 for the 48 sporting requests with immediate sends and 218.9 ms with the ordinary TCP policy. The server sent 36.17 versus 11.47 data segments per second on the acting player's connection, carrying 5,276 versus 5,252 TCP payload bytes per second. Other visits inherit the gateway default. [Timing, retransmissions and packet counts](../../../design/q15-sporting-network.md)
+
 ```sh
 paris-server --visit-manifest "$manifest" --content-url "$content_url" \
   --visit-tag-course "$course" --visit-tag-store "$private_dir/tag.json"
