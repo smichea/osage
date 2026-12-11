@@ -51,3 +51,14 @@ class MissingPrefix(unittest.TestCase):
         upper = priority['AssignedPrefix'](wire, written)
         self.assertEqual((upper.before(5), upper.before(9), upper.before(11)),(2,10,16))
         self.assertEqual(priority['framed_before'](wire,2,8,11),0)
+
+    def test_writer_bounds_partition_the_half_open_holes_at_enqueue(self):
+        coverage = runpy.run_path(str(Path(__file__).with_name('check-score-write-prefix.py')))['coverage']
+        gaps = [(1,3,'other'),(9,16,'pose-absolute'),(17,19,'snapshot')]
+        self.assertEqual(coverage(gaps,10,14,19),dict(accepted=3,uncertain=4,unoffered=4))
+        self.assertEqual(coverage(gaps,16,16,19),dict(accepted=9,uncertain=0,unoffered=2))
+        self.assertEqual(coverage(gaps,19,19,19),dict(accepted=11,uncertain=0,unoffered=0))
+        with self.assertRaisesRegex(ValueError,'writer bounds'):
+            coverage(gaps,10,22,19)
+        with self.assertRaisesRegex(ValueError,'overlapping'):
+            coverage(gaps+[(18,19,'other')],10,14,19)

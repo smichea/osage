@@ -8,6 +8,7 @@
 //! messages and carry its server messages.
 
 use std::{
+    collections::HashMap,
     net::TcpListener as StdTcpListener,
     sync::{
         Arc, Mutex,
@@ -51,12 +52,28 @@ pub(crate) const INBOX: usize = 256;
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const DELEGATION_LIFETIME: Duration = Duration::from_secs(3600);
 
+/// Both offsets are exclusive, measured from the first Welcome byte on this socket.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WriteBounds {
+    pub(crate) accepted_end: u64,
+    pub(crate) offered_end: u64,
+}
+
+pub(crate) type WriteProgress = Arc<Mutex<WriteBounds>>;
+
+#[derive(Default)]
+struct Routes {
+    router: Router<Delivery>,
+    // Only WebTransport sessions with the write trace enabled register an entry.
+    writers: HashMap<u64, WriteProgress>,
+}
+
 pub(crate) struct Gateway {
     pub(crate) config: Config,
     region: Sender<ToRegion>,
     /// Where the region's messages go: shared by the sessions, which open
     /// their routes, and the task that delivers ([`route`]).
-    router: Mutex<Router<Delivery>>,
+    routes: Mutex<Routes>,
     /// What the region said of its world when it was ready.
     scoped: bool,
     schemas: SchemaBundle,
@@ -105,7 +122,7 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
         delegations: DelegationKey::new(&config.world_name, &config.delegation_secret),
         config,
         region: to_region,
-        router: Mutex::default(),
+        routes: Mutex::default(),
         scoped,
         traced_component,
         synchronous_trace: std::env::var_os("OSAGE_SYNC_PUBLICATION_TRACE").is_some(),
@@ -135,24 +152,34 @@ async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGatew
             _ => None,
         };
         let Some((entity, kind, bytes)) = gateway.traced_component.and_then(|id| publication(raw?, id)) else {
-            gateway.router.lock().expect("router").deliver(message);
+            let mut routes = gateway.routes.lock().expect("router");
+            if let ToGateway::Left { session } = &message {
+                routes.writers.remove(session);
+            }
+            routes.router.deliver(message);
             continue;
         };
         dispatch += 1;
         let received_us = now_us();
         let digest = component_digest(bytes);
-        let mut router = gateway.router.lock().expect("router");
+        let mut routes = gateway.routes.lock().expect("router");
+        let Routes { router, writers } = &mut *routes;
         let locked_us = now_us();
         // Each router operation calls at most one sink per open route. A batch cannot outlive this dispatch.
         let mut stamps = Vec::with_capacity(router.len());
-        let emit = |(session, before_us, after_us, accepted): (u64, u64, u64, bool)| {
-            tracing::trace!(target: "osage_publication", dispatch, session, entity, kind, %digest, before_us, after_us, accepted);
+        let emit = |(session, before_us, after_us, accepted, bounds): (u64, u64, u64, bool, Option<WriteBounds>)| {
+            tracing::trace!(target: "osage_publication", dispatch, session, entity, kind, %digest, before_us, after_us, accepted,
+                accepted_end = bounds.map(|b| b.accepted_end), offered_end = bounds.map(|b| b.offered_end));
         };
         let mut count = 0;
         router.deliver_with(message, |session, sink, value| {
+            // Keep these bounds valid across the enqueue. A write already in flight may accept
+            // any prefix up to offered_end while the writer waits to publish its completion.
+            let bounds = writers.get(&session).map(|w| w.lock().expect("writer bounds"));
             let before_us = now_us();
             let accepted = sink(value);
-            let stamp = (session, before_us, now_us(), accepted);
+            let stamp = (session, before_us, now_us(), accepted, bounds.as_deref().copied());
+            drop(bounds);
             count += 1;
             if gateway.synchronous_trace {
                 emit(stamp);
@@ -161,7 +188,7 @@ async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGatew
             }
         });
         let delivered_us = now_us();
-        drop(router);
+        drop(routes);
         for stamp in stamps {
             emit(stamp);
         }
@@ -200,8 +227,9 @@ impl Gateway {
         out: Outbox,
         reader: JoinHandle<()>,
         mut writer: JoinHandle<()>,
+        progress: Option<WriteProgress>,
     ) -> Result<()> {
-        let result = self.session(transport, incoming, out).await;
+        let result = self.session(transport, incoming, out, progress).await;
         reader.abort();
         if timeout(FLUSH_TIMEOUT, &mut writer).await.is_err() {
             writer.abort();
@@ -212,7 +240,13 @@ impl Gateway {
     /// One session, whatever its transport: `incoming` ends when the
     /// connection does (or sends a malformed frame); `out` is carried to the
     /// client until every sender — this session's and the region's — is gone.
-    async fn session(&self, transport: &'static str, mut incoming: Receiver<ClientMessage>, out: Outbox) -> Result<()> {
+    async fn session(
+        &self,
+        transport: &'static str,
+        mut incoming: Receiver<ClientMessage>,
+        out: Outbox,
+        progress: Option<WriteProgress>,
+    ) -> Result<()> {
         let hello = match timeout(HELLO_TIMEOUT, incoming.recv()).await? {
             Some(ClientMessage { message: Some(client_message::Message::Hello(hello)) }) => hello,
             Some(_) => return Err(anyhow!("first client message must be Hello")),
@@ -247,10 +281,15 @@ impl Gateway {
         };
         // The route first: the region may answer as soon as it hears of the session.
         let route = out.clone();
-        self.router
-            .lock()
-            .expect("router")
-            .open_with_checked_sink(session, snapshot_tick_floor, move |message| route.send(message).is_ok());
+        {
+            let mut routes = self.routes.lock().expect("router");
+            if let Some(progress) = progress {
+                routes.writers.insert(session, progress);
+            }
+            routes
+                .router
+                .open_with_checked_sink(session, snapshot_tick_floor, move |message| route.send(message).is_ok());
+        }
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");
 

@@ -28,7 +28,7 @@ use wtransport::{
 
 use crate::{
     WebTransportConfig,
-    gateway::{Gateway, HELLO_TIMEOUT, INBOX},
+    gateway::{Gateway, HELLO_TIMEOUT, INBOX, WriteProgress},
 };
 
 /// A client silent this long has vanished (QUIC's default is 30 s); the
@@ -95,8 +95,9 @@ async fn session(incoming: IncomingSession, gateway: &Gateway) -> Result<()> {
     let reader = tokio::spawn(read(connection.clone(), recv, to_session));
     let trace =
         gateway.traced_component.filter(|_| tracing::enabled!(target: "osage_stream_write", tracing::Level::TRACE));
-    let writer = tokio::spawn(write(connection.clone(), send, outbox, trace));
-    let result = gateway.run("webtransport", incoming, out, reader, writer).await;
+    let progress = trace.map(|_| WriteProgress::default());
+    let writer = tokio::spawn(write(connection.clone(), send, outbox, trace.zip(progress.clone())));
+    let result = gateway.run("webtransport", incoming, out, reader, writer, progress).await;
     connection.close(VarInt::from_u32(0), b"");
     result
 }
@@ -140,12 +141,12 @@ async fn write(
     connection: Connection,
     mut stream: SendStream,
     mut outbox: crate::outbox::Outgoing,
-    trace: Option<u32>,
+    trace: Option<(u32, WriteProgress)>,
 ) {
     let mut offset = 0u64;
     let mut session = 0u64;
     while let Some(delivery) = outbox.recv().await {
-        let dequeue = trace.map(|_| crate::now_us());
+        let dequeue = trace.as_ref().map(|_| crate::now_us());
         let automatic = matches!(delivery, Delivery::Automatic(_));
         let mut message = ServerMessage::from(delivery);
         if automatic
@@ -172,9 +173,18 @@ async fn write(
         // On a remotely opened bidirectional WebTransport stream, the session header
         // is in the opposite direction. Welcome starts the server's byte range at zero.
         let welcome = matches!(message.message, Some(server_message::Message::Welcome(_)));
-        let score = trace.and_then(|id| crate::gateway::publication(&message, id));
+        let score = trace.as_ref().and_then(|(id, _)| crate::gateway::publication(&message, *id));
         let before = dequeue.filter(|_| welcome || score.is_some()).map(|_| crate::now_us());
+        let end = offset + bytes.len() as u64;
+        if let Some((_, progress)) = &trace {
+            progress.lock().expect("writer bounds").offered_end = end;
+        }
         let result = stream.write_all(&bytes).await;
+        if result.is_ok()
+            && let Some((_, progress)) = &trace
+        {
+            progress.lock().expect("writer bounds").accepted_end = end;
+        }
         if let (Some(dequeued_us), Some(before_us)) = (dequeue, before) {
             let after_us = crate::now_us();
             let (entity, kind, digest) = match score {

@@ -384,6 +384,10 @@ def run(args, setup_inputs=inputs):
                             write(cell_dir/('score-gaps'+suffix+'.json'), gaps)
                             summary['score_gap_audit_sha256'] = gaps['audit_sha256']
                             summary['score_prefix_gaps'] = gaps['target_summary']
+                            if getattr(args, 'score_writer_bounds', False):
+                                bounds = runpy.run_path(str(HERE/'check-score-write-prefix.py'))['audit'](cell_dir, unconfirmed)
+                                write(cell_dir/('score-write-prefix'+suffix+'.json'), bounds)
+                                summary['score_writer_bounds'] = bounds['ordinary_targets']
                     if reader_format:
                         codec = runpy.run_path(str(HERE/'check-score-codec.py'))['audit'](cell_dir,report)
                         write(cell_dir/('score-codec'+suffix+'.json'),codec)
@@ -406,6 +410,7 @@ if __name__=='__main__':
     parser.add_argument('--score-commit-trace',action='store_true',
                         help='Measure the first SDK score observation from the durable regional journal commit')
     parser.add_argument('--score-reader-format',choices=['off','mixed'],help='Instrument every regional reliable reader; mixed requests compact sporting poses on b, load-0 and load-1')
+    parser.add_argument('--score-writer-bounds',action='store_true',help='Join per-session write bounds at public enqueue to the receiver’s final missing bytes')
     parser.add_argument('--score-stream-trace',action='store_true',help='Bind exact reliable score frames to the writer, Quinn and Chromium')
     parser.add_argument('--score-both-readers',action='store_true',help='Record both regions’ score reads to identify lock contention')
     parser.add_argument('--score-stage-trace',choices=['deferred','sync'],help='Trace regional journal, ECS, fanout and public FIFO edges; choose log emission outside or inside the router lock')
@@ -446,6 +451,8 @@ if __name__=='__main__':
         parser.error('select one walker handoff trial')
     if (args.target_handoff or args.boundary_handoff or args.target_boundary_handoff) and not (args.route_view and args.bridge_100m):
         parser.error('walker handoff trials require --route-view and --bridge-100m')
+    if args.score_writer_bounds and not args.score_reader_format:
+        parser.error('--score-writer-bounds requires --score-reader-format')
     if args.route_view and not args.regional:
         parser.error('--route-view requires --regional')
     if args.route_view and args.quic_trace:

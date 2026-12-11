@@ -64,7 +64,7 @@ async fn connection(mut stream: TcpStream, gateway: &Gateway) -> Result<()> {
         }
         let _ = sink.close().await;
     });
-    gateway.run("websocket", incoming, out, reader, writer).await
+    gateway.run("websocket", incoming, out, reader, writer, None).await
 }
 
 /// Whether the request on `stream` is the discovery request, read without
