@@ -37,6 +37,10 @@ pub(crate) struct Authority {
 }
 
 impl Authority {
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
     // Consecutive packets may overlap. Keep the first accepted value for each step.
     pub(crate) fn receive(&mut self, packet: proto::WalkSteps, last: u64) -> bool {
         if packet.first == 0

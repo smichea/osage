@@ -197,7 +197,15 @@ impl Gateway {
                 {
                     self.delegate(&identity, &request, &out);
                 }
-                Some(message) => self.region.send(ToRegion::Client { session, message })?,
+                Some(message) => {
+                    if let client_message::Message::Intent(intent) = &message {
+                        tracing::trace!(
+                            target: "osage_input_timing", stage = "gateway", session,
+                            actor = intent.entity, last = intent.sequence
+                        );
+                    }
+                    self.region.send(ToRegion::Client { session, message })?;
+                }
                 None => {}
             }
         }

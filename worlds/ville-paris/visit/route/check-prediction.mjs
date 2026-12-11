@@ -182,7 +182,8 @@ try {
   const released=await tab.evaluate('performance.now()');
   await pause(1600);
   const samples=await tab.evaluate('walkSamples');
-  await writeFile(out,JSON.stringify({beforeCut,restored,released,samples}));
+  const timeOrigin=await tab.evaluate("performance.timeOrigin");
+  await writeFile(out,JSON.stringify({timeOrigin,beforeCut,restored,released,samples}));
   const physical=samples.filter(s=>s.kind==='physical'), authority=samples.filter(s=>s.kind==='server');
   const display=samples.filter(s=>s.kind==='display'), replay=samples.filter(s=>s.kind==='replay');
   const keydown=samples.find(s=>s.kind==='keydown' && s.trusted && s.code==='KeyW');
