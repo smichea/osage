@@ -210,7 +210,11 @@ fn act(action: &WorldAction, round: &mut TagRound, state_type: u32) -> Result<Ve
             point(origin),
             point(direction),
         ) {
-            Ok((TagFocus::Avatar(id), Some(principal))) => Ok((Decision::Tagged, id, Some(principal))),
+            Ok((TagFocus::Avatar(id), Some(principal))) => match regional.target_present(tick, id, &principal) {
+                Ok(true) => Ok((Decision::Tagged, id, Some(principal))),
+                Ok(false) => Err("tag target has left"),
+                Err(e) => Err(e.as_str()),
+            },
             Ok((TagFocus::Avatar(_), None)) => Err("tag target identity unavailable"),
             Ok((TagFocus::Blocked, _)) => Ok((Decision::Blocked, 0, None)),
             Ok((TagFocus::Miss, _)) => Ok((Decision::Miss, 0, None)),
