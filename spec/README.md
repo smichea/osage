@@ -21,6 +21,8 @@ Status: **v0, in use** — spoken by the engine's server, its native and browser
 - **Client input:** `Intent` for controlled entities, `ActionRequest` → `ActionResult` (never replayed automatically; may be `PENDING_APPROVAL`).
 - **Core component types (v1):** `osage.transform/1` (volatile), `osage.content_ref/1` (built-in shapes `osage:builtin/cube` and `osage:builtin/avatar`, glTF, 3D Tiles, splats), `osage.controller/1` (human, agent or system).
 - **Avatars:** a `player` session gets an avatar entity whose `osage.controller/1` carries the session's `per_world_id`; the client moves it with `Intent` messages of type `osage.move_intent/1` (a direction; the server clamps it and stops the avatar when intents stop arriving for 0.5 s). Other sessions see it enter, move and leave.
+- **Reliable snapshots.** A client sets `Hello.capabilities.snapshot_tick_floor` when it supports an inclusive per-entity simulation tick on `EntityEnter`. A capable region stamps the complete snapshot with the latest tick whose world step it includes. A join during tick N receives existing entities through N−1. Entities first announced after the world step carry N. The gateway includes the optional field only for a client that offered it. Presence on the snapshot confirms support end to end. A present zero is a valid floor. Missing fields retain v0 behavior.
+- While the entity is in scope, discard state at or below the snapshot floor, including values for types missing from that snapshot. A subsequent reliable snapshot drops older values and retains per-component data already received from later ticks. Ignore snapshots older than the current floor. Leaving scope clears the entity's clocks. A new session starts with an empty replica.
 - **Version string:** `"0.1"`.
 
 ## Credentials (v0)
@@ -38,3 +40,12 @@ Status: **v0, in use** — spoken by the engine's server, its native and browser
 **Acting on devices** (design/02 M2–M4, D-009): a participant sends `ActionRequest { action: "osage.device.set", target: <device entity>, arguments: osage.components.v1.DeviceSet { function, value } }`. The world reads the function's risk class in the device's `osage.device/1`: `PRE_APPROVED` → relayed to the bridge as a `DeviceCommand`; `GATED` → `PENDING_APPROVAL` (approval receipts are not in v0); `READ_ONLY`, `FORBIDDEN`, `ON_SITE_OPERATOR` or unknown → `REJECTED`. The bridge answers with `DeviceCommandResult` after checking **locally** its own declared class and the allowed range of values (it may still refuse); the world relays it as the `ActionResult`. No answer within 5 s, or the bridge leaving, gives `UNKNOWN` — never retried automatically. When its world link ends, a bridge puts every device in its safe state.
 
 **Privileges by level** (default policy of D-006, changeable per world): A0 `visit`; A1 adds `persist`; A2 adds `trade`, `own`, `ranked`, `run_agents`; A3 adds `withdraw`, `moderate`, `vouch`.
+
+## Replica conformance example
+
+The Rust and TypeScript tests read the same serialized server messages. Each step specifies the events to deliver, all visible entities and component values, and the latest datagram tick. A new Welcome starts a fresh replica. The trace covers delayed datagrams across spatial exit, re-entry, component removal and permission revocation, then reuses an entity ID in a new session. [Snapshot tick trace](examples/replica-tick-floor.json)
+
+```sh
+cargo test -p osage-sdk --test replica_trace
+npm test -w @osage/sdk
+```

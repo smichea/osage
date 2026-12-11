@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use anyhow::{Result, anyhow};
 use osage_proto::{
     components::Controller,
-    v0::{ClientMessage, Role, SchemaBundle, ServerMessage, client_message},
+    v0::{ClientMessage, Role, SchemaBundle, ServerMessage, StateDatagram, client_message, server_message},
 };
 use prost::Message as _;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -46,6 +46,8 @@ pub struct Member {
     pub role: Role,
     /// The gateway verified an identity that persists across connections.
     pub persistent_identity: bool,
+    /// The peer can reject datagrams covered by a reliable snapshot.
+    pub snapshot_tick_floor: bool,
     pub controller: Controller,
     /// For a bridge: the per-world identifier of the devices' owner.
     pub owner: String,
@@ -75,6 +77,8 @@ pub enum ToGateway {
     Left { session: u64 },
     /// A message for one session.
     Send { session: u64, message: ServerMessage },
+    /// State for one session, ordered on the same stream as its enters and leaves.
+    SendReliableState { session: u64, state: StateDatagram },
     /// A message for every session the region has joined.
     Broadcast { message: ServerMessage },
 }
@@ -99,24 +103,63 @@ pub fn in_process() -> (GatewayEnd, RegionEnd) {
     (GatewayEnd { to_region, from_region }, RegionEnd { from_gateway, to_gateway })
 }
 
+/// An outbound message with its delivery instruction, internal to the gateway.
+/// Only ordinary state may take the datagram path on a capable transport.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Delivery {
+    Automatic(ServerMessage),
+    ReliableState(StateDatagram),
+}
+
+impl From<Delivery> for ServerMessage {
+    fn from(delivery: Delivery) -> Self {
+        match delivery {
+            Delivery::Automatic(message) => message,
+            Delivery::ReliableState(state) => Self { message: Some(server_message::Message::State(state)) },
+        }
+    }
+}
+
 /// Carries a region's messages to the sessions' connections, as the contract
 /// orders: [`Router::open`] a session's connection before telling the region
 /// it joined, then [`Router::deliver`] what the region sends, in order.
-#[derive(Default)]
-pub struct Router {
-    routes: HashMap<u64, Route>,
+pub struct Router<T = ServerMessage> {
+    routes: HashMap<u64, Route<T>>,
 }
 
-struct Route {
-    out: UnboundedSender<ServerMessage>,
+impl<T> Default for Router<T> {
+    fn default() -> Self {
+        Self { routes: HashMap::new() }
+    }
+}
+
+struct Route<T> {
+    out: UnboundedSender<T>,
     joined: bool,
+    snapshot_tick_floor: bool,
 }
 
-impl Router {
+impl<T: From<Delivery>> Route<T> {
+    fn send(&self, mut message: ServerMessage) {
+        if !self.snapshot_tick_floor
+            && let Some(osage_proto::v0::server_message::Message::EntityEnter(enter)) = &mut message.message
+        {
+            enter.snapshot_tick = None;
+        }
+        let _ = self.out.send(Delivery::Automatic(message).into());
+    }
+}
+
+impl<T: From<Delivery>> Router<T> {
     /// Where the session's messages go. The route closes when the region
     /// lets the session go, dropping its sender.
-    pub fn open(&mut self, session: u64, out: UnboundedSender<ServerMessage>) {
-        self.routes.insert(session, Route { out, joined: false });
+    pub fn open(&mut self, session: u64, out: UnboundedSender<T>) {
+        self.open_with_snapshot_tick_floor(session, out, false);
+    }
+
+    /// Open a route with the snapshot capability offered by this session's Hello.
+    pub fn open_with_snapshot_tick_floor(&mut self, session: u64, out: UnboundedSender<T>, enabled: bool) {
+        self.routes.insert(session, Route { out, joined: false, snapshot_tick_floor: enabled });
     }
 
     /// Carries one message from the region. `Ready` is not for sessions and
@@ -134,12 +177,17 @@ impl Router {
             }
             ToGateway::Send { session, message } => {
                 if let Some(route) = self.routes.get(&session) {
-                    let _ = route.out.send(message);
+                    route.send(message);
+                }
+            }
+            ToGateway::SendReliableState { session, state } => {
+                if let Some(route) = self.routes.get(&session) {
+                    let _ = route.out.send(Delivery::ReliableState(state).into());
                 }
             }
             ToGateway::Broadcast { message } => {
                 for route in self.routes.values().filter(|r| r.joined) {
-                    let _ = route.out.send(message.clone());
+                    route.send(message.clone());
                 }
             }
         }
@@ -166,6 +214,7 @@ impl ToRegion {
                 controller: Some(member.controller),
                 owner: member.owner,
                 persistent_identity: member.persistent_identity,
+                snapshot_tick_floor: member.snapshot_tick_floor,
             }),
             Self::Leave { session } => Kind::Leave(session),
             Self::Client { session, message } => {
@@ -191,6 +240,7 @@ impl ToRegion {
                     controller: join.controller.unwrap_or_default(),
                     owner: join.owner,
                     persistent_identity: join.persistent_identity,
+                    snapshot_tick_floor: join.snapshot_tick_floor,
                 },
             },
             Kind::Leave(session) => Self::Leave { session },
@@ -210,6 +260,9 @@ impl ToGateway {
             Self::Joined { session } => Kind::Joined(session),
             Self::Left { session } => Kind::Left(session),
             Self::Send { session, message } => Kind::Send(wire::Send { session, message: Some(message) }),
+            Self::SendReliableState { session, state } => {
+                Kind::ReliableState(wire::ReliableState { session, state: Some(state) })
+            }
             Self::Broadcast { message } => Kind::Broadcast(message),
         };
         wire::ToGateway { kind: Some(kind) }.encode_to_vec()
@@ -224,6 +277,10 @@ impl ToGateway {
             Kind::Send(send) => Self::Send {
                 session: send.session,
                 message: send.message.ok_or_else(|| anyhow!("empty message for a session"))?,
+            },
+            Kind::ReliableState(send) => Self::SendReliableState {
+                session: send.session,
+                state: send.state.ok_or_else(|| anyhow!("empty reliable state for a session"))?,
             },
             Kind::Broadcast(message) => Self::Broadcast { message },
         })
@@ -270,6 +327,8 @@ mod wire {
         pub owner: String,
         #[prost(bool, tag = "6")]
         pub persistent_identity: bool,
+        #[prost(bool, tag = "7")]
+        pub snapshot_tick_floor: bool,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -282,7 +341,7 @@ mod wire {
 
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct ToGateway {
-        #[prost(oneof = "to_gateway::Kind", tags = "1, 2, 3, 4, 5")]
+        #[prost(oneof = "to_gateway::Kind", tags = "1, 2, 3, 4, 5, 6")]
         pub kind: Option<to_gateway::Kind>,
     }
 
@@ -299,7 +358,17 @@ mod wire {
             Send(super::Send),
             #[prost(message, tag = "5")]
             Broadcast(osage_proto::v0::ServerMessage),
+            #[prost(message, tag = "6")]
+            ReliableState(super::ReliableState),
         }
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct ReliableState {
+        #[prost(uint64, tag = "1")]
+        pub session: u64,
+        #[prost(message, optional, tag = "2")]
+        pub state: Option<osage_proto::v0::StateDatagram>,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -327,7 +396,14 @@ mod tests {
 
     fn member(kind: SessionKind) -> Member {
         let controller = Controller { per_world_id: "guest-7".to_owned(), ..Default::default() };
-        Member { kind, role: Role::Player, persistent_identity: true, controller, owner: "owner-1".to_owned() }
+        Member {
+            kind,
+            role: Role::Player,
+            persistent_identity: true,
+            snapshot_tick_floor: true,
+            controller,
+            owner: "owner-1".to_owned(),
+        }
     }
 
     fn server(detail: &str) -> ServerMessage {
@@ -360,6 +436,7 @@ mod tests {
             ToGateway::Left { session: 1 },
             ToGateway::Send { session: 4, message: server("one") },
             ToGateway::Broadcast { message: server("all") },
+            ToGateway::SendReliableState { session: 4, state: StateDatagram { tick: 80, ..Default::default() } },
         ];
         for message in to_gateway {
             assert_eq!(ToGateway::decode(&message.encode()).unwrap(), message);

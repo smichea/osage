@@ -56,6 +56,9 @@ async fn clients_play_through_a_region_on_the_other_end_of_a_connection() {
     timeout(Duration::from_secs(10), async {
         while cube_moves < 3 || observed.controlled_by(&me).is_none() {
             let message = observer_rx.next_message().await.expect("connection open").unwrap();
+            if let Some(osage_sdk::v0::server_message::Message::EntityEnter(enter)) = &message.message {
+                assert!(enter.snapshot_tick.is_some(), "snapshot floor survives the TCP region link");
+            }
             for event in observed.apply(&message) {
                 match event {
                     WorldEvent::Entered(entity) => entered.push(entity),

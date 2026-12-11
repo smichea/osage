@@ -66,7 +66,14 @@ impl Harness {
         };
         let controller =
             components::Controller { kind: controller_kind.into(), per_world_id: per_world_id.to_owned(), ..default() };
-        let member = osage_region_link::Member { kind, role, persistent_identity, controller, owner: String::new() };
+        let member = osage_region_link::Member {
+            kind,
+            role,
+            persistent_identity,
+            snapshot_tick_floor: false,
+            controller,
+            owner: String::new(),
+        };
         self.router.open(self.sessions, out);
         let _ = self.link.to_region.send(osage_region_link::ToRegion::Join { session: self.sessions, member });
         (self.sessions, messages)

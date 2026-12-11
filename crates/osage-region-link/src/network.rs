@@ -128,6 +128,7 @@ mod tests {
         let region = region_side.join().unwrap();
 
         let member = Member {
+            snapshot_tick_floor: true,
             kind: SessionKind::Bridge,
             role: Role::Player,
             controller: Controller { per_world_id: "bridge-1".to_owned(), ..Default::default() },

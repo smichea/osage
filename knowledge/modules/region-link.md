@@ -16,7 +16,7 @@ The gateway and a region are two components of the server (D-037). This crate is
 # Concepts
 
 - **Session:** a client connection the gateway has admitted, known to the region by a number.
-- **Member:** what the region knows of a session: its kind (human, agent, bridge), its role, its controller, and for a bridge the owner of its devices.
+- **Member:** what the region knows of a session: its kind (human, agent, bridge), its role, its controller, whether it has a persistent identity, whether its Hello offered a snapshot tick floor, and for a bridge the owner of its devices.
 - **To a region:** a session joins, leaves, or sends a client message.
 - **To the gateway:** the region is ready (its world's schemas and tick rate), it has taken a session in or let it go, or it sends a server message to one session or to all its members.
 - **Route:** where the gateway delivers a session's messages: that session's connection.
@@ -27,11 +27,13 @@ Each end of a link is a pair of channels. The region reads what came in once a t
 
 The server's command line runs them apart: `--region-only ADDR` runs a region that waits for its gateway, and `--region-at ADDR` runs a gateway linked to it.
 
-The gateway keeps a `Router`. It opens a session's route before telling the region the session joined. Then it delivers the region's messages in order: one session's messages to that session's connection, a broadcast to every session the region has taken in. The world-test harness uses the same router, so tests and the server deliver alike.
+The gateway keeps a `Router`. It opens a session's route before telling the region the session joined. Then it delivers the region's messages in order: one session's messages to that session's connection, a broadcast to every session the region has taken in. The route also retains the snapshot-tick capability from the session's Hello. A region can send a single tick-stamped EntityEnter broadcast. The router sends the floor on opted-in connections and removes it on legacy connections, on addressed sends as well as broadcasts. The world-test harness opens a legacy route by default.
+
+For an old peer that requires ordered state, the region can address a `SendReliableState` to its session. The gateway writes its original `StateDatagram` as a normal `ServerMessage::State` on the same reliable stream as enters and leaves. The tick, server time and component values survive both kinds of region link. Ordinary `Send` and `Broadcast` still let a WebTransport connection use datagrams. WebSocket carries both on its ordered stream.
 
 # Interfaces
 
-`ToRegion` (`Join`, `Leave`, `Client`), `ToGateway` (`Ready`, `Joined`, `Left`, `Send`, `Broadcast`), `Member`, `SessionKind`, `in_process`, `GatewayEnd`, `RegionEnd`, `Router` (`open`, `deliver`), `network::region_end`, `network::gateway_end`.
+`ToRegion` (`Join`, `Leave`, `Client`), `ToGateway` (`Ready`, `Joined`, `Left`, `Send`, `SendReliableState`, `Broadcast`), `Member`, `SessionKind`, `in_process`, `GatewayEnd`, `RegionEnd`, `Router` (`open`, `open_with_snapshot_tick_floor`, `deliver`), `network::region_end`, `network::gateway_end`.
 
 # Invariants
 
@@ -41,6 +43,8 @@ The gateway keeps a `Router`. It opens a session's route before telling the regi
 - **What is not a message is refused.** Decoding an empty message, garbage or an unknown session kind is an error, not a default. Over a connection, such a frame, or one larger than 64 MiB, ends the link rather than being skipped.
 
 The crate's tests check each of these. The region's tests check that a late session sees each entity once. An end-to-end test of the server runs the region on the other end of a TCP connection and plays through the gateway with real clients.
+
+The addressed-state transport tests (`cargo test -p osage-server --test reliable_state`) cover real WebSocket and WebTransport clients with both region links. They count datagrams and compare the complete state for each recipient.
 
 # Knowledge
 
@@ -54,3 +58,5 @@ The crate depends only on the protocol's types and on channels. It does not depe
 # Limits
 
 One gateway talks to one region, and a region serves one gateway connection: if it ends, the region does not wait for another. The link is not authenticated or encrypted (trust by default, D-038): it belongs on a private network. A broadcast goes to every member: interest management (which session sees what) comes with the second region, and will address messages to a list of sessions.
+
+A separately deployed gateway must understand the reliable-state region message before its region emits one. An older reader closes the link on an unknown message. Older joins decode with the snapshot floor capability cleared.

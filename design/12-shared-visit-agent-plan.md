@@ -61,3 +61,27 @@ Separate Chromium 155 cold/warm profiles used one run per cell on the same i5-13
 | S5 impairment, stepped-roof bundle | 4,011 / 1,465 ms | 3,946 / 2,193 ms | 2,008,704 / 0 |
 
 S5 here covers the ground route in an isolated network namespace. Each trial crossed a two-second interruption and recovered the committed revision. The stepped-roof bundle uses regenerated contact data. Roof approval, the full S1/S4 programme and the ellipsoidal origin remain separate decisions. Two visible building vertices agree between the native glTF reader and Three.js to within 9 micrometres of the cooked reference. That figure measures coordinate transfer through the file. [Coordinate controls and source data](../worlds/ville-paris/visit/reference/frame-controls.json)
+
+### Cost of a door edit in the published block
+
+On revision `9854e28`, five runs on the i5-1335U repackaged the original ground bundle from its locally exported inputs. Each run started with an empty output directory and HTTP object cache. The OS page cache was retained, and a native build was running on the machine. The edit changed one colour channel on the moving panel. The HTTP check fetched the new manifest and door by digest and verified the previous revision was still readable.
+
+| Build | New file payload | HTTP body bytes | Median cook time |
+|---|---:|---:|---:|
+| Initial | 1,881,394 B | 1,881,394 B | 517 ms |
+| Same inputs | 0 B | 0 B | 515 ms |
+| Edited panel | 2,269 B | 2,269 B | 515 ms |
+
+The new manifest accounts for 1,373 B and the door for 896 B. Geometry, route and contacts kept their original hashes. These timings cover the packaging subprocess. Geometry authoring and export happen upstream. Reproduce from the repository root with `python3 worlds/ville-paris/visit/route/check-block-cook.py --route bench/out/grenelle-route --output bench/out/block-cook.json`. The JSON records input hashes, all five timing triplets and per-file byte counts. [Cook and HTTP oracle](../worlds/ville-paris/visit/route/check-block-cook.py)
+
+### Provenance of the two planning inputs
+
+The local pre-merge backup's untracked-files commit `dcf53cf` contains both documents cited in the original review. In the maintainer's checkout, use `git show dcf53cf:design/10-road-to-the-bar.md` for the horizon proposal and `git show dcf53cf:research/13-aholo3d.md` for the Gaia and Grenelle studies. Their blob IDs are `f5a7ea9e25646204f26a699bcb66552f617253fb` and `34498afd6fe262729018e64388f090e653e7db6e`, respectively. A fresh clone of the public branches needs a separately supplied copy. The horizon document identifies itself as a proposal dated 29 November. Its trial numbers and estimates need their own receipts or maintainer decisions. For the current network assignment the implementable contract and acceptance sequence are in the [Q14 region interest study](q14-region-interest.md).
+
+### Reconnect while the gateway still holds the previous identity
+
+At `9854e28`, three S5 trials completed and the warm WebTransport trial stopped after the browser received `DUPLICATE_SESSION`. The gateway released the old session about seven seconds after refusing the new one. In `401b332` the browser allows up to 30 seconds for this refusal to clear. It keeps the action pending for explicit confirmation. An authentication refusal still ends the join. The browser fixture forces both refusal cases and checks the submitted action count and request identity.
+
+A subsequent S5 run at `401b332` completed all four cold/warm WebSocket and WebTransport trials. Each trial crossed a separately measured 2.02–2.03 s outage. The browser saw the same replicated entity 2 before and after reconnect, advanced the door by exactly one revision, and reached the quay after 3,399 steps. Cold trials transferred 2,008,704 content bytes each, warm trials zero. This run exercised transport recovery; its gateway did not produce a duplicate-session refusal. [Network runner](../worlds/ville-paris/visit/route/check-s5.py) · [Forced refusal regression](../worlds/ville-paris/visit/route/check-shared.mjs)
+
+A second four-trial S5 run used `OSAGE_VISIT_RELOAD=1`. All four tabs reauthenticated, recovered the same entity and request, and finished at revisions 1 through 4. A separate loopback trial kept a WebSocket writer connected while a second browser attempted WebTransport with the same identity. The gateway refused the duplicate. Closing the first tab released ownership, the second browser joined, and the door advanced from revision 0 to 1. This trial confirms recovery from a real duplicate refusal.
