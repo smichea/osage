@@ -6,7 +6,6 @@ use super::{Peer, Region, TagTrial, Vec3, launch, point, position, reply, score}
 use osage_sdk::v0::{ActionRequest, ActionStatus, Role, client_message};
 use osage_world_paris::{proto, tag, walk};
 use prost::Message;
-#[cfg(target_os = "linux")]
 use {std::time::Duration, tokio::time::timeout};
 
 fn attempt(t: &TagTrial, sequence: u64) -> proto::TagAttempt {
@@ -146,4 +145,42 @@ async fn an_unavailable_neighbour_frame_cannot_become_a_successful_retry() {
     assert_eq!(retry.status(), unavailable.status());
     assert_eq!(retry.reason, unavailable.reason);
     assert_eq!(score(&t.b, target).times_tagged, 0);
+}
+
+async fn leave(peer: &mut Peer) {
+    peer.session.send(client_message::Message::Goodbye(Default::default())).await.unwrap();
+    timeout(Duration::from_secs(5), async { while let Some(Ok(_)) = peer.session.next_message().await {} })
+        .await
+        .expect("gateway accepted the departure before releasing the clock");
+}
+
+#[tokio::test]
+async fn a_departed_historical_target_cannot_credit_a_new_avatar_of_the_same_player() {
+    let mut t = TagTrial::new().await;
+    let [actor, target] = t.actors;
+    let reference_actor = t.reference_actors[0];
+    let shot = attempt(&t, 1);
+    let reference_shot = proto::TagAttempt { epoch: score(&t.ra, reference_actor).epoch, ..shot.clone() };
+    let original_identity = t.b.identity.clone();
+    tokio::join!(leave(&mut t.b), leave(&mut t.rb));
+    t.site.release();
+    tokio::join!(t.a.at(t.site.tick), t.ra.at(t.site.tick), t.b_observer.at(t.site.tick));
+    assert!(!t.b_observer.world.entities().any(|id| id == target));
+    assert!(!t.ra.world.entities().any(|id| id == t.reference_actors[1]));
+    let mut replacement = Peer::connect(&mut t.b_process, t.b_address, Role::Player, "right").await;
+    assert_eq!(replacement.identity, original_identity);
+    tokio::join!(queue(&mut t.a, actor, 501, &shot), queue(&mut t.ra, reference_actor, 501, &reference_shot));
+    t.site.release();
+    let (regional, control, ()) =
+        tokio::join!(reply(&mut t.a, 501), reply(&mut t.ra, 501), replacement.at(t.site.tick));
+    assert_eq!(control.status(), ActionStatus::Rejected, "{control:?}");
+    assert_eq!(control.reason, "tag target has left");
+    assert_eq!(regional.status(), control.status(), "{regional:?}");
+    assert_eq!(regional.reason, control.reason);
+    let new_id = replacement.actor(&replacement.identity);
+    assert_ne!(new_id, target);
+    t.site.release();
+    replacement.at(t.site.tick).await;
+    let state = score(&replacement, new_id);
+    assert_eq!((state.times_tagged, state.last_tag_revision), (0, 0));
 }
