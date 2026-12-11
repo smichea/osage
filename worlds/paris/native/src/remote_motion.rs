@@ -24,14 +24,62 @@ struct Track {
     // A reliable enter has a tick but no server wall time; date it at the first datagram.
     entry: Option<(Option<u64>, Transform)>,
     samples: VecDeque<Sample>,
+    delay: PlayoutDelay,
+}
+
+/// Estimate an actor's normal sample interval separately from an outage. Slew towards
+/// its new playout delay so that presentation time never reverses at a packet boundary.
+struct PlayoutDelay {
+    intervals: VecDeque<f64>,
+    since: f64,
+    from: f64,
+    target: f64,
+}
+
+impl Default for PlayoutDelay {
+    fn default() -> Self {
+        Self { intervals: VecDeque::new(), since: 0., from: DELAY, target: DELAY }
+    }
+}
+
+impl PlayoutDelay {
+    fn at(&self, now: f64) -> f64 {
+        let limit = (now - self.since).max(0.) * 0.25;
+        self.from + (self.target - self.from).clamp(-limit, limit)
+    }
+
+    fn observe(&mut self, interval: f64, now: f64) {
+        if !(0.005..=0.750).contains(&interval) {
+            return;
+        }
+        if self.intervals.len() == 5 {
+            self.intervals.pop_front();
+        }
+        self.intervals.push_back(interval);
+        if self.intervals.len() >= 3 {
+            let mut sorted = [0.; 5];
+            let window = &mut sorted[..self.intervals.len()];
+            for (value, gap) in window.iter_mut().zip(&self.intervals) {
+                *value = *gap;
+            }
+            window.sort_by(f64::total_cmp);
+            let median = window[window.len() / 2];
+            self.from = self.at(now);
+            self.since = now;
+            self.target = (median + 0.015).clamp(DELAY, 0.34);
+        }
+    }
 }
 
 impl Track {
-    fn push(&mut self, sample: Sample, tick_seconds: f64) {
+    fn push(&mut self, sample: Sample, tick_seconds: f64, now: f64) {
         if let Some(last) = self.samples.back()
             && (sample.tick <= last.tick || sample.time <= last.time)
         {
             return;
+        }
+        if let Some(last) = self.samples.back() {
+            self.delay.observe(sample.time - last.time, now);
         }
         if let Some((Some(tick), pose)) = self.entry.take()
             && tick < sample.tick
@@ -82,6 +130,7 @@ pub(super) struct RemoteMotion {
     // Largest observed server-minus-local offset gives the least delayed arrival.
     offset: Option<f64>,
     latest: Option<(u64, f64)>,
+    server_now_at_receive: f64,
     tracks: HashMap<u64, Track>,
 }
 
@@ -96,6 +145,7 @@ impl RemoteMotion {
             self.latest = Some((tick, stamp));
             self.offset = Some(self.offset.map_or(stamp - local, |old| old.max(stamp - local)));
         }
+        self.server_now_at_receive = local + self.offset.unwrap_or(0.);
         stamp
     }
 
@@ -116,7 +166,8 @@ impl RemoteMotion {
     }
 
     pub fn push(&mut self, id: u64, tick: u64, stamp: f64, pose: Transform) {
-        self.tracks.entry(id).or_default().push(Sample { tick, time: stamp, pose }, self.tick_seconds);
+        let now = self.server_now_at_receive;
+        self.tracks.entry(id).or_default().push(Sample { tick, time: stamp, pose }, self.tick_seconds, now);
     }
 
     pub fn leave(&mut self, id: u64) {
@@ -124,7 +175,9 @@ impl RemoteMotion {
     }
 
     pub fn at(&self, id: u64, local: f64) -> Option<Transform> {
-        self.tracks.get(&id)?.at(local + self.offset.unwrap_or(0.) - DELAY)
+        let track = self.tracks.get(&id)?;
+        let now = local + self.offset.unwrap_or(0.);
+        track.at(now - track.delay.at(now))
     }
 }
 
@@ -213,6 +266,38 @@ mod tests {
     }
 
     #[test]
+    fn sparse_updates_adapt_playout_without_reversing_time_or_extending_prediction() {
+        let mut motion = RemoteMotion::new(30);
+        let mut last_view = -1.;
+        for frame in 0_u32..=240 {
+            let local = f64::from(frame) / 60.;
+            if frame % 18 == 0 {
+                let tick = frame / 2;
+                let stamp = motion.observe(tick.into(), 10_000_000 + 50_000 * u64::from(frame) / 3, local);
+                motion.push(7, tick.into(), stamp, pose(local as f32, 0.));
+            }
+            let track = &motion.tracks[&7];
+            let now = local + motion.offset.unwrap();
+            let view = now - track.delay.at(now);
+            assert!(view > last_view);
+            last_view = view;
+        }
+        let track = &motion.tracks[&7];
+        assert!((track.delay.at(14.) - 0.315).abs() < 1e-5);
+        let latest = track.samples.back().unwrap().pose.translation.x;
+        assert!((motion.at(7, 6.).unwrap().translation.x - latest - 0.1).abs() < 1e-5);
+        for (tick, time_us) in [(180, 6_000_000), (189, 6_300_000)] {
+            let stamp = motion.observe(tick, 10_000_000 + time_us, time_us as f64 * 1e-6);
+            motion.push(7, tick, stamp, pose(latest, 0.));
+        }
+        assert_eq!(motion.at(7, 7.).unwrap().translation.x, latest);
+        motion.leave(7);
+        motion.enter(7, None, pose(40., 0.));
+        assert_eq!(motion.tracks[&7].delay.at(14.), DELAY);
+        assert_eq!(motion.at(7, 15.).unwrap().translation.x, 40.);
+    }
+
+    #[test]
     fn leave_reentry_does_not_cross_the_gap_or_replay_a_late_pose() {
         let mut motion = RemoteMotion::new(30);
         motion.observe(60, 2_000_000, 2.);
@@ -231,3 +316,6 @@ mod tests {
         assert_eq!(motion.at(7, 3.).unwrap().translation.x, 40.);
     }
 }
+
+#[cfg(test)]
+mod replay;

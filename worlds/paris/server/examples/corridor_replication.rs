@@ -4,6 +4,8 @@
 //! Player and observer SDK sessions on a populated Grenelle visit. Driven by check-replication.py.
 #[path = "support/observer_wire.rs"]
 mod observer_wire;
+#[path = "support/passer_poses.rs"]
+mod passer_poses;
 #[path = "../src/visit.rs"]
 mod visit;
 
@@ -44,11 +46,15 @@ struct Measured<W> {
     samples: Samples,
     globals: observer_wire::Globals,
     manifest: [u8; 32],
+    trace: Option<passer_poses::Trace>,
 }
 
 impl<W: WorldModule> Plugin for Measured<W> {
     fn build(&self, app: &mut App) {
         self.world.build(app);
+        if let Some(trace) = &self.trace {
+            trace.install(app);
+        }
         if self.world.spatial_interest().is_some() {
             self.globals.install(app, self.manifest);
         }
@@ -79,10 +85,16 @@ impl<W: WorldModule> WorldModule for Measured<W> {
     }
 }
 
-fn start<W: WorldModule>(world: W, samples: Samples, globals: observer_wire::Globals, manifest: [u8; 32]) {
+fn start<W: WorldModule>(
+    world: W,
+    samples: Samples,
+    globals: observer_wire::Globals,
+    manifest: [u8; 32],
+    trace: Option<passer_poses::Trace>,
+) {
     std::thread::spawn(move || {
         let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
-        osage_server::cli::run_with(Measured { world, samples, globals, manifest }, config, [])
+        osage_server::cli::run_with(Measured { world, samples, globals, manifest, trace }, config, [])
             .expect("gateway and region");
     });
 }
@@ -134,6 +146,7 @@ async fn session_run(
     phase: Duration,
     route: &[[f32; 2]],
     globals: Option<observer_wire::Globals>,
+    trace: Option<passer_poses::Trace>,
 ) -> Result<Value> {
     let mut audit = globals.map(|globals| (globals, observer_wire::Audit::default()));
     let (welcome, mut tx, mut rx) = session.split();
@@ -207,7 +220,9 @@ async fn session_run(
                         Some(server_message::Message::State(state)) => Some(state.tick),
                         _ => None,
                     };
-                    for event in world.apply(&frame) {
+                    let events = world.apply(&frame);
+                    if let Some(trace) = &trace {trace.received(name, &frame, &events, &world);}
+                    for event in events {
                         match event {
                             WorldEvent::Entered(id) if is_passer(&world, id) => {
                                 passers.entry(id).or_default().since.get_or_insert(at);
@@ -298,12 +313,14 @@ async fn main() -> Result<()> {
         door: Some(DoorStore::open(dir.path().join("door.json"))?.at_hinge(visit.hinge)),
         manifest_sha256: Some(visit.digest),
     };
+    let trace_path = std::env::var_os("OSAGE_PASSER_TRACE");
+    let trace = trace_path.as_ref().map(|_| passer_poses::Trace::default());
     let samples = Samples::default();
     let globals = observer_wire::Globals::default();
     if scope == "spatial" {
-        start(SpatialParis(world), samples.clone(), globals.clone(), visit.digest);
+        start(SpatialParis(world), samples.clone(), globals.clone(), visit.digest, trace.clone());
     } else {
-        start(world, samples.clone(), globals.clone(), visit.digest);
+        start(world, samples.clone(), globals.clone(), visit.digest, trace.clone());
     }
     let url = "ws://127.0.0.1:7878";
     let endpoint = tokio::time::timeout(Duration::from_secs(60), async {
@@ -329,14 +346,18 @@ async fn main() -> Result<()> {
     let start = Instant::now() + Duration::from_secs(3);
     let route = Arc::new(route);
     let mut readers = tokio::task::JoinSet::new();
-    for (peer, role) in peers {
+    for (index, (peer, role)) in peers.into_iter().enumerate() {
+        let poses = if index == 0 { trace.clone() } else { None };
         let route = Arc::clone(&route);
         let observed = (scope == "spatial" && role == Role::Observer).then(|| globals.clone());
-        readers.spawn(async move { session_run(peer, role, start, phase, &route, observed).await });
+        readers.spawn(async move { session_run(peer, role, start, phase, &route, observed, poses).await });
     }
     let mut sessions = Vec::new();
     while let Some(result) = readers.join_next().await {
         sessions.push(result??);
+    }
+    if let (Some(trace), Some(path)) = (trace, trace_path) {
+        trace.write(path.into())?;
     }
     sessions.sort_by_key(|s| s["session"].as_u64());
     let samples = samples.0.lock().unwrap();
