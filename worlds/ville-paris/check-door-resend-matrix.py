@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -92,6 +93,32 @@ def trial(world, built, server, manifest, output, mode, transport, arm, assets):
     subprocess.run([sys.executable, world / "check-door-walk-bytes.py", output, output / "walk-bytes.json"], check=True)
 
 
+def approach_evidence(output):
+    """Count distinct executed walker inputs, including neutral ones, across the whole visit."""
+    paths = [output / name for name in ("network.json", "region.log")]
+    if not all(path.is_file() for path in paths):
+        return {}
+    network = json.loads(paths[0].read_bytes())
+    started, ended = (network.get(key) for key in ("probe_start_ns", "probe_end_ns"))
+    session = None
+    actors = set()
+    sequences = set()
+    with paths[1].open() as region:
+        for line in region:
+            if "session joined" in line and "who=courtyard-walker " in line:
+                session = re.search(r"session=(\d+)", line)[1]
+            elif session and f'stage="gateway" session={session} ' in line:
+                actors.add(re.search(r" actor=(\d+)", line)[1])
+            elif 'osage_door_motion: stage="step"' in line:
+                match = re.search(r" actor=(\d+) seq=(\d+)", line)
+                if match and match[1] in actors:
+                    sequences.add((match[1], int(match[2])))
+    approach = output / "approach.json"
+    return dict(probe_wall_ms=(ended-started)/1e6 if started is not None and ended is not None else None,
+                completed_waypoints=len(json.loads(approach.read_bytes())) if approach.is_file() else 0,
+                region_applied_distinct_walker_inputs=len(sequences), observed_walker_actors=sorted(actors))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("built_root", "server", "manifest", "output"):
@@ -123,6 +150,7 @@ def main():
                 except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                     row["error"] = str(exc)
                     print(f"{name} failed: {exc}", file=sys.stderr, flush=True)
+                row.update(approach_evidence(output))
                 write(report_file, report)
     return int(any(not cell["complete"] for cell in report["trials"]))
 
