@@ -127,6 +127,8 @@ Six packaging trials used those original and edited exports as inputs. An existi
 
 ### Provenance of the two planning inputs
 
+The branch consolidation at `ff30aca` includes all nine remote branch tips and all local development branches. The local archive `backup/ville-paris-before-publication` preserves one historical commit, `a6e7f68`. The publication in `da28bd2` already reproduced 338 of the archive's 348 changed paths exactly. Review of the ten remaining versions found their code in the current tree or its history. The six paths now absent belonged to the earlier standalone object-check workspace, whose test moved into [paris-soundscape](../tools/paris-soundscape/tests/object_format.rs). A trial merge into main reported 28 conflicts. Keep the archive for provenance.
+
 The local pre-merge backup's untracked-files commit `dcf53cf` contains both documents cited in the original review. In the maintainer's checkout, use `git show dcf53cf:design/10-road-to-the-bar.md` for the horizon proposal and `git show dcf53cf:research/13-aholo3d.md` for the Gaia and Grenelle studies. Their blob IDs are `f5a7ea9e25646204f26a699bcb66552f617253fb` and `34498afd6fe262729018e64388f090e653e7db6e`, respectively. A fresh clone of the public branches needs a separately supplied copy. The horizon document identifies itself as a proposal dated 29 November. Its trial numbers and estimates need their own receipts or maintainer decisions. For the current network assignment the implementable contract and acceptance sequence are in the [Q14 region interest study](q14-region-interest.md).
 
 ### Reconnect while the gateway still holds the previous identity
