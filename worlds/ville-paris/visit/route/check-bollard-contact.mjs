@@ -7,6 +7,7 @@ import {dirname, join} from 'node:path';
 import * as THREE from 'three';
 import {installBollard} from './bollard-view.js';
 import {createWalker} from './walker.js';
+import {WalkPrediction} from './prediction.js';
 
 const path = process.argv[2], root = dirname(dirname(path));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -59,6 +60,46 @@ assert(absent.base.z>.7 && absent.end.z>.7);
 assert.deepEqual(down.rays,reentered.rays);
 for(const k of ['base','end']) assert(Math.abs(down[k].z-reentered[k].z)<.03);
 assert.throws(()=>update({...row(true),model:'0'.repeat(64)}));
+// Replay the numbered strides through the production predictor, starting each path
+// at its real SDK pose. Measure before the ordinary reconciliation for that ACK.
+let paired;
+if (process.argv[3]) {
+  const lines = (await readFile(process.argv[3],'utf8')).split('\n');
+  const traces = lines.filter(line=>line.includes('bollard_trace ')).map(line=>JSON.parse(line.split('bollard_trace ')[1]));
+  const seen = new Set();
+  paired = [];
+  const pose = value => {
+    assert(Number.isSafeInteger(value.applied) && [value.x,value.y,value.z].every(Number.isFinite));
+    return {...value,applied:BigInt(value.applied)};
+  };
+  for (const trace of traces) {
+    assert.equal(trace.manifest,digest(raw));
+    assert([0,1,2].includes(trace.stage));
+    const off = [0,.7].find(v=>Math.abs(v-trace.offset_m)<1e-6);
+    assert.notEqual(off,undefined);
+    const key = trace.stage+'/'+off;
+    assert(!seen.has(key));
+    seen.add(key);
+    update(row(trace.stage!==0));
+    const predictor = new WalkPrediction(walker,1n,pose(trace.start));
+    const checkpoints = [];
+    for (const [i, end] of trace.acks.entries()) {
+      const authoritative = pose(end);
+      const steps = Number(authoritative.applied-predictor.applied);
+      assert.equal(steps,[24,24,24,14][i]);
+      for (let j=0; j<steps; j++) predictor.step({right:0,forward:-1,heading:0});
+      const predicted = predictor.position;
+      const delta = ['x','y','z'].map(k=>predicted[k]-end[k]);
+      assert(delta.every(Number.isFinite));
+      checkpoints.push({applied:end.applied,delta_m:delta,distance_m:Math.hypot(...delta)});
+      predictor.reconcile(authoritative);
+      assert.deepEqual(['x','y','z'].map(k=>predictor.position[k]),['x','y','z'].map(k=>end[k]));
+    }
+    assert.equal(checkpoints.length,4);
+    paired.push({stage:trace.stage,offset_m:off,checkpoints});
+  }
+  assert.equal(seen.size,6);
+}
 scope.abort();
 assert(!scene.getObjectByName(spec.id));
-console.log(JSON.stringify({manifest:digest(raw),anchored:old,detached:down,absent,restored:reentered},null,2));
+console.log(JSON.stringify({manifest:digest(raw),anchored:old,detached:down,absent,restored:reentered,paired},null,2));
