@@ -6,27 +6,42 @@ use osage_world_paris::handoff::WalkerCoordinator;
 
 pub(super) fn administer(command: &str, arguments: &[String]) -> Result<()> {
     match (command, arguments) {
-        ("transfer-walker", [journal, from, to, actor, principal, capture]) => {
-            WalkerCoordinator::request(
-                journal.into(),
-                from,
-                to,
-                actor.parse().context("invalid actor ID")?,
-                principal,
-                capture.parse().context("invalid capture tick")?,
-            )?;
+        ("transfer-walker", [journal, from, to, actor, principal, capture, epoch @ ..]) if epoch.len() <= 1 => {
+            let actor = actor.parse().context("invalid actor ID")?;
+            let capture = capture.parse().context("invalid capture tick")?;
+            if let Some(epoch) = epoch.first() {
+                WalkerCoordinator::request_at_epoch(
+                    journal.into(),
+                    from,
+                    to,
+                    actor,
+                    principal,
+                    capture,
+                    epoch.parse().context("invalid owner epoch")?,
+                )?;
+            } else {
+                WalkerCoordinator::request(journal.into(), from, to, actor, principal, capture)?;
+            }
         }
-        ("commit-walker", [journal, first]) => {
-            let epoch = WalkerCoordinator::commit(journal.into(), first.parse().context("invalid first target tick")?)?;
+        ("commit-walker", [journal, first, epoch @ ..]) if epoch.len() <= 1 => {
+            let first = first.parse().context("invalid first target tick")?;
+            let epoch = match epoch.first() {
+                Some(expected) => WalkerCoordinator::commit_at_epoch(
+                    journal.into(),
+                    first,
+                    expected.parse().context("invalid owner epoch")?,
+                )?,
+                None => WalkerCoordinator::commit(journal.into(), first)?,
+            };
             println!("{epoch}");
         }
         ("walker-transfer-status", [journal]) => {
             println!("{}", WalkerCoordinator::status(journal.into())?);
         }
         ("transfer-walker", _) => {
-            bail!("usage: paris-server transfer-walker JOURNAL FROM TO ACTOR PRINCIPAL CAPTURE_TICK")
+            bail!("usage: paris-server transfer-walker JOURNAL FROM TO ACTOR PRINCIPAL CAPTURE_TICK [EXPECTED_EPOCH]")
         }
-        ("commit-walker", _) => bail!("usage: paris-server commit-walker JOURNAL FIRST_TARGET_TICK"),
+        ("commit-walker", _) => bail!("usage: paris-server commit-walker JOURNAL FIRST_TARGET_TICK [EXPECTED_EPOCH]"),
         _ => bail!("usage: paris-server walker-transfer-status JOURNAL"),
     }
     Ok(())
