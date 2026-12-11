@@ -25,6 +25,7 @@ async function observe(){
   const {createFileRegistry,fromBinary}=await import('@bufbuild/protobuf');
   const {Vector3}=await import('three');
   const p=window.doorRead={states:[],clicks:[],answers:[]};
+  const now=()=>performance.timeOrigin+performance.now();
   let registry,entity;
   const deliver=Session.prototype.deliver,apply=World.prototype.apply;
   Session.prototype.deliver=function(packet){
@@ -32,10 +33,11 @@ async function observe(){
       const files=this.welcome.schemas.descriptors.file;
       registry=createFileRegistry(files.find(f=>f.package==='paris.v1'),name=>files.find(f=>f.name===name));
     }
+    p.transport=this.transport;
     const m=packet.message;
     if(m.case==='actionResult'){
       const row=m.value,s=row.status===1&&fromBinary(registry.getMessage('paris.v1.DoorState'),row.result);
-      p.answers.push({id:String(row.requestId),status:row.status,revision:s&&String(s.revision),open:s&&s.open});
+      p.answers.push({atUnixMs:now(),id:String(row.requestId),status:row.status,revision:s&&String(s.revision),open:s&&s.open});
     }
     return deliver.call(this,packet);
   };
@@ -46,9 +48,15 @@ async function observe(){
       const s=this.get(e.entity,'paris.door/1',registry.getMessage('paris.v1.DoorState'));
       if(!s)continue;
       entity=e.entity;
-      p.states.push({entity:String(entity),id:s.id,open:s.open,revision:String(s.revision),owner:s.ownerRegion,
+      p.states.push({atUnixMs:now(),entity:String(entity),id:s.id,open:s.open,revision:String(s.revision),owner:s.ownerRegion,
         epoch:String(s.ownerEpoch),message:packet.message.case,snapshot_tick:packet.message.value?.snapshotTick?.toString()??null,
         observed_world_tick:String(this.tick)});
+    }
+    if(p.networkActor!==undefined && registry && result.some(e=>e.entity===p.networkActor)){
+      const rev=this.get(p.networkActor,'paris.walk_pose/1',registry.getMessage('paris.v1.WalkPose'));
+      const feet=rev??this.get(p.networkActor,types.transform,components.TransformSchema)?.translation;
+      if(feet && p.networkRemote.length<8192)p.networkRemote.push({atUnixMs:now(),tick:String(this.tick),
+        applied:rev?String(rev.applied):null,feet:[feet.x,feet.y,feet.z]});
     }
     if(entity!==undefined){
       const t=this.get(entity,types.transform,components.TransformSchema)?.translation;
@@ -79,8 +87,11 @@ async function observe(){
   });
 }
 const live=process.env.OSAGE_LIVE_DOOR_AUDIO?(await import('./live-door-audio.mjs')).liveDoorAudio(geometry,process.env.OSAGE_LIVE_DOOR_AUDIO,out,digest):undefined;
+const networkMode=process.env.OSAGE_DOOR_NETWORK;
+const network=networkMode?(await import('./door-network-observer.mjs')).createNetworkObserver(networkMode):undefined;
+const transport=networkMode?process.env.OSAGE_DOOR_TRANSPORT:'websocket';
 const contactMode=process.env.OSAGE_DOOR_COLLISION;
-const contact=contactMode?(await import('./door-contact-observer.mjs')).doorContactObserver(contactMode):undefined;
+const contact=contactMode&&!networkMode?(await import('./door-contact-observer.mjs')).doorContactObserver(contactMode):undefined;
 const tabs=[];
 async function state(tab,revision){
   await tab.waitFor("doorRead.states.at(-1)?.revision==="+JSON.stringify(String(revision)));
@@ -99,11 +110,12 @@ async function capture(tab,label){
 async function visit(){
   // The reader joins first; the writer's ordinary foreground page performs the walk.
   const reader=await openTab(debug);tabs.push(reader);
-  await enter(reader,creds[1],false,site,gateway,undefined,observe);
-  const writer=await openTab(debug,live?.event??contact?.event);tabs.push(writer);
+  await enter(reader,creds[1],false,site,networkMode?process.env.OSAGE_OPERATOR_GATEWAY:gateway,undefined,observe,transport);
+  const writer=await openTab(debug,live?.event??contact?.event??network?.event);tabs.push(writer);
   if(live)await live.install(writer);
   if(contact)await contact.start(writer);
-  await enter(writer,creds[0],contactMode==='worker',site,gateway,undefined,observe);
+  if(network)await network.start(writer);
+  await enter(writer,creds[0],(networkMode??contactMode)==='worker',site,gateway,undefined,observe,transport);
   await writer.evaluate('('+installPixelProbe.toString()+')()');
   await writer.waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
   const marks=[];
@@ -115,6 +127,12 @@ async function visit(){
     await walk.aim([door.target[0],door.target[2]]);
   }finally{await walk.keys([]);}
   await pause(450);
+  if(network){
+    const {exerciseDoorNetwork}=await import('./check-door-network.mjs');
+    await exerciseDoorNetwork({walker:writer,operator:reader,walk,observer:network,door,geometry,out,
+      state,mode:networkMode,transport,region,manifest:digest});
+    return;
+  }
   async function toggle(revision) {
     await writer.evaluate("document.querySelector('#door-action').scrollIntoView({block:'center'})");
     await writer.waitFor("!document.querySelector('#door-action').disabled");

@@ -74,11 +74,11 @@ export async function click(tab,sel){
   const pos=await tab.evaluate('(()=>{const r=document.querySelector('+JSON.stringify(sel)+').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
   for(const type of ['mousePressed','mouseReleased'])await tab.call('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...pos});
 }
-export async function enter(tab,token,worker,site,gateway,condition,extra){
+export async function enter(tab,token,worker,site,gateway,condition,extra,transport='websocket'){
   await tab.call('Page.enable');
   await tab.call('Emulation.setDeviceMetricsOverride',{width:480,height:360,deviceScaleFactor:1,mobile:false});
   const url=new URL('/route.html',site);
-  url.search=new URLSearchParams({world:gateway,transport:'websocket'});
+  url.search=new URLSearchParams({world:gateway,transport});
   if(condition)url.searchParams.set('condition',condition);
   if(worker)url.searchParams.set('walk-worker','1');
   await tab.call('Page.navigate',{url:url.href});
