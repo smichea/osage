@@ -53,7 +53,7 @@ function tick() {
         const id=cadence.advance(from,prediction.position,input.forward || input.right);
         if (id && footstepLink.pending.size<32) {
           footstepLink.pending.add(id);
-          footstepLink.port.postMessage({id,speed:cadence.speed,generation:footstepLink.generation,
+          footstepLink.port.postMessage({id,speed:cadence.speed,material:cadence.material,generation:footstepLink.generation,
             atUnixMs:performance.timeOrigin+performance.now()});
         }
       }

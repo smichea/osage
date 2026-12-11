@@ -6,7 +6,7 @@ export const stepTime = 1 / 60;
 // positions can change both position and distance without the walker taking a new step.
 export class FootstepCadence {
   constructor() { this.reset(); }
-  reset() { this.metres=0; this.id=0; this.speed=0; }
+  reset() { this.metres=0; this.id=0; this.speed=0; this.material='asphalt'; }
   advance(before, after, walking) {
     if (!walking || !after.grounded) return 0;
     const distance=Math.hypot(after.x-before.x,after.z-before.z);
@@ -15,6 +15,9 @@ export class FootstepCadence {
     if (this.metres < 0.75) return 0;
     this.metres -= 0.75;
     this.speed=distance/stepTime;
+    // The actual supporting shape at the strike owns its sound. Unlabelled
+    // contacts and older visits keep the original asphalt voice.
+    this.material=after.footstepMaterial==='paving' ? 'paving' : 'asphalt';
     return ++this.id;
   }
 }

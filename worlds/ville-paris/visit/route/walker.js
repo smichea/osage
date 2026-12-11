@@ -15,10 +15,10 @@ export async function createWalker(path, mesh) {
   await RAPIER.init();
   const world = new RAPIER.World({x:0, y:-9.81, z:0});
   world.timestep = stepTime;
-  const owners = new Map();
+  const surfaces = new Map();
   for (const shape of mesh.shapes) {
     const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(shape.positions), new Uint32Array(shape.indices));
-    owners.set(world.createCollider(desc).handle, shape.name);
+    surfaces.set(world.createCollider(desc).handle, shape);
   }
   const [x,z] = path.route[0].xz;
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, (path.route[0].y ?? 0)+foot+.008, z));
@@ -38,7 +38,7 @@ export async function createWalker(path, mesh) {
     // coplanar triangles. Certify every witness against the actual supporting plane.
     const p=body.translation(), ray=new RAPIER.Ray(p,{x:0,y:-1,z:0});
     const floor=world.castRayAndGetNormal(ray,foot+.09,true,undefined,undefined,capsule,body);
-    if (!floor || floor.normal.y<=climb || owners.get(floor.collider.handle)!=='collider/road') return null;
+    if (!floor || floor.normal.y<=climb || surfaces.get(floor.collider.handle)?.name!=='collider/road') return null;
     const n=floor.normal, y=p.y-floor.toi;
     for (const hit of hits) {
       const w=hit.witness1;
@@ -52,7 +52,10 @@ export async function createWalker(path, mesh) {
 
   function supportAt(position) {
     const ray = new RAPIER.Ray(position,{x:0,y:-1,z:0});
-    return world.castRay(ray,foot+.09,true,undefined,undefined,capsule,body);
+    const hit=world.castRay(ray,foot+.09,true,undefined,undefined,capsule,body);
+    const surface=hit && surfaces.get(hit.collider.handle);
+    return {support:surface?.name ?? null,footstepMaterial:surface?.footstepMaterial,
+            clearance:hit ? hit.toi-foot : null};
   }
   let motion, feet;
   function move(dx, dz) {
@@ -64,12 +67,11 @@ export async function createWalker(path, mesh) {
       const mid = {x:(feet.x+shared.x)/2,y:(feet.y+shared.y)/2+foot,z:(feet.z+shared.z)/2};
       const shell = new RAPIER.Capsule(halfSegment+Math.abs(shared.y-feet.y)/2,radius+margin/2+.008);
       const other = world.intersectionWithShape(mid,{x:0,y:0,z:0,w:1},shell,undefined,undefined,capsule,body,
-        c=>owners.get(c.handle)!=='collider/road' && owners.get(c.handle)!=='grenelle-bollard');
+        c=>surfaces.get(c.handle)?.name!=='collider/road' && surfaces.get(c.handle)?.name!=='grenelle-bollard');
       if (!other) {
         reset(shared);
-        const hit = supportAt(body.translation());
-        return {...feet,grounded:Boolean(hit),support:hit ? owners.get(hit.collider.handle) : null,
-                clearance:hit ? hit.toi-foot : null};
+        const contact = supportAt(body.translation());
+        return {...feet,grounded:contact.clearance!==null,...contact};
       }
     }
     downward = Math.max(downward - 9.81 * stepTime, -30);
@@ -97,11 +99,9 @@ export async function createWalker(path, mesh) {
     if (grounded) downward = -.6;
     const position = body.translation();
     // Identify the supporting mesh from the foot axis after the capsule's actual sweep.
-    const hit = supportAt(position);
+    const contact = supportAt(position);
     feet = {x:position.x, y:position.y-foot, z:position.z};
-    return {...feet, grounded,
-            support:hit ? owners.get(hit.collider.handle) : null,
-            clearance:hit ? hit.toi-foot : null};
+    return {...feet,grounded,...contact};
   }
   for (let i=0; i<12; i++) move(0,0);
   function reset(nextFeet) {
@@ -120,7 +120,7 @@ export async function createWalker(path, mesh) {
       place(position, rotation) {
         if (!collider) {
           collider = world.createCollider(desc);
-          owners.set(collider.handle, name);
+          surfaces.set(collider.handle, {name});
         }
         collider.setTranslation(position);
         collider.setRotation(rotation);
@@ -128,7 +128,7 @@ export async function createWalker(path, mesh) {
       },
       hide() {
         if (!collider) return;
-        owners.delete(collider.handle);
+        surfaces.delete(collider.handle);
         world.removeCollider(collider, true);
         collider = undefined;
         world.updateSceneQueries();

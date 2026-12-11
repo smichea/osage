@@ -44,11 +44,10 @@ async function start() {
     ++soundGeneration;
     thread?.footsteps(soundGeneration,audible() ? g=>audio.workerPort(g) : undefined);
   }
-  function strike(id,speed) { if(id && audible()) audio.strike(id,speed); }
   function stepSound(before,after,moving) {
     if(!audible()) return;
     const id=cadence.advance(before,after,moving);
-    if(id) strike(id,cadence.speed);
+    if(id) audio.strike(id,cadence.speed,cadence.material);
   }
   function setSound(enabled) {
     soundEnabled=enabled;
