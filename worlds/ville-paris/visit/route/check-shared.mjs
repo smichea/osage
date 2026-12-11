@@ -278,6 +278,20 @@ await closePage(reload);
   assert(body.y>0 && body.y<.5);
   prediction.step({...neutral,forward:1});
   assert.equal(prediction.pending.length,4);
+
+  // The horizontal stop is acknowledged while the corrected capsule is airborne.
+  // It must continue settling the vertical body before it may go quiet.
+  const falling=new WalkPrediction(walker,5n,{applied:0n,x:0,y:.4,z:0},{confirmedIdle:true});
+  falling.step(neutral);
+  falling.reconcile({applied:1n,x:0,y:.4,z:0});
+  falling.step(neutral);
+  assert(!falling.position.grounded && falling.pending.length===1);
+  for(let i=0;i<12;i++) falling.step(neutral);
+  assert(falling.position.grounded && falling.position.y===0);
+  const retained=falling.pending.length;
+  falling.step(neutral);
+  assert.equal(falling.pending.length,retained);
+
 }
 
 const hash = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
