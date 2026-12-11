@@ -25,16 +25,23 @@ def encoded(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
 
 
-def walk_grid(route, contact):
-    """Sample the upper skin of the road and quay colliders in the walking corridor."""
+def walk_grid(route, contact, full_support=False):
+    """Sample the upper skin of the road and quay colliders on a route-aligned grid."""
     cell = 0.25
     nodes = route["route"]
     points = [node["xz"] for node in nodes]
-    margin = route["width_m"] / 2 + cell
-    origin = [math.floor((min(p[i] for p in points) - margin) / cell) * cell for i in (0, 1)]
-    columns, rows = [math.ceil((max(p[i] for p in points) + margin - origin[i]) / cell) for i in (0, 1)]
-    heights = [float("nan")] * (columns * rows)
     names = {"collider/" + name for name in route["support_ids"]}
+    extent = points
+    if full_support:
+        extent = points.copy()
+        for shape in contact["shapes"]:
+            if shape["name"] in names:
+                coords = iter(shape["positions"])
+                extent.extend((x, z) for x, _, z in zip(coords, coords, coords, strict=True))
+    margin = route["width_m"] / 2 + cell
+    origin = [math.floor((min(p[i] for p in extent) - margin) / cell) * cell for i in (0, 1)]
+    columns, rows = [math.ceil((max(p[i] for p in extent) + margin - origin[i]) / cell) for i in (0, 1)]
+    heights = [float("nan")] * (columns * rows)
     found = set()
     for shape in contact["shapes"]:
         if shape["name"] not in names:
@@ -147,8 +154,10 @@ def load_grid(index, key, output):
         return None
 
 
-def grid_files(output, files, route, contact_bytes):
+def grid_files(output, files, route, contact_bytes, full_support=False):
     deps = [RECIPE, sys.version, sys.platform, machine(), *(files[k]["sha256"] for k in ("visual", "route", "contact"))]
+    if full_support:
+        deps.append("full-walk-support")
     key = hashlib.sha256(encoded(deps)).hexdigest()
     root = output.resolve()
     index = root.parent / f".{root.name}-walk-cache" / f"{key}.json"
@@ -158,7 +167,7 @@ def grid_files(output, files, route, contact_bytes):
     contact = json.loads(contact_bytes)
     if contact["scene_sha256"] != files["visual"]["sha256"]:
         raise ValueError("Route, contact and visual revisions differ")
-    header, heights, hinge = walk_grid(route, contact)
+    header, heights, hinge = walk_grid(route, contact, full_support=full_support)
     result = {"walkHeader": immutable(output, "objects", ".json", header),
               "walkHeights": immutable(output, "objects", ".bin", heights)}
     record = {"key": key, "hinge": hinge, **{k: v["sha256"] for k, v in result.items()}}
@@ -170,7 +179,7 @@ def grid_files(output, files, route, contact_bytes):
     return result, hinge
 
 
-def build(route_dir, output):
+def build(route_dir, output, full_support=False):
     files = {}
     inputs = {}
     for role, file in (("visual", "route.glb"), ("route", "route-path.json"), ("contact", "contact.json")):
@@ -183,7 +192,7 @@ def build(route_dir, output):
         raise ValueError("Route, contact and visual revisions differ")
     door = Path(__file__).with_name("visit") / "door.json"
     spec = json.loads(door.read_bytes())
-    grid, hinge = grid_files(output, files, route, inputs["contact"])
+    grid, hinge = grid_files(output, files, route, inputs["contact"], full_support)
     files.update(grid)
     for key in ("eye", "target"):
         spec[key] = [at - old + new for at, old, new in zip(spec[key], spec["hinge"], hinge, strict=True)]
@@ -201,5 +210,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("route_dir", type=Path)
     parser.add_argument("bundle_dir", type=Path)
+    parser.add_argument("--full-walk-support", action="store_true", help="Include the full extents of the route’s declared ground colliders in the walk grid")
     args = parser.parse_args()
-    print(build(args.route_dir, args.bundle_dir))
+    print(build(args.route_dir, args.bundle_dir, args.full_walk_support))
