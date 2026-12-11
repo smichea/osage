@@ -140,6 +140,18 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
             println!("completed {epoch}/{count} crossings, tick {}, input {applied}", site.tick);
         }
     }
+    // Query executed ownership after the run, once early, halfway through and at the final cut.
+    let snapshot = fs::read(&site.record).unwrap();
+    for source_epoch in [1, count.div_ceil(2), count] {
+        let capture = first_capture + 3 * (source_epoch - 1);
+        let (source, target) = if source_epoch % 2 == 1 { ("A", "B") } else { ("B", "A") };
+        for (tick, owner, epoch) in [(capture + 1, source, source_epoch), (capture + 2, target, source_epoch + 1)] {
+            let result: serde_json::Value =
+                serde_json::from_str(&site.run("walker-owner-at", &[&actor_id, &tick.to_string()])).unwrap();
+            assert_eq!(result, serde_json::json!({"actor": actor, "tick": tick, "owner": owner, "epoch": epoch}));
+        }
+    }
+    assert_eq!(fs::read(&site.record).unwrap(), snapshot);
     println!(
         "{count} physical crossings and ownership decisions, {} ticks compared, actor {actor}, original session {local_session}, resident {}, final tick {}, last input {applied}, minimum signed side margin {closest:.6} m",
         count * 3,
