@@ -3,6 +3,7 @@
 """Probe the Grenelle junction and exercise the Paris world's fixed-tick patrols."""
 
 import argparse
+from collections import defaultdict
 import hashlib
 import json
 import math
@@ -64,7 +65,51 @@ def common_endpoint(roads, ids):
     return junction
 
 
-def measure(path, executable):
+def height_coverage(directories, frame, nodes):
+    samples = defaultdict(dict)
+    sources = {}
+    for directory in directories:
+        if not directory.is_dir():
+            raise FileNotFoundError(directory)
+        for path in sorted(directory.glob("*.json")):
+            raw = path.read_bytes()
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                continue
+            observations = []
+            for row in data.get("elevations", []):
+                for reading in row.get("measures", []):
+                    if " - MNT - " in reading["title"] and reading["z"] > -9999:
+                        observations.append(("terrain", (row["lon"], row["lat"]), reading["z"]))
+            if path.name.startswith("municipal-etiquettes-"):
+                for row in data["results"]:
+                    at = row["geo_point_2d"]
+                    observations.append(("city_level", (at["lon"], at["lat"]), row["altitude_en_metre"]))
+            if path.name == "road-axis.json":
+                for road in data["features"]:
+                    observations.extend(("road_axis", (lon, lat), z) for lon, lat, z in road["geometry"]["coordinates"])
+            if observations:
+                key = str(path)
+                sources[key] = hashlib.sha256(raw).hexdigest()
+                for kind, ll, z in observations:
+                    samples[kind].setdefault(ll, (z, key))
+
+    if not samples:
+        raise ValueError("No ground observations in the supplied source directories")
+    coverage = {}
+    for name, node in nodes.items():
+        rows = {}
+        for kind, locations in samples.items():
+            by_distance = sorted((math.dist(node, project(ll, frame)), ll, z, key) for ll, (z, key) in locations.items())
+            distance, ll, z, key = by_distance[0]
+            rows[kind] = dict(distinct_locations=len(locations), within_10m=sum(d <= 10 for d, *_ in by_distance),
+                              within_20m=sum(d <= 20 for d, *_ in by_distance), nearest_distance_m=distance,
+                              nearest_lon_lat=ll, nearest_height_m=z, nearest_source=key)
+        coverage[name] = rows
+    return dict(sources=sources, nodes=coverage)
+
+
+def measure(path, executable, altimetry):
     def sha(data):
         return hashlib.sha256(data).hexdigest()
 
@@ -151,7 +196,7 @@ def measure(path, executable):
         raise ValueError(f"Known bridge control crossed by {bridge['crossed']} of {COUNT} walkers")
     with executable.open("rb") as binary:
         simulation_sha = hashlib.file_digest(binary, "sha256").hexdigest()
-    return dict(manifest_sha256=digest, reference_sha256=sha(block_bytes), seed=SEED, requested=COUNT,
+    receipt = dict(manifest_sha256=digest, reference_sha256=sha(block_bytes), seed=SEED, requested=COUNT,
                 simulation_sha256=simulation_sha,
                 radius_m=RADIUS, machine=platform.node(), axes=manifest_frame["axes"], datum=manifest_frame["vertical"],
                 grid_bounds_xz=[header["origin"], [o + header["cell"] * n for o, n in
@@ -161,6 +206,9 @@ def measure(path, executable):
                                    mesh_supported=mesh_at(other_xz, faces), grid_supported=grid_at(other_xz)),
                 support_meshes=sorted(route["support_ids"]), profiles=profiles, bridge_deck_control=bridge,
                 junction_attempt=simulate(neg, anchor, [branches[BOULEVARD][i] - anchor[i] for i in (0, 1)]))
+    if altimetry:
+        receipt["height_coverage"] = height_coverage(altimetry, manifest_frame, {"junction": anchor, "opposite": other_xz})
+    return receipt
 
 
 if __name__ == "__main__":
@@ -168,8 +216,9 @@ if __name__ == "__main__":
     parser.add_argument("manifest", type=Path)
     parser.add_argument("simulation", type=Path)
     parser.add_argument("--require-junction", action="store_true", help="Require all 32 crossings at the mapped junction")
+    parser.add_argument("--altimetry", action="append", type=Path, default=[], help="Inspect a cached height source directory (repeatable)")
     args = parser.parse_args()
-    receipt = measure(args.manifest, args.simulation.resolve())
+    receipt = measure(args.manifest, args.simulation.resolve(), args.altimetry)
     print(json.dumps(receipt, indent=2, allow_nan=False))
     if args.require_junction and receipt["junction_attempt"]["crossed"] != COUNT:
         raise SystemExit("The mapped junction lacks 32 completed pedestrian crossings")
