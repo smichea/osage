@@ -28,6 +28,11 @@ def topology(cpus):
         result[cpu] = dict(smt_siblings=sorted(parse_cpus((root/"thread_siblings_list").read_text())),
                            physical_package=int((root/"physical_package_id").read_text()),
                            core=int((root/"core_id").read_text()))
+        frequency = root.parent / "cpufreq"
+        for key in ("scaling_governor", "scaling_min_freq", "scaling_max_freq"):
+            path = frequency / key
+            if path.is_file():
+                result[cpu][key] = path.read_text().strip()
     return result
 
 
