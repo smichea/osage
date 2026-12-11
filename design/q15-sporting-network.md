@@ -229,3 +229,29 @@ Of 24 committed actions in the traced run, 14 had a uniquely attributable reques
 The local receipt is `bench/out/agent-roadmap/s5-regional-wire-quic/receipt.json`, SHA-256 `c91c0aed34a5483ef9cddb8a4683dc5487b6195dba37f788f757f48caa56f849`. Its `webtransport/transport.json` records the exclusions per action. The receiver finished with the same 13 points at revision 25 after the two-second outage. [Trace classifier](../worlds/ville-paris/check-tag-quic.py)
 
 For a two-player bandwidth baseline, sum the outgoing game STREAM lengths on the shooter's verified A connection from the first submit to the final reply of the 24 rounds. Over 17.574 s the gateway framed 111,154 bytes (6,325 B/s). Tracking the union of stream offsets and excluding bytes already framed before the window gives 105,268 new bytes. This includes reliable sporting poses, scores, action replies and other game messages on that stream. Datagram motion, transport headers and the other two sockets require separate accounting for a whole-client bandwidth budget.
+
+## From a durable point to the three regional replicas
+
+The four S5 cells below used the same sporting server and public Grenelle bridge course. The shooter connected to A. The target and observer connected to B. In the six-player cells, two additional authenticated players on each gateway moved during the trial. Each cell committed 24 ordinary actions, including 12 points. A separate lost-reply operation recovered the original commit on reconnect.
+
+The score store records a trace timestamp after the atomic replacement and directory fsync, under its transaction lock. Each SDK brackets the first application and read of the exact scored revision using the same host's wall clock. The table gives conservative millisecond intervals to the **last of the three measured clients**. Each percentile uses paired observations for the same point. With 12 points, nearest-rank p95 equals the largest observed delay.
+
+| Players / transport | Time to last score reader, p50 (ms) | Time to last score reader, p95 (ms) | Points with quiet transport intervals | Quiet p95 (ms) |
+|---|---:|---:|---:|---:|
+| 2 / WebSocket | 79.9–81.9 | 149.9–151.9 | 8/12 | 141.7–143.7 |
+| 2 / WebTransport | 79.3–81.3 | 170.9–172.9 | 7/12 | 140.8–142.8 |
+| 6 / WebSocket | 85.7–87.7 | 149.8–151.8 | 8/12 | 149.8–151.8 |
+| 6 / WebTransport | 114.5–116.5 | 200.0–202.0 | 6/12 | 128.4–130.4 |
+
+On the six-player WebTransport run the shooter's score-copy p95 was 134.4–136.4 ms, the target's 200.0–202.0 ms and the observer's 167.9–169.9 ms. The median reply to the submitted action was 108.5 ms. These are separate events. The observed last reader varied across points. A longer run is needed to estimate tail frequency.
+
+For WebSocket the quiet subset requires zero new TCP retransmissions in the isolated namespace from submission through the read on all three SDKs. For WebTransport the score-delivery audit joins each successful browser admission, account, controlled entity and region-local session with its own UDP endpoint, Quinn handle and received STREAM offsets. For each reader it excludes repeated STREAM bytes or FIN in either direction and client retry packets from commit through the upper bound of that reader's observation with a 3 ms guard. The table requires quiet intervals on all three connections. The per-socket results also report their individual exclusion counts. Earlier losses can still delay delivery on an ordered stream.
+
+To reproduce, add `--score-commit-trace --quic-trace` to the regional bridge command. For six players also add `--score-background-players 4`. Run the following on the completed cells to reproduce the socket-level measurements. The uncompressed server logs and Chromium NetLog are required for the second command.
+
+```sh
+python3 worlds/ville-paris/check-tag-score.py "$out/websocket"
+python3 worlds/ville-paris/check-score-delivery.py "$out/webtransport"
+```
+
+The local sources are `bench/out/agent-roadmap/s5-regional-score-q-0/receipt.json` (SHA-256 `c922699ac6e58dda50c9de569ccb02017b7b044d2526941fc8c01eaa0086a2b0`) and `s5-regional-score-q-4/receipt.json` under the same parent (`77de8e24650405fa24a614bf91a4c7045a391dac109a8b53c3aec369f7db41c3`). Each cell contains the latency observations for every revision. [Score trace analysis](../worlds/ville-paris/check-tag-score.py) · [QUIC recipient attribution](../worlds/ville-paris/check-score-delivery.py)
