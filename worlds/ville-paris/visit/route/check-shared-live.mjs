@@ -5,7 +5,7 @@
 // node check-shared-live.mjs CDP_BASE VISIT_BASE GATEWAY [websocket|webtransport]
 import assert from 'node:assert/strict';
 import {summarizeWalk, assertSupportedWalk} from './walk-trace.mjs';
-import {setTimeout as pause} from 'node:timers/promises';
+import {openTab} from './browser-tab.mjs';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -13,38 +13,7 @@ const [debug, site, gateway, selected] = process.argv.slice(2);
 const credential = process.env.OSAGE_VISIT_CREDENTIAL;
 if (!credential || !debug || !site || !gateway) throw Error('Supply CDP_BASE, VISIT_BASE, GATEWAY and OSAGE_VISIT_CREDENTIAL.');
 for (const transport of selected ? [selected] : ['websocket','webtransport']) {
-  const tab = await (await fetch(debug+'/json/new?about:blank',{method:'PUT'})).json();
-  const socket = new WebSocket(tab.webSocketDebuggerUrl);
-  await new Promise((ok, fail) => {socket.onopen = ok; socket.onerror = fail;});
-  let next = 0;
-  const pending = new Map();
-  socket.onmessage = ({data}) => {
-    const event = JSON.parse(data);
-    if (!event.id) return;
-    const {resolve, reject} = pending.get(event.id);
-    pending.delete(event.id);
-    event.error ? reject(Error(event.error.message)) : resolve(event.result);
-  };
-  function call(method, params={}) {
-    return new Promise((resolve, reject) => {
-      pending.set(++next,{resolve,reject});
-      socket.send(JSON.stringify({id:next,method,params}));
-    });
-  }
-  async function evaluate(expression) {
-    const result = await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
-    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-    return result.result.value;
-  }
-  async function waitFor(expression) {
-    const limit = Date.now()+40000;
-    do {
-      if (await evaluate(expression)) return;
-      await pause(100);
-    } while (Date.now()<limit);
-    const status = await evaluate("({route:document.querySelector('#status')?.textContent, door:document.querySelector('#door-status')?.textContent})");
-    throw Error('Timed out waiting for '+expression+' '+JSON.stringify(status));
-  }
+  const {call, evaluate, waitFor, close} = await openTab(debug);
   try {
     const cache = process.env.OSAGE_VISIT_CACHE_STATE || 'existing';
     if (cache === 'cold') {
@@ -130,7 +99,6 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     }
     console.log(JSON.stringify({transport,cache,reloaded,joinMs,assetBytes,before,after,confirmed,routeResult,walk}));
   } finally {
-    socket.close();
-    await fetch(debug+'/json/close/'+tab.id);
+    await close();
   }
 }

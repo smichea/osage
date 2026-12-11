@@ -160,6 +160,10 @@ python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manif
 
 The first command records cold and warm visits over both transports with a two-second service interruption. The content-only trial delays the first collision response and alters a byte in a separate run. A passing delay trial starts the walk after validation. A corrupted response leaves the walk disabled. QUIC packet loss applies to UDP carrying datagrams and streams. This route covers the ground visit portion of the S5 programme.
 
+Pass `--graphics` to the same S5 runner to open two ordinary playable Chromium tabs. The runner loses the viewer’s WebGL2 context, changes the door from the other tab and restores graphics. It checks that the first tab presents the new panel orientation, that held input stays cleared and that fresh input moves the walker. It compares canvas screenshots at the same camera. It also evicts the browser’s HTTP cache before restoration and rejoins from the same tab afterwards.
+
+On Chromium 155 using SwiftShader in the private S5 namespace, both WebSocket and WebTransport restored without a new manifest or scene object request. The subsequent visit fetched 2,008,704 content transfer bytes on each transport. The viewer recovered revisions 1 and 2 respectively. In each 573 × 275 canvas image 1.87% of pixels changed by more than 12 channel levels after the remote edit. This measures context recovery on the shared ground route. The T1 hardware frame-time gate and the full S1 descent require separate measurements.
+
 The observer trial requires the `ville-paris` and `osage-agent-mcp` binaries in the same directory as `paris-server` and `osage-dev-credential`. It requests a fresh delegation from the disposable gateway and keeps the same two observer processes running across all four browser actions. The selected transport applies to the browser. Each row records the door revision observed by all three clients after the interruption, along with the native client's negotiated transport.
 
 ### Coverage of the Grenelle junction for the S3 crowd trial
