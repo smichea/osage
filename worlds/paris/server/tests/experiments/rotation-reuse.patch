@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Rejected experiment against 027be88. Apply only in a disposable worktree.
+# A first snapshot can refer to an orientation the recipient never received.
+diff --git i/worlds/paris/world/proto/paris/v1/paris.proto w/worlds/paris/world/proto/paris/v1/paris.proto
+index f4efc66..dfd2bc4 100644
+--- i/worlds/paris/world/proto/paris/v1/paris.proto
++++ w/worlds/paris/world/proto/paris/v1/paris.proto
+@@ -150,6 +150,8 @@ message TagDisplay {
+     osage.math.v1.Quat rotation = 2;
+     // An absent scale is (1, 1, 1). Each pose replaces the previous pose in full.
+     osage.math.v1.Vec3 scale = 3;
++    // Experimental only: use this entity's exact quaternion from tick T-1.
++    bool rotation_from_previous_tick = 4;
+   }
+   Pose pose = 3;
+ }
+diff --git i/worlds/paris/world/src/tag_geometry/display.rs w/worlds/paris/world/src/tag_geometry/display.rs
+index 52b49a6..332cd4d 100644
+--- i/worlds/paris/world/src/tag_geometry/display.rs
++++ w/worlds/paris/world/src/tag_geometry/display.rs
+@@ -114,6 +114,12 @@ impl Object {
+     }
+ }
+
++#[derive(Resource, Default)]
++struct Rotations {
++    tick: u64,
++    values: HashMap<u64, [u32; 4]>,
++}
++
+ pub(crate) fn publish(world: &mut World) {
+     let tick = world.resource::<Tick>().0;
+     let ids = Ids::new(world.resource::<Schema>());
+@@ -161,14 +167,20 @@ pub(crate) fn publish(world: &mut World) {
+         }
+     }
+     let complete = objects.is_some();
++    let prior = world.remove_resource::<Rotations>().unwrap_or_default();
++    let mut current = Rotations { tick, ..Default::default() };
+     for (id, object) in objects.into_iter().flatten() {
++        let bits = object.pose.rotation.to_array().map(f32::to_bits);
++        let repeated = prior.tick.checked_add(1) == Some(tick) && prior.values.get(&id) == Some(&bits);
++        current.values.insert(id, bits);
+         let pose = transform_to_proto(&object.pose);
+         let marker = proto::TagDisplay {
+             tick,
+             complete: true,
+             pose: Some(proto::tag_display::Pose {
+                 translation: pose.translation,
+-                rotation: pose.rotation,
++                rotation: if repeated { None } else { pose.rotation },
++                rotation_from_previous_tick: repeated,
+                 scale: if object.pose.scale == Vec3::ONE { None } else { pose.scale },
+             }),
+         };
+@@ -193,6 +205,7 @@ pub(crate) fn publish(world: &mut World) {
+             }
+         }
+     }
++    world.insert_resource(current);
+     world
+         .get_mut::<Discrete>(scene.expect("Paris scene for regional sporting presentation"))
+         .unwrap()

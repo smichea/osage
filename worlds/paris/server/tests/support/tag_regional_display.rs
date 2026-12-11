@@ -133,7 +133,15 @@ async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
     t.a.ingress_barrier().await;
     t.advance(1).await;
     assert!(!present(&t.a, target), "subscription respects spatial visibility");
-    let back = proto::Stroll { forward: t.axis.y, right: -t.axis.x, run: true, heading: 0. };
+    // First draw after spatial re-entry also needs an orientation a fresh mesh can use.
+    let heading = 0.79f32;
+    let (sin, cos) = heading.sin_cos();
+    let back = proto::Stroll {
+        forward: (-t.axis).dot(super::Vec2::new(-sin, -cos)),
+        right: (-t.axis).dot(super::Vec2::new(cos, -sin)),
+        run: true,
+        heading,
+    };
     let mut first = t.b.pose(target).0.applied + 1;
     let moves = [back; 24];
     let mut crossed = false;
@@ -150,6 +158,21 @@ async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
         }
     }
     assert!(crossed, "same ID re-enters the shooter's neighbourhood");
+    let rotation = t.rb.pose(reference_target).1.rotation.unwrap();
+    assert!(rotation.y.abs() > 0.2);
+    let first = t.site.tick;
+    for _ in 0..3 {
+        let tick = t.site.tick;
+        if capture_at(&mut t.a, tick).await {
+            read_until(&mut t.a, |p| p.world.get::<proto::TagDisplay>(target, DISPLAY).is_some_and(|v| v.tick == tick))
+                .await;
+            let pose = t.a.world.get::<proto::TagDisplay>(target, DISPLAY).unwrap().pose.unwrap();
+            assert_eq!(pose.rotation, Some(rotation), "re-entered body retains the exact reference orientation");
+            return;
+        }
+        t.advance(1).await;
+    }
+    panic!("no complete pose following re-entry at {first}");
 }
 
 #[tokio::test]
@@ -264,4 +287,61 @@ async fn a_held_neighbour_cannot_hold_each_new_walking_tick() {
         "The live region advanced 96 ticks in {duration:?} with B stopped and restored the same target and gate at {}.",
         destination + 1
     );
+}
+
+/// A reader's first image has no previous quaternion to reuse. Check it against
+/// the sending region's absolute pose, including after the walker changes owner.
+#[tokio::test]
+async fn a_new_reader_gets_the_absolute_turn_of_a_held_walker_on_each_owner() {
+    let mut t = TagTrial::new().await;
+    let actor = t.actors[0];
+    let mut received = Vec::new();
+    let mut authoritative = Vec::new();
+    for (index, heading) in [0.93f32, -0.47].into_iter().enumerate() {
+        if index == 1 {
+            let capture = t.site.tick + 1;
+            t.site.run("transfer-walker", &["A", "B", &actor.to_string(), &t.a.identity, &capture.to_string(), "1"]);
+            t.advance(1).await;
+            t.advance(1).await;
+            t.site.run("commit-walker", &[&(capture + 2).to_string(), "1"]);
+            t.advance(1).await;
+            assert_eq!(t.site.status()["owner"], "B");
+        }
+        let first = 2 * index as u64 + 1;
+        let turn = [proto::Stroll { heading, ..Default::default() }; 2];
+        tokio::join!(t.a.steps(actor, first, &turn), t.ra.steps(t.reference_actors[0], first, &turn));
+        for _ in 0..4 {
+            t.advance(1).await;
+        }
+        let (walk, transform) = t.ra.pose(t.reference_actors[0]);
+        assert_eq!(walk.applied, first + 1);
+        let rotation = transform.rotation.unwrap();
+        assert!(rotation.y.abs() > 0.2, "the late socket needs an authored nonidentity orientation");
+
+        let tick = t.site.tick;
+        assert!(capture_at(&mut t.b, tick).await);
+        let mut late =
+            Peer::connect(&mut t.b_process, t.b_address, Role::Observer, &format!("late-turn-{index}")).await;
+        t.advance(1).await;
+        let actual = timeout(Duration::from_secs(5), async {
+            loop {
+                let message = late.session.next_message().await.unwrap().unwrap();
+                late.world.apply(&message);
+                if let Some(osage_sdk::v0::server_message::Message::EntityEnter(enter)) = message.message
+                    && enter.entity == actor
+                {
+                    assert_eq!(enter.snapshot_tick, Some(tick));
+                    let stamp = late.world.get::<proto::TagDisplay>(actor, DISPLAY).unwrap();
+                    assert!(stamp.complete && stamp.tick == tick);
+                    return stamp.pose.unwrap().rotation;
+                }
+            }
+        })
+        .await
+        .expect("late SDK receives the existing pose in its first snapshot");
+        eprintln!("late SDK snapshot tick={tick} heading={heading} received={actual:?} authoritative={rotation:?}");
+        received.push(actual);
+        authoritative.push(Some(rotation));
+    }
+    assert_eq!(received, authoritative, "first snapshots before and after handoff need absolute quaternions");
 }

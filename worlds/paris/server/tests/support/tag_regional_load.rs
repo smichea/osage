@@ -26,13 +26,21 @@ struct Traffic {
 
 struct SocketSample {
     first: u64,
+    actor: Option<u64>,
+    rotations: BTreeSet<[u32; 4]>,
     rows: Vec<Traffic>,
     attribution: bytes::Attribution,
 }
 
 impl SocketSample {
-    fn new(first: u64) -> Self {
-        Self { first, rows: (0..TICKS).map(|_| Traffic::default()).collect(), attribution: Default::default() }
+    fn new(first: u64, actor: Option<u64>) -> Self {
+        Self {
+            first,
+            actor,
+            rotations: BTreeSet::new(),
+            rows: (0..TICKS).map(|_| Traffic::default()).collect(),
+            attribution: Default::default(),
+        }
     }
 
     fn receive(&mut self, read_tick: u64, table: &TypeTable, packet: &ServerMessage, wire: usize) {
@@ -45,7 +53,17 @@ impl SocketSample {
         };
         self.attribution.record(table, packet, wire);
         match packet.message.as_ref() {
-            Some(server_message::Message::State(_)) => row.state += wire as u64,
+            Some(server_message::Message::State(s)) => {
+                row.state += wire as u64;
+                let transform = table.id(osage_sdk::types::TRANSFORM);
+                for v in s.values.iter().filter(|v| Some(v.entity) == self.actor) {
+                    if let Some(c) = v.component.as_ref().filter(|c| Some(c.r#type) == transform) {
+                        let t = osage_sdk::components::Transform::decode(c.value.as_slice()).unwrap();
+                        let q = t.rotation.unwrap();
+                        self.rotations.insert([q.x, q.y, q.z, q.w].map(f32::to_bits));
+                    }
+                }
+            }
             change => {
                 row.reliable += wire as u64;
                 if let Some(server_message::Message::ComponentChanged(c)) = change
@@ -154,7 +172,27 @@ fn update_costs(text: &str, first: u64) -> Value {
     distribution(samples.into_values().collect())
 }
 
-async fn population(scoped: bool, players: usize) -> Value {
+fn heading(step: u64, turns: bool) -> f32 {
+    if turns { [0., 0.93, -0.47][((step - 1) / 16 % 3) as usize] } else { 0. }
+}
+
+// Keep the world-space walk direction while turning the body every eight ticks.
+fn commands(axis: super::Vec2, first: u64, count: u64, turns: bool) -> Vec<proto::Stroll> {
+    (first..first + count)
+        .map(|step| {
+            let heading = heading(step, turns);
+            let (sin, cos) = heading.sin_cos();
+            proto::Stroll {
+                forward: 0.3 * axis.dot(super::Vec2::new(-sin, -cos)),
+                right: 0.3 * axis.dot(super::Vec2::new(cos, -sin)),
+                heading,
+                run: true,
+            }
+        })
+        .collect()
+}
+
+async fn population(scoped: bool, players: usize, turns: bool) -> Value {
     let mut site = Trial::with_fixture(|root| crate::fixture_with_grid(root, 224, 20));
     let axis = course(&site);
     let mut sockets = Vec::new();
@@ -194,26 +232,30 @@ async fn population(scoped: bool, players: usize) -> Value {
         }
     }
     assert!(warm, "complete regional admission");
-    let stride = proto::Stroll { forward: -axis.y * 0.3, right: axis.x * 0.3, heading: 0., run: true };
+    let initial = commands(axis, 1, 24, turns);
     let mut ids = BTreeSet::new();
     for (peer, observer, _) in &mut sockets {
         if !*observer {
             let id = peer.actor(&peer.identity);
             assert!(ids.insert(id), "one body per authenticated player");
             assert_eq!(score(peer, id).times_tagged, 0);
-            peer.steps(id, 1, &[stride; 24]).await;
+            peer.steps(id, 1, &initial).await;
         }
     }
     assert_eq!(ids.len(), players);
     let first = site.tick + 1;
     // Two substeps per released tick. Refill while four ticks of inputs remain.
     let mut next_step = 25;
-    let mut samples: Vec<_> = sockets.iter().map(|_| SocketSample::new(first)).collect();
+    let mut samples: Vec<_> = sockets
+        .iter()
+        .map(|(peer, observer, _)| SocketSample::new(first, (!*observer).then(|| peer.actor(&peer.identity))))
+        .collect();
     for t in 0..TICKS {
         if t > 0 && t % 8 == 0 {
+            let next = commands(axis, next_step, 16, turns);
             for (peer, observer, _) in &mut sockets {
                 if !*observer {
-                    peer.queue_steps(peer.actor(&peer.identity), next_step, &[stride; 16]).await;
+                    peer.queue_steps(peer.actor(&peer.identity), next_step, &next).await;
                 }
             }
             next_step += 16;
@@ -230,7 +272,11 @@ async fn population(scoped: bool, players: usize) -> Value {
         if !*observer {
             peer.at(site.tick).await;
             let id = peer.actor(&peer.identity);
-            assert!(peer.pose(id).0.applied >= 2 * TICKS, "each participant's numbered inputs were executed");
+            let (walk, transform) = peer.pose(id);
+            assert!(walk.applied >= 2 * TICKS, "each participant's numbered inputs were executed");
+            let q = transform.rotation.unwrap();
+            let expected = osage_server::world::bevy::math::Quat::from_rotation_y(heading(walk.applied, turns));
+            assert_eq!([q.x, q.y, q.z, q.w], expected.to_array());
             assert_eq!(score(peer, id).times_tagged, 0);
         }
     }
@@ -241,7 +287,14 @@ async fn population(scoped: bool, players: usize) -> Value {
             let row = &sample.rows;
             assert_eq!(sample.attribution.reliable.sum(), row.iter().map(|t| t.reliable).sum::<u64>());
             assert_eq!(sample.attribution.state.sum(), row.iter().map(|t| t.state).sum::<u64>());
-            let actor = (!*observer).then(|| peer.actor(&peer.identity));
+            let actor = sample.actor;
+            if actor.is_some() {
+                let expected: BTreeSet<_> = [1, 17, 33].map(|step| {
+                    let q = osage_server::world::bevy::math::Quat::from_rotation_y(heading(step, turns));
+                    q.to_array().map(f32::to_bits)
+                }).into_iter().collect();
+                assert_eq!(sample.rotations, expected, "each player received every scheduled heading on its movement channel");
+            }
             let entities: std::collections::BTreeMap<_, _> = peer
                 .world
                 .entities()
@@ -259,7 +312,7 @@ async fn population(scoped: bool, players: usize) -> Value {
                 })
                 .collect();
             json!({
-                "controlled_actor": actor, "entities": entities, "wire_breakdown": sample.attribution,
+                "controlled_actor": actor, "received_quaternion_bits": sample.rotations, "entities": entities, "wire_breakdown": sample.attribution,
                 "region": region,
                 "role": if *observer { "observer" } else { "player" },
                 "expected_visible_players": visible(*observer),
@@ -285,10 +338,15 @@ async fn population(scoped: bool, players: usize) -> Value {
 #[tokio::test]
 #[ignore = "explicit two-server, six-cell sporting load measurement"]
 async fn sdk_player_density_and_replication_cost() {
+    let turns = match std::env::var("OSAGE_REGIONAL_LOAD_TURNS").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") => true,
+        _ => panic!("OSAGE_REGIONAL_LOAD_TURNS must be 0 or 1"),
+    };
     let mut cells = Vec::new();
     for scoped in [false, true] {
         for players in [2, 8, 16] {
-            let cell = population(scoped, players).await;
+            let cell = population(scoped, players, turns).await;
             eprintln!(
                 "{} · {} players: {} reliable B/tick",
                 cell["scope"], players, cell["all_reliable_bytes_per_tick"]["mean"]
@@ -296,7 +354,7 @@ async fn sdk_player_density_and_replication_cost() {
             cells.push(cell);
         }
     }
-    let report = json!({"version":2,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
+    let report = json!({"version":2,"turn_every_eight_ticks":turns,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
     if let Some(path) = std::env::var_os("OSAGE_REGIONAL_LOAD_REPORT") {
         fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     } else {
