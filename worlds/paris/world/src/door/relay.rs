@@ -379,3 +379,6 @@ async fn receive_one(mut stream: UnixStream, uid: u32, deliver: Sender<Incoming>
     }
     write_frame(&mut stream, &result.encode_to_vec()).await
 }
+
+#[cfg(test)]
+mod tests;
