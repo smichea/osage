@@ -10,7 +10,7 @@ sources:
   - id: q15
     title: Q15 — One authoritative answer to a shared interaction
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T09:43:51Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T11:38:01Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -45,7 +45,7 @@ Every pose and volume in one selection comes from the same exact tick. A view 20
 
 Memory scales with the number of sampled actors and volumes times the number of ticks in 200 ms. A secondary cap retains at most 64 snapshots. A selection scans one frame's avatars and blockers. The shared deployment retains 64 on-disk slots per region and atomically replaces one slot per tick. A regional query reads both slots. Each complete display tick also sends one reliable pose per sporting object admitted to that session and a world marker. The cost grows with the visible population and the update rate.
 
-Periodic score replication takes the shared score transaction lock before inspecting the journal. A region retains the last validated record up to 1 MiB and compares the current bytes before deserializing. Identical bytes preserve the previously validated binding, membership generation and score. A changed record is decoded and validated. Larger files use the streaming decoder. An action or receipt lookup invalidates the retained bytes. The cache saves decoding work while the region still reads the file and respects a busy writer.
+Each periodic score refresh acquires a nonblocking shared lock on the journal’s transaction file. Both regions can refresh concurrently. Action lookup, membership updates and score commits take an exclusive lock. A commit holds it through synchronization of the replacement record and its parent directory. A busy refresh keeps the last visible revision. A region retains the last validated record up to 1 MiB and compares the current bytes before deserializing. Identical bytes preserve the previously validated binding, membership generation and score. A changed record is decoded and validated. Larger files use the streaming decoder. An action or receipt lookup invalidates the retained bytes. The cache saves decoding work while the region still reads the file and respects a busy writer.
 
 # Failure modes
 
@@ -65,7 +65,9 @@ A [three-process regional trial](https://github.com/smichea/osage/blob/main/worl
 
 The [regional display tests](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_display.rs) exercise spatial exit and re-entry, process loss and a held neighbour. The world tests also check that an imported movement checkpoint takes over the existing display entity with one replicated ID.
 
-The paired release check on six principals generated 0, 64 and 384 retained receipts with real score commits. At 384 receipts (93,150 bytes), the p95 of an unchanged refresh fell from 1,826 to 57 µs. The p95 of the first refresh after the next commit fell from 1,553 to 1,208 µs. Each population included 384 unchanged calls and 24 first reads per reader implementation. The fixtures used the same file, lock and contents for each pair with warm filesystem pages and no competing writer during the measurement. Run `cargo test --release -p osage-world-paris --lib regional_score_refresh_cost -- --ignored --nocapture`. [Reader, baseline and equality checks](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/tag/store/tests.rs)
+The paired release check generated 0, 64 and 384 retained receipts from real score commits by six principals. Each population included 384 unchanged calls and 24 first reads per implementation. Both readers saw the same file and contents with warm filesystem pages and no competing writer. At 384 receipts (93,150 bytes), the original cache experiment used an exclusive lock for both readers. The unchanged-read p95 was 1,826 µs for full decoding and 57 µs for the cached reader. The first read after a commit took 1,553 and 1,208 µs respectively at p95.
+
+A second run paired the same exclusive full-decoding reference with the production cached reader under a shared lock. At 384 receipts the unchanged-read p95 was 2,757 µs for the reference and 118 µs for the production reader. After the next commit the respective p95s were 2,660 and 2,121 µs. The reference timings changed between runs. These paired measurements show the cost per refresh on warm pages. Reader contention is measured separately in the [two-region S5 score campaign](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md). Run `cargo test --release -p osage-world-paris --lib regional_score_refresh_cost -- --ignored --nocapture`. [Reader, baseline and equality checks](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/tag/store/tests.rs)
 
 # Reuse
 
