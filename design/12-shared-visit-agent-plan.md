@@ -20,6 +20,10 @@ The first live trial separates the player's ingress gateway from the simulator. 
 
 The hosted shared visit also passes selective cache loss on both S5 transports. After removal of the stored GLB, four other verified responses came from disk, only the 1,477,164-byte visual crossed the content origin, and the returning reader saw the other player's committed door edit. [Chromium cache trial](../worlds/ville-paris/visit/export-block.md#revisit-with-one-missing-http-cache-entry)
 
+### Repeating the native visual control
+
+Three headless SwiftShader T2 runs used one executable and the same assets for 132 frames. The simulation reported the same final race hash, `4762d0137aade423`, each time. Between the first two runs, the first capture matched and the other three differed at 88, 45 and 84 of 6,649 pixels. Repeating the second checkout reproduced all four first-run PNGs exactly. The variation occurs between launches of identical code. Its cause is open. This 128 × 72 software control renders internally at 109 × 61 and times nine frames. The reference GPU frame-time gate still requires its own run. Local receipts and pixel differences are under `bench/out/agent-roadmap/regional-score-stages/kart-visual/`. The [sporting gate pixel check](../worlds/ville-paris/visit/route/sport.md#a-rendered-game-across-two-regions) uses the browser renderer.
+
 ### Next two-region agent assignments
 
 On Grenelle, actors 1002 and 1034 produced matching geometric entry and exit on two regions and a single-region control. The sporting trial also matched the control at 100.000 m with target 1035 and the moving gate hosted on B. B handed the target to A at tick 892. View 900 added a second point at 904 while the original B socket still controlled the target. On loss of A, B could return the identical receipt to the shooter's authenticated principal. [Geometric contact](../worlds/ville-paris/visit/walker-contact.md) · [Sporting trial](../worlds/paris/server/sporting-visit.md#two-region-sporting-visit)
