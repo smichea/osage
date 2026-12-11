@@ -219,6 +219,7 @@ def run(args, setup_inputs=inputs):
     page_suffix = getattr(args, 'page_suffix_reader', None)
     if reader_format:
         report['score_reader_format'] = reader_format
+        report['score_gap_audit_sha256'] = digest(HERE/'check-score-gaps.py')
         report['sdk_suffix_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/suffix.js')
     if page_suffix:
         report['page_suffix_reader'] = page_suffix
@@ -378,6 +379,10 @@ def run(args, setup_inputs=inputs):
                         browser = runpy.run_path(str(HERE/'check-score-browser.py'))['audit'](cell_dir,unconfirmed)
                         write(cell_dir/('score-browser'+suffix+'.json'), browser)
                         summary['score_browser_ms'] = browser['summary']
+                        if reader_format:
+                            gaps = runpy.run_path(str(HERE/'check-score-gaps.py'))['audit'](cell_dir, unconfirmed)
+                            write(cell_dir/('score-gaps'+suffix+'.json'), gaps)
+                            summary['score_prefix_gaps'] = gaps['target_summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
