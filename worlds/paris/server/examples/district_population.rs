@@ -3,6 +3,7 @@
 
 //! Inspect the actual public Paris replica for a hash-addressed Grenelle visit.
 //! A sole observer adds no player bodies. No generated positions or actor models enter this probe.
+#[expect(dead_code, reason = "this example uses the visit loader without activating mutable furniture")]
 #[path = "../src/visit.rs"]
 mod visit;
 

@@ -8,6 +8,7 @@ mod observer_wire;
 mod passer_poses;
 #[path = "support/tick_profile.rs"]
 mod tick_profile;
+#[expect(dead_code, reason = "this example uses the visit loader without activating mutable furniture")]
 #[path = "../src/visit.rs"]
 mod visit;
 
