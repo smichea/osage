@@ -191,16 +191,17 @@ fn step(
     let from = me.feet;
     let stride = me.stride;
     let me = &mut *me;
-    if let Some((feet, offset, input)) = clock.as_ref().and_then(|clock| clock.sample(stride)) {
-        me.feet = feet;
-        me.visual_offset = offset;
-        me.network_input = Some(input);
+    if let Some(sample) = clock.as_ref().and_then(|clock| clock.sample(stride)) {
+        me.feet = sample.feet;
+        me.visual_offset = sample.visual_offset;
+        me.network_input = Some(sample.input);
+        me.velocity = sample.velocity;
     } else {
         me.network_input = None;
         me.visual_offset = Vec3::ZERO;
         me.feet = grid.0.step(from, &stride, dt);
+        me.velocity = if dt > 0.0 { (me.feet - from) / dt } else { Vec3::ZERO };
     }
-    me.velocity = if dt > 0.0 { (me.feet - from) / dt } else { Vec3::ZERO };
     me.speed = me.velocity.length();
 }
 

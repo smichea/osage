@@ -28,6 +28,14 @@ struct Controller {
     prediction: Prediction,
     feet: Vec3,
     stride: Stride,
+    velocity: Vec3,
+}
+
+pub struct WalkSample {
+    pub feet: Vec3,
+    pub visual_offset: Vec3,
+    pub input: u64,
+    pub velocity: Vec3,
 }
 
 impl WalkClock {
@@ -40,6 +48,7 @@ impl WalkClock {
             prediction: Prediction::at(applied),
             feet,
             stride,
+            velocity: Vec3::ZERO,
         });
     }
 
@@ -47,11 +56,16 @@ impl WalkClock {
         *self.0.lock().unwrap() = None;
     }
 
-    pub fn sample(&self, stride: Stride) -> Option<(Vec3, Vec3, u64)> {
+    pub fn sample(&self, stride: Stride) -> Option<WalkSample> {
         let mut guard = self.0.lock().unwrap();
         let active = guard.as_mut()?;
         active.stride = stride;
-        Some((active.feet, active.prediction.visual_offset, active.prediction.last_predicted()))
+        Some(WalkSample {
+            feet: active.feet,
+            visual_offset: active.prediction.visual_offset,
+            input: active.prediction.last_predicted(),
+            velocity: active.velocity,
+        })
     }
 
     pub fn tick(
@@ -65,9 +79,11 @@ impl WalkClock {
         if steps == 0 {
             return None;
         }
+        let previous = active.feet;
         for _ in 0..steps {
             active.prediction.advance(walk, &mut active.feet, active.stride, osage_world_paris::walk_steps::DT);
         }
+        active.velocity = (active.feet - previous) / (f32::from(steps) * osage_world_paris::walk_steps::DT);
         let (end, packet) = active.prediction.packet()?;
         if let Some(trace) = trace {
             trace.row(serde_json::json!({
@@ -145,7 +161,9 @@ mod tests {
             });
             clock.receive(&grid, &ServerMessage { message: Some(authority) });
         }
-        assert_eq!(clock.sample(Stride::default()), Some((feet, Vec3::ZERO, 120)));
+        let sample = clock.sample(Stride::default()).unwrap();
+        assert_eq!((sample.feet, sample.visual_offset, sample.input), (feet, Vec3::ZERO, 120));
+        assert!((sample.velocity.x - osage_world_paris::walk::WALK).abs() < 0.001);
         clock.receive(
             &grid,
             &ServerMessage { message: Some(Message::EntityLeave(EntityLeave { entity: 7, reason: 0 })) },
