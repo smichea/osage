@@ -225,3 +225,57 @@ fn conversion_preserves_the_exclusive_id_revision_and_recorded_results() {
     assert_eq!(a.apply(&action(id, 7, 0, true, None), id).unwrap_err().0, ActionStatus::Rejected);
     assert_eq!(fs::read(fixture.path()).unwrap(), converted);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_owner_worker_waits_out_brief_journal_contention_and_bounds_a_stopped_holder() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new();
+    let mut a = fixture.member("A");
+    let target = a.entity(&mut ids(20)).unwrap().0;
+    let guard = a.file.transaction().unwrap();
+    let reply = std::thread::scope(|scope| {
+        let writer = scope.spawn(|| a.apply_at(&action(target, 1, 0, true, Some(1)), target, Some(1)));
+        std::thread::sleep(Duration::from_millis(15));
+        drop(guard);
+        writer.join().unwrap().unwrap()
+    });
+    assert_eq!((reply.revision, reply.open), (1, true));
+    let _guard = a.file.transaction().unwrap();
+    let since = Instant::now();
+    let denied = a.apply_at(&action(target, 2, 1, false, Some(1)), target, Some(1)).unwrap_err();
+    assert_eq!(denied.0, ActionStatus::Unknown);
+    assert!(since.elapsed() < Duration::from_secs(2));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_background_reader_withdraws_its_acknowledgement_across_all_store_clones() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new();
+    let mut a = fixture.member("A");
+    a.entity(&mut ids(20)).unwrap();
+    let mut b = fixture.member("B").with_action_relay().unwrap();
+    let id = b.entity(&mut ids(40)).unwrap();
+    let routed = super::routing::RoutedDoor::start(b.clone(), id).unwrap();
+    let saved = fs::read(fixture.path()).unwrap();
+    {
+        let _guard = a.file.transaction().unwrap();
+        fs::write(fixture.path(), b"incomplete").unwrap();
+    }
+    let limit = Instant::now() + Duration::from_secs(3);
+    while b.member.as_ref().unwrap().live() {
+        assert!(Instant::now() < limit, "failed worker left a live ready member");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    {
+        let _guard = a.file.transaction().unwrap();
+        fs::write(fixture.path(), saved).unwrap();
+    }
+    assert!(fixture.transfer("A", "B", 1).is_err());
+    drop(routed);
+    let mut restarted = fixture.member("B");
+    assert_eq!(restarted.entity(&mut ids(60)).unwrap(), id);
+    assert_eq!(fixture.transfer("A", "B", 1).unwrap(), 2);
+    assert_eq!(b.apply_at(&action(id.0, 1, 0, true, Some(2)), id.0, Some(2)).unwrap_err().0, ActionStatus::Unknown);
+}

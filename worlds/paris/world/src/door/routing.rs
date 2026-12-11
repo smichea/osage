@@ -9,6 +9,7 @@ use super::{
     types,
 };
 use bevy::prelude::*;
+use crossbeam_channel::{Receiver, RecvTimeoutError, bounded};
 use osage_world_module_api::{
     Discrete, Replicated, Schema, WorldAction, WorldActionReply, osage_proto::v0::ActionStatus,
 };
@@ -29,10 +30,12 @@ const REFRESH_INTERVAL: Duration = Duration::from_millis(16);
 pub(super) struct RoutedDoor {
     relay: Relay,
     binding: Binding,
+    member: super::authority::Member,
     visible: proto::DoorState,
     published: Arc<RwLock<proto::DoorState>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    finished: Receiver<()>,
 }
 
 impl RoutedDoor {
@@ -46,18 +49,22 @@ impl RoutedDoor {
             entity: entity.0,
             epoch: authority.epoch.get(),
         };
+        let member = store.member.clone().expect("routed shared region");
         let visible = store.state();
         let published = Arc::new(RwLock::new(visible.clone()));
         let stop = Arc::new(AtomicBool::new(false));
+        let (exit, finished) = bounded::<()>(0);
         let worker = {
             let stop = Arc::clone(&stop);
             let published = Arc::clone(&published);
             let endpoint = relay.clone();
             thread::Builder::new().name("paris-door-journal".into()).spawn(move || {
+                let _finished = exit;
+                let _active = ActiveMember(store.member.clone().expect("routed shared region"));
                 run(&mut store, &endpoint, binding, &published, &stop);
             })?
         };
-        Ok(Self { relay, binding, visible, published, stop, worker: Some(worker) })
+        Ok(Self { relay, binding, member, visible, published, stop, worker: Some(worker), finished })
     }
 
     // The opaque transport correlation belongs to the ingress session, even
@@ -74,12 +81,25 @@ impl RoutedDoor {
     }
 }
 
+struct ActiveMember(super::authority::Member);
+
+impl Drop for ActiveMember {
+    fn drop(&mut self) {
+        self.0.retire();
+    }
+}
+
 impl Drop for RoutedDoor {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.member.try_retire();
         if let Some(worker) = self.worker.take() {
             worker.thread().unpark();
-            let _ = worker.join();
+            // A filesystem call may be waiting in the OS. In that case the
+            // worker retains the member lease until its in-flight commit ends.
+            if self.finished.recv_timeout(Duration::from_millis(250)) != Err(RecvTimeoutError::Timeout) {
+                let _ = worker.join();
+            }
         }
     }
 }
@@ -93,6 +113,9 @@ fn run(
 ) {
     while !stop.load(Ordering::Acquire) {
         for _ in 0..DRAIN_LIMIT {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
             let Some(incoming) = relay.incoming() else { break };
             // epoch is checked inside the writer's transaction. The other
             // identities are immutable throughout this region incarnation.
@@ -138,6 +161,10 @@ pub(super) fn handle(
     mut door: Single<&mut Discrete, With<Door>>,
     schema: Res<Schema>,
 ) {
+    assert!(
+        !routed.worker.as_ref().is_some_and(|worker| worker.is_finished()),
+        "routed door journal worker stopped; its region membership has been withdrawn"
+    );
     let snapshot =
         routed.published.try_read().ok().and_then(|latest| (*latest != routed.visible).then(|| latest.clone()));
     if let Some(state) = snapshot {
