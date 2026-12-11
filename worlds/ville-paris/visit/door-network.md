@@ -132,3 +132,36 @@ All eight attempts completed both crossings with the same door ID and four durab
 In the two paced page visits, all 24 affected commands still awaiting regional consumption at restoration entered the FIFO before the cumulative acknowledgement needed by the first packet alone. In the paced worker visit that ran first, 18 of 24 certainly preceded that acknowledgement and six timing intervals overlapped it. In the other paced worker visit, none of the affected inputs still awaited regional application at restoration. A post-restoration lead cannot be measured there. [Input admission oracle](../check-door-suffix-admission.py)
 
 The paced sender reduced offered walking bytes by 33.0–55.1% in both orders on both predictors compared with unconditional second-packet retries. The worker's sustained agreement was 2.29 s earlier in one order and 0.45 s later in the other. Keep pacing available for experiments. Compare it directly with the default single packet on both transports before changing the default. The paired measurements, attempt order, source hashes and per-command timing bounds are under `bench/out/agent-roadmap/grenelle-paced-suffix/` in `comparison.json`, `paired-trials.json` and `overview-suffix-fifo.json`.
+
+## Comparing the default packet directly with the paced suffix
+
+`--default-paced` runs sixteen authenticated visits. For each page/worker and WebSocket/WebTransport combination, the walker first uses the default sender and then the paced suffix (AB). A fresh pair repeats them in reverse order (BA). The operator always uses the ordinary sender. The default walker opens the ordinary URL without a `walk-send` parameter. All cells share the frozen served application, worker, server, manifest, driver and four auditors. Each physical approach has the same 90 s per-waypoint deadline.
+
+```sh
+out="$bench/grenelle-default-paced-repeat"
+python3 worlds/ville-paris/check-door-resend-matrix.py "$built" "$server" "$manifest" "$out" --default-paced
+python3 worlds/ville-paris/summarize-door-resend.py "$out" "$out/comparison.json"
+```
+
+The fixed two-second window measures bytes offered by the walking client at the browser transport API. In `suffix-admission.json`, the prefix-locked population contains commands still unapplied when the filter was removed whose sequence also needed a later cumulative acknowledgement to enter the first packet. The admission oracle compares the arrival in the regional FIFO with delivery of that acknowledgement. It records overlapping clock bounds separately. Each successful visit also records the operator's four durable revisions, the two gateway sessions, travel through both sides, and the public acknowledgements actually received by the walker. The per-attempt wall times and file hashes are in `paired-trials.json`; a failed first attempt stays in a separate directory even after a successful retry.
+
+### Direct default-to-paced results on the mapped courtyard
+
+Each row reads default → paced. AB ran the default first and BA ran the paced sender first. Both times start at confirmed filter removal. The final column counts commands that certainly reached the regional FIFO before their prefix acknowledgement, out of all commands still unapplied and blocked by the first-packet window at restoration. A dash means that population was empty.
+
+| Predictor / transport / order | Walking bytes in first 2 s of outage | Last old move applied (s) | Sustained agreement (s) | Early FIFO / eligible |
+|---|---:|---:|---:|---:|
+| Page / WS / AB | 29,820 → 38,099 | 0.95 → 0.55 | 1.19 → 0.93 | 0/24 → 24/24 |
+| Page / WS / BA | 25,564 → 30,692 | 1.09 → 0.62 | 1.39 → 0.99 | 0/24 → 24/24 |
+| Page / WT / AB | 20,832 → 30,281 | 0.00 → 0.60 | 8.27 → 5.92 | — → 24/24 |
+| Page / WT / BA | 24,056 → 32,255 | 0.00 → 0.86 | 3.04 → 5.57 | — → 24/24 |
+| Worker / WS / AB | 35,964 → 44,455 | 1.30 → 0.82 | 1.54 → 1.10 | 0/24 → 24/24 |
+| Worker / WS / BA | 36,708 → 44,679 | 1.00 → 1.27 | 1.28 → 1.60 | 0/24 → 11/24 |
+| Worker / WT / AB | 37,256 → 44,167 | 6.26 → 0.68 | 12.68 → 4.94 | 0/24 → 20/24 |
+| Worker / WT / BA | 36,960 → 45,203 | 2.93 → 2.42 | 8.57 → 8.91 | 0/24 → 17/24 |
+
+Across the sixteen qualified visits, the oracles matched 4,297 moving inputs to the regional steps and 2,022 to exact public acknowledgements. The walker blackouts lasted 2.031–2.064 s. Both visitors kept their distinct sessions, crossed or operated the same door (1035), and observed the final closed revision 4. One additional page/WebSocket attempt ended after 33.66 s during a local SDK module import, before the measured presses. Its receipt remains in `page-websocket-ab-single-attempt-1/`. The immediate retry used the same stage.
+
+The paced sender offered 18.6–45.4% more walking bytes during the fixed outage window in every pair. The regional FIFO admitted 168 of 192 eligible commands before the prefix acknowledgement, 23 after, and one within overlapping clock bounds. In the controls, all 144 eligible commands arrived after that acknowledgement. The paced sender immediately offered 820 changed suffixes, skipped 1,484 identical offers and repeated 287 at the retry interval. The observation interval straddled the 100 ms boundary in 43 decisions.
+
+Keep single-packet resend as the default. The paced sender reached sustained agreement earlier in five of eight pairs. Page/WebSocket improved in both orders; each of the other three predictor/transport combinations changed direction in reverse order. Earlier FIFO admission alone did not predict the sign of the recovery time. Each comparison uses one traversal per arm and order with independently realized S5 loss. Local raw evidence and the paired table are in `bench/out/agent-roadmap/grenelle-default-paced/` (`paired-trials.json`, `comparison.json` and `final-verification.log`). [Comparison tool](../summarize-door-resend.py) · [Regional admission oracle](../check-door-suffix-admission.py)
