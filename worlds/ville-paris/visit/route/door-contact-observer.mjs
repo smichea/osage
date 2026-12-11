@@ -72,6 +72,27 @@ export function doorContactObserver(mode){
       workerEvaluate=run;
       return {mode,worker_sha256:sha(Buffer.from(bundle))};
     },
+    async waitForIdle(tab){
+      // Release can precede the regional acknowledgement of several older walking
+      // inputs. Require the region to consume four new zero-input steps in sequence.
+      await this.begin(tab);
+      const expression=`(()=>{
+        let first;
+        for(const step of doorContactTrace.steps){
+          if(step.forward||step.right)first=undefined;
+          else first??=BigInt(step.seq);
+        }
+        const last=doorContactTrace.acks.at(-1);
+        return first!==undefined&&last!==undefined&&BigInt(last.seq)>=first+3n;
+      })()`;
+      const until=Date.now()+8000;
+      while(Date.now()<until){
+        if(await(mode==='worker'?workerEvaluate(expression):tab.evaluate(expression)))
+          return this.end(tab);
+        await new Promise(ok=>setTimeout(ok,35));
+      }
+      throw Error('region did not acknowledge the released movement keys');
+    },
     async begin(tab){
       const expression='Object.assign(doorContactTrace,{recording:true,steps:[],acks:[]}),true';
       await (mode==='worker'?workerEvaluate(expression):tab.evaluate(expression));

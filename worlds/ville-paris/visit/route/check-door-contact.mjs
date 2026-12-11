@@ -91,12 +91,17 @@ export async function measureContact({writer,reader,walk,observer,door,geometry,
   await toggle(1);await go([midpoint,.98]);await press('open-leaf-side',1,0,-1);
   await go([midpoint,.98]);await toggle(2);await press('courtyard-face',2,1,-1);
   await toggle(3);
-  await go([midpoint,.065],.075);
-  const initial=await position(),preclose=coords(initial.p);
+  let idle,preclose;
+  for(let attempt=0;attempt<3;attempt++){
+    await go([midpoint,.065],.075);
+    idle=await observer.waitForIdle(writer);
+    preclose=coords((await position()).p);
+    if(Math.abs(preclose[1])<.16)break;
+  }
   assert(Math.abs(preclose[1])<.16,'resident did not occupy the closing volume');
   await observer.begin(writer);await toggle(4);await delay(420);
   const stationary=await observer.end(writer),at=await position(),inside=coords(at.p);
-  record.occupant={preclose,at:inside,atSDK:at.p,stationary};await save();
+  record.occupant={preclose,at:inside,atSDK:at.p,idle,stationary};await save();
   assert(stationary.steps.length && stationary.acks.length,'missing both sides of stationary close');
   for(const sample of [...stationary.steps.map(s=>s.after),...stationary.acks.map(a=>a.feet)]){
     const [u,n]=local(sample);assert(Math.hypot(inside[0]-u,inside[1]-n)<.06,'movement without input during closing');
