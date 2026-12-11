@@ -5,6 +5,7 @@
 import argparse
 from collections import Counter
 import json
+import math
 from pathlib import Path
 import runpy
 
@@ -35,10 +36,19 @@ def measure(directory):
         assert all(s['count']==s['n']-s['first']+1 and 1<=s['count']<=24 for s in sends)
         keys = [s for s in rows if s['kind']=='keydown' and s['trusted'] and s['code']=='KeyW']
         assert len(keys)==2
-        for key, phase in zip(keys, motion['movements']):
+        endpoints=(trace['starts'][0]['stopped'],trace['beforeCut'])
+        states=[s for s in rows if s['kind']=='server']
+        for key, phase, end in zip(keys, motion['movements'], endpoints):
             number = phase['first']['sequence']
             first = next(i for i,s in enumerate(sends) if s['first']<=number<=s['n'])
             packet = sends[first]
+            # Keep only the middle of each constant-heading straight segment.
+            steady=[s for s in states if key['t']+500 < s['server'] < end-150]
+            a,b=steady[0],steady[-1]
+            metres=math.dist(a['p'][::2],b['p'][::2])
+            assert b['n']>a['n']
+            phase['authority_m_s_per_simulated_second']=round(60*metres/(b['n']-a['n']),3)
+            phase['authority_m_s_per_wall_second']=round(1000*metres/(b['server']-a['server']),3)
             phase.update(key_to_first_send_ms=round(packet['t']-key['t'],2),
                          first_packet_bytes=packet['bytes'], first_packet_count=packet['count'],
                          first_new_commands=packet['n']-max(number-1,sends[first-1]['n'] if first else 0),
