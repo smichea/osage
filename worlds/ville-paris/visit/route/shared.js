@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import {connect, hello, RefusedError, v0, withIdentity, World} from '@osage/sdk';
+import {components, connect, hello, RefusedError, types, v0, withIdentity, World} from '@osage/sdk';
 import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protobuf';
 
 import {hex} from './content.js';
@@ -38,6 +38,12 @@ export function joinVisit(gateway, transport, credential, report) {
   const initial = Promise.withResolvers();
   let active, state, target, pending, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
+  let actor, lastWalkPose, walkListener;
+  function setWalk(next, pose) {
+    actor = next;
+    lastWalkPose = pose;
+    walkListener?.(actor, pose);
+  }
   function view() {
     const ready = Boolean(active && sessionDigest === digest && digest && sceneReady && state);
     report({state:ready ? state : undefined, entity:ready ? target : undefined,
@@ -104,7 +110,10 @@ export function joinVisit(gateway, transport, credential, report) {
           throw Error('Le monde ne fournit pas les composants de la visite.');
         }
         const identity = welcome.identity;
-        active = {session, setSchema, writable:false, journal:null};
+        const stepSchema = type('paris.v1.WalkSteps'), poseSchema = type('paris.v1.WalkPose');
+        const stepId = world.typeId('paris.walk_steps/1'), poseType = 'paris.walk_pose/1';
+        const hasWalk = stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId;
+        active = {session, setSchema, stepSchema, stepId, writable:false, journal:null};
         pending = undefined;
         message = 'Lecture de l’état du monde';
         view();
@@ -132,7 +141,20 @@ export function joinVisit(gateway, transport, credential, report) {
               sent = false;
               view();
             }
-            for (const event of world.apply(envelope)) {
+            const events = world.apply(envelope);
+            if (hasWalk) {
+              const membership = events.some(e => e.kind !== 'changed' || e.typeName === types.controller);
+              const mine = membership ? world.controlledBy(identity.perWorldId) : actor;
+              if (mine !== actor) {
+                const feet = mine === undefined ? undefined : world.get(mine, types.transform, components.TransformSchema)?.translation;
+                const pose = feet && world.get(mine, poseType, poseSchema);
+                setWalk(feet ? mine : undefined, pose ?? (feet && {applied:0n, ...feet}));
+              } else if (mine !== undefined && events.some(e => e.entity === mine && (e.kind === 'entered' || e.typeName === poseType))) {
+                const pose = world.get(mine, poseType, poseSchema);
+                if (pose) setWalk(mine, pose);
+              }
+            }
+            for (const event of events) {
               if (event.kind === 'left' && event.entity === target) { state = undefined; target = undefined; view(); }
               if (event.kind === 'entered' || event.typeName === worldType) {
                 const section = world.get(event.entity, worldType, worldSchema);
@@ -190,6 +212,7 @@ export function joinVisit(gateway, transport, credential, report) {
         unsubscribe?.();
         if (stopped && session) { try {session.close();} catch {} }
         active = state = target = sessionDigest = undefined;
+        setWalk(undefined, undefined);
         sent = false;
         view();
       }
@@ -197,7 +220,14 @@ export function joinVisit(gateway, transport, credential, report) {
     }
   }
   run().catch(fail);
-  return {descriptor:initial.promise, submit, ready() {sceneReady = true; view();},
+  return {descriptor:initial.promise, submit,
+    onWalk(listener) {walkListener = listener; listener(actor, lastWalkPose);},
+    sendWalk(entity, first, steps) {
+      if (stopped || entity !== actor || !active || !sceneReady || !digest || sessionDigest !== digest) return;
+      const packet = create(active.stepSchema, {first, steps});
+      active.session.sendIntent(first + BigInt(steps.length) - 1n, entity, active.stepId, toBinary(active.stepSchema, packet));
+    },
+    ready() {sceneReady = true; view();},
     stop() {
       stopped = true;
       sceneReady = false;

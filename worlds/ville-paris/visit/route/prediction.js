@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import {stepTime} from './walker.js';
+
+// Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
+// The browser sweeps its existing Rapier capsule, the region samples its walk grid.
+export class WalkPrediction {
+  constructor(walker, entity, pose) {
+    this.walker = walker;
+    this.entity = entity;
+    this.pending = [];
+    this.applied = pose.applied;
+    this.offset = {x:0,y:0,z:0};
+    this.position = {...pose};
+    walker.reset(pose);
+  }
+
+  move(input) {
+    const {forward, right, heading} = input;
+    if (!forward && !right && this.position.grounded) return;
+    const amount = 1.4 * stepTime / Math.max(1, Math.hypot(forward,right));
+    this.position = this.walker.move(
+      (-forward*Math.sin(heading) + right*Math.cos(heading))*amount,
+      (-forward*Math.cos(heading) - right*Math.sin(heading))*amount);
+  }
+
+  step(input) {
+    if (this.pending.length >= 48) return;
+    this.pending.push(input);
+    this.move(input);
+  }
+
+  send(session) {
+    if (this.pending.length) session.sendWalk(this.entity, this.applied+1n, this.pending.slice(0,24));
+  }
+
+  reconcile(pose) {
+    const count = pose.applied - this.applied;
+    if (count <= 0n || count > BigInt(this.pending.length)) return;
+    const previous = this.position;
+    this.applied = pose.applied;
+    this.pending.splice(0, Number(count));
+    this.walker.reset(pose);
+    this.position = {...pose, support:previous.support, grounded:previous.grounded};
+    for (const input of this.pending) this.move(input);
+    for (const axis of ['x','y','z']) this.offset[axis] += previous[axis] - this.position[axis];
+    if (Math.hypot(this.offset.x,this.offset.y,this.offset.z) > 1) this.offset = {x:0,y:0,z:0};
+  }
+
+  display(seconds) {
+    const decay = Math.exp(-12 * seconds);
+    const point = {...this.position};
+    for (const axis of ['x','y','z']) {
+      this.offset[axis] *= decay;
+      point[axis] += this.offset[axis];
+    }
+    return point;
+  }
+}

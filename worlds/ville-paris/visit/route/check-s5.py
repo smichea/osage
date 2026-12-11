@@ -218,6 +218,13 @@ def measure(args):
         "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
         "contact_delay": "one initial contact resource held at the response boundary",
     }
+    if args.prediction or args.prediction_baseline:
+        route = args.source / "worlds/ville-paris/visit/route"
+        report["route_sources_sha256"] = {
+            name: file_digest(route / name) for name in ("client.js", "walker.js", "shared.js", "prediction.js")
+            if (route / name).is_file()}
+        report["walking_probe_sha256"] = file_digest(Path(__file__).with_name("check-prediction.mjs"))
+        report["scope"]["walking"] = "trusted key events on the ordinary route; server and browser clocks on one host"
     receipt = args.output / "receipt.json"
     try:
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -280,6 +287,27 @@ def measure(args):
             for transport in ("websocket", "webtransport"):
                 with ExitStack() as browser_stack:
                     start_browser(browser_stack, args, tmp, transport)
+                    if args.prediction or args.prediction_baseline:
+                        marker = tmp / (transport + "-moving")
+                        log = args.output / (transport + "-prediction.log")
+                        samples = args.output / (transport + "-poses.json")
+                        proc = managed(browser_stack, log, "node", Path(__file__).with_name("check-prediction.mjs"),
+                                       DEBUGGER, SITE, GATEWAY, transport, digest, marker, samples,
+                                       "baseline" if args.prediction_baseline else "controlled",
+                                       env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential})
+                        limit = time.monotonic() + 90
+                        while not marker.exists():
+                            if proc.poll() is not None or time.monotonic() > limit:
+                                raise RuntimeError(f"Browser walking input failed; see {log}")
+                            time.sleep(.02)
+                        cut = blackout()
+                        Path(str(marker) + ".restored").touch()
+                        if proc.wait(timeout=45) or not cut["packets_dropped"]:
+                            raise RuntimeError(f"Browser walking recovery failed; see {log}")
+                        report["runs"].append(dict(oracle=json.loads(log.read_text()), cut=cut,
+                                                   queues=qdiscs(), samples_sha256=file_digest(samples)))
+                        receipt.write_text(json.dumps(report, indent=2) + "\n")
+                        continue
                     if args.replace_with:
                         replacement = args.replace_with if current == args.manifest else args.manifest
                         old_visual = json.loads(current.read_text())["files"]["visual"]["path"]
@@ -357,6 +385,8 @@ if __name__ == "__main__":
     parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--static-replay", action="store_true", help="Walk a pinned manifest without starting a gateway or region")
+    mode.add_argument("--prediction-baseline", action="store_true", help="Measure the camera-only implementation supplied by --source")
+    mode.add_argument("--prediction", action="store_true", help="Exercise the controlled browser walker and network recovery")
     mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
     mode.add_argument("--replace-with", type=lambda p: Path(p).resolve(), metavar="MANIFEST",
                       help="Replace the live region while its visual is in flight, then rejoin")
