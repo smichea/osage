@@ -4,14 +4,15 @@
 """Compare first-time browser predictions, regional substeps and delivered WalkPose acknowledgements."""
 
 import argparse
-from collections import Counter
-from datetime import datetime
 import hashlib
+import itertools
 import json
 import math
-from pathlib import Path
 import re
 import statistics
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
 
 
 def require(condition, message):
@@ -35,7 +36,7 @@ def regional(path):
         if "osage_door_motion:" not in line:
             continue
         fields = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', line))
-        moment = datetime.fromisoformat(line.split()[0].replace("Z", "+00:00")).timestamp() * 1000
+        moment = datetime.fromisoformat(line.split()[0]).timestamp() * 1000
         if fields.get("stage", "").strip('"') == "decision":
             rev = int(fields["revision"])
             require(rev not in decisions, "duplicate durable transition")
@@ -230,7 +231,7 @@ def reduce(manifest, folder):
         require(not pending, f"unconfirmed moving inputs {pending[:8]}")
         received = [r for r in samples if r["ack_ms"] is not None]
         require(
-            len(received) >= 10 and all(a["ack_ms"] <= b["ack_ms"] for a, b in zip(received, received[1:])),
+            len(received) >= 10 and all(a["ack_ms"] <= b["ack_ms"] for a, b in itertools.pairwise(received)),
             "insufficient or unordered acknowledged predictions",
         )
         for r in samples:
