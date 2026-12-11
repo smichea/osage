@@ -73,3 +73,7 @@ On revision `9854e28`, five runs on the i5-1335U repackaged the original ground 
 | Edited panel | 2,269 B | 2,269 B | 515 ms |
 
 The new manifest accounts for 1,373 B and the door for 896 B. Geometry, route and contacts kept their original hashes. These timings cover the packaging subprocess. Geometry authoring and export happen upstream. Reproduce from the repository root with `python3 worlds/ville-paris/visit/route/check-block-cook.py --route bench/out/grenelle-route --output bench/out/block-cook.json`. The JSON records input hashes, all five timing triplets and per-file byte counts. [Cook and HTTP oracle](../worlds/ville-paris/visit/route/check-block-cook.py)
+
+### Provenance of the two planning inputs
+
+The local pre-merge backup's untracked-files commit `dcf53cf` contains both documents cited in the original review. In the maintainer's checkout, use `git show dcf53cf:design/10-road-to-the-bar.md` for the horizon proposal and `git show dcf53cf:research/13-aholo3d.md` for the Gaia and Grenelle studies. Their blob IDs are `f5a7ea9e25646204f26a699bcb66552f617253fb` and `34498afd6fe262729018e64388f090e653e7db6e`, respectively. A fresh clone of the public branches needs a separately supplied copy. The horizon document identifies itself as a proposal dated 29 November. Its trial numbers and estimates need their own receipts or maintainer decisions. For the current network assignment the implementable contract and acceptance sequence are in the [Q14 region interest study](q14-region-interest.md).
