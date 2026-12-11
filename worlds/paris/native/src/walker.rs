@@ -26,8 +26,8 @@ pub struct Grid(pub Arc<Walk>);
 #[derive(Resource, Debug, Clone)]
 pub struct Me {
     pub feet: Vec3,
-    pub prediction: Option<osage_world_paris::walk_steps::Prediction>,
-    pub send_steps: bool,
+    pub network_input: Option<u64>,
+    pub visual_offset: Vec3,
     /// Radians about y, 0 facing -z.
     pub heading: f32,
     /// Radians, up positive.
@@ -64,8 +64,8 @@ impl Plugin for WalkerPlugin {
 fn setup(mut commands: Commands, grid: Res<Grid>, options: Res<Options>) {
     let me = match &options.shot {
         Some(shot) => Me {
-            prediction: None,
-            send_steps: false,
+            network_input: None,
+            visual_offset: Vec3::ZERO,
             feet: shot.eyes - Vec3::Y * EYES,
             heading: shot.heading,
             pitch: 0.0,
@@ -77,8 +77,8 @@ fn setup(mut commands: Commands, grid: Res<Grid>, options: Res<Options>) {
             let (feet, heading) = (options.at.map_or(grid.0.start, |eyes| eyes - Vec3::Y * EYES), options.heading);
             Me {
                 feet,
-                prediction: None,
-                send_steps: false,
+                network_input: None,
+                visual_offset: Vec3::ZERO,
                 heading,
                 pitch: 0.0,
                 stride: Stride { heading, ..Stride::default() },
@@ -177,7 +177,13 @@ fn film(
 }
 
 /// The walker's own steps, taken here at once.
-fn step(time: Res<Time>, grid: Res<Grid>, options: Res<Options>, mut me: ResMut<Me>) {
+fn step(
+    time: Res<Time>,
+    grid: Res<Grid>,
+    options: Res<Options>,
+    clock: Option<Res<crate::walk_clock::WalkClock>>,
+    mut me: ResMut<Me>,
+) {
     if options.shot.is_some() {
         return;
     }
@@ -185,9 +191,13 @@ fn step(time: Res<Time>, grid: Res<Grid>, options: Res<Options>, mut me: ResMut<
     let from = me.feet;
     let stride = me.stride;
     let me = &mut *me;
-    if let Some(prediction) = &mut me.prediction {
-        me.send_steps = prediction.advance(&grid.0, &mut me.feet, stride, dt);
+    if let Some((feet, offset, input)) = clock.as_ref().and_then(|clock| clock.sample(stride)) {
+        me.feet = feet;
+        me.visual_offset = offset;
+        me.network_input = Some(input);
     } else {
+        me.network_input = None;
+        me.visual_offset = Vec3::ZERO;
         me.feet = grid.0.step(from, &stride, dt);
     }
     me.velocity = if dt > 0.0 { (me.feet - from) / dt } else { Vec3::ZERO };
@@ -195,7 +205,7 @@ fn step(time: Res<Time>, grid: Res<Grid>, options: Res<Options>, mut me: ResMut<
 }
 
 fn follow(me: Res<Me>, mut cameras: Query<&mut Transform, With<OsageCamera>>) {
-    let visual_offset = me.prediction.as_ref().map_or(Vec3::ZERO, |p| p.visual_offset);
+    let visual_offset = me.visual_offset;
     let (eyes, look) = (me.eyes() + visual_offset, Quat::from_euler(EulerRot::YXZ, me.heading, me.pitch, 0.0));
     for mut camera in &mut cameras {
         // Written only when the eyes move: a camera marked as moved starts

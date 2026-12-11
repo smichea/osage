@@ -34,6 +34,7 @@ mod look;
 mod net;
 mod remote_motion;
 mod street;
+mod walk_clock;
 mod walk_trace;
 mod walker;
 

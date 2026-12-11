@@ -7,6 +7,7 @@ import argparse
 import bisect
 import contextlib
 import hashlib
+import itertools
 import json
 import math
 import runpy
@@ -50,6 +51,48 @@ def child(argv, log, output=None):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+
+def phase_errors(frames, stamp, states, phases, along):
+    times = [f[stamp] for f in frames]
+    stats = {}
+    for name, after in (("up", "stop"), ("stop", "down"), ("down", "finish"), ("finish", None)):
+        samples = []
+        with_transition = []
+        leads = []
+        feet = []
+        a, b = phases[name], phases[after] if after else times[-1]
+        # Keep every paired sample for the phase gate and report settled values separately.
+        for state in states:
+            t = state["server"]
+            if not a <= t < b:
+                continue
+            i = bisect.bisect_right(times, t) - 1
+            if i < 0:
+                continue
+            gap = math.dist(frames[i]["feet"], state["feet"])
+            with_transition.append(gap)
+            leads.append(frames[i]["input"] - state["input"])
+            if t >= a + 200000:
+                feet.append(along(state["feet"]))
+                samples.append(gap)
+        assert len(samples) >= 8, (name, len(samples))
+        phase_frames = times[bisect.bisect_left(times, a) : bisect.bisect_left(times, b)]
+        intervals = [(after - before) / 1000 for before, after in itertools.pairwise(phase_frames)]
+        stats[name] = {
+            "sample_hz": (len(phase_frames) - 1) * 1e6 / (phase_frames[-1] - phase_frames[0]) if intervals else None,
+            "sample_interval_p95_ms": sorted(intervals)[math.ceil(0.95 * len(intervals)) - 1] if intervals else None,
+            "input_lead_p95": sorted(leads)[math.ceil(0.95 * len(leads)) - 1],
+            "count": len(samples),
+            "all_count": len(with_transition),
+            "p95_m": sorted(samples)[math.ceil(0.95 * len(samples)) - 1],
+            "max_m": max(samples),
+            "with_transition_max_m": max(with_transition),
+            "start_m": feet[0],
+            "end_m": feet[-1],
+            "with_transition_p95_m": sorted(with_transition)[math.ceil(0.95 * len(with_transition)) - 1],
+        }
+    return stats
 
 
 def sample(args):
@@ -140,6 +183,7 @@ def sample(args):
             window = None
             frames = []
             states = []
+            positions = []
             transport = None
             scene = None
             cursor = 0
@@ -163,6 +207,8 @@ def sample(args):
                             row = json.loads(line)
                             if "frame" in row:
                                 frames.append(row)
+                            if "controller" in row:
+                                positions.append(row)
                             if "server" in row:
                                 states.append(row)
                             if "manifest" in row:
@@ -174,7 +220,14 @@ def sample(args):
                     s = along(frame["feet"])
                     now = time.time_ns() // 1000
                     new_phase = None
-                    if phase == "load" and states and scene and (not native or window and frame["placed"]):
+                    warm = (
+                        not native
+                        or window
+                        and frame["placed"]
+                        and len(frames) >= 12
+                        and frame["frame"] - frames[-12]["frame"] < 1_500_000
+                    )
+                    if phase == "load" and states and scene and warm:
                         assert (
                             scene == digest and transport == {"ws": "WebSocket", "wt": "WebTransport"}[args.transport]
                         )
@@ -201,37 +254,10 @@ def sample(args):
                 )
             if native and window and args.screenshot:
                 subprocess.run(["import", "-window", window, str(out / "native.png")], check=True, timeout=15)
-    times = [f["frame"] for f in frames]
-    stats = {}
-    for name, after in (("up", "stop"), ("stop", "down"), ("down", "finish"), ("finish", None)):
-        samples = []
-        with_transition = []
-        feet = []
-        a, b = phases[name], phases[after] if after else times[-1]
-        # Remove one host round-trip around transitions when qualifying a steady phase.
-        for state in states:
-            t = state["server"]
-            if not a <= t < b:
-                continue
-            i = bisect.bisect_right(times, t) - 1
-            if i < 0:
-                continue
-            gap = math.dist(frames[i]["feet"], state["feet"])
-            with_transition.append(gap)
-            if t >= a + 200000:
-                feet.append(along(state["feet"]))
-                samples.append(gap)
-        assert len(samples) >= 8, (name, len(samples))
-        stats[name] = {
-            "count": len(samples),
-            "p95_m": sorted(samples)[math.ceil(0.95 * len(samples)) - 1],
-            "max_m": max(samples),
-            "start_m": feet[0],
-            "end_m": feet[-1],
-            "with_transition_p95_m": sorted(with_transition)[math.ceil(0.95 * len(with_transition)) - 1],
-        }
+    stats = phase_errors(frames, "frame", states, phases, along)
+    fixed_stats = phase_errors(positions, "controller", states, phases, along) if positions else None
     assert stats["up"]["end_m"] >= handoff and stats["down"]["end_m"] <= handoff
-    assert abs(stats["stop"]["start_m"] - stats["stop"]["end_m"]) < 0.001
+    stopped = abs(stats["stop"]["start_m"] - stats["stop"]["end_m"]) < 0.001
     result = {
         "mode": args.mode,
         "transport": transport,
@@ -239,12 +265,20 @@ def sample(args):
         "handoff_m": handoff,
         "files": json.loads(args.manifest.read_bytes())["files"],
         "phases": stats,
+        "controller_phases": fixed_stats,
+        "settled_stop": stopped,
+        "render_limit_hz": args.render_hz,
         "qdisc": s5["qdiscs"](),
         "max_lateral_m": max(abs((f["feet"][0] - x) * dz - (f["feet"][2] - z) * dx) for f in frames),
-        "route_gate": max(max(v["p95_m"], v["with_transition_p95_m"]) for v in stats.values()) < 0.1,
+        "route_gate": max(
+            max(v["p95_m"], v["with_transition_p95_m"]) for group in (stats, fixed_stats or {}) for v in group.values()
+        )
+        < 0.1,
     }
     (out / "result.json").write_text(json.dumps(result, indent=2))
     print(json.dumps({k: result[k] for k in ("mode", "transport", "phases", "route_gate")}), flush=True)
+    if not stopped:
+        raise RuntimeError("authoritative feet continued moving 200 ms after the stop command")
     if not result["route_gate"]:
         raise RuntimeError("mapped walk exceeds 10 cm p95")
 
