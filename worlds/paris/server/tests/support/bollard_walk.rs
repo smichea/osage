@@ -4,6 +4,10 @@
 use super::*;
 use osage_sdk::{components, intent, types as core};
 
+fn sample(p: &proto::WalkPose) -> Value {
+    json!({"applied":p.applied, "x":p.x, "y":p.y, "z":p.z})
+}
+
 struct Player {
     socket: Session,
     world: World,
@@ -88,7 +92,9 @@ async fn public_steps_cross_the_two_footprints_before_after_and_after_restart() 
     let manifest = std::env::var_os("OSAGE_BOLLARD_TEST_MANIFEST")
         .map(PathBuf::from)
         .unwrap_or_else(|| with_bollard(root, [0., 0., 1.]));
-    let m: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let bytes = fs::read(&manifest).unwrap();
+    let manifest_sha256 = digest_hex(&bytes);
+    let m: Value = serde_json::from_slice(&bytes).unwrap();
     let file = m["files"]["bollard"]["path"].as_str().unwrap();
     let recipe: Value =
         serde_json::from_slice(&fs::read(manifest.parent().unwrap().parent().unwrap().join(file)).unwrap()).unwrap();
@@ -117,10 +123,19 @@ async fn public_steps_cross_the_two_footprints_before_after_and_after_restart() 
             (process, url) = launch();
         }
         let mut measured = vec![];
-        for (which, offset) in [0., 0.7].into_iter().enumerate() {
+        for (which, offset) in [0_f64, 0.7].into_iter().enumerate() {
             let mut p = Player::enter(&mut process, &url, &format!("walk-{stage}-{which}")).await;
-            p.aim(x + offset, z - 1.).await;
-            p.walk(86, 0., 1.).await;
+            p.aim(x + offset as f32, z - 1.).await;
+            let start = sample(&p.pose);
+            let mut acks = vec![];
+            for steps in [24, 24, 24, 14] {
+                p.walk(steps, 0., 1.).await;
+                acks.push(sample(&p.pose));
+            }
+            eprintln!(
+                "bollard_trace {}",
+                json!({"stage":stage,"offset_m":offset,"manifest":manifest_sha256,"start":start,"acks":acks})
+            );
             measured.push(p.pose.z - z);
             if stage == 0 && which == 1 {
                 let (id, _) = state(&mut p.socket, &mut p.world, 0).await;
