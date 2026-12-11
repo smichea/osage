@@ -61,6 +61,7 @@ impl RegionalTag {
             Sha256::digest(binding.as_bytes()).into(),
             self.ledger.clone(),
             self.clock.clone(),
+            score.clone(),
         )?;
         let store = TagStore::open_regional(
             score,
@@ -75,5 +76,41 @@ impl RegionalTag {
             course.gates.clear();
         }
         Ok((store, history))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osage_world_paris::tag::Gate;
+
+    #[test]
+    fn both_regions_must_share_one_score_and_one_gate_authority() {
+        let d = tempfile::tempdir().unwrap();
+        let file = |name: &str| d.path().join(name);
+        std::fs::write(file("clock"), "100").unwrap();
+        osage_server::entity_ids::initialize(&file("ids"), "osage-paris", 1000, 32.try_into().unwrap()).unwrap();
+        let course = TagCourse {
+            manifest_sha256: "same".into(),
+            gates: vec![Gate { centre: [0., 1., 1.], half_extents: [1.; 3], travel: [0.; 3], period_ticks: 0 }],
+        };
+        let region = |name: &str, gate: &str| RegionalTag {
+            history: file("frames"),
+            region: name.into(),
+            peer: if name == "A" { "B".into() } else { "A".into() },
+            gate_region: gate.into(),
+            ledger: file("ids"),
+            clock: file("clock"),
+        };
+        let mut course_a = course.clone();
+        let _a = region("A", "B").open(file("score"), "scene/course", &mut course_a).unwrap();
+        assert!(course_a.gates.is_empty());
+        assert!(region("B", "A").open(file("score"), "scene/course", &mut course.clone()).is_err());
+        let separate = file("different-score");
+        assert!(region("B", "B").open(separate.clone(), "scene/course", &mut course.clone()).is_err());
+        assert!(!separate.exists());
+        let mut course_b = course;
+        let _b = region("B", "B").open(file("score"), "scene/course", &mut course_b).unwrap();
+        assert_eq!(course_b.gates.len(), 1);
     }
 }
