@@ -135,3 +135,5 @@ Run the S5 prediction command above with `--walk-start-stop --spatial-interest -
 | Ordinary control | `2724b50e70a1c113e588b2cd29635c7341670d4b812d5769133a8a219fb32c62` |
 | Fixed confirmed repeat | `dcebde75f8f7bdaff93b6eff82fb5d8b1b104b18f80c22b7e489251e947da3d2` |
 | Ordinary confirmed repeat | `4b06f3b8927f69643e0f91f8969d36e134ef8814fe9ff1cd8fa3298477c81cf9` |
+
+An integration run on clean checkout `0c25c52` combined the confirmed-idle stop and turn with sustained walking after a two-second network cut. Both transports submitted zero packets during each final half-second of rest. WebSocket acknowledged all 506 numbered inputs and WebTransport all 480. The physical holds lasted 2.46 and 2.53 s, including the cut. Across 65 and 61 distinct moving poses after numbering resumed, p95 same-time capsule error was 18.56 cm and 11.61 cm respectively. Both exceed the 10 cm goal. This is one run per transport. The local receipt is `bench/out/agent-roadmap/confirmed-idle-integrated/receipt.json`, SHA-256 `96eb5fbfbb76f31dbfa1c40c922d06d52a2fc0515bcbc066122dccca5e87c455`.
