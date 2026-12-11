@@ -39,9 +39,8 @@ impl Site {
             .update(|r| {
                 let op = r.operation.as_mut().unwrap();
                 op.home_session = Some(5);
-                // Equal payloads across legs exercise the epoch in the member ACK.
-                let boundary = Image { tick: op.boundary_tick(), data: vec![12, 39] };
-                op.captured = Some(Image { tick: op.capture_tick, data: vec![11] });
+                let boundary = checkpoint(op, op.boundary_tick());
+                op.captured = Some(checkpoint(op, op.capture_tick));
                 for m in r.regions.values_mut() {
                     m.started = boundary.tick;
                     m.finished = boundary.tick;
@@ -58,7 +57,8 @@ impl Site {
         self.a
             .update(|r| {
                 let op = r.operation.as_mut().unwrap();
-                op.confirmed = Some(Image { tick, data: vec![99] });
+                op.confirmed = Some(checkpoint(op, tick));
+                op.batch = None;
                 for m in r.regions.values_mut() {
                     m.started = tick;
                     m.finished = tick;
@@ -67,6 +67,18 @@ impl Site {
             })
             .unwrap();
     }
+}
+
+fn checkpoint(op: &Operation, tick: u64) -> Image {
+    let mut cp = WalkerCheckpoint {
+        tick,
+        actor: op.actor,
+        manifest: vec![123; 32],
+        namespace: vec![3; 16],
+        ..Default::default()
+    };
+    cp.controller.per_world_id = op.principal.clone();
+    Image::from(&cp)
 }
 
 impl Drop for Site {
@@ -174,4 +186,86 @@ fn a_v1_inflight_lot_keeps_its_original_home_session_and_epoch_on_upgrade() {
     assert_eq!((&*op.home, op.home_generation, op.home_session, op.source_epoch), ("A", a_generation, Some(5), 1));
     assert_eq!((op.owner(), op.epoch()), ("B", 2));
     assert_eq!(op.batch.unwrap().epoch, 2);
+}
+
+#[test]
+fn owner_at_requires_completed_actor_ticks_on_each_side_of_an_aba() {
+    let site = Site::new();
+    let path = || site.path.clone();
+    let owner = |t| WalkerCoordinator::owner_at(path(), 77, t);
+    let expected = |t, name, epoch| json!({"actor":77,"tick":t,"owner":name,"epoch":epoch});
+    assert!(owner(11).is_err());
+    WalkerCoordinator::request(path(), "A", "B", 77, "visitor", 11).unwrap();
+    assert!(owner(11).is_err());
+    site.a
+        .update(|r| {
+            let op = r.operation.as_mut().unwrap();
+            op.home_session = Some(5);
+            op.captured = Some(checkpoint(op, 11));
+            r.regions.get_mut("A").unwrap().finished = 12;
+            Ok(())
+        })
+        .unwrap();
+    assert!(owner(10).is_err());
+    assert_eq!(owner(11).unwrap(), expected(11, "A", 1));
+    assert!(owner(12).is_err(), "a region's completion mark is not a walker checkpoint");
+    assert!(WalkerCoordinator::owner_at(path(), 78, 11).is_err());
+    site.stage(&site.b, 1);
+    assert_eq!(owner(12).unwrap(), expected(12, "A", 1));
+    WalkerCoordinator::commit(path(), 13).unwrap();
+    site.a
+        .update(|r| {
+            r.operation.as_mut().unwrap().batch =
+                Some(Batch { epoch: 2, tick: 13, base_tick: 12, base_applied: 0, inputs: vec![] });
+            Ok(())
+        })
+        .unwrap();
+    assert!(owner(13).is_err(), "a decided transfer and sealed input do not certify execution");
+    site.confirm(13);
+    site.confirm(14);
+    WalkerCoordinator::request_at_epoch(path(), "B", "A", 77, "visitor", 17, 2).unwrap();
+    assert_eq!(owner(12).unwrap(), expected(12, "A", 1));
+    assert_eq!(owner(13).unwrap(), expected(13, "B", 2));
+    assert_eq!(owner(14).unwrap(), expected(14, "B", 2));
+    assert!(owner(15).is_err(), "pending capture does not extend the previous confirmation");
+    site.stage(&site.a, 2);
+    site.confirm(18);
+    assert_eq!(owner(18).unwrap(), expected(18, "B", 2));
+    WalkerCoordinator::commit_at_epoch(path(), 19, 2).unwrap();
+    assert!(owner(19).is_err());
+    site.a
+        .update(|r| {
+            r.operation.as_mut().unwrap().ended = Some(19);
+            Ok(())
+        })
+        .unwrap();
+    assert!(owner(19).is_err(), "departure before the step never creates that step");
+    site.a
+        .update(|r| {
+            r.operation.as_mut().unwrap().ended = None;
+            Ok(())
+        })
+        .unwrap();
+    site.confirm(19);
+    site.a
+        .update(|r| {
+            r.operation.as_mut().unwrap().ended = Some(19);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(owner(19).unwrap(), expected(19, "A", 3), "loss at the held tick preserves the completed step");
+    assert!(owner(20).is_err());
+
+    let history = history_path(&site.a.file);
+    let prefix = fs::read(&history).unwrap();
+    let journal = fs::read(path()).unwrap();
+    fs::OpenOptions::new().append(true).open(&history).unwrap().write_all(b"unfinished append").unwrap();
+    assert_eq!(owner(17).unwrap(), expected(17, "B", 2));
+    assert_eq!(fs::read(path()).unwrap(), journal, "owner lookup is read-only");
+    fs::write(&history, &prefix[..prefix.len() - 1]).unwrap();
+    assert!(owner(11).is_err(), "a missing byte in the committed prefix invalidates the chain");
+    let altered = String::from_utf8(prefix.clone()).unwrap().replace("\"source_epoch\":1", "\"source_epoch\":9");
+    assert_ne!(altered.as_bytes(), prefix);
+    fs::write(&history, altered).unwrap();
+    assert!(owner(19).is_err(), "a forged epoch in a complete-length prefix is not an ownership chain");
 }

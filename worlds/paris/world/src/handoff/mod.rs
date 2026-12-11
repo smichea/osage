@@ -294,8 +294,13 @@ fn archive(file: &JournalFile, bytes: u64, receipt: &Receipt) -> io::Result<u64>
     history.stream_position()
 }
 
-fn historical(file: &JournalFile, bytes: u64, op: &Operation, first_target_tick: u64) -> io::Result<Receipt> {
+// Validate the whole committed prefix, including its link to the active leg.
+// A partial suffix left by archive() is outside the journal's byte count.
+fn visit_receipts(file: &JournalFile, bytes: u64, op: &Operation, mut visit: impl FnMut(Receipt)) -> io::Result<()> {
     use std::io::{BufReader, Read};
+    let peer = if op.home == op.source { &op.target } else { &op.source };
+    let mut epoch = 1u64;
+    let mut previous_cut = 0;
     if bytes > 0 {
         let history = existing_lock_file(&history_path(file))?;
         if history.metadata()?.len() < bytes {
@@ -304,21 +309,39 @@ fn historical(file: &JournalFile, bytes: u64, op: &Operation, first_target_tick:
         let prefix = BufReader::new(history.take(bytes));
         for item in serde_json::Deserializer::from_reader(prefix).into_iter::<Receipt>() {
             let receipt = item?;
-            if receipt.first_target_tick == first_target_tick {
-                if receipt.journal != file.path()
-                    || receipt.key.actor != op.actor
-                    || receipt.key.principal != op.principal
-                    || receipt.source_epoch == 0
-                    || receipt.source_epoch >= op.source_epoch
-                    || receipt.key.capture_tick.checked_add(2) != Some(first_target_tick)
-                {
-                    return Err(invalid("archived walker receipt conflicts with the active journal"));
-                }
-                return Ok(receipt);
+            let (source, target) = if epoch % 2 == 1 { (&op.home, peer) } else { (peer, &op.home) };
+            if receipt.journal != file.path()
+                || receipt.key.actor != op.actor
+                || receipt.key.principal != op.principal
+                || receipt.source_epoch != epoch
+                || epoch >= op.source_epoch
+                || &receipt.key.source != source
+                || &receipt.key.target != target
+                || receipt.key.capture_tick <= previous_cut
+                || receipt.key.capture_tick.checked_add(2) != Some(receipt.first_target_tick)
+            {
+                return Err(invalid("archived walker receipt conflicts with the ownership history"));
             }
+            epoch += 1;
+            previous_cut = receipt.first_target_tick;
+            visit(receipt);
         }
     }
-    Err(invalid("no matching historical walker decision"))
+    let owner = if epoch % 2 == 1 { &op.home } else { peer };
+    if epoch != op.source_epoch || owner != &op.source || op.capture_tick <= previous_cut {
+        return Err(invalid("incomplete or inconsistent walker decision history"));
+    }
+    Ok(())
+}
+
+fn historical(file: &JournalFile, bytes: u64, op: &Operation, first_target_tick: u64) -> io::Result<Receipt> {
+    let mut found = None;
+    visit_receipts(file, bytes, op, |r| {
+        if r.first_target_tick == first_target_tick {
+            found = Some(r);
+        }
+    })?;
+    found.ok_or_else(|| invalid("no matching historical walker decision"))
 }
 
 fn expect_epoch(supplied: Option<u64>, actual: u64, historical: bool) -> io::Result<()> {
@@ -589,6 +612,77 @@ impl WalkerCoordinator {
         let epoch = op.epoch();
         file.save(&r)?;
         Ok(epoch)
+    }
+
+    /// Identify the simulator for one completed actor tick. Checkpoints bound
+    /// the contiguous sequence of executed ticks; a decision alone cannot
+    /// certify the first tick on the destination. No pose or lease is returned.
+    pub fn owner_at(path: PathBuf, actor: u64, tick: u64) -> io::Result<Value> {
+        let file = JournalFile::shared(path)?;
+        let _txn = file.transaction()?;
+        let rec = read(&file)?;
+        let op = rec
+            .operation
+            .as_ref()
+            .filter(|op| op.actor == actor)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "walker absent from journal"))?;
+        let unknown_tick = || io::Error::new(io::ErrorKind::NotFound, "walker tick has no confirmed execution");
+        let latest = [&op.captured, &op.boundary, &op.confirmed]
+            .into_iter()
+            .flatten()
+            .max_by_key(|image| image.tick)
+            .ok_or_else(unknown_tick)?;
+        if tick > latest.tick || op.ended.is_some_and(|end| tick > end) {
+            return Err(unknown_tick());
+        }
+        // A restarted region's mark may advance without simulating this actor.
+        // Only a durable image captured by the owner certifies the upper bound.
+        let checkpoint = latest.decode()?;
+        if op.home_session.is_none()
+            || checkpoint.actor != actor
+            || checkpoint.controller.per_world_id != op.principal
+            || checkpoint.manifest != rec.context.manifest
+            || checkpoint.namespace.len() != 16
+            || op.captured.as_ref().is_some_and(|p| p.tick != op.capture_tick)
+            || op
+                .boundary
+                .as_ref()
+                .is_some_and(|p| Some(p.tick) != op.capture_tick.checked_add(1) || op.captured.is_none())
+        {
+            return Err(invalid("walker execution checkpoint conflicts with journal identity or tick"));
+        }
+
+        let mut first_capture = op.capture_tick;
+        let mut owner = op.home.clone();
+        let mut epoch = 1;
+        visit_receipts(&file, rec.history_bytes, op, |receipt| {
+            if receipt.source_epoch == 1 {
+                first_capture = receipt.key.capture_tick;
+            }
+            if receipt.first_target_tick <= tick {
+                owner = receipt.key.target;
+                epoch = receipt.source_epoch + 1;
+            }
+        })?;
+        if tick < first_capture || (op.source_epoch == 1 && op.captured.is_none()) {
+            return Err(unknown_tick());
+        }
+        if let Some(first) = op.first_target_tick {
+            let boundary_tick = op.ready_image()?.tick;
+            if first <= boundary_tick {
+                return Err(invalid("walker ownership intervals overlap"));
+            }
+            // Early versions could pause a walker between the boundary and
+            // its scheduled transfer. Such a region tick has no actor step.
+            if tick > boundary_tick && tick < first {
+                return Err(unknown_tick());
+            }
+            if tick >= first {
+                owner = op.target.clone();
+                epoch = op.source_epoch + 1;
+            }
+        }
+        Ok(json!({"actor":actor, "tick":tick, "owner":owner, "epoch":epoch}))
     }
 
     pub fn status(path: PathBuf) -> io::Result<Value> {
