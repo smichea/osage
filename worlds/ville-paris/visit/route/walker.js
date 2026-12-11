@@ -42,7 +42,15 @@ export async function createWalker(path, mesh) {
             clearance:hit ? hit.toi-foot : null};
   }
   for (let i=0; i<12; i++) move(0,0);
-  return {move, get position(){return body.translation()}, foot, version:RAPIER.version()};
+  function reset(feet) {
+    const centre = {x:feet.x, y:feet.y+foot, z:feet.z};
+    body.setTranslation(centre, true);
+    body.setNextKinematicTranslation(centre);
+    world.propagateModifiedBodyPositionsToColliders();
+    world.updateSceneQueries();
+    downward = -.6;
+  }
+  return {move, reset, get position(){return body.translation()}, foot, version:RAPIER.version()};
 }
 
 export function pointOnRoute(path, metres) {

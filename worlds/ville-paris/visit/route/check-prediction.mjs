@@ -1,0 +1,175 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Called by check-s5.py --prediction inside its impaired network namespace.
+import assert from 'node:assert/strict';
+import {writeFile, access} from 'node:fs/promises';
+import {setTimeout as pause} from 'node:timers/promises';
+import {openTab} from './browser-tab.mjs';
+
+const [debug, site, gateway, transport, digest, marker, out, mode] = process.argv.slice(2);
+const tab = await openTab(debug);
+async function install(baseline) {
+  const {default:RAPIER} = await import('/rapier/rapier.es.js');
+  const {Session, World, components, types} = await import('@osage/sdk');
+  const {createFileRegistry} = await import('@bufbuild/protobuf');
+  const rows = window.walkSamples = [];
+  const at = () => performance.now();
+  const xyz = p => [p.x,p.y,p.z];
+  // Independently read the accepted server component through a second SDK replica.
+  const listen = Session.prototype.onMessage;
+  Session.prototype.onMessage = function(listener) {
+    const w = new World(this.welcome), who = this.welcome.identity.perWorldId;
+    const files = this.welcome.schemas.descriptors.file;
+    const schema = createFileRegistry(files.find(f=>f.package==='paris.v1'), n=>files.find(f=>f.name===n)).getMessage('paris.v1.WalkPose');
+    return listen.call(this, envelope=>{
+      const events=w.apply(envelope), actor=w.controlledBy(who);
+      if (actor!==undefined && events.some(e=>e.entity===actor && (e.kind==='entered' || e.typeName==='paris.walk_pose/1' || e.typeName===types.transform))) {
+        const transform=w.get(actor,types.transform,components.TransformSchema)?.translation;
+        if (transform) rows.push({kind:'transform',t:at(),actor:String(actor),p:xyz(transform)});
+        const p=w.get(actor,'paris.walk_pose/1',schema);
+        if (p && envelope.message.case==='state' && events.some(e=>e.entity===actor && e.typeName==='paris.walk_pose/1')) {
+          const state=envelope.message.value;
+          rows.push({kind:'server',t:at(),server:Number(state.serverTimeUs)/1000-performance.timeOrigin,
+                     tick:String(state.tick),actor:String(actor),n:Number(p.applied),p:xyz(p)});
+        }
+      }
+      listener(envelope);
+    });
+  };
+  const packet = Session.prototype.sendIntent;
+  Session.prototype.sendIntent = function(n,actor,type,value) {
+    rows.push({kind:'send',t:at(),n:Number(n),actor:String(actor),transport:this.transport});
+    return packet.call(this,n,actor,type,value);
+  };
+  // Read the kinematic body at draw time for the baseline as well as the controlled client.
+  let capsule;
+  const next = RAPIER.RigidBody.prototype.setNextKinematicTranslation;
+  RAPIER.RigidBody.prototype.setNextKinematicTranslation = function(position) {
+    capsule=this;
+    return next.call(this,position);
+  };
+  if (!baseline) {
+    const {WalkPrediction} = await import('/route/prediction.js');
+    const body = pred => {
+      const pos=pred.walker.position;
+      return [pos.x,pos.y-pred.walker.foot,pos.z];
+    };
+    const step=WalkPrediction.prototype.step;
+    WalkPrediction.prototype.step=function(input) {
+      step.call(this,input);
+      rows.push({kind:'physical',t:at(),n:Number(this.applied)+this.pending.length,ack:Number(this.applied),
+                 forward:input.forward,p:body(this)});
+    };
+    const reconcile=WalkPrediction.prototype.reconcile;
+    WalkPrediction.prototype.reconcile=function(pose) {
+      const from=body(this), previous=this.applied;
+      reconcile.call(this,pose);
+      if (previous!==this.applied) rows.push({kind:'replay',t:at(),n:Number(this.applied),remaining:this.pending.length,from,p:body(this)});
+    };
+  }
+  // Observe the actual eye pose given to Three on each ordinary frame.
+  const devtools=window.__THREE_DEVTOOLS__=new EventTarget();
+  devtools.addEventListener('observe', ({detail:renderer})=>{
+    if (!renderer.isWebGLRenderer) return;
+    const render=renderer.render;
+    renderer.render=function(scene,camera) {
+      const pos=capsule?.translation(), shape=capsule?.collider(0);
+      rows.push({kind:'display',t:at(),p:[camera.position.x,camera.position.y-1.65,camera.position.z],
+                 feet:pos && [pos.x,pos.y-shape.radius()-shape.halfHeight(),pos.z]});
+      return render.call(this,scene,camera);
+    };
+  });
+  window.addEventListener('keydown',e=>rows.push({kind:'keydown',t:at(),trusted:e.isTrusted,code:e.code}));
+}
+const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+const p95=values=>values.sort((a,b)=>a-b)[Math.ceil(.95*values.length)-1];
+try {
+  const url=new URL('/route.html',site);
+  url.search=new URLSearchParams({world:gateway,transport});
+  await tab.call('Page.navigate',{url:url.href});
+  await tab.waitFor("document.querySelector('#join-visit')?.hidden === false");
+  await tab.evaluate('('+install.toString()+')('+String(mode==='baseline')+')');
+  await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(process.env.OSAGE_VISIT_CREDENTIAL)+";document.querySelector('#join-visit').requestSubmit()");
+  await tab.waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && walkSamples.some(s=>s.kind==='transform')");
+  if (mode!=='baseline') await tab.waitFor("walkSamples.some(s=>s.kind==='server')");
+  // Let shader compilation and the initial GLB draw finish before injecting the key.
+  await pause(2400);
+  assert.equal(await tab.evaluate("document.querySelector('#door-status').dataset.manifest"),digest);
+  const key=type=>tab.call('Input.dispatchKeyEvent',{type,key:'w',code:'KeyW',windowsVirtualKeyCode:87});
+  await tab.evaluate("document.querySelector('#walk').focus()");
+  await key('keyDown');
+  await pause(2600);
+  const beforeCut=await tab.evaluate('performance.now()');
+  await writeFile(marker,'start');
+  // The runner drops all traffic for two seconds; wait for its explicit completion.
+  const deadline=Date.now()+10000;
+  while (!await access(marker+'.restored').then(()=>true,()=>false)) {
+    if (Date.now()>deadline) throw Error('No network recovery marker');
+    await pause(50);
+  }
+  const restored=await tab.evaluate('performance.now()');
+  await pause(2000);
+  await key('keyUp');
+  const released=await tab.evaluate('performance.now()');
+  await pause(1600);
+  const samples=await tab.evaluate('walkSamples');
+  await writeFile(out,JSON.stringify({beforeCut,restored,released,samples}));
+  const physical=samples.filter(s=>s.kind==='physical'), authority=samples.filter(s=>s.kind==='server');
+  const display=samples.filter(s=>s.kind==='display'), replay=samples.filter(s=>s.kind==='replay');
+  const keydown=samples.find(s=>s.kind==='keydown' && s.trusted && s.code==='KeyW');
+  if (mode==='baseline') {
+    const transforms=samples.filter(s=>s.kind==='transform');
+    const first=display.filter(s=>s.t<keydown.t).at(-1), last=display.at(-1);
+    const displacement=Math.max(...transforms.map(s=>distance(s.p,transforms[0].p)));
+    const sends=samples.filter(s=>s.kind==='send').length;
+    assert.equal(new Set(transforms.map(s=>s.actor)).size,1);
+    assert.equal(sends,0);
+    assert(transforms.length>1 && displacement<.001 && distance(first.feet,last.feet)>1 && distance(first.p,last.p)>1);
+    console.log(JSON.stringify({transport,digest,actor:transforms[0].actor,transforms:transforms.length,
+      authoritative_displacement_m:displacement,local_capsule_displacement_m:distance(first.feet,last.feet),
+      displayed_displacement_m:distance(first.p,last.p),walk_intents:sends}));
+  } else {
+    const base=physical.filter(s=>s.t<keydown.t).at(-1);
+    const moved=physical.find(s=>s.forward && distance(s.p,base.p)>.012);
+    const acknowledged=authority.find(s=>s.n>=moved.n);
+    const baseDisplay=display.filter(s=>s.t<keydown.t).at(-1);
+    const shown=display.find(s=>s.t>=keydown.t && distance(s.p,baseDisplay.p)>.012);
+    const predicted=new Map(physical.map(s=>[s.n,s]));
+    const uniqueAuthority=authority.filter((s,i)=>!i || s.n!==authority[i-1].n);
+    const errors=uniqueAuthority.filter(s=>predicted.get(s.n)?.forward).map(s=>distance(predicted.get(s.n).p,s.p));
+    const gaps=authority.slice(1).map((s,i)=>({gap:s.t-authority[i].t,from:authority[i],to:s}));
+    const outage=gaps.sort((a,b)=>b.gap-a.gap)[0];
+    const blocked=physical.filter(s=>s.t>outage.from.t && s.t<outage.to.t && s.n-s.ack===48);
+    const finalA=authority.at(-1), finalP=physical.at(-1), finalD=display.at(-1);
+    assert.equal(new Set(authority.map(s=>s.actor)).size,1);
+    assert(samples.filter(s=>s.kind==='send').every(s=>s.actor===finalA.actor && s.transport===transport));
+    // The controller must move before the acknowledgement. The next actual draw can
+    // miss that deadline on a slow renderer; report its latency independently.
+    assert(moved.t<acknowledged.t && shown);
+    assert(outage.gap>1700 && blocked.length>=2 && blocked.every(s=>s.n===blocked[0].n && distance(s.p,blocked[0].p)<1e-6));
+    assert(replay.some(s=>s.remaining>0) && finalA.n>blocked[0].n);
+    assert(distance(finalP.p,finalA.p)<.05 && distance(finalD.p,finalA.p)<.05);
+    assert(errors.length>=5 && distance(finalA.p,base.p)>1);
+    const periods=physical.filter(s=>s.forward && s.t<beforeCut);
+    const simultaneous=[], recovery=[];
+    for (const s of uniqueAuthority) {
+      const local=physical.findLast(local=>local.t<=s.server);
+      if (!local?.forward) continue;
+      if (s.server>=keydown.t && s.server<beforeCut) simultaneous.push(distance(local.p,s.p));
+      if (s.server>restored && s.server<released) recovery.push(distance(local.p,s.p));
+    }
+    assert(simultaneous.length>=8);
+    const arrivalErrors=[];
+    for (const now of periods) {
+      const latest=uniqueAuthority.findLast(s=>s.t<=now.t);
+      if (latest) arrivalErrors.push(distance(now.p,latest.p));
+    }
+    console.log(JSON.stringify({transport,digest,actor:finalA.actor,acks:uniqueAuthority.length,steps:physical.length,display_frames:display.length,
+      input_to_capsule_ms:moved.t-keydown.t,input_to_camera_ms:shown.t-keydown.t,input_to_matching_ack_ms:acknowledged.t-keydown.t,
+      outage_ack_gap_ms:outage.gap,cap_repeated_steps:blocked.length,cap_last_input:blocked[0].n,final_ack:finalA.n,
+      same_input_p95_m:p95(errors),same_input_samples:errors.length,latest_received_p95_m:p95(arrivalErrors),
+      same_time_p95_m:p95(simultaneous),same_time_samples:simultaneous.length,recovery_same_time_p95_m:p95(recovery),replayed_max:Math.max(...replay.map(s=>s.remaining)),
+      final_capsule_error_m:distance(finalP.p,finalA.p),final_display_error_m:distance(finalD.p,finalA.p),
+      authoritative_displacement_m:distance(finalA.p,base.p)}));
+  }
+} finally {await tab.close();}

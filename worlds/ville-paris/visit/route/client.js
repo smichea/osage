@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {WalkPrediction} from './prediction.js';
 import {installDoor} from '../door-mesh.js';
 import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
 
@@ -227,6 +228,42 @@ async function start() {
     };
     return;
   }
+  let prediction, walkTimer, simTime, remainder, hadActor = false;
+  const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
+  function stride() {
+    return {forward:held('KeyW','KeyZ','ArrowUp')-held('KeyS','ArrowDown'),
+            right:held('KeyD','ArrowRight')-held('KeyA','KeyQ','ArrowLeft'),heading:yaw};
+  }
+  function tickWalk() {
+    const now=performance.now();
+    remainder+=Math.min(.1,(now-simTime)/1000);
+    simTime=now;
+    if (graphicsLost || document.hidden) {remainder=0;return;}
+    if (remainder<stepTime) return;
+    const input=stride(), before=prediction.position;
+    while (remainder>=stepTime) {
+      prediction.step(input);
+      remainder-=stepTime;
+    }
+    distance+=Math.hypot(prediction.position.x-before.x,prediction.position.z-before.z);
+    prediction.send(visitSession);
+  }
+  signal.addEventListener('abort',()=>clearInterval(walkTimer),{once:true});
+  visitSession?.onWalk((actor,pose) => {
+    if (actor === undefined) {
+      clearInterval(walkTimer);
+      prediction = undefined;
+      keys.clear();
+    } else if (prediction?.entity !== actor) {
+      prediction = new WalkPrediction(walker, actor, pose);
+      current = prediction.position;
+      hadActor = true;
+      clearInterval(walkTimer);
+      simTime = performance.now();
+      remainder = 0;
+      walkTimer = setInterval(tickWalk, 1000*stepTime);
+    } else prediction.reconcile(pose);
+  });
   canvas.addEventListener('keydown',event=>{
     if (graphicsLost || !pressed.includes(event.code)) return;
     keys.add(event.code);
@@ -248,16 +285,19 @@ async function start() {
       requestAnimationFrame(frame);
       return;
     }
-    accumulator+=Math.min(.15,(t-previous)/1000);
+    const elapsed=Math.max(0,(t-previous)/1000);
     previous=t;
-    while (accumulator>=stepTime) {
-      const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
-      const f=held('KeyW','KeyZ','ArrowUp')-held('KeyS','ArrowDown');
-      const r=held('KeyD','ArrowRight')-held('KeyA','KeyQ','ArrowLeft');
-      const amount=speed*stepTime/Math.max(1,Math.hypot(f,r));
-      move((-f*Math.sin(yaw)+r*Math.cos(yaw))*amount,(-f*Math.cos(yaw)-r*Math.sin(yaw))*amount);
-      if (current.y < -12) {location.reload();return;}
-      accumulator-=stepTime;
+    if (prediction) {
+      current=prediction.display(elapsed);
+    } else if (!hadActor) {
+      accumulator+=Math.min(.15,elapsed);
+      while (accumulator>=stepTime) {
+        const {forward:f,right:r}=stride();
+        const amount=speed*stepTime/Math.max(1,Math.hypot(f,r));
+        move((-f*Math.sin(yaw)+r*Math.cos(yaw))*amount,(-f*Math.cos(yaw)-r*Math.sin(yaw))*amount);
+        if (current.y < -12) {location.reload();return;}
+        accumulator-=stepTime;
+      }
     }
     draw();
     requestAnimationFrame(frame);
