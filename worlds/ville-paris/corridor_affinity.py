@@ -60,13 +60,17 @@ def run(command, env, log, timeout, server_list, client_list):
                         try:
                             name=(task/"comm").read_text().strip()
                             mask=os.sched_getaffinity(int(task.name))
+                            # Linux proc_pid_stat field 39; a comm can contain spaces.
+                            last_cpu=int((task/"stat").read_text().rsplit(")", 1)[1].split()[36])
                         except (ProcessLookupError, FileNotFoundError):
                             continue
                         is_server = name.startswith(server_names)
                         expected = server if is_server else clients
-                        if mask != expected:
-                            raise RuntimeError(f"TID {task.name} {name} has {mask}, expected {expected}")
-                        observed[int(task.name)] = dict(name=name, cpus=sorted(mask), role="server" if is_server else "generator")
+                        if mask != expected or last_cpu not in expected:
+                            raise RuntimeError(f"TID {task.name} {name} has mask {mask}, last CPU {last_cpu}, expected {expected}")
+                        row=observed.setdefault(int(task.name),dict(name=name,cpus=sorted(mask),
+                            last_cpus=set(),role="server" if is_server else "generator"))
+                        row["last_cpus"].add(last_cpu)
                     samples += 1
                 time.sleep(.5)
         finally:
@@ -81,5 +85,7 @@ def run(command, env, log, timeout, server_list, client_list):
             or not any(n.startswith("Compute Task") for n in names)
             or not any(n.startswith(("tokio-rt-worker","tokio-runtime-w")) for n in names)):
         raise ValueError(f"Incomplete thread audit: {samples} observations, {names}")
+    for row in observed.values():
+        row["last_cpus"]=sorted(row["last_cpus"])
     return dict(server_cpus=sorted(server),client_cpus=sorted(clients),threads=observed,samples=samples,
                 topology=cores,kernel_schedstats=Path("/proc/sys/kernel/sched_schedstats").read_text().strip())
