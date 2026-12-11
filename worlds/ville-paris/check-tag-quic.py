@@ -73,9 +73,8 @@ def stream_repeats(events):
     return sorted(result, key=lambda r:r['at_ms'])
 
 
-def server_trace(path, endpoints=None):
+def parse_server_log(actor_log, require_quic):
     joins, leaves, streams = [], [], defaultdict(lambda:defaultdict(list))
-    actor_log = path.read_text()
     for line in actor_log.splitlines():
         found = QUINN_STREAM.search(line)
         joined = JOIN.search(line)
@@ -89,11 +88,17 @@ def server_trace(path, endpoints=None):
             offset, length = int(off), int(size)
             streams[int(handle)][stream].append((t, [(offset, offset+length)], offset+length if fin=='true' else None))
         elif joined:
-            if endpoints and 'transport="webtransport"' not in line:
+            if require_quic and 'transport="webtransport"' not in line:
                 raise ValueError('Regional shooter admission must use WebTransport')
             joins.append((t, int(joined[1]), joined[2]))
         else:
             leaves.append((t, int(left[1])))
+    return joins, leaves, streams
+
+
+def server_trace(path, endpoints=None):
+    actor_log = path.read_text()
+    joins, leaves, streams = parse_server_log(actor_log, endpoints is not None)
     peer_start = None
     if endpoints:
         # Quinn handles and application session numbers are local to one process.
@@ -157,7 +162,12 @@ def client_trace(path, regional=None, refusals=0):
         endpoints = [addresses[s] for s,_ in ready]
         if regional['A'] == regional['B'] or endpoints != [{regional['A']},{regional['B']},{regional['B']}] + [{regional['A']}]*(count-3):
             raise ValueError('NetLog endpoints must identify shooter on A, both B sessions, then A rejoin(s)')
-    source = ready[0][0]
+    return decode_client_session(doc, ready[0][0], expected_peer)
+
+
+def decode_client_session(doc, source, expected_peer):
+    c = doc['constants']
+    names = {v:k for k,v in c['logEventTypes'].items()}
     clock_offset = int(c['timeTickOffset'])
     pending, packets, acks, received, endpoints = defaultdict(list), [], [], [], set()
     all_streams = defaultdict(list)
