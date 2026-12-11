@@ -129,19 +129,39 @@ def immutable(root, folder, suffix, data):
     return dict(path=rel, sha256=digest, bytes=len(data))
 
 
-def load_grid(index, key, output):
+def valid_digest(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def read_record(index, key):
     try:
         envelope = json.loads(index.read_bytes())
         record = envelope["grid"]
-        if hashlib.sha256(encoded(record)).hexdigest() != envelope["sha256"] or record["key"] != key:
-            return None
+        if record["key"] == key and hashlib.sha256(encoded(record)).hexdigest() == envelope["sha256"]:
+            return record
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        pass
+    return {}
+
+
+def write_record(index, record):
+    try:
+        atomic_write(index, encoded({"grid": record, "sha256": hashlib.sha256(encoded(record)).hexdigest()}))
+    except OSError:
+        # Publishing still works when only the public store is writable.
+        pass
+
+
+def load_grid(root, key, output):
+    record = read_record(root / f"{key}.json", key)
+    try:
         hinge = record["hinge"]
         if len(hinge) != 3 or not all(math.isfinite(v) for v in hinge):
             return None
         files = {}
         for role, suffix in (("walkHeader", ".json"), ("walkHeights", ".bin")):
             digest = record[role]
-            if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            if not valid_digest(digest):
                 return None
             path = f"objects/{digest}{suffix}"
             size = verified_size(output / path, digest)
@@ -155,28 +175,39 @@ def load_grid(index, key, output):
 
 
 def grid_files(output, files, route, contact_bytes, full_support=False):
-    deps = [RECIPE, sys.version, sys.platform, machine(), *(files[k]["sha256"] for k in ("visual", "route", "contact"))]
-    if full_support:
-        deps.append("full-walk-support")
-    key = hashlib.sha256(encoded(deps)).hexdigest()
-    root = output.resolve()
-    index = root.parent / f".{root.name}-walk-cache" / f"{key}.json"
-    cached = load_grid(index, key, output)
-    if cached is not None:
-        return cached
+    store = output.resolve()
+    cache = store.parent / f".{store.name}-walk-cache"
+    recipe = [RECIPE, sys.version, sys.platform, machine(), full_support]
+    source_hashes = [files[role]["sha256"] for role in ("visual", "route", "contact")]
+    source_key = hashlib.sha256(encoded([recipe, source_hashes])).hexdigest()
+    source_index = cache / "sources" / f"{source_key}.json"
+    known = read_record(source_index, source_key).get("ground")
+    if valid_digest(known):
+        hit = load_grid(cache, known, output)
+        if hit is not None:
+            return hit
     contact = json.loads(contact_bytes)
     if contact["scene_sha256"] != files["visual"]["sha256"]:
         raise ValueError("Route, contact and visual revisions differ")
-    header, heights, hinge = walk_grid(route, contact, full_support=full_support)
-    result = {"walkHeader": immutable(output, "objects", ".json", header),
-              "walkHeights": immutable(output, "objects", ".bin", heights)}
-    record = {"key": key, "hinge": hinge, **{k: v["sha256"] for k, v in result.items()}}
-    try:
-        atomic_write(index, encoded({"grid": record, "sha256": hashlib.sha256(encoded(record)).hexdigest()}))
-    except OSError:
-        # Publishing still works when only the public store is writable.
-        pass
-    return result, hinge
+    # Hash and rasterize the same inputs. A change to a roof can publish a new
+    # scene, route and contact export while leaving the ground profiles intact.
+    supports = sorted(set(route["support_ids"]))
+    names = {"collider/" + name for name in supports}
+    ground = {"shapes": [{k: shape[k] for k in ("name", "positions", "indices")}
+                         for shape in contact["shapes"] if shape["name"] in names]}
+    path = {"width_m": route["width_m"], "support_ids": supports,
+            "route": [{"xz": node["xz"]} for node in route["route"]]}
+    key = hashlib.sha256(encoded([recipe, path, ground])).hexdigest()
+    hit = load_grid(cache, key, output)
+    if hit is None:
+        header, heights, hinge = walk_grid(path, ground, full_support=full_support)
+        result = {"walkHeader": immutable(output, "objects", ".json", header),
+                  "walkHeights": immutable(output, "objects", ".bin", heights)}
+        record = {"key": key, "hinge": hinge, **{role: entry["sha256"] for role, entry in result.items()}}
+        write_record(cache / f"{key}.json", record)
+        hit = result, hinge
+    write_record(source_index, {"key": source_key, "ground": key})
+    return hit
 
 
 def build(route_dir, output, full_support=False, descent_replay=None):

@@ -153,12 +153,19 @@ class VisitBundle(unittest.TestCase):
                 self.assertEqual(build(route, output), first)
                 raster.assert_called_once()
                 self.assertEqual(index.read_bytes(), good)
+                initial_source, = (cache_dir / "sources").glob("*.json")
                 data["width_m"] = 3.0
                 (route / "route-path.json").write_text(json.dumps(data))
                 raster.reset_mock()
                 changed = build(route, output)
                 raster.assert_called_once()
                 self.assertNotEqual(changed, first)
+                # Swapping the exact-source hint cannot return an earlier geometry.
+                edited_source, = (p for p in (cache_dir / "sources").glob("*.json") if p != initial_source)
+                edited_source.write_bytes(initial_source.read_bytes())
+                raster.reset_mock()
+                self.assertEqual(build(route, output), changed)
+                raster.assert_not_called()
                 # Moving a valid record from the earlier dependency key must miss.
                 other, = (p for p in cache_dir.glob("*.json") if p != index)
                 other.write_bytes(good)
@@ -182,6 +189,31 @@ class VisitBundle(unittest.TestCase):
                 (route / "route.glb").write_bytes(b"incompatible visual")
                 with self.assertRaisesRegex(ValueError, "revisions differ"):
                     build(route, output)
+
+    def test_roof_revision_reuses_ground_only_after_validating_both_scene_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            route, path, contact = stage_route(tmp)
+            store = Path(tmp) / "store"
+            before = build(route, store)
+            visual = b"new roof mesh"
+            (route / "route.glb").write_bytes(visual)
+            path["scene_sha256"] = hashlib.sha256(visual).hexdigest()
+            (route / "route-path.json").write_text(json.dumps(path))
+            with patch("visit_bundle.walk_grid", wraps=visit_bundle.walk_grid) as raster:
+                with self.assertRaisesRegex(ValueError, "revisions differ"):
+                    build(route, store)
+                contact["scene_sha256"] = path["scene_sha256"]
+                contact["shapes"].append({"name": "collider/roof", "positions": [], "indices": []})
+                (route / "contact.json").write_text(json.dumps(contact))
+                after = build(route, store)
+                raster.assert_not_called()
+                self.assertNotEqual(before, after)
+                self.assertEqual(after.read_bytes(), build(route, Path(tmp) / "fresh").read_bytes())
+                raster.assert_called_once()
+                path["support_ids"].append("missing")
+                (route / "route-path.json").write_text(json.dumps(path))
+                with self.assertRaisesRegex(ValueError, "Missing supports"):
+                    build(route, store)
 
     def test_concurrent_source_cooks_and_changed_recipe(self):
         with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as workers:
