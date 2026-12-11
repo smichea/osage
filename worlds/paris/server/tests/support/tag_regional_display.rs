@@ -109,3 +109,56 @@ async fn loss_of_a_region_withdraws_its_display_entities_on_the_surviving_gatewa
     assert!(!present(&t.a, target) && !present(&t.a, old_gate));
     assert_eq!(position(&t.a, replacement), position(&visitor, replacement));
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_held_neighbour_cannot_hold_each_new_walking_tick() {
+    use std::{fs, process::Command, time::Instant};
+    let mut t = TagTrial::new().await;
+    let [shooter, target] = t.actors;
+    let gate = gate_id(&t.b);
+    let destination = t.site.tick + 96;
+    let start = position(&t.a, shooter);
+    let strides = [proto::Stroll { forward: -t.axis.y, right: t.axis.x, run: true, heading: 0. }; 24];
+    tokio::join!(t.a.steps(shooter, 1, &strides), t.ra.steps(t.reference_actors[0], 1, &strides));
+    let pid = t.b_process.0.id().to_string();
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+            if status.lines().any(|s| s.starts_with("State:") && s.split_whitespace().nth(1) == Some("T")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("neighbour stopped before clock release");
+    let from = Instant::now();
+    t.site.release_through(destination);
+    // Repeating the permitted 2-tick rendezvous 96 times would require at least 6.4 seconds.
+    timeout(Duration::from_secs(5), async {
+        tokio::join!(t.a.at(destination), t.ra.at(destination));
+    })
+    .await
+    .expect("the live shooter and its one-region control advanced while B was stopped");
+    let duration = from.elapsed();
+    assert_eq!(t.a.pose(shooter), t.ra.pose(t.reference_actors[0]));
+    assert_eq!(t.a.pose(shooter).0.applied, 24);
+    assert!(position(&t.a, shooter).distance(start) > 0.8);
+    assert!(!present(&t.a, target) && !present(&t.a, gate));
+    let incomplete = marker(&t.a).unwrap();
+    assert_eq!((incomplete.tick, incomplete.complete), (destination, false));
+    assert!(Command::new("kill").args(["-CONT", &pid]).status().unwrap().success());
+    t.b.at(destination).await;
+    t.advance(1).await;
+    read_until(&mut t.a, |p| {
+        marker(p).is_some_and(|m| m.complete && m.tick == destination + 1) && present(p, target) && present(p, gate)
+    })
+    .await;
+    assert_eq!(position_at(&t.a, target, destination + 1), position(&t.b, target));
+    eprintln!(
+        "The live region advanced 96 ticks in {duration:?} with B stopped and restored the same target and gate at {}.",
+        destination + 1
+    );
+}
