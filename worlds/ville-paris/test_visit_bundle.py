@@ -7,6 +7,9 @@ import json
 import math
 import os
 import runpy
+import shutil
+import subprocess
+import sys
 import struct
 import tempfile
 import unittest
@@ -15,8 +18,28 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.request import urlopen
+from unittest.mock import patch
+
+import visit_bundle
 
 from visit_bundle import build, immutable
+
+
+def stage_route(tmp):
+    route = Path(tmp) / "route"
+    route.mkdir()
+    visual = b"synthetic visual bytes"
+    (route / "route.glb").write_bytes(visual)
+    digest = hashlib.sha256(visual).hexdigest()
+    data = {"scene_sha256": digest, "route": [{"xz": [1, 1]}, {"xz": [4, 4]}],
+            "width_m": 4.8, "height_controls": {"vertical_datum_m": 36.78},
+            "support_ids": ["quay"]}
+    (route / "route-path.json").write_text(json.dumps(data))
+    contact = {"scene_sha256": digest, "shapes": [
+        {"name": "collider/quay", "positions": [0, 2, 0, 0, 2, 8, 8, 2, 8, 8, 2, 0],
+         "indices": [0, 1, 2, 0, 2, 3]}]}
+    (route / "contact.json").write_text(json.dumps(contact))
+    return route, data, contact
 
 
 class VisitBundle(unittest.TestCase):
@@ -45,22 +68,97 @@ class VisitBundle(unittest.TestCase):
             self.assertEqual((path.stat().st_ino, path.stat().st_mtime_ns), (after.st_ino, after.st_mtime_ns))
             self.assertEqual([path], list(path.parent.iterdir()))
 
+    def test_cache_dependencies_and_damaged_public_or_private_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            route, data, contact = stage_route(tmp)
+            output = Path(tmp) / "content"
+            with patch("visit_bundle.walk_grid", wraps=visit_bundle.walk_grid) as raster:
+                first = build(route, output)
+                self.assertEqual(build(route, output), first)
+                self.assertEqual(raster.call_count, 1)
+                public = json.loads(first.read_bytes())["files"]
+                for role in ("walkHeights", "walkHeader"):
+                    path = output / public[role]["path"]
+                    good = path.read_bytes()
+                    path.write_bytes(bytes([good[0] ^ 1]) + good[1:])
+                    raster.reset_mock()
+                    self.assertEqual(build(route, output), first)
+                    raster.assert_called_once()
+                    self.assertEqual(path.read_bytes(), good)
+                (output / public["walkHeights"]["path"]).unlink()
+                raster.reset_mock()
+                self.assertEqual(build(route, output), first)
+                raster.assert_called_once()
+                cache_dir = Path(tmp) / ".content-walk-cache"
+                index, = cache_dir.glob("*.json")
+                good = index.read_bytes()
+                record = json.loads(good)
+                record["grid"]["hinge"][0] += 1
+                index.write_bytes(visit_bundle.encoded(record))
+                raster.reset_mock()
+                self.assertEqual(build(route, output), first)
+                raster.assert_called_once()
+                self.assertEqual(index.read_bytes(), good)
+                data["width_m"] = 3.0
+                (route / "route-path.json").write_text(json.dumps(data))
+                raster.reset_mock()
+                changed = build(route, output)
+                raster.assert_called_once()
+                self.assertNotEqual(changed, first)
+                # Moving a valid record from the earlier dependency key must miss.
+                other, = (p for p in cache_dir.glob("*.json") if p != index)
+                other.write_bytes(good)
+                raster.reset_mock()
+                self.assertEqual(build(route, output), changed)
+                raster.assert_called_once()
+                contact["shapes"][0]["positions"][1::3] = [3] * 4
+                (route / "contact.json").write_text(json.dumps(contact))
+                raster.reset_mock()
+                raised = build(route, output)
+                raster.assert_called_once()
+                door = json.loads(raised.read_bytes())["files"]["door"]["path"]
+                self.assertEqual(json.loads((output / door).read_bytes())["hinge"][1], 3)
+                # A content publisher may have no usable sibling directory for the private cache.
+                cache_dir.rename(cache_dir.with_name("old-cache"))
+                cache_dir.touch()
+                raster.reset_mock()
+                self.assertEqual(build(route, output), raised)
+                self.assertEqual(build(route, output), raised)
+                self.assertEqual(raster.call_count, 2)
+                (route / "route.glb").write_bytes(b"incompatible visual")
+                with self.assertRaisesRegex(ValueError, "revisions differ"):
+                    build(route, output)
+
+    def test_concurrent_source_cooks_and_changed_recipe(self):
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as workers:
+            route, _, _ = stage_route(tmp)
+            output = Path(tmp) / "content"
+            script = Path(tmp) / "visit_bundle.py"
+            shutil.copyfile(visit_bundle.__file__, script)
+            (script.parent / "visit").mkdir()
+            shutil.copyfile(Path(visit_bundle.__file__).with_name("visit") / "door.json",
+                            script.parent / "visit/door.json")
+
+            def publish(dest):
+                return Path(subprocess.check_output([sys.executable, script, route, dest], text=True).strip())
+
+            paths = list(workers.map(publish, [output] * 8))
+            self.assertEqual(len(set(paths)), 1)
+            old = paths[0]
+            text = script.read_text()
+            script.write_text(text.replace("cell = 0.25", "cell = 0.50"))
+            changed = publish(output)
+            self.assertNotEqual(changed, old)
+            self.assertEqual(changed.read_bytes(), publish(Path(tmp) / "fresh").read_bytes())
+            for manifest in (changed, old):
+                for entry in json.loads(manifest.read_bytes())["files"].values():
+                    self.assertEqual(hashlib.sha256((output / entry["path"]).read_bytes()).hexdigest(), entry["sha256"])
+            self.assertEqual(len(list((Path(tmp) / ".content-walk-cache").glob("*.json"))), 2)
+
     def test_selection_and_http_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            route = Path(tmp) / "route"
+            route, _, contact = stage_route(tmp)
             output = Path(tmp) / "content"
-            route.mkdir()
-            visual = b"synthetic visual bytes"
-            (route / "route.glb").write_bytes(visual)
-            digest = hashlib.sha256(visual).hexdigest()
-            data = {"scene_sha256": digest, "route": [{"xz": [1, 1]}, {"xz": [4, 4]}],
-                    "width_m": 4.8, "height_controls": {"vertical_datum_m": 36.78},
-                    "support_ids": ["quay"]}
-            (route / "route-path.json").write_text(json.dumps(data))
-            contact = {"scene_sha256": digest, "shapes": [
-                {"name": "collider/quay", "positions": [0, 2, 0, 0, 2, 8, 8, 2, 8, 8, 2, 0],
-                 "indices": [0, 1, 2, 0, 2, 3]}]}
-            (route / "contact.json").write_text(json.dumps(contact))
             path = build(route, output)
             initial_files = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in output.rglob("*") if p.is_file()}
             self.assertEqual(build(route, output), path)

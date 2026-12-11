@@ -6,10 +6,19 @@ import argparse
 import hashlib
 import json
 import math
+import marshal
 import os
 import struct
+import sys
 from pathlib import Path
+from platform import machine
 from tempfile import NamedTemporaryFile
+
+
+# Fingerprint the loaded module, including its helpers. A change of checkout path or
+# Python build can conservatively miss the cache. No later read of the script can
+# accidentally associate running old code with a newly replaced file.
+RECIPE = hashlib.sha256(marshal.dumps(sys._getframe().f_code)).hexdigest()
 
 
 def encoded(value):
@@ -83,19 +92,7 @@ def walk_grid(route, contact):
     return encoded(header), struct.pack(f"<{len(heights)}f", *heights), [hx, hy, hz]
 
 
-def immutable(root, folder, suffix, data):
-    digest = hashlib.sha256(data).hexdigest()
-    rel = f"{folder}/{digest}{suffix}"
-    entry = dict(path=rel, sha256=digest, bytes=len(data))
-    dest = root / rel
-    try:
-        with dest.open("rb") as existing:
-            if (os.fstat(existing.fileno()).st_size == len(data)
-                    and hashlib.file_digest(existing, "sha256").hexdigest() == digest):
-                return entry
-    except FileNotFoundError:
-        pass
-
+def atomic_write(dest, data):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
         try:
@@ -104,26 +101,95 @@ def immutable(root, folder, suffix, data):
             os.replace(tmp.name, dest)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
-    return entry
+
+
+def verified_size(path, digest, size=None):
+    try:
+        with path.open("rb") as existing:
+            actual = os.fstat(existing.fileno()).st_size
+            if (size is None or size == actual) and hashlib.file_digest(existing, "sha256").hexdigest() == digest:
+                return actual
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def immutable(root, folder, suffix, data):
+    digest = hashlib.sha256(data).hexdigest()
+    rel = f"{folder}/{digest}{suffix}"
+    if verified_size(root / rel, digest, len(data)) is None:
+        atomic_write(root / rel, data)
+    return dict(path=rel, sha256=digest, bytes=len(data))
+
+
+def load_grid(index, key, output):
+    try:
+        envelope = json.loads(index.read_bytes())
+        record = envelope["grid"]
+        if hashlib.sha256(encoded(record)).hexdigest() != envelope["sha256"] or record["key"] != key:
+            return None
+        hinge = record["hinge"]
+        if len(hinge) != 3 or not all(math.isfinite(v) for v in hinge):
+            return None
+        files = {}
+        for role, suffix in (("walkHeader", ".json"), ("walkHeights", ".bin")):
+            digest = record[role]
+            if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                return None
+            path = f"objects/{digest}{suffix}"
+            size = verified_size(output / path, digest)
+            if size is None:
+                return None
+            files[role] = dict(path=path, sha256=digest, bytes=size)
+        return files, hinge
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        # The private index is optional. Rebuild from the verified source if it is unusable.
+        return None
+
+
+def grid_files(output, files, route, contact_bytes):
+    deps = [RECIPE, sys.version, sys.platform, machine(), *(files[k]["sha256"] for k in ("visual", "route", "contact"))]
+    key = hashlib.sha256(encoded(deps)).hexdigest()
+    root = output.resolve()
+    index = root.parent / f".{root.name}-walk-cache" / f"{key}.json"
+    cached = load_grid(index, key, output)
+    if cached is not None:
+        return cached
+    contact = json.loads(contact_bytes)
+    if contact["scene_sha256"] != files["visual"]["sha256"]:
+        raise ValueError("Route, contact and visual revisions differ")
+    header, heights, hinge = walk_grid(route, contact)
+    result = {"walkHeader": immutable(output, "objects", ".json", header),
+              "walkHeights": immutable(output, "objects", ".bin", heights)}
+    record = {"key": key, "hinge": hinge, **{k: v["sha256"] for k, v in result.items()}}
+    try:
+        atomic_write(index, encoded({"grid": record, "sha256": hashlib.sha256(encoded(record)).hexdigest()}))
+    except OSError:
+        # Publishing still works when only the public store is writable.
+        pass
+    return result, hinge
 
 
 def build(route_dir, output):
     files = {}
+    inputs = {}
     for role, file in (("visual", "route.glb"), ("route", "route-path.json"), ("contact", "contact.json")):
-        files[role] = immutable(output, "objects", Path(file).suffix, (route_dir / file).read_bytes())
-    route, contact = [json.loads((output / files[role]["path"]).read_bytes()) for role in ("route", "contact")]
-    if not all(x["scene_sha256"] == files["visual"]["sha256"] for x in (route, contact)):
+        data = (route_dir / file).read_bytes()
+        files[role] = immutable(output, "objects", Path(file).suffix, data)
+        if role != "visual":
+            inputs[role] = data
+    route = json.loads(inputs["route"])
+    if route["scene_sha256"] != files["visual"]["sha256"]:
         raise ValueError("Route, contact and visual revisions differ")
     door = Path(__file__).with_name("visit") / "door.json"
     spec = json.loads(door.read_bytes())
-    header, heights, hinge = walk_grid(route, contact)
+    grid, hinge = grid_files(output, files, route, inputs["contact"])
+    files.update(grid)
     for key in ("eye", "target"):
         spec[key] = [at - old + new for at, old, new in zip(spec[key], spec["hinge"], hinge, strict=True)]
     spec["hinge"] = hinge
     spec["placement"] = "Authored doorway beside the last route station, on the sampled road or quay."
     files["door"] = immutable(output, "objects", ".json", encoded(spec))
-    files["walkHeader"] = immutable(output, "objects", ".json", header)
-    files["walkHeights"] = immutable(output, "objects", ".bin", heights)
     frame = dict(horizontal="WGS84-local-tangent", longitude_deg=2.28755943222,
                  latitude_deg=48.8557191467, axes=["east", "up", "south"], units="m",
                  vertical="NGF-IGN69", origin_height_m=route["height_controls"]["vertical_datum_m"])
