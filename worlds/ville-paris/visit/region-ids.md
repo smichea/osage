@@ -93,7 +93,7 @@ On 2026-12-11, two independent Paris region processes alternated ownership of do
 
 The seven-test mapped run also exercised a suspended source with 64 bytes of an old SDK request already queued in TCP, concurrent retries of the same transfer, and process loss before and after the owner decision. Both readers recovered door 1002 at B, epoch 2, revision 2. Replaying the original edit returned revision 1. In a separate startup order, A reserved through ID 1032 before its gateway connected. B created door 1034, A later adopted it, and both readers observed the same edit after transfer to A.
 
-Run the seven SDK tests with the command under “SDK check” above. To repeat the extended comparison alone, run the following from the repository root.
+Run the complete SDK suite, which now also includes the gateway relay checks on Linux, with the command under “SDK check” above. To repeat the extended comparison alone, run the following from the repository root.
 
 ```sh
 OSAGE_ID_TEST_MANIFEST="$manifest" OSAGE_DOOR_TRANSFERS=1000 \
@@ -105,7 +105,7 @@ OSAGE_ID_TEST_MANIFEST="$manifest" OSAGE_DOOR_TRANSFERS=1000 \
 
 Add `--visit-route-door-actions` to **both** regional start commands above. In a split gateway/region deployment, put it on each `paris-server --region-only` process. Both region processes need to run on the same Linux host under one trusted Unix user with the same socket directory and journal. Use distinct region names. The operator can transfer ownership with the same `transfer-door` command while a player stays connected to either public gateway.
 
-The home region keeps its player session and walker and forwards the authenticated door action to the owner. Both peers check the Unix user. Socket names are derived from the canonical journal path and region name under `/tmp/osage-door-relay-<uid>`. The per-user directory must be owned by that user with mode 0700. Each region accepts up to 16 concurrent exchanges in either direction. An unavailable owner or lost reply can produce an `UNKNOWN` result after up to five seconds. Retry the original operation with its original arguments. The visit UI keeps it in the tab journal for the **Vérifier** button.
+The home region keeps its player session and walker and forwards the authenticated door action to the owner. Both peers check the Unix user. Socket names are derived from the canonical journal path and region name under `/tmp/osage-door-relay-<uid>`. The per-user directory must be owned by that user with mode 0700. Each region accepts up to 16 concurrent exchanges in either direction. The relay waits up to five seconds for a reply. An unavailable owner or a lost reply gives the home region an `UNKNOWN` result to deliver on its tick. Retry the original operation with its original arguments. The visit UI keeps it in the tab journal for the **Vérifier** button.
 
 To test the application retry through an owner outage, build `paris-server`, `osage-dev-credential` and the TypeScript SDK. Run the following with a Node runtime providing WebSocket and sessionStorage. The checker creates two disposable local regions, kills B after transfer, and reconnects B while the player stays on A.
 
