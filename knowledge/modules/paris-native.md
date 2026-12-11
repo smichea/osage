@@ -94,6 +94,27 @@ On the i5-1335U in December 2026, the 60 Hz walk produced 148 WebSocket samples 
 
 The incoming light material and its arrays serve any world drawn as a block in 3D inside light that comes in through its surface.
 
+## Native window during a two-second S5 outage
+
+The Cargo-built Paris client at `4bcb416` instruments the camera and packet ranges on integrated revision `6d913cc`. An XTest press held the Up arrow continuously on the stepped Grenelle bridge while nftables dropped the gateway traffic. The client loaded all 68 street meshes and the matching walk grid. Two X11 screenshots were taken 1.30 and 1.75 seconds into each cut.The window ran on the Intel Iris Xe at 400×225 with a 24 Hz render ceiling.
+
+The table reports one complete traversal per transport and authoritative scheduler. Times start when the test requests the cut.Resume is the first newly numbered local input after full acknowledgement of the saturated prefix. Recovery requires two metres of authoritative progress and a pending history of at most 12. The p95 columns cover every authoritative sample in the following two seconds of continuous walking, paired with the most recent native camera or controller sample at the same host timestamp.
+
+| Server | Transport | Dropped packets | Camera hold (s) | Resume / recovery (s) | Camera / controller p95 (cm) | Audited inputs |
+|---|---|---:|---:|---:|---:|---:|
+| Ordinary | WS | 22 | 2.135 | 2.821 / 3.599 | 4.67 / 7.00 | 520 |
+| Ordinary | WT | 27 | 4.272 | 4.972 / 5.652 | 7.00 / 7.00 | 517 |
+| Fixed | WS | 22 | 2.366 | 3.046 / 3.786 | 11.67 / 14.00 | 517 |
+| Fixed | WT | 24 | 4.426 | 4.879 / 5.563 | 9.34 / 9.34 | 516 |
+
+The audit starts with the next numbered input at the cut and ends 200 ms after the final key release. Each sequence was present in an outgoing packet and subsequently covered by the contiguous authoritative acknowledgement. Snapshots can acknowledge several steps at once. Time spent holding the key after the 48-entry history filled generated no additional numbered commands. Across the four trials the repeated screenshots had zero differing RGB pixels, every matched command agreed with authority within 1 mm, and the final predicted feet coincided with authority.
+
+The ordinary server kept both post-recovery p95 measurements below 10 cm. The fixed server stayed below 10 cm on WT and exceeded it on WS. Each cell is a single traversal. The full phase distributions, including the cut, are retained separately from the ordinary no-cut gate. The first fixed WT client exited before joining because its private X display could not open. The archive includes this launch failure and the completed retry on a fresh display.
+
+The four fixed-region Rust gateway trials used a synthetic collider and sampled the predicted pose without a window. Their pose holds lasted 2.40–5.42 s and their post-recovery controller p95 ranged from 9.33 to 14.00 cm. [Headless S5 measurements](../../design/q14-region-interest.md#draining-a-saturated-rust-walk-predictor).
+
+Reproduce by adding `--blackout --screenshot --render-hz 24` to the mapped window command above. Add `--fixed-walk` for the fixed server. The native client binary SHA-256 is `8028e813ef591cecdb867578e00196692e50a4eadb1b85d696b04eb4a0a3b3c0`, and the release server is `efad3b794b433e378faeaeee88636dde482f833f4e382761ee423a433234faa3`.
+
 # Limits
 
 The block is rasterised at T1–T3; at T4 it is traced under the dome, its floor still 11 % darker than T3's under the same light: about 8 from Solari's realtime estimator (its reference path tracer, `OSAGE_PATHTRACE=1`, comes to 0.95 of T3), the rest the model (not the denoiser), and the dome is the centre probe's light wherever in the block a ray leaves it from. Solari traces the street's alpha-masked materials opaque. Beyond the block the picture is as sharp as the tiles: at 384 px over 200 degrees, nine times coarser than the picture; at 2048 px, near the picture's. Near the block, surface tiles leave holes where the eye sees behind an object no probe sees past; probes inside the cube close them, but only walking alone so far. Its environment light is seen from the block's centre: no shadow of a single thing outside falls inside it. Each block's arrays are made again when the walker enters it; decoding runs on the CPU.
