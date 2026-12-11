@@ -133,6 +133,27 @@ def valid_digest(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
+def copy_visit_manifest(source, output):
+    """Verify and copy the existing Grenelle roles before publishing an extension."""
+    data = source.read_bytes()
+    if hashlib.sha256(data).hexdigest() != source.stem:
+        raise ValueError("source manifest digest differs")
+    manifest = json.loads(data)
+    if manifest["version"] != 1 or manifest["scene"] != "grenelle-ground":
+        raise ValueError("expected Grenelle visit")
+    files = manifest["files"]
+    for role, record in files.items():
+        path = Path(record["path"])
+        if not valid_digest(record["sha256"]) or path.parent != Path("objects") or path.stem != record["sha256"]:
+            raise ValueError(f"invalid immutable path for {role}")
+        blob = (source.parent.parent / path).read_bytes()
+        if len(blob) != record["bytes"] or hashlib.sha256(blob).hexdigest() != record["sha256"]:
+            raise ValueError(f"divergent source object for {role}")
+        if immutable(output, "objects", path.suffix, blob) != record:
+            raise ValueError(f"noncanonical source record for {role}")
+    return manifest
+
+
 def read_record(index, key):
     try:
         envelope = json.loads(index.read_bytes())

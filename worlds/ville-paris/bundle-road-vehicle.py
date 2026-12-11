@@ -4,29 +4,16 @@
 """Add a single bridge departure to a verified Grenelle visit, retaining all original roles."""
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
 
-from visit_bundle import encoded, immutable, valid_digest
+from visit_bundle import copy_visit_manifest, encoded, immutable
 
 
 def cook(source, output, surface):
-    data = source.read_bytes()
-    if hashlib.sha256(data).hexdigest() != source.stem:
-        raise ValueError("source manifest digest differs")
-    manifest = json.loads(data)
-    if manifest["version"] != 1 or manifest["scene"] != "grenelle-ground":
-        raise ValueError("expected Grenelle visit")
+    manifest = copy_visit_manifest(source, output)
     files = manifest["files"]
-    for role, record in files.items():
-        path = Path(record["path"])
-        if not valid_digest(record["sha256"]) or path.parent != Path("objects") or path.stem != record["sha256"]:
-            raise ValueError(f"invalid immutable path for {role}")
-        blob = (source.parent.parent / path).read_bytes()
-        if immutable(output, "objects", path.suffix, blob) != record:
-            raise ValueError(f"divergent source object for {role}")
     route, contact = (json.loads((output / files[key]["path"]).read_bytes()) for key in ("route", "contact"))
     if route["scene_sha256"] != contact["scene_sha256"] or not any(s["name"] == "collider/road" for s in contact["shapes"]):
         raise ValueError("missing matching road support")

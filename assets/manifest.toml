@@ -16229,3 +16229,13 @@ licence = "Apache-2.0"
 author = "Google (MediaPipe): V. Bazarevsky; G. Yan, I. Grishchenko; A. Zanfir, E. G. Bazavan"
 source = "https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker"
 used_by = "packages/gaze: the face landmarks of the gaze bench (D-257)"
+
+[[asset]]
+path = "worlds/ville-paris/fixtures/furniture/bollard.glb"
+made_by = "sculta-core 0.4.6"
+made_from = "worlds/ville-paris/fixtures/furniture/bollard.sculta"
+sha256 = "35494de958e19ab851a027068253d410724184a8d8cd08313f84c07e51b32ffa"
+licence = "MIT OR Apache-2.0"
+author = "The osage contributors"
+source = "worlds/ville-paris/fixtures/furniture/bollard.sculta"
+used_by = "Grenelle shared visit: anchored and detached cast-iron bollard"
