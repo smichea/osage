@@ -60,6 +60,16 @@ node crates/osage-sound-web/web/check-footsteps.mjs target/wasm32-unknown-unknow
 
 The normal Paris HTTP host serves `/sound/osage_sound_web.wasm` from the build root alongside its two JS modules. All three use the engine's AGPL licence with the repository's additional permissions. No recording or third-party sound asset is needed. The offline worklet test checks duplicate and stale IDs, first PCM onset, bounded queue pressure, deterministic restart and uninterrupted silence after reset. [HTTP host](https://github.com/smichea/osage/blob/main/worlds/ville-paris/serve-visit.py) · [Worklet test](https://github.com/smichea/osage/blob/main/crates/osage-sound-web/web/check-footsteps.mjs)
 
+The Linux native and browser builds can also be driven through the same four numeric exports. Build the shared library, then compare the actual float32 PCM from both targets:
+
+```sh
+cargo build --locked --offline -p osage-sound-web --lib
+python3 tools/paris-soundscape/web/check-footstep-pcm.py \
+  target/debug/libosage_sound_web.so target/wasm32-unknown-unknown/release/osage_sound_web.wasm
+```
+
+The local comparison covered 373,504 samples across strides, stops, reset and overlapping tails. All measured onset offsets agreed. The maximum absolute float difference was 1.1921 × 10⁻⁷. [Native/Wasm waveform comparison](https://github.com/smichea/osage/blob/main/tools/paris-soundscape/web/check-footstep-pcm.py)
+
 # Invariants
 
 - Opened on a scene, its blocks are those of an offline render of the same scene and quality, sample for sample (a test of the crate, natively).
