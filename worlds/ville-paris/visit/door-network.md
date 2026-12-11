@@ -103,3 +103,32 @@ The captured series had 15 attempts. The four WebSocket runs used a 30 s approac
 Keep the original sender as the default. With two packets the worker/WebTransport visit stabilized 7.42 s sooner, while the other three pairs stabilized later. The next experiment should test whether spacing retries of an unchanged suffix can preserve early admission with fewer offered bytes. Repeat paired trials in both orders per transport, beginning with the two WebTransport predictors. Compare fixed-duration bytes, time to apply the last old move and sustained agreement after restoration. Retain the FIFO, door-state and identity checks.
 
 The raw attempts, write receipts, equal-input positions and kernel counts live in `bench/out/agent-roadmap/grenelle-door-resend/`. The qualified pairs are in `comparison.json`, the chronological attempts in `attempt-order.json` and the gateway/FIFO timing in `backlog-comparison.json`. [Paired runner](../check-door-resend-matrix.py) · [Native byte accounting](../check-door-walk-bytes.py) · [Comparison](../summarize-door-resend.py)
+
+## Spacing retries of an unchanged second packet
+
+With `walk-send=paced-suffix`, each send still offers the oldest pending packet first. The browser immediately offers the second packet when its first or last sequence changes. For an identical range it waits at least 100 ms since the previous offer. This interval uses the predictor's monotonic clock. Both experimental senders use the same 48-step queue and emit at most 24 steps per packet.
+
+Run the following commands with the same build, region and manifest as the experiment above. The driver freezes the application and alternates the order on each WebTransport predictor. The page and worker each run immediate → paced, then paced → immediate. The native-write oracle pairs each predictor call with its serialized buffers and checks both endpoints and the retry interval. The opaque interval between the actual prefix write and the suffix write or return can straddle a deadline. The receipt records these ambiguous cases and its 0.2 ms clock tolerance.
+
+```sh
+out="$bench/grenelle-paced-suffix-repeat"
+python3 worlds/ville-paris/check-door-resend-matrix.py "$built" "$server" "$manifest" "$out" --paced-suffix
+python3 worlds/ville-paris/summarize-door-resend.py "$out" "$out/comparison.json"
+```
+
+### WebTransport results in both orders
+
+Each row reads immediate → paced, including rows where the paced sender ran first. Times start at confirmed filter removal. A zero for the last old move means the region had already consumed every observed moving input from before restoration.
+
+| Predictor and actual order | Walking bytes in first 2 s of outage | Of which suffix bytes | Last old move applied (s) | Sustained agreement (s) |
+|---|---:|---:|---:|---:|
+| Page, immediate first | 59,534 → 26,702 | 28,734 → 5,226 | 2.59 → 0.78 | 11.43 → 4.22 |
+| Page, paced first | 50,637 → 32,599 | 22,653 → 6,459 | 2.56 → 2.75 | 11.33 → 10.97 |
+| Worker, immediate first | 72,568 → 39,604 | 36,224 → 2,952 | 2.02 → 0.00 | 9.09 → 6.80 |
+| Worker, paced first | 67,599 → 45,311 | 30,847 → 8,363 | 0.62 → 0.83 | 5.62 → 6.07 |
+
+All eight attempts completed both crossings with the same door ID and four durable changes. The oracles matched 2,316 moving inputs to regional simulation and 1,048 of those inputs to exact public acknowledgements. Cut durations ranged from 2.033 to 2.061 seconds. Across the instrumented phases of the four paced visits, the predictor immediately offered all 430 changed ranges, skipped 1,881 unchanged repetitions and retried 348. The timing intervals straddled the 100 ms boundary in 60 decisions. These counts refer to application write offers. The number of distinct sequences offered over a two-second interval can exceed the instantaneous 48-input bound as acknowledgements move the window.
+
+In the two paced page visits, all 24 affected commands still awaiting regional consumption at restoration entered the FIFO before the cumulative acknowledgement needed by the first packet alone. In the paced worker visit that ran first, 18 of 24 certainly preceded that acknowledgement and six timing intervals overlapped it. In the other paced worker visit, none of the affected inputs still awaited regional application at restoration. A post-restoration lead cannot be measured there. [Input admission oracle](../check-door-suffix-admission.py)
+
+The paced sender reduced offered walking bytes by 33.0–55.1% in both orders on both predictors compared with unconditional second-packet retries. The worker's sustained agreement was 2.29 s earlier in one order and 0.45 s later in the other. Keep pacing available for experiments. Compare it directly with the default single packet on both transports before changing the default. The paired measurements, attempt order, source hashes and per-command timing bounds are under `bench/out/agent-roadmap/grenelle-paced-suffix/` in `comparison.json`, `paired-trials.json` and `overview-suffix-fifo.json`.

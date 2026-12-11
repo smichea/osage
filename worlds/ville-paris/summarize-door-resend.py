@@ -23,9 +23,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def cell(folder, record, matrix):
+def cell(folder, record, matrix, mode, transport, arm, sender):
     name = folder.name
-    mode, transport, arm = name.split("-")
     net = read(folder / "network.json")
     audit = read(folder / "positions-and-latency.json")
     cost = read(folder / "walk-bytes.json")
@@ -58,8 +57,8 @@ def cell(folder, record, matrix):
     require(
         mode == cost["mode"] == audit["mode"]
         and transport == cost["transport"] == audit["transport"]
-        and cost["sender"] == ("two-packets" if arm == "double" else "single")
-        and (cost["two_batch_calls"] > 0) == (arm == "double"),
+        and cost["sender"] == sender
+        and (cost["two_batch_calls"] > 0) == (sender != "single"),
         f"{name}: unexpected sender or no observed exercise of the selected mode",
     )
     street, court = audit["phases"]
@@ -121,33 +120,89 @@ def summarize(folder):
                 digest(folder / matrix[key]) == matrix[key + "_sha256"],
                 f"changed {key} receipt",
             )
-    expected = {
-        (p, t) for p in ("page", "worker") for t in ("websocket", "webtransport")
-    }
+    paced = any(r.get("order") in ("ab", "ba") for r in matrix["trials"])
     pairs = {}
-    for record in matrix["trials"]:
-        mode, transport, arm = record["name"].split("-")
-        pair = pairs.setdefault((mode, transport), {})
+    last_probe_end = 0
+    expected_names = []
+    if paced:
+        for mode in ("page", "worker"):
+            for order, arms in (
+                ("ab", ("two-packets", "paced-suffix")),
+                ("ba", ("paced-suffix", "two-packets")),
+            ):
+                expected_names.extend(
+                    f"{mode}-webtransport-{order}-{arm}" for arm in arms
+                )
         require(
-            (mode, transport) in expected
-            and arm in ("single", "double")
-            and arm not in pair
-            and record["complete"],
-            f"incomplete, duplicate or unknown trial: {record['name']}",
+            [r["name"] for r in matrix["trials"]] == expected_names,
+            "expected two paired visits in each order per predictor",
         )
-        pair[arm] = cell(folder / record["name"], record, matrix)
+    for record in matrix["trials"]:
+        name = record["name"]
+        require(record["complete"], f"incomplete trial: {name}")
+        if paced:
+            mode, transport, order, arm = name.split("-", 3)
+            require(
+                (mode, transport, order, arm)
+                == tuple(record[k] for k in ("mode", "transport", "order", "sender")),
+                f"{name}: unexpected pair label",
+            )
+            net = read(folder / name / "network.json")
+            require(
+                last_probe_end < net["probe_start_ns"] < net["probe_end_ns"],
+                f"{name}: qualified visits overlap or were run out of order",
+            )
+            last_probe_end = net["probe_end_ns"]
+            key, sender = f"{mode}-{transport}-{order}", arm
+        else:
+            mode, transport, arm = name.split("-")
+            require(
+                mode in ("page", "worker")
+                and transport in ("websocket", "webtransport")
+                and arm in ("single", "double"),
+                f"unknown trial: {name}",
+            )
+            key, sender = (
+                f"{mode}-{transport}",
+                "two-packets" if arm == "double" else "single",
+            )
+        pair = pairs.setdefault(key, {})
+        require(arm not in pair, f"duplicate trial: {name}")
+        pair[arm] = cell(folder / name, record, matrix, mode, transport, arm, sender)
+        if paced:
+            cost = read(folder / name / "walk-bytes.json")
+            fixed = cost["windows"]["cut_first_2s"]
+            cadence = cost["suffix_cadence"]
+            require(
+                cadence["independent_call_capture"],
+                f"{name}: predictor calls were not recorded",
+            )
+            if arm == "paced-suffix":
+                require(
+                    cadence["deadline_ms"] == 100
+                    and cadence.get("identical_suppressed", 0) > 0,
+                    f"{name}: the paced retry was not exercised",
+                )
+            pair[arm].update(
+                suffix_cadence=cadence,
+                cut_distinct_sequences=fixed["distinct_sequences"],
+                cut_suffix_bytes=fixed["observed_second_slot_bytes"],
+                cut_bytes_clock_bounds=[
+                    fixed["clock_aligned_bytes_lower"],
+                    fixed["clock_aligned_bytes_upper"],
+                ],
+            )
+    arms = ("two-packets", "paced-suffix") if paced else ("single", "double")
     require(
-        set(pairs) == expected
-        and all(set(v) == {"single", "double"} for v in pairs.values()),
+        len(pairs) == 4 and all(set(pair) == set(arms) for pair in pairs.values()),
         "eight counterbalanced visits required",
     )
-    for variant in pairs.values():
-        guard = variant["single"]["approach_guard_ms"]
+    for pair in pairs.values():
+        first, second = (pair[a] for a in arms)
         require(
-            guard > 0
-            and guard == variant["double"]["approach_guard_ms"]
-            and variant["single"]["driver_inputs"]
-            == variant["double"]["driver_inputs"],
+            first["approach_guard_ms"] > 0
+            and first["approach_guard_ms"] == second["approach_guard_ms"]
+            and first["driver_inputs"] == second["driver_inputs"],
             "approach deadline or driver differs within the pair",
         )
     return {
@@ -155,7 +210,7 @@ def summarize(folder):
         "time_origin": "Confirmed filter removal on the same host",
         "network_counts": "Loopback IP counters for the gateway protocol and port from before probe to process exit",
         "walk_api_bytes": "Serialized movement buffers offered to the browser API, including stream framing when present",
-        "pairs": {f"{p}-{t}": v for (p, t), v in pairs.items()},
+        "pairs": pairs,
     }
 
 
