@@ -43,6 +43,8 @@ The optional [hosted descent](/modules/grenelle-descent.md) runs the same reside
 
 # Interfaces
 
+The district crop uses a 2,000 m square in Lambert-93, centred at the mean of the four projected bridge corners. Run `python3 worlds/ville-paris/pilot_crop.py --geojson pilot.geojson` to export its boundary and the four historical IGN request windows. The S1 oracle transforms all 1,600 grid centres into the published GLB frame before checking its collision triangles. [Frozen bounds](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/reference/pilot-crop.json) · [Source extents and controls](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/s1-local.md#scene-coverage-and-render-workload)
+
 The local IGN road axes identify both the upper Quai de Grenelle and the lower Port de Grenelle. The preserved terrain queries and municipal levels leave the first 100 m of both pedestrian floors unresolved. The coverage check distinguishes the elevated bridge collision from the lower route at plan-view intersections. [Coverage, source limits and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md)
 
 The shared browser can run its authenticated session, Rapier walker and 60 Hz numbered-input producer in a dedicated worker. The page forwards keyboard state, heading and visibility and reads the latest corrected display pose. The S5 comparison checks the physical capsule, SDK sends, gateway queue and historical server position on the same clock. [Worker and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/worker.md)

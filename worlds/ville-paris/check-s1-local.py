@@ -4,6 +4,7 @@
 """Replay the mapped S1 roof and stacked bridge controls using locally supplied, hash-pinned assets."""
 
 import argparse
+import bisect
 import csv
 import hashlib
 import json
@@ -12,9 +13,9 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
-from urllib.parse import parse_qs, urlsplit
 
 import paging_affine
+import pilot_crop
 
 HERE = Path(__file__).resolve().parent
 COOK = runpy.run_path(str(HERE / "cook-pages.py"))
@@ -83,8 +84,6 @@ def inside_ring(p, ring):
 
 
 def coverage(frame, contact):
-    block = read(HERE / "visit/reference/block.geojson")
-    bridge = read(HERE / "visit/reference/bridge.geojson")
     lat = math.radians(frame["latitude_deg"])
     e2 = 6.69437999014e-3
     scale = math.sqrt(1 - e2 * math.sin(lat) ** 2)
@@ -96,11 +95,15 @@ def coverage(frame, contact):
             frame["latitude_deg"] - lat
         ) * north
 
-    corners = [xz(*p[:2]) for p in bridge["geometry"]["coordinates"][0][:-1]]
-    centre = [sum(p[k] for p in corners) / len(corners) for k in (0, 1)]
-    low = [v - 1000 for v in centre]
-    # A 50 m sampling grid counts projected collision footprints. It is an
-    # occupancy sample, not a continuous surface or a pedestrian grid.
+    bounds = pilot_crop.verified_crop()
+    west, south, east_edge, north_edge = bounds
+    centre = xz(*pilot_crop.geographic((west + east_edge) / 2, (south + north_edge) / 2))
+    # Test centres in the GLB's original local frame; its triangle edges are straight there.
+    samples = sorted(
+        xz(*pilot_crop.geographic(west + (i + 0.5) * 50, south + (j + 0.5) * 50))
+        for i in range(40) for j in range(40)
+    )
+    sample_x = [x for x, _ in samples]
     cells = set()
     for shape in contact["shapes"]:
         vertices = list(zip(*[iter(shape["positions"])] * 3))
@@ -110,35 +113,24 @@ def coverage(frame, contact):
             if abs(det) < 1e-9:
                 continue
 
-            def span(axis, offset):
-                bounds = [(v[axis] - offset) / 50 - 0.5 for v in (a, b, c)]
-                return range(
-                    max(0, math.ceil(min(bounds))), min(39, math.floor(max(bounds))) + 1
-                )
-
-            for i in span(0, low[0]):
-                for j in span(2, low[1]):
-                    x, z = low[0] + (i + 0.5) * 50, low[1] + (j + 0.5) * 50
-                    u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / det
-                    v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det
-                    if min(u, v, 1 - u - v) >= -1e-7:
-                        cells.add((i, j))
-    layers = {}
-    for r in block["sources"]:
-        west, south, east_lon, north_lat = map(
-            float, parse_qs(urlsplit(r["url"]).query)["BBOX"][0].split(",")[:4]
-        )
-        layers[r["layer"]] = dict(
-            width_m=(east_lon - west) * east,
-            height_m=(north_lat - south) * north,
-            features=sum(
-                f["properties"]["layer"] == r["layer"] for f in block["features"]
-            ),
-        )
+            left = bisect.bisect_left(sample_x, min(a[0], b[0], c[0]))
+            right = bisect.bisect_right(sample_x, max(a[0], b[0], c[0]))
+            for i in range(left, right):
+                x, z = samples[i]
+                u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / det
+                v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det
+                if min(u, v, 1 - u - v) >= -1e-7:
+                    cells.add(i)
+    layers = pilot_crop.inventory(bounds)
+    for r in layers.values():
+        w, s, e, n = r["bounds_crs84"]
+        r.update(width_m=(e - w) * east, height_m=(n - s) * north)
     return dict(
+        projected_crs="EPSG:2154",
+        bounds_en_m=bounds,
         crop_midpoint_xz=centre,
         sample_spacing_m=50,
-        sample_points=1600,
+        sample_points=len(samples),
         covered_samples=len(cells),
         query_extents=layers,
         source_block_sha256=digest(HERE / "visit/reference/block.geojson"),
