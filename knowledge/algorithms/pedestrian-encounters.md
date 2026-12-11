@@ -103,3 +103,6 @@ python3 worlds/ville-paris/bundle_district_walkers.py "$QUAY_MANIFEST" assets "$
 node worlds/ville-paris/visit/route/check-passer-scope.mjs
 python3 worlds/ville-paris/check-district-walker-view.py "$BUILT_OSAGE" "$QUAY_MANIFEST" "$SPORT_MANIFEST" "$OUTPUT"
 ```
+
+
+Add `--normal-page` to exercise the normal connected route with a real click on the join form, its production animation loop and a 1280 × 720 canvas. The probe observes the application's Three.js renderer and records post-render callbacks on each ID's skinned meshes. In the recorded quay visit, all 32 root positions and calf rotations changed and all 32 IDs submitted geometry. The scene submitted 199 draws and 545,680 triangles in each of six sampled frames. The empty catalogue and the legacy manifest both drew zero pedestrians and requested zero pedestrian assets. These captures exercise visible motion and resource selection on SwiftShader. Performance qualification on the reference GPU is open. [Normal route capture](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/check-district-live.mjs)

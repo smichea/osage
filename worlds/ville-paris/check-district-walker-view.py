@@ -21,6 +21,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("built_root", "quay", "empty", "output"):
         parser.add_argument(name, type=lambda p: Path(p).resolve())
+    parser.add_argument("--normal-page", action="store_true",
+                        help="Use the ordinary route UI and observe Three.js skinned draws at 720p")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -35,6 +37,7 @@ def main():
     empty_catalog = build(args.empty, args.built_root / "assets", store)
     env = dict(os.environ, OSAGE_VISIT_BUILT_ROOT=str(args.built_root))
     site, gateway = "http://127.0.0.1:18942", "ws://127.0.0.1:18943"
+    probe = "check-district-live.mjs" if args.normal_page else "check-district-walkers.mjs"
     with ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         browser = TOOLS["start_browser"](stack, args, tmp, "walkers")
@@ -48,7 +51,7 @@ def main():
                                           "--visit-manifest", manifest, "--visit-fixed-walk", "--content-url", site + "/",
                                           "--visit-door-store", tmp / f"{name}-door.json", "--listen", "127.0.0.1:18943")
                 with (args.output / f"{name}.json").open("w") as log:
-                    subprocess.run(["node", HERE / "visit/route/check-district-walkers.mjs", TOOLS["DEBUGGER"],
+                    subprocess.run(["node", HERE / "visit/route" / probe, TOOLS["DEBUGGER"],
                                     site, gateway, manifest.stem, str(count), args.output], stdout=log, check=True, timeout=130)
                 if server.poll() is not None:
                     raise RuntimeError("Paris region exited")
@@ -58,7 +61,10 @@ def main():
                 requests = [p for p in result["requests"] if p in models]
                 if (count and (not requests or len(set(requests))!=len(requests))) or (not count and requests):
                     raise ValueError(f"unexpected model requests for {name}: {requests}")
-                print(name, result["count"], result["changed"], result["pixels"], len(requests), flush=True)
+                if args.normal_page:
+                    print(name, result["count"], result["changed"], len(result["drawn"]), len(requests), flush=True)
+                else:
+                    print(name, result["count"], result["changed"], result["pixels"], len(requests), flush=True)
         TOOLS["stop_browser"](browser)
 
 
