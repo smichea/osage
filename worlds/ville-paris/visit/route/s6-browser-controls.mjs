@@ -100,8 +100,8 @@ export async function keyboardWalk(actor,reached){
     held=next;
   }
   await actor.evaluate("document.querySelector('#walk').focus()");
-  async function go(goal){
-    const limit=Date.now()+30000;
+  async function go(goal, timeoutMs=30000){
+    const limit=Date.now()+timeoutMs;
     while(Date.now()<limit){
       const {p,yaw}=await actor.evaluate('({p:scopeProbe.pose,yaw:scopeProbe.camera.yaw})');
       const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
