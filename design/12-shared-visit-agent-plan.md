@@ -11,7 +11,7 @@ The shared ground visit is integrated on local main. Cold and warm visits on Web
 |---|---|---|
 | Region replication | With 32 passers and two players, the public and initial scoped gateways exceeded 56 kB/s per player in some phases. Pacing at 16,000 B/s left one S5 WebSocket receiver at 16,383 B/s p95. | Measure receiver-side one-second windows for both transports at 14,400 B/s emission. Then run 31 independent players and one observer, report individual exceptions, passer update frequency and the region tick distribution. The full S3 target also requires vehicles, animals and dedicated reference CPUs. [Corridor comparison](q14-region-interest.md) |
 | Walking and rendering | Six headless runs crossed the mapped bridge-to-quay handoff. In the ordinary native window one of three WebTransport passes reached 11.67 cm p95 while rendering at approximately 24 frames/s. | Separate input and packet timing from display cadence, retain each run and compare at 24 frames/s. Measure remote walker motion between sparse updates and after a leave and re-entry. [Native Paris client](../knowledge/modules/paris-native.md) |
-| Ground and city production | The bridge-to-quay patrol admits 32 of 32. The mapped boulevard admits zero. Recolouring one panel publishes 2,269 bytes and rebuilds the 53,505-cell walk grid. | Obtain the approved junction measurements before extending collision. For Q19, measure grid reuse against changes in the support geometry, route and cooker. [Junction and production evidence](#junction-coverage-and-the-next-content-dependency) |
+| Ground and city production | The bridge-to-quay patrol admits 32 of 32. The mapped boulevard admits zero. Recolouring one panel publishes 2,269 bytes and reuses the verified 53,505-cell walk grid. | Obtain the approved junction measurements before extending collision. For Q19, measure authoring hours on the next block and repeat the incremental-cook trial with a geometry edit. [Junction and production evidence](#junction-coverage-and-the-next-content-dependency) |
 | Integration and review | The roof has three of eleven independent window centres outside the 0.50 m band. The shared visit uses the ground route. | Keep Gate 2 with the maintainer. Preserve the three-client outage test while integrating the corridor work. Revisit Q15 once the Q14 measurements establish which targets the pilot meets. [Gate measurements](../worlds/ville-paris/visit/export-block.md) |
 
 ## Initial project review at 3601393
@@ -106,6 +106,20 @@ python worlds/ville-paris/visit/route/check-block-cook.py \
     --rebuild-from bench/out/mcjp-recalage bench/out/grenelle-route/heights.json \
     --output bench/out/q19/source-cook.json --keep-work bench/out/q19/source-trials
 ```
+
+#### Reusing the verified walk grid
+
+Six trials per cooker repeated the source command above, with groups of three run in the order baseline, cache, cache, baseline. The baseline packager was byte-identical to `4abf28c`. The same i5-1335U and local geometry environment assembled each trial from scratch. The OS page cache was retained and other builds shared the CPU. The two versions produced identical route, collision, grid, door and manifest bytes in every trial. Both published `9a8e177d3b7d53dbfd3bac7f6244bfdd45cf713fc4e1f03c7acc475849affecb` initially and `0a49aca3569bf430baf130f29499458ea763a5c2f6b86d8ae0cc35907547d8ec` after the panel edit.
+
+| Packaging step | Grid builds before / after | Logical bytes read before / after | Median wall before / after | New public bytes |
+|---|---:|---:|---:|---:|
+| First publication | 1 / 1 | 1,972,985 / 1,668,449 | 353 / 387 ms | 1,883,986 |
+| Edit panel colour | 1 / 0 | 3,854,702 / 3,550,531 | 344 / 166 ms | 2,269 |
+| Repeat edited input | 1 / 0 | 3,856,971 / 3,552,800 | 280 / 143 ms | 0 |
+
+On a hit the packaging process reads a 365 B private record and verifies the two grid files against their SHA-256 hashes. It still reads all three staged files and verifies existing public content. Initial publication avoids rereading the route and contact JSON from the public store. Median CPU times for initial, edited and repeated packaging were 326 / 360 ms, 333 / 161 ms and 273 / 139 ms before / after. Counting initial assembly and contact export, the median sum was 3.592 / 3.556 s. Initial timings varied under concurrent compilation. The measured improvement concerns a content edit that leaves street geometry unchanged.
+
+The local cache lives beside its output store in `.<store-name>-walk-cache/`. Its key covers the visual, route, collision export, loaded cooker code and Python/platform identity. Changing any of them triggers a fresh rasterization. A checkout move may also invalidate the key. A checksummed record binds the key to the two object digests and the door hinge. The cache uses the same local trust boundary as the cooker. Publishing checks each referenced object and repairs a missing or corrupt grid by rebuilding from source. Atomic replacements allow simultaneous cooks to publish identical output, although workers can duplicate work on a cold miss. A read-only cache or missing index still permits a cold cook. The ordinary HTTP manifest and object paths are unchanged. Run `python3 -m unittest discover -s worlds/ville-paris -p test_visit_bundle.py` for same-size corruption, source and recipe invalidation, and concurrent full builds. [Cooker](../worlds/ville-paris/visit_bundle.py) · [Integrity tests](../worlds/ville-paris/test_visit_bundle.py)
 
 ### Provenance of the two planning inputs
 
