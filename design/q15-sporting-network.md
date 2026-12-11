@@ -156,3 +156,41 @@ python3 worlds/ville-paris/test_tag_quic.py
 ```
 
 In the maintainer's checkout, the compact results are under `bench/out/agent-roadmap/{s4-quic-verified,s4-quic-repeat}/webtransport/transport.json`. Their SHA-256 digests are `9d82434aada5329f55bddc0aa3700f2b760929a5a14f61c1265e05c3a067118b` and `ff1717ec2f513a9b7b74fe785f48453c3684271236fdec1e14dec3a59dcfefc0`. Each binds the probe output, complete NetLog and server log. The first full game receipt has digest `b7eaaddf1356a347e922c1e9e7beeb684ed8c8695056ea6f0447a871d1416a0c`. The second, including the integrated transport summary, has digest `016f3e9b6db3d3e539b235c2e68a3a6db2433df8c2af86e133115b4c9eb35a5e`.
+
+## Moving player on a synthetic multiplayer floor
+
+The two players and one observer use the ordinary sporting gateway on a 12 × 110 m flat floor cooked from two triangles in arbitrary local coordinates. The fixture has no Earth frame. It exercises live movement, tick-specific replication, score and reconnection. The published bridge remains the separate mapped distance and support control. The mapped 100 m quay case remains open.
+
+The second player walks from its assigned spawn to a point 100 m along the local floor axis relative to the first player’s actual spawn. In the moving condition, its own production SDK sends ordinary `paris.stroll/1` intents on the transverse axis through all 24 selections. It reverses on its own replicated position and comes to a stop before the lost-reply exercise. In the stationary condition it stays at its endpoint for the entire selection series. The sessions share the same moving game gate, region binary, SDK and generated content.
+
+Each client retains the second player's position only when its SDK accepts an actual transform update for that entity at the named tick. The check compares the coordinates recorded by all available replicas at each original view tick and each committed result tick. An absent sample stays absent. The moving condition requires more than two metres of transverse travel across the sampled views, multiple changes of direction and an observed view-to-commit displacement above 20 cm. The measured outputs are replicated state and the answers returned by the existing scoring system. Later-pose geometry and rendered views require separate evidence. [Fixture and runner](../worlds/ville-paris/check-tag-playground.py)
+
+```sh
+python3 worlds/ville-paris/check-tag-playground.py "$sporting_server" "$credential_issuer" \
+  "$out/moving" --sdk-root "$built_checkout"
+python3 worlds/ville-paris/check-tag-playground.py "$sporting_server" "$credential_issuer" \
+  "$out/stationary" --sdk-root "$built_checkout" --stationary
+```
+
+Both moving sessions assigned entities 3 and 4, then entity 5 to the returning player. Each scored 12 tags, eight blocked selections and four misses. All three replicas recovered score 13 and revision 25 from the original lost-reply transaction. One additional WebTransport submission expired at 207.7 ms in the deliberate duplicate control. The trace identified a client retry packet during that submitting interval. The game recorded a refusal and the next fresh operation completed. The latency distribution and QUIC exclusions retain the refused operation separately from the 24 committed selections.
+
+| Moving session, S5 | WebSocket | WebTransport |
+|---|---:|---:|
+| Stroll intents during play / direction reversals | 258 / 16 | 261 / 16 |
+| Observed transverse span | 3.445 m | 3.673 m |
+| Player separation across the sampled views | 99.977–99.997 m | 99.978–99.995 m |
+| View ticks received identically by all three clients | 24/24 | 24/24 |
+| Commit ticks received identically by all three clients | 24/24 | 22/24 |
+| View-to-commit displacement, median / maximum | 0.406 / 0.547 m | 0.401 / 0.535 m |
+| Displacement above 20 cm on the acting player's replica | 23/24 | 22/24 |
+| Committed action p95 | 125.7 ms | 131.8 ms |
+| Eligible intervals within independent RTT + 66.67 ms | 23/23 | 22/22 |
+| Paired excess p95 on eligible intervals | 34.06 ms | 43.825 ms |
+
+For WebTransport, one observer commit frame and one moving-player commit frame were absent. The acting player's replica had the two named poses for every committed selection. Of 25 WT submissions two intervals contained repeated reliable STREAM data, two lacked a precisely attributable RTT, and exclusions overlap. WebSocket applies the existing namespace TCP retransmission filter. These are short runs on one shared laptop.
+
+The initial stationary pair retained its successful WebSocket cell and an incomplete WebTransport cell. During the intentional cut, the latter failed to see the next journal commit within three seconds. It did not demonstrate recovery. This run supplies no later session verdict and the logs do not establish the cause. Its partial game receipt has SHA-256 `39f4f45f8f03dc87c015431a773b0a1046ba458b5c84bc444f314a63091fa9c0`.
+
+The repeated stationary pair passed on both transports. Transverse span and every observed view-to-commit displacement were zero. All three sessions agreed at 24/24 view ticks in both runs and at 24/24 WS and 22/24 WT commit ticks. Each recovered score 13 and revision 25. The existing gate comparison distinguished historical and commit-time visibility in six of 24 WS selections and five of 23 WT selections with both gate samples. Action p95 was 118.5 ms on WS and 114.5 ms on WT. The independent RTT test passed 22/22 eligible WS selections and 21/21 WT selections.
+
+The local raw files live under `bench/out/agent-roadmap/s4-playground/`. The `moving/replicas.json` summary has SHA-256 `1fd4f6f28cd894905d39f51ff93b8d98af392da049111f87dd11f23e3be7d76d` and the `stationary-repeat/replicas.json` summary has `092b54896281b503a2f64c05760b07d8adbfaf7ec9ed850950adf2b923a45437`. Each binds its underlying game receipt. Both runs cooked fixture manifest `0115efd8e12846e0af8e5eab08f42296f28056d3bcfe03fccb89c1584861df8d` and used the ordinary sporting server `29d49c2e…`.
