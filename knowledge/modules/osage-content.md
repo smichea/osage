@@ -26,6 +26,8 @@ Textures are decoded on the processor (JPEG) and given their whole chain of mipm
 
 # Interfaces
 
+The default `materials` feature exposes the Bevy surface and texture APIs. Headless consumers can disable default features to locate the asset root and decode panoramas without linking the renderer.
+
 `root()`, `Surface::{load, load_grain, material}`, `tiled`, `Kind`, `GRAIN`, `panorama::{load, decode, Equirect}`.
 
 # Invariants

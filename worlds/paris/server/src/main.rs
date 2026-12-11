@@ -21,6 +21,8 @@
 //! `/h/KEY/tiles-{colour,depth,mask}.ivf`. Clients learn its port from the
 //! world's `paris.world/1`.
 
+mod visit;
+
 use std::{collections::HashSet, net::TcpListener, path::PathBuf, sync::Arc};
 
 use anyhow::Context as _;
@@ -29,21 +31,55 @@ use osage_server::Config;
 use osage_world_paris::{ParisWorld, TICK_HZ, Walkers, tiles, walk::Walk};
 
 fn main() -> anyhow::Result<()> {
+    let mut door_path: Option<PathBuf> = None;
     let mut street: Option<PathBuf> = None;
     let mut light_listen = "0.0.0.0:7883".to_owned();
     let mut horizon = 2.0f32;
     let mut content_url = String::new();
+    let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--visit-door-store" => door_path = Some(args.next().context("--visit-door-store needs a file")?.into()),
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
+            "--visit-manifest" => visit_manifest = Some(args.next().context("--visit-manifest needs a file")?.into()),
             "--content-url" => content_url = args.next().context("--content-url needs a URL")?,
             _ => rest.push(arg),
         }
     }
+    if let Some(path) = visit_manifest {
+        anyhow::ensure!(street.is_none(), "--visit-manifest and --street select different scenes");
+        let base = url::Url::parse(&content_url).context("--visit-manifest needs an absolute --content-url")?;
+        anyhow::ensure!(
+            matches!(base.scheme(), "http" | "https")
+                && base.host_str().is_some()
+                && base.path().ends_with('/')
+                && base.query().is_none()
+                && base.fragment().is_none(),
+            "--content-url must be an HTTP(S) root ending in /"
+        );
+        let visit = visit::load(&path)?;
+        let door = door_path.map(osage_world_paris::door::DoorStore::open).transpose()?;
+        let world = ParisWorld {
+            door: door.map(|d| d.at_hinge(visit.hinge)),
+            walk: Arc::new(visit.walk),
+            walkers: Walkers::default(),
+            light_port: 0,
+            horizon: 0.,
+            manifest_sha256: Some(visit.digest),
+        };
+        let config = Config {
+            world_name: "osage-paris".to_owned(),
+            tick_hz: TICK_HZ,
+            content_base_url: content_url,
+            ..Config::default()
+        };
+        return osage_server::cli::run_with(world, config, rest);
+    }
+    anyhow::ensure!(door_path.is_none(), "--visit-door-store requires --visit-manifest");
     let street = match street {
         Some(folder) => folder,
         None => osage_content::root().context("no asset content here: give --street")?.join("orca/bistro/out"),
@@ -77,24 +113,12 @@ fn main() -> anyhow::Result<()> {
     });
     http::serve(listener, tiles_folder, need)?;
     eprintln!("paris: light on port {port}, {horizon} s ahead");
-    let world = ParisWorld { walk: Arc::new(walk), walkers, light_port: port, horizon };
-    // The cooked local origin of the Grenelle visit: the geodetic facts and
-    // the local frame convention (X east, Y up, Z south) are recorded in
-    // worlds/ville-paris/visit/export-block.md. They are the cooked facts,
-    // not a fresh survey. The height is the NGF-IGN69 datum every visit
-    // measures against. The local convention is not yet mapped to
-    // `EarthFrame.orientation` (open: see design/decisions.md).
-    let earth_frame = Some(osage_proto::v0::EarthFrame {
-        latitude_deg: 48.8557191467,
-        longitude_deg: 2.28755943222,
-        height_m: 36.78,
-        orientation: None,
-    });
+    let world =
+        ParisWorld { door: None, walk: Arc::new(walk), walkers, light_port: port, horizon, manifest_sha256: None };
     let config = Config {
         world_name: "osage-paris".to_owned(),
         tick_hz: TICK_HZ,
         content_base_url: content_url,
-        earth_frame,
         ..Config::default()
     };
     osage_server::cli::run_with(world, config, rest)

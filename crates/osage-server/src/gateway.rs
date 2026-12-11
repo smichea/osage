@@ -161,6 +161,7 @@ impl Gateway {
         let member = Member {
             kind: identity.kind,
             role: hello.role(),
+            persistent_identity: identity.level >= AssuranceLevel::A1,
             controller: identity.controller(),
             owner: identity.responsible.clone().unwrap_or_default(),
         };

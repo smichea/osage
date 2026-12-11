@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// node check-shared.mjs DESCRIPTOR_SET (buf build worlds/paris/world/proto --as-file-descriptor-set -o FILE)
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protobuf';
+import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt';
+import {v0} from '@osage/sdk';
+import {joinVisit, openContent} from './shared.js';
+
+const descriptors = fromBinary(FileDescriptorSetSchema, await readFile(process.argv[2]));
+const registry = createFileRegistry(descriptors);
+const encode = (schema, obj) => toBinary(schema, create(schema, obj));
+const world = registry.getMessage('paris.v1.World');
+const door = registry.getMessage('paris.v1.DoorState');
+const action = registry.getMessage('paris.v1.DoorSet');
+const id = 'grenelle-door', sockets = [], writes = [];
+const journal = new Map();
+Object.defineProperty(globalThis, 'sessionStorage', {value:{
+  getItem:key => journal.get(key) ?? null, setItem:(key,value) => journal.set(key,value),
+},configurable:true});
+let who = 'browser-fixture', level = v0.AssuranceLevel.A1;
+let digest = new Uint8Array(32).fill(0x11);
+const base = 'http://localhost:8000/';
+let view;
+
+class TestSocket extends EventTarget {
+  constructor() {
+    super();
+    sockets.push(this);
+    queueMicrotask(() => this.dispatchEvent(new Event('open')));
+  }
+  deliver(type, value) {
+    const data = encode(v0.ServerMessageSchema, {message:{case:type,value}});
+    this.dispatchEvent(new MessageEvent('message', {data}));
+  }
+  send(bytes) {
+    const {message} = fromBinary(v0.ClientMessageSchema, bytes);
+    if (message.case === 'actionRequest') writes.push(message.value);
+    if (message.case !== 'hello') return;
+    queueMicrotask(() => {
+      this.deliver('welcome', {identity:{level,perWorldId:who}, world:{contentBaseUrl:base},
+        schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'}]}});
+      this.deliver('entityEnter', {entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]});
+      this.deliver('entityEnter', {entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n})}]});
+    });
+  }
+  close() { this.dispatchEvent(new Event('close')); }
+}
+globalThis.WebSocket = TestSocket;
+const visit = joinVisit('ws://localhost', 'websocket', 'fixture', snapshot => { view=snapshot; });
+try {
+  const descriptor = await visit.descriptor;
+  assert.equal(descriptor.digest, '11'.repeat(32));
+  visit.ready();
+  assert.equal(view.enabled, true);
+  visit.submit();
+  assert.equal(view.enabled, false);
+  const initial = writes[0];
+  assert.equal(initial.action, 'paris.door.set/1');
+  const args = fromBinary(action, initial.arguments);
+  assert.equal(args.id, id);
+  assert.equal(args.expectedRevision, 2n);
+  assert.equal(args.open, true);
+  sockets[0].close();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(view.state, undefined);
+  const timeout = Date.now() + 5000;
+  while (sockets.length < 2 && Date.now() < timeout) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(sockets.length, 2);
+  assert.equal(writes.length, 1);
+  assert.equal(view.receipt, true);
+  sockets[1].deliver('componentChanged', {entity:4n,component:{type:2,value:encode(door,{id,open:false,revision:4n})}});
+  visit.submit();
+  assert.deepEqual(writes[1], initial);
+  sockets[1].deliver('actionResult',{requestId:initial.requestId,status:v0.ActionStatus.OK,result:encode(door,{id,open:true,revision:3n})});
+  assert.equal(view.state.revision, 4n);
+  assert.equal(view.state.open, false);
+  assert.equal(view.pending,false);
+  digest = new Uint8Array(32).fill(0x22);
+  sockets[1].deliver('componentChanged', {entity:3n,component:{type:1,value:encode(world,{manifestSha256:digest})}});
+  assert.equal(view.enabled, false);
+  assert.equal(view.state, undefined);
+  assert.equal(view.digest, undefined);
+  assert.equal(view.reloadRequired, true);
+} finally { visit.stop(); }
+
+const fresh = joinVisit('ws://localhost', 'websocket', 'fixture', snapshot => { view=snapshot; });
+try {
+  assert.equal((await fresh.descriptor).digest, '22'.repeat(32));
+  assert.equal(view.state, undefined);
+  fresh.ready();
+  assert.equal(view.digest, '22'.repeat(32));
+  assert.equal(view.state.id, id);
+  assert.equal(view.enabled, true);
+} finally { fresh.stop(); }
+
+// A full tab reload creates a fresh SDK while retaining this tab's action journal.
+async function reopen(url = 'ws://localhost') {
+  const session = joinVisit(url, 'websocket', 'private-test-credential', snapshot => {view=snapshot;});
+  await session.descriptor;
+  assert.equal(view.state, undefined);
+  session.ready();
+  return session;
+}
+async function closePage(session) {
+  session.stop();
+  await new Promise(resolve => setTimeout(resolve, 0));
+}
+digest = new Uint8Array(32).fill(0x33);
+let reload = await reopen();
+reload.submit();
+const savedRequest = writes.at(-1), n = writes.length;
+assert.equal(JSON.stringify([...journal]).includes('private-test-credential'), false);
+await closePage(reload);
+who = 'another-player';
+reload = await reopen();
+assert.equal(Boolean(view.receipt),false);
+await closePage(reload);
+who = 'browser-fixture';
+level = v0.AssuranceLevel.A0;
+reload = await reopen();
+assert.equal(view.enabled,false);
+reload.submit();
+assert.equal(writes.length,n);
+await closePage(reload);
+level = v0.AssuranceLevel.A1;
+reload = await reopen('ws://elsewhere');
+assert.equal(Boolean(view.receipt),false);
+await closePage(reload);
+digest = new Uint8Array(32).fill(0x44);
+reload = await reopen();
+assert.equal(Boolean(view.receipt),false);
+await closePage(reload);
+digest = new Uint8Array(32).fill(0x33);
+reload = await reopen();
+assert.equal(view.receipt,true);
+assert.equal(writes.length,n);
+reload.submit();
+assert.deepEqual(writes.at(-1),savedRequest);
+sockets.at(-1).deliver('actionResult',{requestId:savedRequest.requestId,status:v0.ActionStatus.OK,
+  result:encode(door,{id,open:true,revision:3n})});
+await closePage(reload);
+reload = await reopen();
+assert.equal(Boolean(view.receipt),false);
+reload.submit();
+assert.equal(writes.at(-1).requestId,savedRequest.requestId+1n);
+assert.equal(fromBinary(action,writes.at(-1).arguments).incarnation,fromBinary(action,savedRequest.arguments).incarnation);
+await closePage(reload);
+
+const hash = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+const file = new TextEncoder().encode('{"id":"grenelle-door"}');
+const manifest = new TextEncoder().encode(JSON.stringify({version:1,scene:'grenelle-ground',
+  files:{door:{bytes:file.length,sha256:await hash(file),path:'door.json'}}}));
+const manifestDigest = await hash(manifest);
+const resources = new Map([[base+'manifests/'+manifestDigest+'.json',manifest],[base+'door.json',file]]);
+globalThis.fetch = async url => new Response(resources.get(String(url)));
+const content = await openContent(base, manifestDigest);
+assert.equal((await content.json('door')).id, id);
+resources.set(base+'door.json',new Uint8Array(file.length));
+await assert.rejects(content.json('door'), /divergent/);
+resources.set(base+'manifests/'+manifestDigest+'.json',new Uint8Array(manifest.length));
+await assert.rejects(openContent(base,manifestDigest), /divergent/);
+console.log('Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');

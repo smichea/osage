@@ -132,6 +132,7 @@ mod tests {
             role: Role::Player,
             controller: Controller { per_world_id: "bridge-1".to_owned(), ..Default::default() },
             owner: "owner-1".to_owned(),
+            persistent_identity: true,
         };
         let join = ToRegion::Join { session: 7, member };
         gateway.to_region.send(join.clone()).unwrap();

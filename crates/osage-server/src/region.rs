@@ -30,7 +30,7 @@ use crate::{
     schema::{self, Schema},
     world::{
         Discrete, EntityIds, IntentReceived, Joined, Left, Owner, RegionSet, Replicated, SessionKind, Tick, Volatile,
-        WorldModule, builtin, transform_from_proto, transform_to_proto,
+        WorldAction, WorldActionReply, WorldModule, builtin, transform_from_proto, transform_to_proto,
     },
 };
 
@@ -48,6 +48,7 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
     let _ = link.to_gateway.send(ToGateway::Ready { schemas: schema.bundle(), tick_hz });
     let mut app = App::new();
     app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(tick)))
+        .insert_resource(WorldActions(world.actions()))
         .insert_resource(Inbox(link.from_gateway))
         .insert_resource(schema)
         .insert_resource(Sessions { members: HashMap::new(), gateway: link.to_gateway })
@@ -60,6 +61,9 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
         .add_message::<Joined>()
         .add_message::<Left>()
         .add_message::<IntentReceived>()
+        .add_message::<WorldAction>()
+        .add_message::<WorldActionReply>()
+        .add_systems(Update, send_action_replies.in_set(RegionSet::Replicate))
         .configure_sets(Update, (RegionSet::Receive, RegionSet::World, RegionSet::Replicate).chain())
         .add_systems(Update, (receive, expire_commands).chain().in_set(RegionSet::Receive))
         .add_systems(
@@ -68,6 +72,15 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
         )
         .add_plugins(world);
     app
+}
+
+#[derive(Resource)]
+struct WorldActions(&'static [&'static str]);
+
+fn send_action_replies(sessions: Res<Sessions>, mut replies: MessageReader<WorldActionReply>) {
+    for reply in replies.read() {
+        sessions.reply(reply.session, server_message::Message::ActionResult(reply.result.clone()));
+    }
 }
 
 #[derive(Resource)]
@@ -177,6 +190,7 @@ fn receive(
     mut ids: ResMut<EntityIds>,
     entities: Query<Snapshot>,
     owners: Query<&Owner>,
+    (world_actions, mut actions): (Res<WorldActions>, MessageWriter<WorldAction>),
     (mut joined, mut left, mut intents): (MessageWriter<Joined>, MessageWriter<Left>, MessageWriter<IntentReceived>),
 ) {
     tick.0 += 1;
@@ -232,6 +246,20 @@ fn receive(
                     .reply(session, server_message::Message::TimeSync(TimeSync { server_time_us: now_us(), ..sync })),
                 client_message::Message::ActionRequest(request) if request.action == actions::DEVICE_SET => {
                     device_action(session, request, &time, &sessions, &devices, &mut commands_out)
+                }
+                client_message::Message::ActionRequest(request)
+                    if world_actions.0.contains(&request.action.as_str()) =>
+                {
+                    if let Some(member) = sessions.members.get(&session) {
+                        actions.write(WorldAction {
+                            session,
+                            kind: kind(member.kind),
+                            role: member.role,
+                            principal: member.controller.per_world_id.clone(),
+                            persistent_identity: member.persistent_identity,
+                            request,
+                        });
+                    }
                 }
                 client_message::Message::ActionRequest(request) => {
                     sessions.reply(session, result(request.request_id, ActionStatus::Rejected, "unknown action"))

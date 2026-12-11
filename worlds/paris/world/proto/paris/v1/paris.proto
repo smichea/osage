@@ -33,4 +33,20 @@ message World {
   uint32 light_port = 1;
   // How far ahead, in seconds of walking, the light is sent.
   float horizon = 2;
+  // SHA-256 of manifests/<hex>.json under the Welcome content base URL.
+  bytes manifest_sha256 = 3;
+}
+
+message DoorState {
+  string id = 1;
+  bool open = 2;
+  uint64 revision = 3;
+}
+
+message DoorSet {
+  string id = 1;
+  optional bool open = 2;
+  optional uint64 expected_revision = 3;
+  // Unique per writing client; retain it and the request sequence across reconnects.
+  string incarnation = 4;
 }

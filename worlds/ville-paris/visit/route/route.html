@@ -5,9 +5,13 @@
 <title>Marcher du pont au quai · Osage</title>
 <link rel="stylesheet" href="/visit.css">
 <style>canvas{width:100%;height:min(70vh,780px);display:block;touch-action:none;outline-offset:2px}#surface{font-weight:650}#status{min-height:1.5em}.actions{display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin:.6em 0}</style>
-<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/","@osage/sdk":"/osage-sdk/index.js","@bufbuild/protobuf":"/protobuf/index.js","@bufbuild/protobuf/codegenv2":"/protobuf/codegenv2/index.js","@bufbuild/protobuf/wkt":"/protobuf/wkt/index.js"}}</script></head>
 <body><header><strong>Osage</strong><span>Ville-Paris</span></header><main>
 <h1>Du pont de Bir-Hakeim au quai de Grenelle</h1>
+<form id="join-visit" hidden><label>Passerelle <output id="world-address"></output></label>
+<label>Justificatif de joueur (facultatif) <input type="password" id="credential" autocomplete="off"></label>
+<button>Rejoindre la visite</button></form>
+<div id="shared-door" hidden><button id="door-action" disabled>Ouvrir la porte</button> <output id="door-status" role="status"></output> <button id="reload-visit" hidden>Recharger la visite</button></div>
 <canvas id="walk" tabindex="0" aria-label="Vue du piéton, déplacer avec les flèches ou ZQSD et glisser pour regarder"></canvas>
 <div class="actions"><button id="start" disabled>Revenir au départ</button><span id="surface" role="status"></span><output id="distance">0 m parcouru</output></div>
 <p>Avancez avec les flèches ou ZQSD. Glissez dans l’image pour tourner la tête. À la sortie du pont, prenez le passage vers le quai et la façade vitrée.</p>

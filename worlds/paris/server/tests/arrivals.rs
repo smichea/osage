@@ -19,9 +19,37 @@ fn street(width: usize) -> (Harness, Walkers) {
 }
 
 fn server(walk: Walk) -> (Harness, Walkers) {
+    visit_server(walk, None)
+}
+
+fn visit_server(walk: Walk, manifest_sha256: Option<[u8; 32]>) -> (Harness, Walkers) {
     let walkers = Walkers::default();
-    let module = ParisWorld { walk: Arc::new(walk), walkers: walkers.clone(), light_port: 0, horizon: 1. };
+    let module = ParisWorld {
+        door: None,
+        walk: Arc::new(walk),
+        walkers: walkers.clone(),
+        light_port: 0,
+        manifest_sha256,
+        horizon: 1.,
+    };
     (Harness::new(module, TICK_HZ), walkers)
+}
+
+#[test]
+fn visiting_observer_receives_the_selected_content_digest() {
+    for digest in [None, Some([0xab; 32])] {
+        let walk = Walk::new(0.5, 4, 4, Vec2::ZERO, vec![0.; 16], Vec3::new(1., 0., 1.));
+        let (mut h, _) = visit_server(walk, digest);
+        let mut client = World::new(&h.welcome());
+        let (_, mut messages) = h.join(SessionKind::Human, Role::Observer, "visitor");
+        h.run(2);
+        while let Ok(message) = messages.try_recv() {
+            client.apply(&message);
+        }
+        let world = client.entities().find_map(|id| client.get::<proto::World>(id, types::WORLD)).unwrap();
+        assert_eq!(world.manifest_sha256, digest.as_slice().as_flattened());
+        assert_eq!(world.horizon, 1.);
+    }
 }
 
 fn residents(client: &World) -> BTreeMap<u64, (bool, Vec3)> {

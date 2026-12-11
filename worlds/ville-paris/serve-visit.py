@@ -6,6 +6,7 @@
 import argparse
 import json
 import os
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -19,7 +20,7 @@ FILES = {
     "/": WORLD / "visit/index.html",
     "/assets/bir-hakeim.glb": WORLD / "fixtures/bir-hakeim.glb",
 }
-for name in ("visit.js", "visit.css", "door.json", "map-context.html", "block.html", "block.js",
+for name in ("visit.js", "door-mesh.js", "visit.css", "door.json", "map-context.html", "block.html", "block.js",
              "reference/bridge-river.jpg", "reference/bridge-road.jpg",
              "reference/bridge.geojson", "reference/block.geojson"):
     FILES["/" + name] = WORLD / "visit" / name
@@ -31,7 +32,12 @@ ROUTE = WORLD / "visit/route"
 ROUTE_OUT = WORLD.parents[1] / "bench/out/grenelle-route"
 FILES["/route.html"] = ROUTE / "route.html"
 FILES["/rapier/rapier.es.js"] = THREE.parent / "@dimforge/rapier3d-compat/rapier.es.js"
-for name in ("walker.js", "client.js"):
+# Serve the same compiled SDK as the other browser clients on the shared route.
+for prefix, directory in (("/osage-sdk/", WORLD.parents[1] / "packages/sdk-ts/dist"),
+                          ("/protobuf/", THREE.parent / "@bufbuild/protobuf/dist/esm")):
+    for module in directory.rglob("*.js"):
+        FILES[prefix + module.relative_to(directory).as_posix()] = module
+for name in ("walker.js", "client.js", "shared.js"):
     FILES["/route/" + name] = ROUTE / name
 ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
 for name in ROUTE_ARTIFACTS:
@@ -39,7 +45,7 @@ for name in ROUTE_ARTIFACTS:
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css", ".glb": "model/gltf-binary", ".json": "application/json",
-        ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
+        ".bin": "application/octet-stream", ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
 
 
 class Door:
@@ -71,11 +77,11 @@ class Door:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send_bytes(self, data, mime):
+    def send_bytes(self, data, mime, cache_control="no-store"):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(data)
 
@@ -83,6 +89,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/state":
             self.send_bytes(json.dumps(self.server.door.update()).encode(), MIME[".json"])
+            return
+        root = getattr(self.server, "content_dir", None)
+        if root is not None and re.fullmatch(r"/(?:manifests/[0-9a-f]{64}\.json|objects/[0-9a-f]{64}\.(?:json|glb|bin))", path):
+            file = root / path[1:]
+            if file.is_file():
+                self.send_bytes(file.read_bytes(), MIME[file.suffix], "public, max-age=31536000, immutable")
+            else:
+                self.send_error(404)
             return
         file = FILES.get(path)
         if file is None or not file.is_file():
@@ -122,6 +136,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--port", type=int, default=8765)
+    args.add_argument("--content-dir", type=Path, help="Serve a bundle made by visit_bundle.py")
     args.add_argument("--route-dir", type=Path, help="Use a different cooked pedestrian route")
     args.add_argument("--state-file", type=Path,
                       default=WORLD.parents[1] / "bench/out/bir-hakeim-visit/door.json")
@@ -130,6 +145,7 @@ if __name__ == "__main__":
         for name in ROUTE_ARTIFACTS:
             FILES["/route/data/" + name] = options.route_dir / name
     with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
+        server.content_dir = options.content_dir
         server.door = Door(options.state_file)
         print(f"Bir-Hakeim visit at http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()

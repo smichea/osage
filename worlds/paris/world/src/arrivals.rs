@@ -59,8 +59,11 @@ pub(super) fn admit(
     (mut joined, mut left): (MessageReader<Joined>, MessageReader<Left>),
     people: Query<&Transform, People>,
     mut entrance: Local<Entrance>,
+    visit: Option<Res<crate::door::DoorStore>>,
 ) {
-    entrance.waiting.extend(joined.read().filter(|j| j.role == Role::Player || j.kind == SessionKind::Agent).cloned());
+    entrance.waiting.extend(
+        joined.read().filter(|j| j.role == Role::Player || (j.kind == SessionKind::Agent && visit.is_none())).cloned(),
+    );
     for departure in left.read() {
         entrance.waiting.retain(|j| j.session != departure.session);
     }

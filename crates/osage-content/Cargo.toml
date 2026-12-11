@@ -11,6 +11,10 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+default = ["materials"]
+materials = ["dep:bevy", "dep:zune-jpeg"]
+
 [dependencies]
-bevy = { workspace = true, features = ["3d"] }
-zune-jpeg.workspace = true
+bevy = { workspace = true, optional = true, features = ["3d"] }
+zune-jpeg = { workspace = true, optional = true }

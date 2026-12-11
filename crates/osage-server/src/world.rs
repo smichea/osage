@@ -46,6 +46,17 @@ impl Harness {
         role: Role,
         per_world_id: &str,
     ) -> (u64, tokio::sync::mpsc::UnboundedReceiver<osage_proto::v0::ServerMessage>) {
+        self.join_with_identity(kind, role, per_world_id, false)
+    }
+
+    /// Join with the same persistent identity flag that the gateway derives from the credential.
+    pub fn join_with_identity(
+        &mut self,
+        kind: SessionKind,
+        role: Role,
+        per_world_id: &str,
+        persistent_identity: bool,
+    ) -> (u64, tokio::sync::mpsc::UnboundedReceiver<osage_proto::v0::ServerMessage>) {
         self.sessions += 1;
         let (out, messages) = tokio::sync::mpsc::unbounded_channel();
         let (controller_kind, kind) = match kind {
@@ -55,7 +66,7 @@ impl Harness {
         };
         let controller =
             components::Controller { kind: controller_kind.into(), per_world_id: per_world_id.to_owned(), ..default() };
-        let member = osage_region_link::Member { kind, role, controller, owner: String::new() };
+        let member = osage_region_link::Member { kind, role, persistent_identity, controller, owner: String::new() };
         self.router.open(self.sessions, out);
         let _ = self.link.to_region.send(osage_region_link::ToRegion::Join { session: self.sessions, member });
         (self.sessions, messages)

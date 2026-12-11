@@ -31,9 +31,15 @@ Admission runs between the player step and the passer step (D-233). A joining bo
 
 Run `cargo test -p osage-paris-server --test arrivals` to replay two observers joining a street at different times, 32 simultaneous player arrivals and a single-place entrance. With the Bistro grid installed, set `OSAGE_PARIS_WALK_DIR` to its directory and pass `-- --include-ignored` to include the exported street.
 
+For the mapped Grenelle ground visit, `paris-server --visit-manifest FILE --content-url URL/` reads the content-addressed file emitted by `worlds/ville-paris/visit_bundle.py`. It verifies the six file digests and uses the walk grid derived from the mapped road and quay. The reliable `paris.world/1` supplies the 32-byte manifest digest. Clients resolve `manifests/<lowercase hex>.json` against the base URL in Welcome. The manifest declares the export's horizontal axes, longitude, latitude and NGF-IGN69 height datum. Publishing an ellipsoidal Earth frame needs an independently established vertical transformation. The Bistro path keeps its light port, horizon and an empty visit digest.
+
+With `--visit-door-store FILE`, the shared-visit world replicates an ownerless `paris.door/1` component and accepts the reliable action `paris.door.set/1` from identified human players. A delegated visitor can observe the door and receives no movable avatar in this mode. The region supplies the authenticated role and persistence capability on the world action. The door records the authenticated principal, client incarnation, operation sequence, arguments and original outcome together with the new state before replying. The latest 64 results per incarnation can be replayed. An older sequence is rejected. The pilot rewrites its JSON journal on the region tick for each new authorized operation and retains each writer incarnation across restarts. This cost grows with the number of writers and incarnations. Only one server can open a store file for writing. Storage I/O errors fail the action before publication. [Door authority](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/door.rs)
+
+Run `cargo test -p osage-paris-server --test door` to exercise lost replies, reconnect and restart, observer permissions, and a conflicting reuse of the request ID.
+
 # Interfaces
 
-`ParisWorld { walk, walkers, light_port, horizon }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.
+`ParisWorld { walk, walkers, light_port, horizon, manifest_sha256, door }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.
 
 # Invariants
 

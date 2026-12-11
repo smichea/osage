@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {installDoor} from '../door-mesh.js';
 import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
 
 const canvas=document.querySelector('#walk');
 const status=document.querySelector('#status');
 const query=new URLSearchParams(location.search);
 const audit=query.has('audit');
+let visitSession;
 const keys=new Set();
 const pressed=['KeyW','KeyZ','KeyS','KeyA','KeyQ','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 
@@ -18,7 +20,58 @@ async function readJson(name) {
 }
 
 async function start() {
-  const [path,mesh]=await Promise.all([readJson('route-path.json'),readJson('contact.json')]);
+  let content, doorSpec, doorLeaf, doorState;
+  if (query.has('world')) {
+    const gateway = new URL(query.get('world'));
+    if (!['ws:', 'wss:', 'https:'].includes(gateway.protocol) || gateway.username || gateway.password) {
+      throw Error('Adresse de passerelle invalide.');
+    }
+    const transport = query.get('transport') || 'auto';
+    if (!['auto','webtransport','websocket'].includes(transport)) throw Error('Transport inconnu.');
+    const form = document.querySelector('#join-visit');
+    const button = document.querySelector('#door-action');
+    const details = document.querySelector('#door-status');
+    document.querySelector('#world-address').textContent = gateway.href;
+    status.textContent = 'Rejoignez le monde pour charger son quartier.';
+    form.hidden = false;
+    const token = await new Promise(resolve => form.addEventListener('submit', event => {
+      event.preventDefault();
+      const field = document.querySelector('#credential');
+      resolve(field.value.trim());
+      field.value = '';
+      form.hidden = true;
+    }, {once:true}));
+    document.querySelector('#shared-door').hidden = false;
+    const {openContent, joinVisit} = await import('./shared.js');
+    visitSession = joinVisit(gateway.href, transport, token, update => {
+      doorState = update.state;
+      if (doorLeaf) {
+        doorLeaf.visible = Boolean(doorState);
+        if (doorState) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorState.open ? doorSpec.angle_deg : 0);
+      }
+      if (update.reloadRequired) {
+        canvas.style.visibility = 'hidden';
+        document.querySelector('#reload-visit').hidden = false;
+      }
+      button.disabled = !update.enabled;
+      button.textContent = update.receipt ? 'Vérifier la dernière action' : doorState?.open ? 'Fermer la porte' : 'Ouvrir la porte';
+      const label = doorState ? (doorState.open ? 'Ouverte' : 'Fermée')+' · révision '+doorState.revision : '';
+      details.textContent = [label, update.message, update.transport].filter(Boolean).join(' · ');
+      details.dataset.revision = doorState?.revision.toString() ?? '';
+      details.dataset.object = doorState?.id ?? '';
+      details.dataset.open = doorState?.open.toString() ?? '';
+      details.dataset.manifest = update.digest ?? '';
+    });
+    button.onclick = visitSession.submit;
+    document.querySelector('#reload-visit').onclick = () => location.reload();
+    window.addEventListener('pagehide', () => visitSession.stop(), {once:true});
+    const {base, digest} = await visitSession.descriptor;
+    content = await openContent(base, digest);
+  }
+  const [path,mesh,door] = await Promise.all(content
+    ? [content.json('route'),content.json('contact'),content.json('door')]
+    : [readJson('route-path.json'),readJson('contact.json')]);
+  doorSpec = door;
   const walker=await createWalker(path,mesh);
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!audit,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
@@ -41,6 +94,13 @@ async function start() {
     preview.add(new THREE.Mesh(geo,previewMaterials.get(colour)));
   }
   scene.add(preview);
+  if (doorSpec) {
+    if (doorSpec.id !== 'grenelle-door') throw Error('Objet de porte incompatible.');
+    doorLeaf = installDoor(scene, doorSpec);
+    doorLeaf.visible = Boolean(doorState);
+    if (doorState?.open) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorSpec.angle_deg);
+    visitSession.ready();
+  }
   const camera=new THREE.PerspectiveCamera(64,1,.1,900);
   camera.rotation.order='YXZ';
   const forward=path.bridge_direction_xz;
@@ -75,9 +135,14 @@ async function start() {
   document.querySelector('#start').onclick=()=>location.reload();
   status.textContent='Appuis prêts. Chargement du décor du quartier…';
   async function loadVisual() {
-    const response=await fetch('/route/data/route.glb');
-    if (!response.ok) throw Error('Fichier GLB indisponible.');
-    const bytes=await response.arrayBuffer();
+    let bytes;
+    if (content) {
+      bytes = await content.file('visual');
+    } else {
+      const response = await fetch('/route/data/route.glb');
+      if (!response.ok) throw Error('Fichier GLB indisponible.');
+      bytes = await response.arrayBuffer();
+    }
     const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     const hex=Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
     if (hex!==path.scene_sha256) throw Error('Le décor a changé. Revenez au départ pour reprendre le trajet.');
@@ -154,4 +219,12 @@ async function start() {
   }
   requestAnimationFrame(frame);
 }
-start().catch(error=>{status.textContent=error.message; window.routeLoadError=error.message;});
+start().catch(error => {
+  visitSession?.stop();
+  status.textContent = error.message;
+  window.routeLoadError = error.message;
+  const restart = document.querySelector('#start');
+  restart.disabled = false;
+  restart.textContent = 'Réessayer';
+  restart.onclick = () => location.reload();
+});
