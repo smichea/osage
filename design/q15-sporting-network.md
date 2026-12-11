@@ -40,6 +40,8 @@ The manifest is `27dcb01df65a83672865ba3ef61cc3d04d7cef980a24ed232efe6c82453be92
 
 The clean WebSocket subset had 22 samples with a p95 of 23.99 ms above the acting socket's smoothed RTT. All 22 met the two-tick allowance. The bridge WebTransport run measured application echo RTT, with a paired p95 excess of 17.7 ms. Both runs rejected an expired view and restored score 13 and revision 25 for all three clients after the committed action's reply was lost. Raw receipt: `bench/out/agent-roadmap/s4-bridge-100/mapped/receipt.json`, SHA-256 `a3fe265c64f1520c632a3c17a126958463e99f951dae8786a8a44342bf7d16d3`.
 
+A third trial on the same bridge combined the full-support course with QUIC transport tracing. All 24 outcomes and the replay agreed again. Nineteen requests had an independently attributable RTT and a clean stream interval. All 19 stayed within RTT plus two ticks, with conservative paired excess p95 of 40.671 ms. Five RTTs were ambiguous. Across all 24 accepted requests the action p95 was 126.5 ms. Raw receipt: `bench/out/agent-roadmap/s4-bridge-100/with-quic/receipt.json`, SHA-256 `3312044d2e39160fa02dbd9df880ca1dad36b9008343e05f793c3f1170361161`.
+
 ## What counts as a result
 
 A trial accepts a view tick only when the acting client's SDK applied transforms for both players and the moving gate in the same state message. It compares the result to the segment between the measured avatar positions and the gate's replicated bounds at that tick. Four requests intentionally time a gate crossing. A second check compares the answer to the gate's position sampled at the commit tick. A moving gate can change visibility between these two ticks.
