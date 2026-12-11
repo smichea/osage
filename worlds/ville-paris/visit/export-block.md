@@ -89,6 +89,23 @@ python worlds/ville-paris/serve-visit.py --port 18987 --route-dir "$levels"
 
 On the same 11 held-out roof windows the median absolute error was 3.08 m for the original extrusion, 2.53 m for the shifted flat roof, and 0.06 m for the stepped model. The stepped model now scores 0.06 m median, 0.49 m mean and 3.55 m maximum absolute error, eight of 11 centre heights within 0.50 m of their window's LiDAR median. The initial misplaced terrace edge at local (153, 105) — model 43.51 m against a 56.15 m reference — was corrected by bounding the terrace with the convex hull of its measured support. The two residuals left under the stepped model — local (159, 111), 55.99 m against a 44.18 m reference (+11.81 m), and local (177, 117), 59.24 m against a 56.72 m reference (+2.52 m) — are resolved by giving each reserved window's centre sub-cell the median of its four corner sub-cell levels, rounded to the nearest standard level: (159, 111) now reads 43.51 m (−0.67 m) and (177, 117) reads 55.99 m (−0.73 m). One window moved the other way under the same rule: (147, 111) went from +0.07 m to −3.55 m against a 63.96 m reference. The two covered-road checks retain their +0.003 m residuals. The 93.46 m browser walk has support throughout and identical trajectories with and without delayed visual delivery. [Held-out measurements](route/check_levels.py) · [Visual evidence and source provenance](route/roof_ortho.py)
 
+### Local coverage within the roof windows
+
+The 11 reserved windows each contain nine checked positions. The earlier builder used the last Voronoi cell from its construction loop to assign noncentral sub-cells in every window. The corrected builder measures overlap at each sub-cell's own clipped polygon. The centre uses the median of four supported corner levels as in D-249. If a corner lacks a height, the centre uses its own overlap. A synthetic regression exchanges the order of two distant windows at different elevations. [Builder](route/build_roof_levels.py) · [Regression tests](route/test_roof_windows.py)
+
+| Roof measurement on the same cached LiDAR returns | Earlier stepped model | Local coverage |
+|---|---:|---:|
+| Sample positions within 0.50 m | 24 / 99 | 68 / 99 |
+| Median absolute error across positions | 3.28 m | 0.06 m |
+| Mean / maximum absolute error across positions | 4.148 / 12.53 m | 1.125 / 12.48 m |
+| Mean absolute error in height range per window | 4.179 m | 1.864 m |
+| Centres within 0.50 m of their window median | 8 / 11 | 8 / 11 |
+
+The nine positions per window are correlated. These measurements reuse the same 2023 acquisition and the windows reviewed in D-249. At the three outlying centres, the new native Rapier capsule settled on the roof at −3.55, −0.67 and −0.73 m from the corresponding reference medians. All eleven roof drops and both covered-road drops settled on their requested support at the probe X/Z. The corrected roof has 2,836 triangles and one vertical edge at which four triangles meet with balanced orientations. Its receipt reports that exception explicitly.
+
+The geometry recooked from the same 814 fitting returns with NumPy 2.5.5, SciPy 1.18.1 and Shapely 2.2.0. The earlier cooker reproduced the archived visual SHA-256 byte for byte. The corrected visual is `ca4dfdc4bc2889411c65460ba8cc4da1f2b397074b9a55d7d7510c1ebb4a484d`, in candidate manifest `c7458fad2b6457a5263d6ffd33f16fdee8d04c0639392ce13c6922b896447355`. On this manifest the ground replay kept all 3,399 supported steps and its existing input and contact hashes. The paged and resident 600 m descent replay reproduced the rail, road and roof contacts at ticks 818, 45 and 799. The maintainer's checkout has the before/after receipts and the 99-point comparison under `bench/out/agent-roadmap/roof-coverage/`. Gate 2 remains open for maintainer review.
+
+
 In the native capsule trial on the stepped scene, eight of 11 roof drops settled within 10 cm horizontally of their release coordinates. Two settled after lateral movement of 33 cm and 45 cm. One was still moving after 5 s and drifted 75 cm. The ground-level walk and a drop into an arbitrary roof edge therefore have separate acceptance outcomes. [Native release and settlement probe](route/check_roof_landing.py)
 
 

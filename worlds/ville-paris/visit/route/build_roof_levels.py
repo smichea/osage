@@ -140,6 +140,11 @@ def regions(footprint,pts,labels,terrace_index,heights=None,terrace_buffer_m=.5)
         if k==terrace_index:
             region=set_precision(region.intersection(hull),PRECISION)
         region_geoms[int(k)]=region
+    def coverage(cell):
+        areas = {label: region.intersection(cell).area for label, region in region_geoms.items()}
+        winner = max(areas, key=lambda label: (areas[label], -label))
+        return winner if areas[winner] > 0 else -1
+
     sub_cells=[]
     for (wx,wz),box in zip(RESERVED,boxes,strict=True):
         centres=[(wx+dx,wz+dz) for dx in (-.75,0,.75) for dz in (-.75,0,.75)]
@@ -172,48 +177,17 @@ def regions(footprint,pts,labels,terrace_index,heights=None,terrace_buffer_m=.5)
             sub=[sc for sc in sub_cells if sc[0] is box and sc[2].contains(site)]
             if not sub:
                 sub=[max([sc for sc in sub_cells if sc[0] is box],key=lambda sc:sc[2].intersection(f).area)]
-            centre=sub[0][3]
-            wx=(box.bounds[0]+box.bounds[2])/2.0
-            wz=(box.bounds[1]+box.bounds[3])/2.0
-            is_pinwheel=abs(centre[0]-wx)<.5 and abs(centre[1]-wz)<.5
-            if is_pinwheel:
-                corner_labels=[]
-                for (b,c,cl,ctr) in sub_cells:
-                    if b is not box:
-                        continue
-                    if abs(ctr[0]-wx)>.5 and abs(ctr[1]-wz)>.5:
-                        corner_area={}
-                        for k,region in region_geoms.items():
-                            inter=region.intersection(cl).area
-                            if inter>0:
-                                corner_area[k]=corner_area.get(k,0)+inter
-                        if corner_area:
-                            corner_labels.append(max(corner_area,key=lambda k:(corner_area[k],-k)))
-                if len(corner_labels)==4:
-                    median_h=float(np.median([heights[k] for k in corner_labels]))
-                    candidates=[k for k in region_geoms if k>=0]
-                    distance={k:abs(heights[k]-median_h) for k in candidates}
-                    best=min(distance.values())
-                    label=min((k for k in candidates if distance[k]==best),
-                              key=lambda k:(heights[k],k))
-                else:
-                    area={}
-                    for k,region in region_geoms.items():
-                        inter=region.intersection(cell).area
-                        if inter>0:
-                            area[k]=area.get(k,0)+inter
-                    if not area:
-                        continue
-                    label=max(area,key=lambda k:(area[k],-k))
-            else:
-                area={}
-                for k,region in region_geoms.items():
-                    inter=region.intersection(cell).area
-                    if inter>0:
-                        area[k]=area.get(k,0)+inter
-                if not area:
-                    continue
-                label=max(area,key=lambda k:(area[k],-k))
+            _, _, local_cell, centre = sub[0]
+            label = coverage(local_cell)
+            wx, wz = box.centroid.coords[0]
+            if heights is not None and abs(centre[0]-wx)<.5 and abs(centre[1]-wz)<.5:
+                corners = [coverage(clipped) for owner,_,clipped,point in sub_cells
+                           if owner is box and abs(point[0]-wx)>.5 and abs(point[1]-wz)>.5]
+                if len(corners)==4 and min(corners)>=0:
+                    # The measured levels are in metres; break a numerical midpoint tie downwards.
+                    median = np.median([heights[k] for k in corners])
+                    label = min((k for k in region_geoms if k>=0),
+                                key=lambda k: (round(abs(heights[k]-median), 10), heights[k], k))
             if label>=0:
                 faces.append((orient_polygons(f),label))
             continue
@@ -311,14 +285,15 @@ def build_envelope(geometry,heights,datum,sides,cap,base):
         xa,ya,za=xyz[a]
         xb,yb,zb=xyz[b]
         return abs(xa-xb)<1e-9 and abs(za-zb)<1e-9
+    four_way_edges = 0
     bad=[]
     for e,count in edge_count.items():
-        if directed[e]!=1:
+        if directed[e] != directed[e[::-1]]:
             bad.append(e)
         elif count==2:
             continue
         elif count==4 and is_vertical(e):
-            continue
+            four_way_edges += 1
         else:
             bad.append(e)
     if bad:
@@ -347,7 +322,7 @@ def build_envelope(geometry,heights,datum,sides,cap,base):
                 stack.append(w)
         if len(seen)!=len(pairs):
             raise ValueError(f'Disconnected fan at {xyz[vertex_id]}')
-    return np.array(xyz),primitives,areas
+    return np.array(xyz),primitives,areas,four_way_edges
 
 
 def main():
@@ -368,7 +343,7 @@ def main():
     footprint,sides,cap,base=original_layout(scene,samples)
     terrace_index=int(np.argmin(heights))
     geom=regions(footprint,pts,labels,terrace_index,heights)
-    xyz,triangles,areas=build_envelope(geom,heights,datum,sides,cap,base)
+    xyz,triangles,areas,four_way_edges=build_envelope(geom,heights,datum,sides,cap,base)
     parts=node_parts(scene,'collider/'+ROOF)
     parts.clear()
     for mat,faces in sorted(triangles.items()):
@@ -398,7 +373,8 @@ def main():
                 used_roof_neighbours=len(pts)-nvoid,low_or_ground_seeds=nvoid, heights_source='IGN LiDAR HD MNS',
                 roof_levels=stats,footprint_area_m2=round(footprint.area,2),modelled_top_area_m2=round(sum(areas.values()),2),
                 excluded_area_m2=round(footprint.area-sum(areas.values()),2),triangles=sum(map(len,triangles.values())),
-                welded_vertices=len(xyz),manifold_edges_and_vertex_links=True,
+                welded_vertices=len(xyz),manifold_edges_and_vertex_links=(four_way_edges == 0),
+                four_way_vertical_edges=four_way_edges,
                 note='Stepped upper envelope and risers. Height levels are medians of coherent elevated returns. The terrace is bounded by the convex hull of its measured support, extended by a 0.5 m grid-quantization margin; no architectural survey exists. Missing reserved patches interpolate neighbouring regions outside the terrace hull. Low or ground-like seeds leave local openings.')
     route.update(source_scene_sha256=old,scene_sha256=digest,roof_model='roof-fit.json',
                  surface_correction='../grenelle-correction/surface-fit.json')
