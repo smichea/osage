@@ -213,6 +213,7 @@ def measure(args):
         "route": "cooked Grenelle ground route",
         "page_origin": SITE, "content_origin": content_site,
         "region_interest": None if args.static_replay else ("spatial" if args.spatial_interest else "public"),
+        "fixed_walk_substeps": 2 if args.fixed_walk else None,
         "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
         "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
         "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
@@ -258,6 +259,7 @@ def measure(args):
             def start_region(manifest, log):
                 server = managed(stack, log, args.bin_dir / "paris-server",
                                  *(["--visit-spatial-interest"] if args.spatial_interest else []),
+                                 *(["--visit-fixed-walk"] if args.fixed_walk else []),
                                  "--visit-manifest", manifest, "--content-url", content_site+"/",
                                  "--visit-door-store", world_state, "--trust-dev-issuer",
                                  "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
@@ -382,6 +384,7 @@ if __name__ == "__main__":
     parser.add_argument("--bin-dir", type=lambda p: Path(p).resolve(), help="Built executables for the live region")
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
+    parser.add_argument("--fixed-walk", action="store_true", help="Run two 60 Hz Paris walking substeps per live region tick")
     parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--static-replay", action="store_true", help="Walk a pinned manifest without starting a gateway or region")
@@ -396,6 +399,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.static_replay and not args.bin_dir:
         parser.error("--bin-dir is required for live visits")
+    if args.static_replay and args.fixed_walk:
+        parser.error("--fixed-walk requires a live region")
     if args.inside:
         measure(args)
     else:
