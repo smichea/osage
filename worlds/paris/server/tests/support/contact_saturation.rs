@@ -4,7 +4,11 @@
 //! Let one participant outrun the bounded observation journal while the other process is stopped.
 use super::{ContactTrial, projection};
 use serde_json::Value;
-use std::{fs, process::Command, time::Duration};
+use std::{
+    fs,
+    process::Command,
+    time::{Duration, Instant},
+};
 use tokio::time::{sleep, timeout};
 
 fn status(c: &ContactTrial) -> Value {
@@ -33,6 +37,7 @@ async fn a_slow_contact_peer_can_outlive_the_bounded_observation_window() {
     .await
     .expect("B stopped before the next contact observation");
     let horizon = starting + 72;
+    let start = Instant::now();
     c.site.release_through(horizon);
     timeout(Duration::from_secs(15), async {
         loop {
@@ -40,8 +45,9 @@ async fn a_slow_contact_peer_can_outlive_the_bounded_observation_window() {
                 c.a_process.0.try_wait().unwrap().is_none(),
                 "surviving contact server exited when the window filled"
             );
-            if status(&c)["observed_through"][0]["tick"] == horizon && status(&c)["observed_through"][0]["substep"] == 2
-            {
+            let record = status(&c);
+            let progress = &record["observed_through"][0];
+            if progress["tick"] == horizon && progress["substep"] == 2 {
                 break;
             }
             sleep(Duration::from_millis(25)).await;
@@ -49,6 +55,7 @@ async fn a_slow_contact_peer_can_outlive_the_bounded_observation_window() {
     })
     .await
     .expect("A advances through 144 unmatched physical steps");
+    let write_time = start.elapsed();
     let paused = status(&c);
     assert_eq!(paused["through_tick"], starting);
     assert_eq!(paused["observed_through"][1]["tick"], starting);
@@ -69,6 +76,7 @@ async fn a_slow_contact_peer_can_outlive_the_bounded_observation_window() {
     })
     .await
     .expect("chronological drain reports the retention gap");
+    let catchup_time = start.elapsed() - write_time;
     c.site.release();
     let current = c.site.tick;
     timeout(Duration::from_secs(5), async {
@@ -83,6 +91,6 @@ async fn a_slow_contact_peer_can_outlive_the_bounded_observation_window() {
     assert_eq!(recovered["inside"], false);
     assert_eq!(recovered["revisions"], serde_json::json!([0, 0]));
     println!(
-        "144 substeps published by A while B was stopped; both processes survived window exhaustion and resolved the next tick after the explicit gap."
+        "144 substeps published by A while B was stopped in {write_time:?}; B drained the backlog in {catchup_time:?}. Both regions resolved the next tick after the explicit gap."
     );
 }

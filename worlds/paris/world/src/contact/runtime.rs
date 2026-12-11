@@ -45,14 +45,16 @@ impl Solver {
             .name("paris-contact-solver".into())
             .spawn(move || {
                 while queue.recv().is_ok() {
+                    let mut retry = CHECK;
                     loop {
                         match store.resolve(wanted.load(Ordering::Acquire)) {
                             Ok(()) => break,
                             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => break,
                             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                                if queue.recv_timeout(CHECK) == Err(RecvTimeoutError::Disconnected) {
+                                if queue.recv_timeout(retry) == Err(RecvTimeoutError::Disconnected) {
                                     return;
                                 }
+                                retry = (2 * retry).min(Duration::from_millis(32));
                             }
                             Err(err) => {
                                 *failure.lock().expect("contact solver error") = Some(err.to_string());
@@ -136,12 +138,9 @@ fn begin(tick: Res<Tick>, store: Res<ContactStore>, mut frame: ResMut<Frame>, mu
     frame.departed.extend(left.read().map(|event| event.session));
 }
 
-fn sample(
-    clock: Res<WalkTick>,
-    grid: Res<Grid>,
-    mut frame: ResMut<Frame>,
-    walkers: Query<(&Replicated, &Transform, &Striding, Option<&WalkerProxy>, Option<&Owner>)>,
-) {
+type SampleWalker<'w> = (&'w Replicated, &'w Transform, &'w Striding, Option<&'w WalkerProxy>, Option<&'w Owner>);
+
+fn sample(clock: Res<WalkTick>, grid: Res<Grid>, mut frame: ResMut<Frame>, walkers: Query<SampleWalker>) {
     let Some(assignment) = &frame.assignment else { return };
     let ids = assignment.actors;
     let substep = clock.substeps as usize;

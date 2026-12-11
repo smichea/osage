@@ -4,7 +4,7 @@
 //! Single-writer atomic JSON files for region-owned visit interactions.
 use std::{
     fs::{self, File},
-    io::{self, ErrorKind, Write},
+    io::{self, BufReader, BufWriter, ErrorKind, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -43,7 +43,7 @@ impl JournalFile {
 
     pub(super) fn read<T: DeserializeOwned>(&self) -> io::Result<Option<T>> {
         match File::open(&self.path) {
-            Ok(file) => Ok(Some(serde_json::from_reader(file)?)),
+            Ok(file) => Ok(Some(serde_json::from_reader(BufReader::new(file))?)),
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
         }
@@ -100,10 +100,10 @@ impl JournalFile {
             Err(err) if err.kind() == ErrorKind::NotFound => (),
             Err(err) => return Err(err),
         }
-        let mut file = File::options().create_new(true).write(true).open(&temporary)?;
+        let mut file = BufWriter::new(File::options().create_new(true).write(true).open(&temporary)?);
         serde_json::to_writer(&mut file, value)?;
         file.flush()?;
-        file.sync_all()?;
+        file.get_ref().sync_all()?;
         drop(file);
         let directory = File::open(parent_directory(&self.path))?;
         fs::rename(temporary, &self.path)?;
