@@ -12,7 +12,7 @@ executor:
   receipt: [trace_sha256, transport, summary, rows, rejected_enqueues]
 attester:
   resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-tag-wire.py
-generated: { by: "codex/gpt-6", at: "2026-12-11T10:41:00Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-11T12:06:12Z" }
 ---
 
 # Computation
@@ -30,3 +30,7 @@ Run the same bridge probe with `--score-stage-trace deferred` or `--score-stage-
 For a recorded regional WebTransport cell whose positive loss control failed, pass `--unconfirmed-quic` to the standalone stage or publication audit. The classifier must reproduce that exact failure from Quinn and NetLog before the audit emits raw timing rows. Those rows have an unknown quiet status and the summary omits the quiet group. The stage audit accepts `--both-readers` independently when both regions recorded their reads.
 
 Periodic sporting refreshes now acquire a shared lock on the transaction file. Commit, action lookup and membership changes use their existing exclusive guards. Each read trace declares its lock mode. A trace without the field is interpreted as the older exclusive reader. The attribution audit permits simultaneous shared reads, and attributes a failed attempt to an overlapping reader only when their modes conflict and the failed attempt falls strictly inside the other region’s proven lock interval.
+
+On a WebTransport-only stage run, add `--score-stream-trace` and `--quic-trace`. The writer timestamps dequeue and both edges of its successful write to the transport. Logical stream offset zero is the first byte of the server’s Welcome. The counter includes every server message sent reliably and each length prefix, including fallback from datagram delivery. The browser independently records the offsets of each decoded frame. The writer trace fingerprints the serialized frame and the chosen reliable component. Bind the socket to its region, admission window, session, UDP tuple, stream ID, Quinn handle and Chromium source before matching any byte ranges.
+
+`python3 worlds/ville-paris/check-score-stream.py CELL` verifies the original control, score publications and intermediate receipts, then clips sender and receiver STREAM observations to each measured application frame. It preserves segments that straddle two frames, extra copies and all compatible sources of arriving bytes. The last byte of a message can arrive before an earlier hole is filled. The output records arrival of the complete frame and availability of the full contiguous prefix separately. Quinn timestamps STREAM construction. Chromium timestamps transport observation with integer-millisecond precision. The host-to-browser comparison uses a 3 ms guard. Neither timestamp measures transmission at the network interface.
