@@ -31,10 +31,13 @@ pub struct NetPlugin;
 
 impl Plugin for NetPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Replica>().add_systems(Startup, start).add_systems(
-            Update,
-            (replicate.before(crate::walker::Walking), stroll.after(crate::walker::Walking), others).chain(),
-        );
+        app.init_resource::<crate::walk_clock::WalkClock>()
+            .init_resource::<Replica>()
+            .add_systems(Startup, start)
+            .add_systems(
+                Update,
+                (replicate.before(crate::walker::Walking), stroll.after(crate::walker::Walking), others).chain(),
+            );
     }
 }
 
@@ -61,7 +64,13 @@ struct Replica {
     people: HashMap<u64, Entity>,
 }
 
-fn start(mut commands: Commands, options: Res<Options>) {
+fn start(
+    mut commands: Commands,
+    options: Res<Options>,
+    clock: Res<crate::walk_clock::WalkClock>,
+    grid: Res<crate::walker::Grid>,
+    trace: Option<Res<crate::walk_trace::WalkTrace>>,
+) {
     let Some(url) = options.server.clone() else { return };
     let host = url
         .trim_start_matches("ws://")
@@ -72,14 +81,24 @@ fn start(mut commands: Commands, options: Res<Options>) {
         .to_owned();
     let (tx, rx) = crossbeam_channel::unbounded();
     let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+    let clock = clock.clone();
+    let grid = grid.0.clone();
+    let trace = trace.map(|t| t.clone());
     thread::Builder::new()
         .name("paris-net".to_owned())
-        .spawn(move || network(url, tx, out_rx))
+        .spawn(move || network(url, tx, out_rx, clock, grid, trace))
         .expect("the network thread");
     commands.insert_resource(Link { inbox: rx, outbox: out_tx, host });
 }
 
-fn network(url: String, tx: Sender<Net>, mut outbox: UnboundedReceiver<client_message::Message>) {
+fn network(
+    url: String,
+    tx: Sender<Net>,
+    mut outbox: UnboundedReceiver<client_message::Message>,
+    clock: crate::walk_clock::WalkClock,
+    grid: std::sync::Arc<osage_world_paris::walk::Walk>,
+    trace: Option<crate::walk_trace::WalkTrace>,
+) {
     let runtime = tokio::runtime::Runtime::new().expect("the network runtime");
     runtime.block_on(async move {
         let hello = hello("osage-paris", env!("CARGO_PKG_VERSION"), Role::Player, Tier::T3High);
@@ -89,10 +108,27 @@ fn network(url: String, tx: Sender<Net>, mut outbox: UnboundedReceiver<client_me
         };
         let (welcome, mut sender, mut receiver) = session.split();
         let _ = tx.send(Net::Welcome(Box::new(welcome), sender.transport()));
+        // Count fixed deadlines on one monotonic clock. Feeding wake-to-wake
+        // jitter into another accumulator can defer a due input one extra tick.
+        let period = std::time::Duration::from_secs_f64(f64::from(osage_world_paris::walk_steps::DT));
+        let origin = tokio::time::Instant::now();
+        let mut timer = tokio::time::interval_at(origin + period, period);
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut previous = 0;
         loop {
             tokio::select! {
+                _ = timer.tick() => {
+                    let due = origin.elapsed().as_nanos() / period.as_nanos();
+                    let steps = (due - previous).min(6) as u8;
+                    previous = due;
+                    if let Some(message) = clock.tick(&grid, steps, trace.as_ref())
+                        && let Err(error) = sender.send(message).await {
+                        return drop(tx.send(Net::Closed(error.to_string())));
+                    }
+                }
                 message = receiver.next_message() => match message {
                     Some(Ok(message)) => {
+                        clock.receive(&grid, &message);
                         if tx.send(Net::Message(Box::new(message))).is_err() {
                             return;
                         }
@@ -126,18 +162,19 @@ fn replicate(
     mut light: ResMut<LightServer>,
     mut walker: ResMut<WalkerId>,
     mut me: ResMut<Me>,
-    grid: Res<crate::walker::Grid>,
-    mut trace: Option<ResMut<crate::walk_trace::WalkTrace>>,
+    clock: Res<crate::walk_clock::WalkClock>,
+    trace: Option<Res<crate::walk_trace::WalkTrace>>,
 ) {
     let Some(link) = link else { return };
     for net in link.inbox.try_iter() {
         match net {
             Net::Welcome(welcome, transport) => {
-                if let Some(trace) = trace.as_mut() {
+                if let Some(trace) = trace.as_ref() {
                     trace.row(serde_json::json!({"transport":format!("{transport:?}")}));
                 }
                 walker.0 = None;
-                me.prediction = None;
+                clock.clear();
+                me.network_input = None;
                 replica.me = welcome.identity.clone().unwrap_or_default().per_world_id;
                 replica.world = Some(World::new(&welcome));
                 info!("paris: in the world as {}", replica.me);
@@ -146,7 +183,8 @@ fn replicate(
                 warn!("paris: disconnected: {reason}");
                 replica.world = None;
                 walker.0 = None;
-                me.prediction = None;
+                clock.clear();
+                me.network_input = None;
             }
             Net::Message(message) => {
                 let Some(world) = replica.world.as_mut() else { continue };
@@ -155,9 +193,10 @@ fn replicate(
                         && walker.0 == Some(entity)
                     {
                         walker.0 = None;
-                        me.prediction = None;
+                        clock.clear();
+                        me.network_input = None;
                     }
-                    if let Some(trace) = trace.as_mut() {
+                    if let Some(trace) = trace.as_ref() {
                         match &event {
                             WorldEvent::Entered(id) => {
                                 if let Some(about) = world.get::<proto::World>(*id, paris::WORLD) {
@@ -193,17 +232,13 @@ fn replicate(
             walker.0 = Some(mine);
             // Where the server put the walker on arrival.
             me.feet = to_bevy(world.get(mine, types::TRANSFORM)).translation;
-            me.prediction = (world.types().id(paris::WALK_STEPS).is_some()
-                && world.types().id(paris::WALK_POSE).is_some())
-            .then(|| {
-                let applied = world.get::<proto::WalkPose>(mine, paris::WALK_POSE).map_or(0, |pose| pose.applied);
-                osage_world_paris::walk_steps::Prediction::at(applied)
-            });
-        } else if let Some(snapshot) = world.get::<proto::WalkPose>(mine, paris::WALK_POSE)
-            && let Me { prediction: Some(prediction), feet, .. } = &mut *me
-        {
-            prediction.reconcile(&grid.0, feet, &snapshot);
-        } else if me.prediction.is_none() {
+            if let (Some(steps), Some(pose)) = (world.types().id(paris::WALK_STEPS), world.types().id(paris::WALK_POSE))
+            {
+                let applied = world.get::<proto::WalkPose>(mine, paris::WALK_POSE).map_or(0, |p| p.applied);
+                clock.grant(mine, steps, pose, applied, me.feet, me.stride);
+                me.network_input = Some(applied);
+            }
+        } else if me.network_input.is_none() {
             let there = to_bevy(world.get(mine, types::TRANSFORM)).translation;
             if there.distance(me.feet) > PARTED {
                 me.feet = there;
@@ -211,20 +246,14 @@ fn replicate(
         }
     } else {
         walker.0 = None;
-        me.prediction = None;
+        clock.clear();
+        me.network_input = None;
     }
 }
 
 fn stroll(time: Res<Time>, link: Option<Res<Link>>, me: Res<Me>, mut replica: ResMut<Replica>) {
     let Some(link) = link else { return };
-    if let Some(prediction) = &me.prediction {
-        if me.send_steps
-            && let Some((last, steps)) = prediction.packet()
-            && let Some(world) = &replica.world
-            && let (Some(mine), Some(type_id)) = (world.controlled_by(&replica.me), world.types().id(paris::WALK_STEPS))
-        {
-            let _ = link.outbox.send(intent(last, mine, type_id, &steps));
-        }
+    if me.network_input.is_some() {
         return;
     }
     replica.since += time.delta_secs();
