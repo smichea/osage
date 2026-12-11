@@ -6,8 +6,8 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
-    io::Write,
-    net::TcpListener,
+    io::{self, BufRead, BufReader, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -78,19 +78,50 @@ impl Drop for Region {
     }
 }
 
+// Let the child own its ephemeral port continuously, including throughout readiness
+// detection. A temporary parent-side bind followed by spawn can hand two tests the same port.
+fn start_gateway(cmd: &mut Command) -> (Region, SocketAddr) {
+    let mut region = Region(
+        cmd.args(["--listen", "127.0.0.1:0"])
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "osage_server::gateway=info")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut stdout = BufReader::new(region.0.stdout.take().unwrap());
+    let (ready, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while stdout.read_line(&mut line).is_ok_and(|n| n > 0) {
+            if let Some((_, fields)) = line.split_once("gateway listening (WebSocket)") {
+                let addr = fields.split_whitespace().find_map(|f| f.strip_prefix("address="));
+                let _ = ready.send(addr.and_then(|a| a.parse::<SocketAddr>().ok()));
+                // Keep draining for the life of this child, including after its SDK joins.
+                let _ = io::copy(&mut stdout, &mut io::sink());
+                return;
+            }
+            line.clear();
+        }
+    });
+    let address = receiver
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap_or_else(|err| {
+            panic!(
+                "gateway did not report its bound WebSocket address ({err}, child {:?})",
+                region.0.try_wait().unwrap()
+            )
+        })
+        .expect("gateway readiness log contains a socket address");
+    assert!(address.ip().is_loopback() && address.port() != 0, "unexpected WebSocket listener {address}");
+    (region, address)
+}
+
 fn start(manifest: &Path, ledger: &Path, door: &Path, options: &[&str]) -> (Region, String) {
-    let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let child = visit(manifest)
-        .arg("--entity-id-ledger")
-        .arg(ledger)
-        .arg("--visit-door-store")
-        .arg(door)
-        .args(options)
-        .args(["--listen", &addr.to_string()])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    (Region(child), format!("ws://{addr}"))
+    let mut cmd = visit(manifest);
+    cmd.arg("--entity-id-ledger").arg(ledger).arg("--visit-door-store").arg(door).args(options);
+    let (region, addr) = start_gateway(&mut cmd);
+    (region, format!("ws://{addr}"))
 }
 
 async fn observed(server: &mut Region, url: &str, manifest: &Path, revision: u64, open: bool) -> [u64; 3] {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! One original player socket, an independently started destination and a single-region SDK control.
-use super::{Region, SERVER, fixture, visit};
+use super::{Region, SERVER, fixture, start_gateway, visit};
 use osage_credentials::{Level, TestIssuer};
 use osage_sdk::{
     Session, World, components, connect_websocket, hello, intent, types as core,
@@ -12,9 +12,8 @@ use osage_sdk::{
 use osage_world_paris::{proto, types};
 use std::{
     fs,
-    net::TcpListener,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
@@ -70,18 +69,16 @@ impl Trial {
         principal: &str,
         configure: impl FnOnce(&mut Command),
     ) -> (Region, Peer, std::net::SocketAddr) {
-        let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let mut cmd = visit(&self.manifest);
         cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
             .arg(&self.clock)
             .arg("--entity-id-ledger")
-            .arg(if name.is_some() { &self.ledger } else { &self.control_ledger })
-            .args(["--listen", &address.to_string()]);
+            .arg(if name.is_some() { &self.ledger } else { &self.control_ledger });
         if let Some(region) = name {
             cmd.args(["--visit-walker-region", region, "--visit-walker-store"]).arg(&self.record);
         }
         configure(&mut cmd);
-        let mut process = Region(cmd.stdout(Stdio::null()).spawn().unwrap());
+        let (mut process, address) = start_gateway(&mut cmd);
         let peer = Peer::connect(&mut process, address, Role::Player, principal).await;
         (process, peer, address)
     }
