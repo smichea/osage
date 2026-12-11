@@ -114,3 +114,7 @@ The headless collision oracle removes all visual assets from a second copy of th
 Pass either a cooked directory or its HTTP(S) base URL to `ville-paris --paging --pages`. Supply a writable directory through `--content-cache` to reuse immutable files across processes. Any ordinary static HTTP host can serve the existing district files. [District paging](/algorithms/district-paging.md)
 
 [^http]: [RFC 9110, section 13.1.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2).
+
+## Browser-visible district pages
+
+A browser can open the mapped Grenelle v4 directory under a SHA-256 filename. Publication verifies every native reference and rewrites an OVC2 parent into the native OVC1 encoding of the same GLB, which the browser can inflate with its standard deflate stream. An OVC1 cook keeps its original directory bytes. OVP1 fine pages and textures retain their native addresses. The reader checks each HTTP body, decodes the actual glTF meshes and textures, and preserves the placement array used by each tile’s coarse range. Concurrent consumers share an encoded read and own independent scene resources. [Publisher, decoding profile and replay measurements](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/visual-pages.md)

@@ -3,7 +3,7 @@
 
 export const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 
-async function verifiedBytes(base, path, expected, length, signal) {
+export async function verifiedBytes(base, path, expected, length, signal) {
   if (!/^[a-f0-9]{64}$/.test(expected)) throw Error('Empreinte de contenu invalide.');
   const url = new URL(path, base);
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) throw Error('Chemin de contenu invalide.');
