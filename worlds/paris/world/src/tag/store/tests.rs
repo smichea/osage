@@ -167,3 +167,197 @@ fn solo_and_regional_formats_and_storage_bindings_are_exclusive() {
     drop(TagStore::open(solo.0.join("score"), "course".into()).unwrap());
     assert!(solo.join("B").is_err());
 }
+
+/// Reference path from 72575f9. Use B's actual transaction and lease, but keep
+/// its deserialized journal independent of the candidate reader's cache.
+fn reference_refresh(store: &TagStore, data: &mut Journal, tick: u64) -> io::Result<()> {
+    if let Some(member) = &store.regional {
+        let start = super::super::timing::start();
+        let txn = store.file.try_transaction();
+        if let (Some(before_us), Err(err)) = (start, &txn) {
+            let after_us = super::super::timing::now();
+            tracing::trace!(target:"osage_score_read", tick, before_us, after_us, outcome=?err.kind());
+        }
+        let txn = txn?;
+        let begin = start.map(|_| super::super::timing::now());
+        *data = store.regional_record(member)?.score;
+        let end = begin.map(|_| super::super::timing::now());
+        drop(txn);
+        if let (Some(before_us), Some(read_us), Some(after_us)) = (start, begin, end) {
+            tracing::trace!(target:"osage_score_read", tick, before_us, read_us, after_us,
+                epoch=data.epoch, revision=data.revision, outcome="ok");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "paired release measurement of regional scoreboard refresh"]
+fn regional_score_refresh_cost() {
+    use crate::proto::{TagAttempt, tag_attempt::Point};
+    use std::time::Instant;
+
+    const PAIRS: usize = 24;
+    const UNCHANGED: u64 = 16;
+    const PLAYERS: [&str; 6] = ["tag-wire-a", "tag-wire-b", "tag-load-0", "tag-load-1", "tag-load-2", "tag-load-3"];
+
+    fn credit(store: &mut TagStore, index: usize, tick: u64) {
+        let sender = index % PLAYERS.len();
+        let recipient = (sender + 1) % PLAYERS.len();
+        let sequence = 1 + (index / PLAYERS.len()) as u64;
+        let epoch = store.epoch();
+        let arguments = TagAttempt {
+            epoch,
+            sequence,
+            view_tick: tick - 4,
+            origin: Some(Point { x: 52.048 + sender as f32, y: 0.781, z: 66.604 }),
+            direction: Some(Point { x: -0.542, y: -0.010, z: -0.8403 }),
+        }
+        .encode_to_vec();
+        let op = Operation {
+            principal: PLAYERS[sender],
+            epoch,
+            actor: 1002 + sender as u64,
+            sequence,
+            arguments: &arguments,
+        };
+        let answer = store
+            .commit(&op, tick, Ok((Decision::Tagged, 1002 + recipient as u64, Some(PLAYERS[recipient]))))
+            .unwrap()
+            .unwrap();
+        assert_eq!(TagResult::decode(answer.as_slice()).unwrap().revision, index as u64 + 1);
+    }
+
+    fn assert_equal(reference: &Journal, reader: &TagStore, writer: &TagStore, revision: usize) {
+        let expected = serde_json::to_vec(&writer.data).unwrap();
+        assert_eq!(serde_json::to_vec(reference).unwrap(), expected);
+        assert_eq!(serde_json::to_vec(&reader.data).unwrap(), expected);
+        assert_eq!(reader.data.revision, revision as u64);
+        assert_eq!(PLAYERS.iter().map(|p| reader.state(p).times_tagged).sum::<u64>(), revision as u64);
+    }
+
+    fn measure(
+        reader: &mut TagStore,
+        reference: &mut Journal,
+        reference_first: bool,
+        tick: u64,
+        samples: &mut [Vec<u64>; 2],
+    ) {
+        let order = if reference_first { [0, 1] } else { [1, 0] };
+        for mode in order {
+            let start = Instant::now();
+            if mode == 0 {
+                reference_refresh(reader, reference, tick).unwrap();
+            } else {
+                reader.refresh(tick).unwrap();
+            }
+            samples[mode].push(start.elapsed().as_nanos() as u64);
+        }
+    }
+
+    fn summary(samples: &mut [u64]) -> serde_json::Value {
+        samples.sort_unstable();
+        let n = samples.len();
+        let total_ns = samples.iter().sum::<u64>();
+        serde_json::json!({
+            "calls": n, "p50_ns": samples[(n * 50).div_ceil(100) - 1], "p95_ns": samples[(n * 95).div_ceil(100) - 1],
+            "total_ns": total_ns, "calls_per_second": n as f64 * 1e9 / total_ns as f64,
+        })
+    }
+
+    for retained in [0, 64, 384] {
+        let mut unchanged = [Vec::new(), Vec::new()];
+        let mut changed = [Vec::new(), Vec::new()];
+        let mut seed_sizes = Vec::new();
+        let mut changed_sizes = Vec::new();
+        for pair in 0..PAIRS {
+            let fixture = Fixture::new();
+            let mut writer = fixture.join("A").unwrap();
+            for index in 0..retained {
+                credit(&mut writer, index, 100 + index as u64);
+            }
+            let mut reader = fixture.join("B").unwrap();
+            let mut reference = reader.data.clone();
+            reader.refresh(0).unwrap();
+            reference_refresh(&reader, &mut reference, 0).unwrap();
+            let outcomes: usize = reader.data.players.values().map(|p| p.outcomes.len()).sum();
+            assert_eq!(outcomes, retained);
+            seed_sizes.push(fs::metadata(reader.path()).unwrap().len());
+            for call in 0..UNCHANGED {
+                measure(
+                    &mut reader,
+                    &mut reference,
+                    (pair + call as usize) % 2 == 0,
+                    100 + retained as u64 + call,
+                    &mut unchanged,
+                );
+            }
+            assert_equal(&reference, &reader, &writer, retained);
+            credit(&mut writer, retained, 100 + retained as u64 + UNCHANGED);
+            assert_eq!((reference.revision, reader.data.revision), (retained as u64, retained as u64));
+            measure(&mut reader, &mut reference, pair % 2 == 0, 100 + retained as u64 + UNCHANGED, &mut changed);
+            assert_equal(&reference, &reader, &writer, retained + 1);
+            changed_sizes.push(fs::metadata(reader.path()).unwrap().len());
+        }
+        println!(
+            "\nOSAGE_SCORE_REFRESH {}",
+            serde_json::json!({
+                "initial_outcomes":retained, "principals":PLAYERS.len(), "pairs":PAIRS, "commits":(retained+1)*PAIRS,
+                "initial_revision":retained, "first_new_revision":retained+1,
+                "initial_bytes_min_max":[seed_sizes.iter().min(),seed_sizes.iter().max()],
+                "changed_bytes_min_max":[changed_sizes.iter().min(),changed_sizes.iter().max()],
+                "unchanged":{"reference":summary(&mut unchanged[0]),"candidate":summary(&mut unchanged[1])},
+                "first_new_revision_read":{"reference":summary(&mut changed[0]),"candidate":summary(&mut changed[1])},
+            })
+        );
+    }
+}
+
+#[test]
+fn refresh_rechecks_durable_bytes_and_membership_under_the_transaction() {
+    let f = Fixture::new();
+    let mut writer = f.join("A").unwrap();
+    let mut reader = f.join("B").unwrap();
+    writer.commit(&attempt(10, 1), 4, Ok((Decision::Tagged, 20, Some("recipient")))).unwrap().unwrap();
+    reader.refresh(4).unwrap();
+    let first = reader.state("recipient");
+    let original = fs::read(reader.path()).unwrap();
+    // A writer can have renamed a record but still be waiting for the directory sync.
+    let txn = writer.file.transaction().unwrap();
+    assert_eq!(reader.refresh(5).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    drop(txn);
+    reader.refresh(6).unwrap();
+    assert_eq!(reader.state("recipient"), first);
+
+    let step = attempt(10, 2);
+    writer.commit(&step, 8, Ok((Decision::Tagged, 20, Some("recipient")))).unwrap().unwrap();
+    assert!(reader.previous(&step).unwrap().unwrap().is_ok());
+    assert_eq!(reader.state("recipient").times_tagged, 2);
+    let current = fs::read(reader.path()).unwrap();
+    // Restore the first record, then the second. A later action read must not
+    // let the old refresh key stand for a different in-memory score.
+    fs::write(reader.path(), &original).unwrap();
+    reader.refresh(9).unwrap();
+    assert_eq!(reader.state("recipient"), first);
+    fs::write(reader.path(), &current).unwrap();
+    reader.refresh(10).unwrap();
+    assert_eq!(reader.state("recipient").times_tagged, 2);
+    let mut corrupt = current.clone();
+    corrupt[0] = b'?';
+    fs::write(reader.path(), corrupt).unwrap();
+    assert!(reader.refresh(11).is_err(), "same-length corruption must be detected");
+    fs::write(reader.path(), &current).unwrap();
+    reader.refresh(12).unwrap();
+
+    // An oversized but valid record still decodes through the streaming path.
+    let mut large = current;
+    large.resize(MAX_REFRESH_BYTES as usize + 1, b' ');
+    fs::write(reader.path(), large).unwrap();
+    reader.refresh(13).unwrap();
+    assert!(reader.last_refresh.is_none());
+    assert_eq!(reader.state("recipient").times_tagged, 2);
+
+    reader.regional.as_ref().unwrap()._lease.unlock().unwrap();
+    let _replacement = f.join("B").unwrap();
+    assert!(reader.refresh(14).is_err(), "a retired reader cannot publish from its former generation");
+}

@@ -4,7 +4,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     fs::File,
-    io,
+    io::{self, BufReader, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -19,6 +19,8 @@ use crate::{
 };
 
 const RETAINED: usize = 64;
+// Cap the additional memory retained by a region between simulation ticks.
+const MAX_REFRESH_BYTES: u64 = 1024 * 1024;
 
 /// One journal belongs to one immutable sporting course and visit manifest.
 #[derive(Resource)]
@@ -26,6 +28,7 @@ pub struct TagStore {
     file: JournalFile,
     data: Journal,
     regional: Option<Membership>,
+    last_refresh: Option<Vec<u8>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,7 +127,7 @@ impl TagStore {
         }
         data.epoch = data.epoch.checked_add(1).ok_or_else(|| io::Error::other("tag epoch exhausted"))?;
         file.save(&data)?;
-        Ok(Self { file, data, regional: None })
+        Ok(Self { file, data, regional: None, last_refresh: None })
     }
 
     pub fn open_regional(
@@ -173,6 +176,7 @@ impl TagStore {
             file,
             data: record.score,
             regional: Some(Membership { binding, name: region, generation, _lease: lease }),
+            last_refresh: None,
         })
     }
 
@@ -186,6 +190,10 @@ impl TagStore {
 
     fn regional_record(&self, member: &Membership) -> io::Result<RegionalRecord> {
         let r = self.file.read::<RegionalRecord>()?.ok_or_else(|| invalid("missing regional scoreboard"))?;
+        Self::validate_record(r, member)
+    }
+
+    fn validate_record(r: RegionalRecord, member: &Membership) -> io::Result<RegionalRecord> {
         if r.binding != member.binding
             || r.score.course != member.binding.course
             || r.generations.get(&member.name) != Some(&member.generation)
@@ -195,10 +203,35 @@ impl TagStore {
         Ok(r)
     }
 
+    /// Called under the same transaction lock as a full read. Only identical, previously
+    /// validated bytes can reuse the in-memory score, including its membership generation.
+    fn refresh_score(&mut self) -> io::Result<()> {
+        let member = self.regional.as_ref().expect("regional refresh");
+        let mut file = match File::open(self.file.path()) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(invalid("missing regional scoreboard")),
+            result => result?,
+        };
+        let size = file.metadata()?.len();
+        if size > MAX_REFRESH_BYTES {
+            self.last_refresh = None;
+            let record = serde_json::from_reader(BufReader::new(file))?;
+            self.data = Self::validate_record(record, member)?.score;
+        } else {
+            let mut bytes = Vec::with_capacity(size as usize);
+            file.read_to_end(&mut bytes)?;
+            if self.last_refresh.as_ref() != Some(&bytes) {
+                let record = serde_json::from_slice(&bytes)?;
+                self.data = Self::validate_record(record, member)?.score;
+                self.last_refresh = Some(bytes);
+            }
+        }
+        Ok(())
+    }
+
     /// Periodic replication may use the prior fully committed state while a
     /// peer holds the transaction. The action path always rechecks under lock.
     pub(super) fn refresh(&mut self, tick: u64) -> io::Result<()> {
-        if let Some(m) = &self.regional {
+        if self.regional.is_some() {
             let start = super::timing::start();
             let txn = self.file.try_transaction();
             if let (Some(before_us), Err(err)) = (start, &txn) {
@@ -207,7 +240,7 @@ impl TagStore {
             }
             let txn = txn?;
             let begin = start.map(|_| super::timing::now());
-            self.data = self.regional_record(m)?.score;
+            self.refresh_score()?;
             let end = begin.map(|_| super::timing::now());
             drop(txn);
             if let (Some(before_us), Some(read_us), Some(after_us)) = (start, begin, end) {
@@ -234,6 +267,7 @@ impl TagStore {
 
     pub(super) fn previous(&mut self, op: &Operation) -> io::Result<Option<Answer>> {
         if let Some(member) = &self.regional {
+            self.last_refresh = None;
             let _txn = self.file.routed_transaction()?;
             self.data = self.regional_record(member)?.score;
         }
@@ -248,6 +282,7 @@ impl TagStore {
         decision: Result<(Decision, u64, Option<&str>), &str>,
     ) -> io::Result<Answer> {
         if let Some(member) = &self.regional {
+            self.last_refresh = None;
             let _txn = self.file.routed_transaction()?;
             let mut record = self.regional_record(member)?;
             let score = &mut record.score;
