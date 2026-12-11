@@ -4,10 +4,11 @@
 """Reduce client API write sizes and numbered batches for one real two-page courtyard trial."""
 
 import argparse
+import hashlib
+import itertools
+import json
 from bisect import bisect_right
 from collections import Counter, defaultdict
-import hashlib
-import json
 from pathlib import Path
 
 
@@ -43,20 +44,20 @@ def summarize(rows):
             extra += row["wireBytes"]
     total = sum(lanes.values())
     check(payload + wrapper + framing == total, "byte accounting mismatch")
-    return dict(
-        batches=len(rows),
-        application_bytes=total,
-        walk_steps_payload_bytes=payload,
-        protobuf_envelope_bytes=wrapper,
-        application_framing_bytes=framing,
-        lane_bytes=dict(lanes),
-        observed_second_slot_bytes=extra,
-        step_copies=repetitions,
-        distinct_sequences=len(numbers),
-        repeated_step_copies_in_window=repetitions - len(numbers),
-        low=min(numbers, default=None),
-        high=max(numbers, default=None),
-    )
+    return {
+        "batches": len(rows),
+        "application_bytes": total,
+        "walk_steps_payload_bytes": payload,
+        "protobuf_envelope_bytes": wrapper,
+        "application_framing_bytes": framing,
+        "lane_bytes": dict(lanes),
+        "observed_second_slot_bytes": extra,
+        "step_copies": repetitions,
+        "distinct_sequences": len(numbers),
+        "repeated_step_copies_in_window": repetitions - len(numbers),
+        "low": min(numbers, default=None),
+        "high": max(numbers, default=None),
+    }
 
 
 def reduce(folder):
@@ -131,7 +132,7 @@ def reduce(folder):
         "unexpected framing",
     )
     check(
-        all(a["atUnixMs"] <= b["atUnixMs"] for a, b in zip(rows, rows[1:])),
+        all(a["atUnixMs"] <= b["atUnixMs"] for a, b in itertools.pairwise(rows)),
         "nonmonotonic write times",
     )
 
@@ -218,10 +219,10 @@ def reduce(folder):
         )
         return counters
 
-    windows = dict(
-        install_through_keyup=window(installed, court["upAtUnixMs"]),
-        cut_first_2s=window(installed, installed + 2000),
-    )
+    windows = {
+        "install_through_keyup": window(installed, court["upAtUnixMs"]),
+        "cut_first_2s": window(installed, installed + 2000),
+    }
     all_bytes = sum(r["wireBytes"] for r in offers)
     other = Counter()
     for r in offers:
@@ -231,30 +232,30 @@ def reduce(folder):
         all_bytes == totals["application_bytes"] + sum(other.values()),
         "session byte sum mismatch",
     )
-    return dict(
-        manifest=client["manifest"],
-        mode=client["mode"],
-        transport=net["transport"],
-        sender=expected_mode or "single",
-        actor=actor,
-        session=session,
-        trace_sha256=sha(folder / "network-trace.json"),
-        network_sha256=sha(folder / "network.json"),
-        extent="First Hello through end of oracle capture in the visitor's session; no subsequent shutdown.",
-        metric="Buffers offered to WebSocket.send or the WebTransport writable writer. An async browser write may fail or be dropped. No transport headers, QUIC/TCP retries or media bytes.",
-        elapsed_from_first_to_last_native_offer_ms=offers[-1]["atUnixMs"]
+    return {
+        "manifest": client["manifest"],
+        "mode": client["mode"],
+        "transport": net["transport"],
+        "sender": expected_mode or "single",
+        "actor": actor,
+        "session": session,
+        "trace_sha256": sha(folder / "network-trace.json"),
+        "network_sha256": sha(folder / "network.json"),
+        "extent": "First Hello through end of oracle capture in the visitor's session; no subsequent shutdown.",
+        "metric": "Buffers offered to WebSocket.send or the WebTransport writable writer. An async browser write may fail or be dropped. No transport headers, QUIC/TCP retries or media bytes.",
+        "elapsed_from_first_to_last_native_offer_ms": offers[-1]["atUnixMs"]
         - offers[0]["atUnixMs"],
-        first_offer_unix_ms=offers[0]["atUnixMs"],
-        last_offer_unix_ms=offers[-1]["atUnixMs"],
-        phase_right_edges_unix_ms=dict(edges),
-        all_offered_application_bytes=all_bytes,
-        other_application_bytes_by_client_message_tag=dict(other),
-        walking=totals,
-        phases=phases,
-        windows=windows,
-        armed_send_calls=len(groups),
-        two_batch_calls=sum(len(g) == 2 for g in groups.values()),
-    )
+        "first_offer_unix_ms": offers[0]["atUnixMs"],
+        "last_offer_unix_ms": offers[-1]["atUnixMs"],
+        "phase_right_edges_unix_ms": dict(edges),
+        "all_offered_application_bytes": all_bytes,
+        "other_application_bytes_by_client_message_tag": dict(other),
+        "walking": totals,
+        "phases": phases,
+        "windows": windows,
+        "armed_send_calls": len(groups),
+        "two_batch_calls": sum(len(g) == 2 for g in groups.values()),
+    }
 
 
 if __name__ == "__main__":
