@@ -19,7 +19,7 @@ struct Simulating(Option<(u64, Entity)>);
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<Simulating>()
-        .add_systems(Startup, startup.after(crate::passers::spawn))
+        .add_systems(Startup, startup.after(crate::passers::spawn).in_set(WalkerAdmission))
         .add_systems(Update, before.in_set(BeforeWalk))
         .add_systems(Update, after.in_set(AfterWalk));
 }

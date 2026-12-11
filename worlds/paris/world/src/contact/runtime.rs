@@ -6,7 +6,7 @@ use super::{Assignment, ContactStore, ContactView};
 use crate::{
     Grid, Striding, WalkTick,
     checkpoint::{AfterWalk, BeforeWalk, WalkerProxy},
-    handoff::WalkerCoordinator,
+    handoff::{WalkerAdmission, WalkerCoordinator},
     proto, types,
 };
 use bevy::prelude::*;
@@ -101,7 +101,7 @@ pub(crate) fn install(app: &mut App, store: ContactStore) {
     app.insert_resource(Solver::new(store.clone()))
         .insert_resource(store)
         .init_resource::<Frame>()
-        .add_systems(Startup, startup.after(crate::passers::spawn))
+        .add_systems(Startup, startup.after(crate::passers::spawn).after(WalkerAdmission))
         .add_systems(Update, begin.in_set(BeforeWalk))
         .add_systems(Update, finish.after(AfterWalk).in_set(RegionSet::World));
     WalkTick::after_substep(app, sample);
@@ -111,6 +111,19 @@ fn startup(world: &mut World) {
     assert!(world.contains_resource::<WalkTick>(), "contact region requires fixed walking");
     let tick = world.resource::<Tick>().0;
     let store = world.resource::<ContactStore>();
+    if let Some(walker) = world.get_resource::<WalkerCoordinator>()
+        && let Some(pair) = store.assignment(tick).expect("contact pair on restart")
+    {
+        for actor in pair.actors {
+            // A peer may have finished a transfer while this contact region was down.
+            // Establish its authority before sealing holes for the slots actually lost.
+            if let Err(err) = store.certify(walker, actor, tick)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                panic!("certifying contact actor on restart: {err}");
+            }
+        }
+    }
     store.resume(tick).expect("resume contact observations");
     let pair = store.assignment(tick).expect("read contact pair");
     publish(world, tick, pair.as_ref());

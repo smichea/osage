@@ -23,6 +23,10 @@ use std::{
     sync::Arc,
 };
 
+/// Rebuild the transferred walker before a dependent store attests its admission state.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WalkerAdmission;
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
