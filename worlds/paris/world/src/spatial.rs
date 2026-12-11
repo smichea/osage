@@ -14,7 +14,8 @@ pub struct SpatialParis(pub ParisWorld);
 impl Plugin for SpatialParis {
     fn build(&self, app: &mut App) {
         self.0.build(app);
-        app.insert_resource(VolatileBandwidth(NonZeroU32::new(16_000).unwrap()));
+        // Reserve headroom for jitter in the 16,000 B/s receiver-side one-second windows.
+        app.insert_resource(VolatileBandwidth(NonZeroU32::new(14_400).unwrap()));
         app.add_systems(Update, classify.after(arrivals::admit).in_set(RegionSet::World));
     }
 }
