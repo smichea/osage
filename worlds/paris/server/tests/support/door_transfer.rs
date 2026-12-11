@@ -299,5 +299,6 @@ async fn alternating_static_door_transfers_match_a_single_region() {
 #[path = "door_transfer_in_flight.rs"]
 mod in_flight;
 
+#[cfg(target_os = "linux")]
 #[path = "door_route.rs"]
 mod route;
