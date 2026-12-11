@@ -39,7 +39,7 @@ impl Plugin for NetPlugin {
 }
 
 enum Net {
-    Welcome(Box<Welcome>),
+    Welcome(Box<Welcome>, osage_sdk::Transport),
     Message(Box<ServerMessage>),
     Closed(String),
 }
@@ -88,7 +88,7 @@ fn network(url: String, tx: Sender<Net>, mut outbox: UnboundedReceiver<client_me
             Err(error) => return drop(tx.send(Net::Closed(error.to_string()))),
         };
         let (welcome, mut sender, mut receiver) = session.split();
-        let _ = tx.send(Net::Welcome(Box::new(welcome)));
+        let _ = tx.send(Net::Welcome(Box::new(welcome), sender.transport()));
         loop {
             tokio::select! {
                 message = receiver.next_message() => match message {
@@ -127,11 +127,15 @@ fn replicate(
     mut walker: ResMut<WalkerId>,
     mut me: ResMut<Me>,
     grid: Res<crate::walker::Grid>,
+    mut trace: Option<ResMut<crate::walk_trace::WalkTrace>>,
 ) {
     let Some(link) = link else { return };
     for net in link.inbox.try_iter() {
         match net {
-            Net::Welcome(welcome) => {
+            Net::Welcome(welcome, transport) => {
+                if let Some(trace) = trace.as_mut() {
+                    trace.row(serde_json::json!({"transport":format!("{transport:?}")}));
+                }
                 walker.0 = None;
                 me.prediction = None;
                 replica.me = welcome.identity.clone().unwrap_or_default().per_world_id;
@@ -152,6 +156,25 @@ fn replicate(
                     {
                         walker.0 = None;
                         me.prediction = None;
+                    }
+                    if let Some(trace) = trace.as_mut() {
+                        match &event {
+                            WorldEvent::Entered(id) => {
+                                if let Some(about) = world.get::<proto::World>(*id, paris::WORLD) {
+                                    trace.row(serde_json::json!({"manifest":about.manifest_sha256}));
+                                }
+                            }
+                            WorldEvent::Changed { entity, type_name }
+                                if walker.0 == Some(*entity) && type_name == paris::WALK_POSE =>
+                            {
+                                if let Some(osage_sdk::v0::server_message::Message::State(state)) = &message.message
+                                    && let Some(pose) = world.get::<proto::WalkPose>(*entity, paris::WALK_POSE)
+                                {
+                                    trace.row(serde_json::json!({"server":state.server_time_us,"entity":entity,"input":pose.applied,"feet":[pose.x,pose.y,pose.z]}));
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     if let WorldEvent::Entered(entity) = event
                         && let Some(about) = world.get::<proto::World>(entity, paris::WORLD)
