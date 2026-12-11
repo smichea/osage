@@ -112,6 +112,29 @@ The [pilot extent](reference/pilot-crop.json) fixes a 2,000 × 2,000 m square al
 
 Run `python3 worlds/ville-paris/pilot_crop.py --geojson pilot.geojson` to verify the source and export the district boundary and each historical request window as geographic polygons for GIS. The 73 road axes and one water feature come from identical request windows of 147,922 m² (3.698% of the pilot). The 39 buildings and one retained POI come from windows of 23,866 m² (0.597%). The percentages describe where features were requested. The four windows overlap.
 
+### Convert Lambert-93 and the cooked scene
+
+The visit manifest fixes the local origin and the axes used by the GLB. The horizontal bridge between frames first inverts Lambert-93 to longitude and latitude, then applies the same WGS84 ellipsoid scales at that origin as the visit exporter. The reverse operation undoes that local linearization and projects to Lambert-93. Supply a local content-addressed manifest to convert one pair of metres or check the visual asset.
+
+```sh
+python3 worlds/ville-paris/pilot_scene.py "$manifest" --to-scene 647665.00 6862058.40
+python3 worlds/ville-paris/pilot_scene.py "$manifest" --to-lambert -61.12373 -79.69237
+python3 worlds/ville-paris/pilot_scene.py "$manifest" --check
+```
+
+In the Grenelle manifest `27dcb01d…`, local X is east and local Z is south. The scene origin projects to E 647725.395, N 6861978.168 m. The crop centre falls at scene X 3.758, Z 5.745 m. At the origin, true north has a clockwise bearing of +0.516952° from Lambert grid north. Simply subtracting projected eastings and northings would rotate the placement. Future city tiles defined in grid axes will need to preserve this distinction when showing an existing visit.
+
+The check runs the IGN numerical examples for the forward and inverse Lambert-93 projection. It then reads the immutable visual GLB, applies its node transforms, and compares two outer-ring vertices of IGN BD TOPO Seine feature `SURF_EAU0000000000144775` in both directions. Each vertex is identified by its ring index and the closest shoreline point to an endpoint of a named road in the archived extract.
+
+| Bank and road | Ring vertex | Lambert E, N (m) | Scene X, Z (m) |
+| --- | ---: | ---: | ---: |
+| Passy, Avenue du Président Kennedy | 70 | 647665.000, 6862058.400 | −61.124, −79.692 |
+| Grenelle, Quai de Grenelle | 18 | 647774.500, 6861878.999 | 50.003, 98.732 |
+
+For this GLB, both forward and reverse residuals are below 0.000002 m. Round trips on the perimeter of the 2 km square stay below 0.000001 m. These residuals measure numerical agreement between the archived geometry and its rendering. The scene and these points share source geometry. Independent surveyed control, source positional accuracy, the precise WGS84/RGF93 realization and epoch, and the vertical datum transformation remain open. The converter only takes X/Z or E/N. [Coordinate tool](../pilot_scene.py) · [Data attribution](reference/block.geojson.license)
+
+### Collision coverage
+
 Features can extend beyond their request windows, particularly the Seine polygon. On the frozen Lambert-93 grid, 9 of 1,600 sample centres at 50 m spacing intersect the horizontal projection of a published collision triangle in manifest `c255457c…`. The historical local east/north grid counted 8 centres on the same mesh. Grid orientation changes which centres fall inside a triangle. The sample is a coverage indicator, not a precise surface area or a navigation test. This package has no mapped Eiffel Tower mesh. Its three approach traces load nonnegative visual tile keys. The camera-cut replay below also exercises two requests west of the local origin. The two-camera run below reads two negative-X visual tiles. An actor route traversing negative tile coordinates remains open. A conservative next integration is to extend the same page/source-ID check to a surveyed adjacent tile and then a mapped sightline to the tower once the required district sources have been approved and frozen. [Local feature inventory](reference/block.geojson) · [Bridge footprint](reference/bridge.geojson)
 
 ## Visual page repair and views

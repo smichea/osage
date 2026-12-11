@@ -16,6 +16,7 @@ import sys
 
 import paging_affine
 import pilot_crop
+from pilot_scene import VisitFrame
 
 HERE = Path(__file__).resolve().parent
 COOK = runpy.run_path(str(HERE / "cook-pages.py"))
@@ -84,23 +85,13 @@ def inside_ring(p, ring):
 
 
 def coverage(frame, contact):
-    lat = math.radians(frame["latitude_deg"])
-    e2 = 6.69437999014e-3
-    scale = math.sqrt(1 - e2 * math.sin(lat) ** 2)
-    east = math.radians(6378137 * math.cos(lat) / scale)
-    north = math.radians(6378137 * (1 - e2) / scale**3)
-
-    def xz(lon, lat):
-        return (lon - frame["longitude_deg"]) * east, (
-            frame["latitude_deg"] - lat
-        ) * north
-
+    visit = VisitFrame(frame)
     bounds = pilot_crop.verified_crop()
     west, south, east_edge, north_edge = bounds
-    centre = xz(*pilot_crop.geographic((west + east_edge) / 2, (south + north_edge) / 2))
+    centre = visit.en_to_scene((west + east_edge) / 2, (south + north_edge) / 2)
     # Test centres in the GLB's original local frame; its triangle edges are straight there.
     samples = sorted(
-        xz(*pilot_crop.geographic(west + (i + 0.5) * 50, south + (j + 0.5) * 50))
+        visit.en_to_scene(west + (i + 0.5) * 50, south + (j + 0.5) * 50)
         for i in range(40) for j in range(40)
     )
     sample_x = [x for x, _ in samples]
@@ -124,7 +115,7 @@ def coverage(frame, contact):
     layers = pilot_crop.inventory(bounds)
     for r in layers.values():
         w, s, e, n = r["bounds_crs84"]
-        r.update(width_m=(e - w) * east, height_m=(n - s) * north)
+        r.update(width_m=(e - w) * visit.east_per_degree, height_m=(n - s) * visit.north_per_degree)
     return dict(
         projected_crs="EPSG:2154",
         bounds_en_m=bounds,

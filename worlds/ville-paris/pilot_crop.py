@@ -38,6 +38,15 @@ def geographic(east, north):
     return 3 + math.degrees(math.atan2(dx, dy) / N), math.degrees(phi)
 
 
+def verify_projection():
+    # Independent forward and inverse numerical examples from IGN p. 33.
+    if math.dist(projected(-2, 48), (327351.199, 6778425.923)) > 0.01:
+        raise ValueError("IGN forward control failed")
+    expected = tuple(map(math.degrees, (0.0872664863, 0.7853982026)))
+    if math.dist(geographic(857582, 6435415), expected) > 1e-7:
+        raise ValueError("IGN inverse control failed")
+
+
 def perimeter(bounds):
     """Sample the four axis-aligned edges in their own CRS before transforming."""
     west, south, east, north = bounds
@@ -109,12 +118,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geojson", type=Path, help="write crop and request windows in CRS84")
     args = parser.parse_args()
-    # Independent forward and inverse numerical examples from IGN p. 33.
-    if math.dist(projected(-2, 48), (327351.199, 6778425.923)) > 0.01:
-        raise ValueError("IGN forward control failed")
-    expected = tuple(map(math.degrees, (0.0872664863, 0.7853982026)))
-    if math.dist(geographic(857582, 6435415), expected) > 1e-7:
-        raise ValueError("IGN inverse control failed")
+    verify_projection()
     bounds = verified_crop()
     ring = perimeter(bounds)
     boundary = [geographic(*p) for p in ring]
