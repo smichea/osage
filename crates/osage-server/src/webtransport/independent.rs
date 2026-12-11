@@ -10,6 +10,7 @@ use osage_proto::{
     framing::{MAX_FRAME, frame},
     v0::{IndependentComponent, ServerMessage, server_message::Message},
 };
+use osage_region_link::TickPart;
 use prost::Message as _;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use wtransport::{Connection, VarInt};
@@ -19,6 +20,8 @@ struct Item {
     dequeued_us: Option<u64>,
     lifecycle: u64,
     part: Option<PublicationPart>,
+    timed: bool,
+    second: Option<Box<Item>>,
     _bytes: OwnedSemaphorePermit,
 }
 
@@ -29,8 +32,9 @@ pub(super) struct Lane {
     sequence: u64,
     queue: mpsc::Sender<Item>,
     budget: Arc<Semaphore>,
-    pairing: Option<(u32, IndependentPairing)>,
+    pairing: Option<(u32, IndependentPairing, bool)>,
     lifecycle: u64,
+    pending: Option<(u64, Item)>,
     writer: tokio::task::JoinHandle<()>,
 }
 
@@ -40,7 +44,7 @@ impl Lane {
         session: u64,
         types: Vec<u32>,
         trace_type: Option<u32>,
-        pairing: Option<(u32, IndependentPairing)>,
+        pairing: Option<(u32, IndependentPairing, bool)>,
     ) -> Self {
         let (queue, rx) = mpsc::channel(128);
         let writer = tokio::spawn(async move {
@@ -50,8 +54,9 @@ impl Lane {
             }
         });
         Self {
-            pairing: pairing.filter(|(id, _)| types.contains(id)),
+            pairing: pairing.filter(|(id, _, _)| types.contains(id)),
             lifecycle: 0,
+            pending: None,
             writer,
             types,
             enters: HashMap::new(),
@@ -62,12 +67,27 @@ impl Lane {
         }
     }
 
-    pub(super) async fn finish(self) {
+    pub(super) fn flush_group(&mut self) -> Result<()> {
+        if let Some((_, first)) = self.pending.take() {
+            self.queue.try_send(first).map_err(|_| anyhow!("independent writer unavailable"))?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn finish(mut self) {
+        if let Some((_, first)) = self.pending.take() {
+            let _ = self.queue.send(first).await;
+        }
         drop(self.queue);
         let _ = self.writer.await;
     }
 
-    pub(super) fn route(&mut self, message: &mut ServerMessage, dequeued_us: Option<u64>) -> Result<bool> {
+    pub(super) fn route(
+        &mut self,
+        message: &mut ServerMessage,
+        dequeued_us: Option<u64>,
+        mark: Option<TickPart>,
+    ) -> Result<bool> {
         if self.pairing.is_some() && matches!(message.message, Some(Message::EntityEnter(_) | Message::EntityLeave(_)))
         {
             self.lifecycle = self.lifecycle.checked_add(1).ok_or_else(|| anyhow!("lifecycle ordinal exhausted"))?;
@@ -84,10 +104,13 @@ impl Lane {
                 if change.component.as_ref().is_some_and(|c| self.types.contains(&c.r#type)) =>
             {
                 // No component delivery is legal on this lane before an Enter or after a Leave.
-                let Some(&enter) = self.enters.get(&change.entity) else { return Ok(true) };
+                let Some(&enter) = self.enters.get(&change.entity) else {
+                    self.flush_group()?;
+                    return Ok(true);
+                };
                 self.sequence = self.sequence.checked_add(1).ok_or_else(|| anyhow!("independent ordinal exhausted"))?;
                 let Some(Message::ComponentChanged(change)) = message.message.take() else { unreachable!() };
-                let part = self.pairing.and_then(|(id, rule)| {
+                let part = self.pairing.and_then(|(id, rule, _)| {
                     change
                         .component
                         .as_ref()
@@ -97,13 +120,44 @@ impl Lane {
                 let update = IndependentComponent { enter, sequence: self.sequence, change: Some(change) };
                 let size = u32::try_from(update.encoded_len())?;
                 let permit = self.budget.clone().try_acquire_many_owned(size)?;
-                self.queue
-                    .try_send(Item { update, dequeued_us, lifecycle: self.lifecycle, part, _bytes: permit })
-                    .map_err(|_| anyhow!("independent writer unavailable"))?;
+                let item = Item {
+                    update,
+                    dequeued_us,
+                    lifecycle: self.lifecycle,
+                    part,
+                    _bytes: permit,
+                    timed: self.pairing.is_some_and(|(_, _, timed)| timed),
+                    second: None,
+                };
+                let item = match mark {
+                    Some(TickPart::First(tick))
+                        if !item.timed && matches!(item.part, Some(PublicationPart::First { .. })) =>
+                    {
+                        self.flush_group()?;
+                        self.pending = Some((tick, item));
+                        return Ok(true);
+                    }
+                    Some(TickPart::Second(tick))
+                        if self
+                            .pending
+                            .as_ref()
+                            .is_some_and(|(t, first)| *t == tick && same_publication(first, &item)) =>
+                    {
+                        let (_, mut first) = self.pending.take().expect("matched producer group");
+                        first.second = Some(Box::new(item));
+                        first
+                    }
+                    _ => {
+                        self.flush_group()?;
+                        item
+                    }
+                };
+                self.queue.try_send(item).map_err(|_| anyhow!("independent writer unavailable"))?;
                 return Ok(true);
             }
             _ => {}
         }
+        self.flush_group()?;
         Ok(false)
     }
 }
@@ -140,7 +194,7 @@ async fn write(
     let mut offset = 0_u64;
     let mut held = None;
     loop {
-        let first = match held.take() {
+        let mut first = match held.take() {
             Some(item) => item,
             None => match rx.recv().await {
                 Some(item) => item,
@@ -150,8 +204,10 @@ async fn write(
         let trace = trace_type.is_some();
         let gather_start_us = trace.then(crate::now_us);
         let mut lookup = "direct";
-        let mut second = None;
-        if matches!(first.part, Some(PublicationPart::First { .. })) {
+        let mut second = first.second.take().map(|item| *item);
+        if second.is_some() {
+            lookup = "tick_group";
+        } else if first.timed && matches!(first.part, Some(PublicationPart::First { .. })) {
             let (next, how) = lookahead(&mut rx).await;
             lookup = how;
             if let Some(item) = next {
@@ -206,6 +262,8 @@ mod tests {
             dequeued_us: None,
             lifecycle,
             part: Some(part),
+            timed: true,
+            second: None,
             _bytes: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
         }
     }
@@ -245,7 +303,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_graceful_finish_writes_the_last_unpaired_record_to_the_peer() {
-        use osage_proto::v0::{Component, EntityEnter};
+        exercise_graceful_finish(true).await;
+    }
+
+    #[tokio::test]
+    async fn tick_groups_flush_across_reentry_and_finish_without_a_timer() {
+        exercise_graceful_finish(false).await;
+    }
+
+    async fn exercise_graceful_finish(timed: bool) {
+        use osage_proto::v0::{Component, EntityEnter, EntityLeave};
         use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
 
         let identity = Identity::self_signed(["localhost", "127.0.0.1"]).unwrap();
@@ -280,19 +347,32 @@ mod tests {
                                     _ => Some(PublicationPart::First { epoch: 1, revision: 2 }),
                                 },
                             },
+                            timed,
                         )),
                     );
                     for id in [11, 22] {
                         let m = Message::EntityEnter(EntityEnter { entity: id, ..Default::default() });
-                        assert!(!lane.route(&mut ServerMessage { message: Some(m) }, None).unwrap());
+                        assert!(!lane.route(&mut ServerMessage { message: Some(m) }, None, None).unwrap());
                     }
                     for (id, value) in [(11, 1), (22, 2), (11, 3)] {
+                        if !timed && value == 2 {
+                            assert!(lane.pending.is_some());
+                            for event in [
+                                Message::EntityLeave(EntityLeave { entity: 22, ..Default::default() }),
+                                Message::EntityEnter(EntityEnter { entity: 22, ..Default::default() }),
+                            ] {
+                                assert!(!lane.route(&mut ServerMessage { message: Some(event) }, None, None).unwrap());
+                            }
+                            assert!(lane.pending.is_none());
+                        }
+                        let mark =
+                            (!timed).then_some(if value == 2 { TickPart::Second(7) } else { TickPart::First(7) });
                         let m = Message::ComponentChanged(ComponentChanged {
                             entity: id,
                             component: Some(Component { r#type: 7, value: vec![value] }),
                             removed: false,
                         });
-                        assert!(lane.route(&mut ServerMessage { message: Some(m) }, None).unwrap());
+                        assert!(lane.route(&mut ServerMessage { message: Some(m) }, None, mark).unwrap());
                     }
                     lane.finish().await;
                 },
@@ -316,6 +396,6 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(frames, [(1, 1, 11, 1), (2, 2, 22, 2), (3, 1, 11, 3)]);
+        assert_eq!(frames, [(1, 1, 11, 1), (2, if timed { 2 } else { 3 }, 22, 2), (3, 1, 11, 3)]);
     }
 }

@@ -280,6 +280,78 @@ mod tests {
     }
 
     #[test]
+    fn tick_group_uses_each_readers_continuing_entities_and_keeps_old_order() {
+        use crate::{IndependentPairing, PublicationPart};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut scope = Spatial::new(District.spatial_interest().unwrap());
+        let mut sessions = Sessions { members: Default::default(), spatial: None, gateway: tx };
+        for (session, visible, snapshots, component) in [
+            (1, vec![11, 22, 33], vec![], Some(7)),
+            (2, vec![11, 22], vec![22], Some(7)),
+            (3, vec![22], vec![], Some(7)),
+            (4, vec![11, 22], vec![], None),
+        ] {
+            scope.views.insert(
+                session,
+                View {
+                    visible: visible.into_iter().collect(),
+                    snapshotted: snapshots.into_iter().collect(),
+                    ..Default::default()
+                },
+            );
+            sessions.members.insert(
+                session,
+                Member {
+                    kind: Kind::Human,
+                    role: Role::Player,
+                    persistent_identity: false,
+                    snapshot_tick_floor: true,
+                    tick_group_component: component,
+                    controller: Default::default(),
+                    owner: String::new(),
+                },
+            );
+        }
+        sessions.spatial = Some(scope);
+        let group = TickGrouping(
+            7,
+            IndependentPairing {
+                component: "score",
+                identify: |v| match v {
+                    [1] => Some(PublicationPart::First { epoch: 1, revision: 1 }),
+                    [2] => Some(PublicationPart::Second { epoch: 1, revision: 1 }),
+                    _ => None,
+                },
+            },
+        );
+        let change = |id, value| component_changed(id, 7, vec![value], false);
+        group.flush(&sessions, 9, &[(11, change(11, 1)), (22, change(22, 2)), (33, change(33, 3))]);
+        let mut by_session = BTreeMap::<u64, Vec<_>>::new();
+        while let Ok(row) = rx.try_recv() {
+            let session = match &row {
+                ToGateway::Send { session, .. } | ToGateway::SendPair { session, .. } => *session,
+                _ => panic!(),
+            };
+            by_session.entry(session).or_default().push(row);
+        }
+        assert_eq!(
+            by_session.remove(&1).unwrap(),
+            [
+                ToGateway::SendPair {
+                    session: 1,
+                    tick: 9,
+                    first: Box::new(change(11, 1)),
+                    second: Box::new(change(22, 2))
+                },
+                ToGateway::Send { session: 1, message: change(33, 3) }
+            ]
+        );
+        assert_eq!(by_session.remove(&2).unwrap(), [ToGateway::Send { session: 2, message: change(11, 1) }]);
+        assert_eq!(by_session.remove(&3).unwrap(), [ToGateway::Send { session: 3, message: change(22, 2) }]);
+        assert!(by_session.is_empty());
+    }
+
+    #[test]
     fn deleting_volatile_types_refreshes_the_whole_entity_at_the_removal_tick() {
         let (mut gateway, link) = osage_region_link::in_process();
         let mut app = super::super::app(link, 1, Schema::new(&District), District, false, Default::default());
@@ -288,6 +360,7 @@ mod tests {
             role: Role::Observer,
             persistent_identity: false,
             snapshot_tick_floor: true,
+            tick_group_component: None,
             controller: Default::default(),
             owner: String::new(),
         };

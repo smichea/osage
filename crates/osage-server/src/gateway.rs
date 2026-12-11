@@ -147,6 +147,38 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
 async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGateway>) {
     let mut dispatch = 0_u64;
     while let Some(message) = from_region.recv().await {
+        if matches!(message, ToGateway::SendPair { .. }) {
+            // One addressed region dispatch, individually indexed by the recipient outbox.
+            let received_us = now_us();
+            let mut routes = gateway.routes.lock().expect("router");
+            let locked_us = now_us();
+            let Routes { router, writers } = &mut *routes;
+            router.deliver_with(message, |session, sink, value| {
+                let score = match &value {
+                    Delivery::TickPart { message, .. } => {
+                        gateway.traced_component.and_then(|id| publication(message, id))
+                    }
+                    _ => None,
+                };
+                let Some((entity, kind, bytes)) = score else {
+                    sink(value);
+                    return;
+                };
+                dispatch += 1;
+                let digest = component_digest(bytes);
+                let bounds = writers.get(&session).map(|w| w.lock().expect("writer bounds"));
+                let before_us = now_us();
+                let accepted = sink(value);
+                let after_us = now_us();
+                tracing::trace!(target: "osage_publication", dispatch, session, entity, kind, %digest,
+                    before_us, after_us, accepted,
+                    accepted_end = bounds.as_ref().map(|b| b.accepted_end),
+                    offered_end = bounds.as_ref().map(|b| b.offered_end));
+                tracing::trace!(target: "osage_publication_batch", dispatch, entity, kind, %digest, count = 1,
+                    received_us, locked_us, delivered_us = after_us, synchronous = true);
+            });
+            continue;
+        }
         let raw = match &message {
             ToGateway::Send { message, .. } | ToGateway::Broadcast { message } => Some(message),
             _ => None,
@@ -214,10 +246,10 @@ pub(crate) fn component_digest(bytes: &[u8]) -> String {
 }
 
 impl Gateway {
-    pub(crate) fn independent_pairing(&self) -> Option<(u32, crate::IndependentPairing)> {
-        let hint = self.config.independent_pairing?;
+    pub(crate) fn independent_pairing(&self) -> Option<(u32, crate::IndependentPairing, bool)> {
+        let hint = self.config.independent_pairing.or(self.config.independent_tick_group)?;
         let t = self.schemas.types.iter().find(|t| t.name == hint.component && !t.volatile)?;
-        Some((t.id, hint))
+        Some((t.id, hint, self.config.independent_tick_group.is_none()))
     }
 
     pub(crate) fn outbox(&self) -> (Outbox, Outgoing) {
@@ -275,9 +307,16 @@ impl Gateway {
         };
         let identity = admission.identity().clone();
 
-        out.send(Delivery::automatic(self.welcome(session, &identity, hello.capabilities.as_ref(), transport)))?;
+        let welcome = self.welcome(session, &identity, hello.capabilities.as_ref(), transport);
+        let tick_group_component = self.config.independent_tick_group.and_then(|_| {
+            let Some(server_message::Message::Welcome(w)) = &welcome.message else { return None };
+            let (id, _, _) = self.independent_pairing()?;
+            (w.independent_components.as_slice() == [id]).then_some(id)
+        });
+        out.send(Delivery::automatic(welcome))?;
         let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
+            tick_group_component,
             snapshot_tick_floor,
             kind: identity.kind,
             role: hello.role(),

@@ -149,7 +149,7 @@ struct Slot {
 fn state(delivery: &Delivery) -> Option<&StateDatagram> {
     match delivery {
         Delivery::ReliableState(s) => Some(s),
-        Delivery::Automatic(m) => match &m.message {
+        Delivery::Automatic(m) | Delivery::TickPart { message: m, .. } => match &m.message {
             Some(Message::State(s)) => Some(s),
             _ => None,
         },
@@ -161,7 +161,7 @@ fn component(value: &EntityComponent) -> Option<ComponentKey> {
 }
 
 fn reliable_entity(delivery: &Delivery) -> Option<u64> {
-    let Delivery::Automatic(m) = delivery else {
+    let (Delivery::Automatic(m) | Delivery::TickPart { message: m, .. }) = delivery else {
         return None;
     };
     match &m.message {
@@ -297,6 +297,10 @@ impl Queue {
 
     fn push(&mut self, delivery: Delivery) {
         let reliable = matches!(delivery, Delivery::ReliableState(_));
+        let part = match &delivery {
+            Delivery::TickPart { part, .. } => Some(*part),
+            _ => None,
+        };
         let message = ServerMessage::from(delivery);
         if let Some(Message::State(s)) = message.message {
             self.offer_state(s, reliable);
@@ -341,7 +345,11 @@ impl Queue {
             self.insert(Delivery::automatic(bye), n);
             return;
         }
-        self.insert(Delivery::automatic(message), size);
+        let delivery = match part {
+            Some(part) => Delivery::TickPart { message: Box::new(message), part },
+            None => Delivery::automatic(message),
+        };
+        self.insert(delivery, size);
     }
 
     fn pop(&mut self) -> Option<Delivery> {
@@ -376,6 +384,31 @@ mod tests {
     use super::*;
     use osage_proto::v0::{Component, ComponentChanged, EntityEnter, EntityLeave, TimeSync};
     use osage_region_link::{Router, ToGateway};
+
+    #[test]
+    fn revoking_either_member_of_a_tick_pair_keeps_only_the_other() {
+        use osage_region_link::TickPart;
+        for gone in [1, 2] {
+            let mut q = Queue::new(LIMIT);
+            for (entity, part) in [(1, TickPart::First(17)), (2, TickPart::Second(17))] {
+                let m = Message::ComponentChanged(ComponentChanged {
+                    entity,
+                    component: Some(Component { r#type: 9, value: vec![1] }),
+                    removed: false,
+                });
+                q.push(Delivery::TickPart { part, message: Box::new(ServerMessage { message: Some(m) }) });
+            }
+            q.push(Delivery::automatic(control(Message::EntityLeave(EntityLeave {
+                entity: gone,
+                ..Default::default()
+            }))));
+            let Some(Delivery::TickPart { message, part }) = q.pop() else { panic!("surviving change") };
+            assert!(matches!(message.message,Some(Message::ComponentChanged(change)) if change.entity==3-gone));
+            assert_eq!(part, if gone == 1 { TickPart::Second(17) } else { TickPart::First(17) });
+            assert!(matches!(ServerMessage::from(q.pop().unwrap()).message, Some(Message::EntityLeave(_))));
+            assert!(q.pop().is_none());
+        }
+    }
 
     fn sample(tick: u64, ids: &[u64]) -> StateDatagram {
         StateDatagram {

@@ -71,6 +71,7 @@ impl Harness {
             role,
             persistent_identity,
             snapshot_tick_floor: false,
+            tick_group_component: None,
             controller,
             owner: String::new(),
         };

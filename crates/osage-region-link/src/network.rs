@@ -129,6 +129,7 @@ mod tests {
 
         let member = Member {
             snapshot_tick_floor: true,
+            tick_group_component: None,
             kind: SessionKind::Bridge,
             role: Role::Player,
             controller: Controller { per_world_id: "bridge-1".to_owned(), ..Default::default() },

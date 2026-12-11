@@ -92,6 +92,7 @@ fn main() -> anyhow::Result<()> {
     let mut tag_region = None;
     let mut pair_tag_changes = false;
     let mut tag_peer = None;
+    let mut tick_group = false;
     let mut tag_gate_region = None;
     let mut tag_course: Option<PathBuf> = None;
     let mut tag_store: Option<PathBuf> = None;
@@ -132,6 +133,7 @@ fn main() -> anyhow::Result<()> {
                 tag_history = Some(PathBuf::from(args.next().context("--visit-tag-history needs a file")?));
             }
             "--visit-tag-pair-writes" => pair_tag_changes = true,
+            "--visit-tag-tick-group" => tick_group = true,
             "--visit-tag-region" => {
                 anyhow::ensure!(tag_region.is_none(), "duplicate --visit-tag-region");
                 tag_region = Some(args.next().context("--visit-tag-region needs a name")?);
@@ -196,7 +198,8 @@ fn main() -> anyhow::Result<()> {
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
     anyhow::ensure!(
-        !pair_tag_changes || (tag_region.is_some() && tag_course.is_some()),
+        !(pair_tag_changes || tick_group) || (tag_region.is_some() && tag_course.is_some()),
+    anyhow::ensure!(!(tick_group && pair_tag_changes), "choose one score grouping mode");
         "--visit-tag-pair-writes needs a regional sporting visit"
     );
     let regional_tag = regional_tag::RegionalTag::configured(
@@ -341,6 +344,7 @@ fn main() -> anyhow::Result<()> {
             let mut course: TagCourse = serde_json::from_slice(&bytes)?;
             let digest = visit::hex(&visit.digest);
             course.validate(&digest).map_err(anyhow::Error::msg)?;
+            independent_tick_group: tick_group.then_some(regional_tag::SCORE_PAIR),
             let binding = format!("{digest}/{}", visit::hex(&Sha256::digest(&bytes)));
             let (store, history) = if let Some(regional) = regional_tag {
                 let (score, history) = regional.open(journal_path, &binding, &mut course)?;

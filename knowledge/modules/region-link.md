@@ -33,7 +33,7 @@ For an old peer that requires ordered state, the region can address a `SendRelia
 
 # Interfaces
 
-`ToRegion` (`Join`, `Leave`, `Client`), `ToGateway` (`Ready`, `Joined`, `Left`, `Send`, `SendReliableState`, `Broadcast`), `Member`, `SessionKind`, `in_process`, `GatewayEnd`, `RegionEnd`, `Router` (`open`, `open_with_snapshot_tick_floor`, `deliver`), `network::region_end`, `network::gateway_end`.
+`ToRegion` (`Join`, `Leave`, `Client`), `ToGateway` (`Ready`, `Joined`, `Left`, `Send`, `SendReliableState`, `SendPair`, `Broadcast`), `Member`, `SessionKind`, `in_process`, `GatewayEnd`, `RegionEnd`, `Router` (`open`, `open_with_snapshot_tick_floor`, `deliver`), `network::region_end`, `network::gateway_end`.
 
 # Invariants
 
@@ -62,3 +62,5 @@ One gateway talks to one region, and a region serves one gateway connection: if 
 For spatial worlds the gateway installs a bounded sink per route. The ordinary public route continues to use its existing output channel. The scoped sink replaces obsolete volatile values and keeps the delivery instruction of each surviving value. [Spatial membership](/algorithms/spatial-membership.md)
 
 A separately deployed gateway must understand the reliable-state region message before its region emits one. An older reader closes the link on an unknown message. Older joins decode with the snapshot floor capability cleared.
+
+The optional `Join.tick_group_component` advertises the one independent component type negotiated by this gateway session for producer grouping. Older gateways omit that field and receive ordinary messages. `SendPair` carries the recipient, production tick and two complete ordered changes on one region-link frame. The router delivers its halves only to the joined recipient. Each half remains individually indexed in the scoped outbox for purge on leave or replacement. [Independent component stream](/algorithms/independent-component-stream.md)

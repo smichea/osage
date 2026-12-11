@@ -151,16 +151,27 @@ async fn write(
     mut stream: SendStream,
     mut outbox: crate::outbox::Outgoing,
     trace: Option<(u32, WriteProgress)>,
-    pairing: Option<(u32, crate::IndependentPairing)>,
+    pairing: Option<(u32, crate::IndependentPairing, bool)>,
 ) {
     let mut offset = 0u64;
     let mut session = 0u64;
-    let mut lane = None;
+    let mut lane: Option<independent::Lane> = None;
     let mut first = true;
     while let Some(delivery) = outbox.recv().await {
         let dequeue = trace.as_ref().map(|_| crate::now_us());
+        let part = match &delivery {
+            Delivery::TickPart { part, .. } => Some(*part),
+            _ => None,
+        };
         let automatic = matches!(delivery, Delivery::Automatic(_));
         let mut message = ServerMessage::from(delivery);
+        if let Some(lane) = &mut lane
+            && !matches!(part, Some(osage_region_link::TickPart::Second(_)))
+            && lane.flush_group().is_err()
+        {
+            connection.close(VarInt::from_u32(1), b"independent writer unavailable");
+            return;
+        }
         if automatic
             && let Some(server_message::Message::State(state)) = &message.message
             && let Some(max) = connection.max_datagram_size()
@@ -194,7 +205,7 @@ async fn write(
             ));
         }
         if let Some(lane) = &mut lane {
-            match lane.route(&mut message, dequeue) {
+            match lane.route(&mut message, dequeue, part) {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(_) => {

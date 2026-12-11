@@ -81,11 +81,12 @@ def validate_socket(admission, writes, components, ordinary, pairing):
         for key,values in bins.items()},action_writes=bins)
 
 
-def audit(run, publish):
+def audit(run, publish, tick_group=False):
     cell=run/'webtransport'
     receipt=json.loads((run/'receipt.json').read_bytes())
     if (not receipt['complete'] or receipt['score_channel']!='independent' or receipt['profile']!='S5 netem seed 42'
-            or receipt.get('score_pair_writes_on') != ('B' if publish else None)):
+            or receipt.get('score_pair_writes_on') != ('B' if publish and not tick_group else None)
+            or receipt.get('score_tick_group_on') != ('B' if publish and tick_group else None)):
         raise ValueError('run did not qualify the requested writer policy')
     saved=json.loads((cell/'score-channel.json').read_bytes())
     if CHANNEL['audit'](cell,'independent')!=saved:
@@ -108,6 +109,12 @@ def audit(run, publish):
     writers={}
     for a in admitted[:-1]:
         writers[a['name']]=validate_socket(a,sockets[a['region'],int(a['sessionId'])]['writes'],by_component,ordinary,publish)
+    if tick_group and publish:
+        for name in ('b','load-1'):
+            classes=writers[name]['classes']
+            if (classes.get('joint',{}).get('lookup')!={'tick_group':48}
+                    or classes.get('unpaired_action',{}).get('lookup')!={'direct':48}):
+                raise ValueError(f'{name}: expected 48 source groups and 48 unmatched actions with direct writes')
     if set(writers)!=set(readers) or admitted[-1]['name']!='a':
         raise ValueError('wrong set of readers for the workload')
     subset={}
@@ -158,10 +165,11 @@ def producer(cell):
                 delta_us=distribution([r['delta_us'] for r in rows]),rows=rows)
 
 
-def compare(root):
+def compare(root,tick_group=False):
     results={};pins=outcomes=None;last=0
-    for name in ('control-1','pair-1','pair-2','control-2'):
-        result=audit(root/name,name.startswith('pair'))
+    order=('control-1','group-1','control-2','group-2') if tick_group else ('control-1','pair-1','pair-2','control-2')
+    for name in order:
+        result=audit(root/name,not name.startswith('control'),tick_group)
         pin=result.pop('pins');schedule=result.pop('outcomes')
         if (pins is not None and pin!=pins) or (outcomes is not None and outcomes!=schedule) or result['interval'][0]<=last:
             raise ValueError('cells differ in inputs/outcomes or overlap in time')
@@ -173,6 +181,7 @@ def compare(root):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory',type=Path)
+    parser.add_argument('--tick-group',action='store_true',help='Require same-tick producer pairs and direct singleton writes')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--single',choices=('control','pair'))
     mode.add_argument('--producer',action='store_true',help='Read the producer ticks from an earlier stage-traced cell')
@@ -180,7 +189,7 @@ if __name__=='__main__':
     if args.producer:
         result=producer(args.directory)
     elif args.single:
-        result=audit(args.directory,args.single=='pair')
+        result=audit(args.directory,args.single=='pair',args.tick_group)
     else:
-        result=compare(args.directory)
+        result=compare(args.directory,args.tick_group)
     print(json.dumps(result,indent=2,allow_nan=False))

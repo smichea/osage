@@ -75,6 +75,8 @@ pub struct Config {
     pub websocket_nodelay: bool,
     /// Co-write matching adjacent independent records, waiting up to one millisecond for a partner.
     pub independent_pairing: Option<IndependentPairing>,
+    /// Use complete same-tick pairs from the region, without writer lookahead.
+    pub independent_tick_group: Option<IndependentPairing>,
     /// Where the world's immutable content is served from (Q17). `""`: not hosted.
     pub content_base_url: String,
     /// The world's geodetic frame (Q17, OGC GeoPose-compatible), announced
@@ -107,6 +109,7 @@ impl Default for Config {
             webtransport: None,
             websocket_nodelay: false,
             independent_pairing: None,
+            independent_tick_group: None,
             content_base_url: String::new(),
             earth_frame: None,
         }
@@ -179,7 +182,12 @@ fn run_configured_region(
 ) -> Result<()> {
     let schema = schema::Schema::new(&world);
     let pace = config.absolute_region_deadlines && config.region_tick_file.is_none();
+    let grouping =
+        config.independent_tick_group.and_then(|rule| Some(region::TickGrouping(schema.id(rule.component)?, rule)));
     let mut app = region::app(link, config.tick_hz, schema, world, pace, ids);
+    if let Some(grouping) = grouping {
+        app.insert_resource(grouping);
+    }
     if let Some(path) = &config.region_tick_file {
         shared_tick::run(app, path, config.tick_hz)
     } else {

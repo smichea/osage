@@ -48,6 +48,8 @@ pub struct Member {
     pub persistent_identity: bool,
     /// The peer can reject datagrams covered by a reliable snapshot.
     pub snapshot_tick_floor: bool,
+    /// Sole negotiated independent component which may receive a regional tick group.
+    pub tick_group_component: Option<u32>,
     pub controller: Controller,
     /// For a bridge: the per-world identifier of the devices' owner.
     pub owner: String,
@@ -80,6 +82,8 @@ pub enum ToGateway {
     Left { session: u64 },
     /// A message for one session.
     Send { session: u64, message: ServerMessage },
+    /// Two ordered ordinary changes authorized for one member at one simulation tick.
+    SendPair { session: u64, tick: u64, first: Box<ServerMessage>, second: Box<ServerMessage> },
     /// State for one session, ordered on the same stream as its enters and leaves.
     SendReliableState { session: u64, state: StateDatagram },
     /// A message for every session the region has joined.
@@ -110,8 +114,15 @@ pub fn in_process() -> (GatewayEnd, RegionEnd) {
 /// Only ordinary state may take the datagram path on a capable transport.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Delivery {
+    TickPart { message: Box<ServerMessage>, part: TickPart },
     Automatic(Box<ServerMessage>),
     ReliableState(StateDatagram),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickPart {
+    First(u64),
+    Second(u64),
 }
 
 impl Delivery {
@@ -123,7 +134,7 @@ impl Delivery {
 impl From<Delivery> for ServerMessage {
     fn from(delivery: Delivery) -> Self {
         match delivery {
-            Delivery::Automatic(message) => *message,
+            Delivery::Automatic(message) | Delivery::TickPart { message, .. } => *message,
             Delivery::ReliableState(state) => Self { message: Some(server_message::Message::State(state)) },
         }
     }
@@ -212,6 +223,13 @@ impl<T: From<Delivery> + Send + 'static> Router<T> {
                     send(session, &route.out, route.prepare(message));
                 }
             }
+            ToGateway::SendPair { session, tick, first, second } => {
+                if let Some(route) = self.routes.get(&session).filter(|r| r.joined) {
+                    for (message, part) in [(first, TickPart::First(tick)), (second, TickPart::Second(tick))] {
+                        send(session, &route.out, Delivery::TickPart { message, part }.into());
+                    }
+                }
+            }
             ToGateway::SendReliableState { session, state } => {
                 if let Some(route) = self.routes.get(&session) {
                     send(session, &route.out, Delivery::ReliableState(state).into());
@@ -247,6 +265,7 @@ impl ToRegion {
                 owner: member.owner,
                 persistent_identity: member.persistent_identity,
                 snapshot_tick_floor: member.snapshot_tick_floor,
+                tick_group_component: member.tick_group_component,
             }),
             Self::Leave { session } => Kind::Leave(session),
             Self::Client { session, message } => {
@@ -273,6 +292,7 @@ impl ToRegion {
                     owner: join.owner,
                     persistent_identity: join.persistent_identity,
                     snapshot_tick_floor: join.snapshot_tick_floor,
+                    tick_group_component: join.tick_group_component,
                 },
             },
             Kind::Leave(session) => Self::Leave { session },
@@ -298,6 +318,9 @@ impl ToGateway {
             Self::SendReliableState { session, state } => {
                 Kind::ReliableState(wire::ReliableState { session, state: Some(state) })
             }
+            Self::SendPair { session, tick, first, second } => {
+                Kind::Pair(wire::Pair { session, tick, first: Some(*first), second: Some(*second) })
+            }
             Self::Broadcast { message } => Kind::Broadcast(message),
         };
         wire::ToGateway { kind: Some(kind) }.encode_to_vec()
@@ -319,6 +342,12 @@ impl ToGateway {
             Kind::ReliableState(send) => Self::SendReliableState {
                 session: send.session,
                 state: send.state.ok_or_else(|| anyhow!("empty reliable state for a session"))?,
+            },
+            Kind::Pair(pair) => Self::SendPair {
+                session: pair.session,
+                tick: pair.tick,
+                first: Box::new(pair.first.ok_or_else(|| anyhow!("empty first tick component"))?),
+                second: Box::new(pair.second.ok_or_else(|| anyhow!("empty second tick component"))?),
             },
             Kind::Broadcast(message) => Self::Broadcast { message },
         })
@@ -367,6 +396,8 @@ mod wire {
         pub persistent_identity: bool,
         #[prost(bool, tag = "7")]
         pub snapshot_tick_floor: bool,
+        #[prost(uint32, optional, tag = "8")]
+        pub tick_group_component: Option<u32>,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -379,7 +410,7 @@ mod wire {
 
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct ToGateway {
-        #[prost(oneof = "to_gateway::Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
+        #[prost(oneof = "to_gateway::Kind", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
         pub kind: Option<to_gateway::Kind>,
     }
 
@@ -390,6 +421,8 @@ mod wire {
             Ready(super::Ready),
             #[prost(message, tag = "7")]
             ReadySpatial(super::Ready),
+            #[prost(message, tag = "8")]
+            Pair(super::Pair),
             #[prost(uint64, tag = "2")]
             Joined(u64),
             #[prost(uint64, tag = "3")]
@@ -401,6 +434,18 @@ mod wire {
             #[prost(message, tag = "6")]
             ReliableState(super::ReliableState),
         }
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Pair {
+        #[prost(uint64, tag = "1")]
+        pub session: u64,
+        #[prost(uint64, tag = "2")]
+        pub tick: u64,
+        #[prost(message, optional, tag = "3")]
+        pub first: Option<ServerMessage>,
+        #[prost(message, optional, tag = "4")]
+        pub second: Option<ServerMessage>,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -441,6 +486,7 @@ mod tests {
             role: Role::Player,
             persistent_identity: true,
             snapshot_tick_floor: true,
+            tick_group_component: Some(42),
             controller,
             owner: "owner-1".to_owned(),
         }
@@ -477,6 +523,12 @@ mod tests {
             ToGateway::Left { session: 1 },
             ToGateway::Send { session: 4, message: server("one") },
             ToGateway::Broadcast { message: server("all") },
+            ToGateway::SendPair {
+                session: 4,
+                tick: 48,
+                first: Box::new(server("first")),
+                second: Box::new(server("second")),
+            },
             ToGateway::SendReliableState { session: 4, state: StateDatagram { tick: 80, ..Default::default() } },
         ];
         for message in to_gateway {

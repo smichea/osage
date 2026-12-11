@@ -135,7 +135,7 @@ def start_clock(stack, clock, hold_file=None):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False, stream_trace=False, pair_writes=False):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False, stream_trace=False, pair_writes=False, tick_group=False):
     pids = {}
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
@@ -152,6 +152,8 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
                       '--visit-tag-peer', 'B' if region == 'A' else 'A', '--visit-tag-gate-region', 'B']
         if pair_writes and region == 'B':
             config.append('--visit-tag-pair-writes')
+        if tick_group and region == 'B':
+            config.append('--visit-tag-tick-group')
         if target_handoff:
             config.extend(['--visit-walker-region', region, '--visit-walker-store', score.with_suffix('.walker')])
         env = dict(os.environ)
@@ -242,6 +244,8 @@ def run(args, setup_inputs=inputs):
         report['score_browser_audit_sha256'] = digest(HERE/'check-score-browser.py')
         report['stream_audit_sha256'] = digest(HERE/'check-score-stream.py')
         report['sdk_framing_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/framing.js')
+    if getattr(args,'score_tick_group',False):
+        report['score_tick_group_on']='B'
     if target_boundary or boundary_handoff:
         report['target_boundary_handoff' if target_boundary else 'boundary_handoff'] = True
         if target_boundary:
@@ -281,7 +285,7 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    pids = start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers,stream_trace or (score_channel and trace), getattr(args, 'score_pair_writes', False))
+                    pids = start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers,stream_trace or (score_channel and trace), getattr(args, 'score_pair_writes', False),getattr(args, 'score_tick_group', False))
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -432,6 +436,7 @@ if __name__=='__main__':
     parser.add_argument('--score-stream-trace',action='store_true',help='Bind exact reliable score frames to the writer, Quinn and Chromium')
     parser.add_argument('--score-both-readers',action='store_true',help='Record both regions’ score reads to identify lock contention')
     parser.add_argument('--score-stage-trace',choices=['deferred','sync'],help='Trace regional journal, ECS, fanout and public FIFO edges; choose log emission outside or inside the router lock')
+    parser.add_argument('--score-tick-group',action='store_true',help='Offer complete same-tick sporting pairs from region B')
     parser.add_argument('--score-publication-trace',action='store_true',help='Include durable commit and per-session public FIFO publication timing')
     parser.add_argument('--score-rounds',type=int,default=24,help='Regional wire attempts; each six yield three target points')
     parser.add_argument('--score-background-players',type=int,default=0,
@@ -451,8 +456,10 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.score_rounds < 24 or args.score_rounds % 6 or (args.score_rounds != 24 and (not args.regional or args.route_view)):
         parser.error('--score-rounds requires a multiple of six, at least 24, on the regional wire probe')
-    if args.score_pair_writes and (args.score_channel != 'independent' or args.transports != ['webtransport']):
-        parser.error('--score-pair-writes requires --score-channel independent --transports webtransport')
+    if args.score_pair_writes and args.score_tick_group:
+        parser.error('choose a single score grouping mode')
+    if (args.score_pair_writes or args.score_tick_group) and (args.score_channel != 'independent' or args.transports != ['webtransport']):
+        parser.error('score grouping requires --score-channel independent --transports webtransport')
     if args.score_channel and (not args.regional or args.route_view or args.score_background_players!=4
             or args.score_stream_trace or args.score_stage_trace or args.score_publication_trace or args.quic_trace):
         parser.error('--score-channel captures its own regional wire traces and requires four background players')

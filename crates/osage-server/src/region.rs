@@ -397,15 +397,89 @@ fn retire(sessions: Res<Sessions>, mut index: ResMut<Index>, mut removed: Remove
     }
 }
 
+/// A world classifier for the one independent family grouped by region tick.
+#[derive(Resource)]
+pub(crate) struct TickGrouping(pub(crate) u32, pub(crate) crate::IndependentPairing);
+
+impl TickGrouping {
+    fn matches(&self, first: &ServerMessage, second: &ServerMessage) -> bool {
+        let part = |message: &ServerMessage| {
+            let server_message::Message::ComponentChanged(change) = message.message.as_ref()? else { return None };
+            let value = change.component.as_ref()?;
+            (!change.removed && value.r#type == self.0)
+                .then(|| (self.1.identify)(&value.value))
+                .flatten()
+                .map(|p| (change.entity, p))
+        };
+        use crate::PublicationPart::{First, Second};
+        match (part(first), part(second)) {
+            (Some((a, First { epoch, revision })), Some((b, partner))) => {
+                a != b && partner == Second { epoch, revision }
+            }
+            _ => false,
+        }
+    }
+
+    fn flush(&self, sessions: &Sessions, tick: u64, changes: &[(u64, ServerMessage)]) {
+        if changes.is_empty() {
+            return;
+        }
+        for (&session, member) in &sessions.members {
+            if member.tick_group_component != Some(self.0) {
+                continue;
+            }
+            let mut visible = changes
+                .iter()
+                .filter(|(id, _)| sessions.visible_change(session, *id))
+                .map(|(_, message)| message)
+                .peekable();
+            while let Some(first) = visible.next() {
+                if let Some(second) = visible.next_if(|next| self.matches(first, next)) {
+                    let _ = sessions.gateway.send(ToGateway::SendPair {
+                        session,
+                        tick,
+                        first: Box::new(first.clone()),
+                        second: Box::new(second.clone()),
+                    });
+                } else {
+                    sessions.send(session, first.clone());
+                }
+            }
+        }
+    }
+}
+
+impl Sessions {
+    fn visible_change(&self, session: u64, entity: u64) -> bool {
+        self.spatial.as_ref().is_none_or(|scope| scope.views.get(&session).is_some_and(|view| view.continues(entity)))
+    }
+}
+
 /// Sends the discrete values that changed since clients last had them.
 fn publish_changes(
     traced: Res<TracedComponent>,
+    grouping: Option<Res<TickGrouping>>,
     tick: Res<Tick>,
     sessions: Res<Sessions>,
     mut changed: Query<(&Replicated, &Discrete, &mut DiscreteSent), Changed<Discrete>>,
     mut removed: RemovedComponents<Discrete>,
     mut absent: Query<(&Replicated, &mut DiscreteSent), Without<Discrete>>,
 ) {
+    let grouping = grouping.filter(|rule| sessions.members.values().any(|m| m.tick_group_component == Some(rule.0)));
+    let mut group_changes = Vec::new();
+    let mut publish = |entity: u64, type_id: u32, message: ServerMessage| {
+        if grouping.as_ref().is_some_and(|g| g.0 == type_id) {
+            // Only the already negotiated independent stream can defer its changes until the end of this pass.
+            for (&session, member) in &sessions.members {
+                if member.tick_group_component != Some(type_id) && sessions.visible_change(session, entity) {
+                    sessions.send(session, message.clone());
+                }
+            }
+            group_changes.push((entity, message));
+        } else {
+            sessions.changed(entity, message);
+        }
+    };
     for (id, discrete, mut sent) in &mut changed {
         for (type_id, value) in &discrete.0 {
             if sent.0.get(type_id) != Some(value) {
@@ -414,27 +488,30 @@ fn publish_changes(
                     && tracing::enabled!(target:"osage_region_publication",tracing::Level::TRACE)
                 {
                     let before_us = crate::now_us();
-                    sessions.changed(id.0, message);
+                    publish(id.0, *type_id, message);
                     let after_us = crate::now_us();
                     let digest = crate::gateway::component_digest(value);
                     tracing::trace!(target:"osage_region_publication", entity=id.0, tick=tick.0, %digest, before_us, after_us);
                 } else {
-                    sessions.changed(id.0, message);
+                    publish(id.0, *type_id, message);
                 }
             }
         }
         for type_id in sent.0.keys().filter(|t| !discrete.0.contains_key(t)) {
-            sessions.changed(id.0, component_changed(id.0, *type_id, Vec::new(), true));
+            publish(id.0, *type_id, component_changed(id.0, *type_id, Vec::new(), true));
         }
         sent.0 = discrete.0.clone();
     }
     for entity in removed.read() {
         if let Ok((id, mut sent)) = absent.get_mut(entity) {
             for &type_id in sent.0.keys() {
-                sessions.changed(id.0, component_changed(id.0, type_id, Vec::new(), true));
+                publish(id.0, type_id, component_changed(id.0, type_id, Vec::new(), true));
             }
             sent.0.clear();
         }
+    }
+    if let Some(grouping) = grouping {
+        grouping.flush(&sessions, tick.0, &group_changes);
     }
 }
 
