@@ -38,8 +38,10 @@ for prefix, directory in (("/osage-sdk/", WORLD.parents[1] / "packages/sdk-ts/di
                           ("/protobuf/", THREE.parent / "@bufbuild/protobuf/dist/esm")):
     for module in directory.rglob("*.js"):
         FILES[prefix + module.relative_to(directory).as_posix()] = module
-for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js"):
+for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js", "walk-thread.js"):
     FILES["/route/" + name] = ROUTE / name
+FILES["/route/walk-worker.bundle.js"] = WORLD.parents[1] / "bench/out/walk-worker/walk-worker.bundle.js"
+FILES["/route/check-worker.bundle.js"] = WORLD.parents[1] / "bench/out/walk-worker/check-worker.bundle.js"
 ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
 for name in ROUTE_ARTIFACTS:
     FILES["/route/data/" + name] = ROUTE_OUT / name

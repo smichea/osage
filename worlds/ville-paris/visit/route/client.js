@@ -11,7 +11,7 @@ const canvas=document.querySelector('#walk');
 const status=document.querySelector('#status');
 const query=new URLSearchParams(location.search);
 const audit=query.has('audit');
-let visitSession;
+let visitSession, thread;
 const keys=new Set();
 const pressed=['KeyW','KeyZ','KeyS','KeyA','KeyQ','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 
@@ -58,6 +58,10 @@ async function start() {
     }, {once:true}));
     document.querySelector('#shared-door').hidden = false;
     const {openContent, joinVisit} = await import('./shared.js');
+    if (query.get('walk-worker')==='1') {
+      const {walkThread}=await import('./walk-thread.js');
+      thread=walkThread(signal);
+    }
     visitSession = joinVisit(gateway.href, transport, token, update => {
       if (update.doorAvailable!==undefined) button.hidden=!update.doorAvailable;
       doorState = update.state;
@@ -82,7 +86,7 @@ async function start() {
       details.dataset.entity = update.entity?.toString() ?? '';
       details.dataset.open = doorState?.open.toString() ?? '';
       details.dataset.manifest = update.digest ?? '';
-    });
+    },thread?.open);
     button.onclick = visitSession.submit;
     document.querySelector('#reload-visit').onclick = () => location.reload();
     const {base, digest} = await visitSession.descriptor;
@@ -95,6 +99,7 @@ async function start() {
     ? [content.json('route'),content.json('contact'),content.json('door')]
     : [readJson('route-path.json',signal),readJson('contact.json',signal)]);
   doorSpec = door;
+  thread?.scene(path,mesh,query.get('confirmed-idle')==='1');
   const walker=await createWalker(path,mesh);
   signal.throwIfAborted();
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!audit,powerPreference:'low-power'});
@@ -244,6 +249,17 @@ async function start() {
     return {forward:held('KeyW','KeyZ','ArrowUp')-held('KeyS','ArrowDown'),
             right:held('KeyD','ArrowRight')-held('KeyA','KeyQ','ArrowLeft'),heading:yaw};
   }
+  function sendInput() {thread?.input(stride());}
+  function refreshWorker() {
+    if (!thread) return;
+    if (graphicsLost || document.hidden) keys.clear();
+    sendInput();
+    thread.enable(!graphicsLost && !document.hidden);
+  }
+  document.addEventListener('visibilitychange',refreshWorker,{signal});
+  canvas.addEventListener('webglcontextlost',refreshWorker,{signal});
+  canvas.addEventListener('webglcontextrestored',refreshWorker,{signal});
+  refreshWorker();
   function tickWalk() {
     const now=performance.now();
     remainder+=Math.min(.1,(now-simTime)/1000);
@@ -260,6 +276,12 @@ async function start() {
   }
   signal.addEventListener('abort',()=>clearInterval(walkTimer),{once:true});
   visitSession?.onWalk((actor,pose) => {
+    if (thread) {
+      thread.grant(actor);
+      if(actor===undefined) {prediction=undefined;keys.clear();sendInput();}
+      else prediction={entity:actor,display:()=>thread.latest?.display ?? pose};
+      return;
+    }
     if (actor === undefined) {
       clearInterval(walkTimer);
       prediction = undefined;
@@ -275,16 +297,16 @@ async function start() {
   });
   canvas.addEventListener('keydown',event=>{
     if (graphicsLost || (visitSession?.supportsWalk && !prediction) || !pressed.includes(event.code)) return;
-    keys.add(event.code);
+    keys.add(event.code);sendInput();
     event.preventDefault();
   });
-  window.addEventListener('keyup',event=>keys.delete(event.code));
-  canvas.addEventListener('blur',()=>keys.clear());
-  window.addEventListener('blur',()=>keys.clear());
+  window.addEventListener('keyup',event=>{keys.delete(event.code);sendInput();});
+  canvas.addEventListener('blur',()=>{keys.clear();sendInput();});
+  window.addEventListener('blur',()=>{keys.clear();sendInput();});
   canvas.addEventListener('pointerdown',event=>{canvas.focus();canvas.setPointerCapture(event.pointerId)});
   canvas.addEventListener('pointermove',event=>{
     if (!graphicsLost && canvas.hasPointerCapture(event.pointerId)) {
-      yaw-=event.movementX*.004;
+      yaw-=event.movementX*.004;sendInput();
       pitch=THREE.MathUtils.clamp(pitch-event.movementY*.004,-1.45,1.45);
     }
   });
@@ -298,6 +320,7 @@ async function start() {
     previous=t;
     if (prediction) {
       current=prediction.display(elapsed);
+      if(thread?.latest) distance=thread.latest.travelled;
     } else if (!visitSession?.supportsWalk) {
       accumulator+=Math.min(.15,elapsed);
       while (accumulator>=stepTime) {

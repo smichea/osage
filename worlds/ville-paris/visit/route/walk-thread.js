@@ -1,0 +1,55 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import {RefusedError,Session} from '@osage/sdk';
+
+// The page keeps its existing replica, journals and action handlers. The sole
+// transport belongs to the worker, which also receives every authoritative pose.
+export function walkThread(signal) {
+  let worker, scene, grant, input, enabled=false, latest;
+  const post=(type,data)=>worker?.postMessage({type,data});
+  async function open(url,hello,options) {
+    const thread=new Worker('/route/walk-worker.bundle.js',{type:'module'});
+    worker=thread;
+    grant=latest=undefined;
+    const joined=Promise.withResolvers(), closed=Promise.withResolvers();
+    let session;
+    function finish(error) {
+      if (worker===thread) {worker=undefined; latest=undefined;}
+      thread.terminate();
+      joined.reject(error);
+      closed.resolve();
+      signal.removeEventListener('abort',aborted);
+    }
+    const aborted=()=>finish(Error('Visite terminée.'));
+    if(signal.aborted){aborted();return joined.promise;}
+    signal.addEventListener('abort',aborted,{once:true});
+    thread.onerror=e=>{
+      const error=Error(e.message || 'Démarrage du Worker impossible.');
+      error.name='WalkWorkerError';
+      finish(error);
+    };
+    thread.onmessage=({data:{type,data}})=>{
+      if(type==='error') finish(data.reason===undefined ? Error(data.message) : new RefusedError(data.reason,data.message));
+      if(type==='closed') finish(Error('Session fermée.'));
+      if(type==='welcome') {
+        session=new Session({transport:data.transport,closed:closed.promise,
+          send:(bytes,volatile)=>thread.postMessage({type:'send',data:{bytes,volatile}},[bytes.buffer]),
+          close:()=>thread.postMessage({type:'close'})},data.welcome);
+        joined.resolve(session);
+      }
+      if(type==='envelope') session.deliver(data);
+      if(type==='pose') {latest=data; thread.postMessage({type:'poseRead'});}
+    };
+    post('open',{url,hello,options});
+    if(scene) post('scene',scene);
+    post('enabled',enabled);
+    if(input) post('input',input);
+    return joined.promise;
+  }
+  return {open,
+    scene(path,mesh,confirmedIdle){scene={path,mesh,confirmedIdle};post('scene',scene);},
+    grant(id){if(grant!==id){grant=id;latest=undefined;post('grant',id);}},
+    input(state){input=state;post('input',state);},
+    enable(value){enabled=value;post('enabled',value);},
+    get latest(){return latest?.actor===grant ? latest : undefined;}};
+}
