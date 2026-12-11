@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 // Linux test fixture. After libc successfully locks the specifically armed inode,
-// stop the whole test region before returning control to the caller that owns it.
+// stop the test region or park just its writer before returning control to the caller.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -27,6 +27,11 @@ int flock(int fd, int operation) {
         if (n > 0 && (size_t)n < sizeof(arm) && stat(arm, &expected) == 0 &&
             fstat(fd, &actual) == 0 && actual.st_dev == expected.st_dev &&
             actual.st_ino == expected.st_ino && unlink(arm) == 0) {
+            // The crash oracle lets the gateway publish the already observed image,
+            // while this writer (and its transaction lock) waits for process death.
+            if (getenv("OSAGE_PARK_WALKER_WRITER") != NULL) {
+                for (;;) pause();
+            }
             raise(SIGSTOP);
         }
     }

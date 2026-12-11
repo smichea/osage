@@ -361,6 +361,10 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
 #[path = "walker_return_crash.rs"]
 mod return_crash;
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "walker_mirror_observation_crash.rs"]
+mod mirror_observation_crash;
+
 #[path = "walker_recovery_trial.rs"]
 mod recovery_trial;
 

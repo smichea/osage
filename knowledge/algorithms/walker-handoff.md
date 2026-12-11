@@ -57,6 +57,8 @@ An additional SDK trial enables the independent peer and repeats three crossings
 
 On Grenelle, a resident and a newly admitted visitor on B both received confirmed movement while A held the transferred walker’s transaction under SIGSTOP. The observer on B recovered the walker after release. Its settled position matched the durable checkpoint and a single-region replay. All 240 healthy ticks inspected across WebSocket and WebTransport had exact checkpoints. The repaired observer saw one return per transport at the end of the outage. [Browser projection and movement trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-unrelated-progress.md)
 
+The [mirror crash oracle](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_mirror_observation_crash.rs) kills a region after its real SDK client receives a pose and before its writer persists that tick. The home retains the checkpoint. The replacement peer generation confirms the next tick at a frozen clock and both public views agree with the standalone control after an overlapping input retry.
+
 # Reuse
 
 Use the operator-driven pilot for fixed Paris walkers on a shared local deployment. The static door has a separate [ownership protocol](/algorithms/door-ownership.md). [Operator procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/walker-handoff.md)
