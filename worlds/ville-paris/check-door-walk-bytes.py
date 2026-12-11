@@ -207,8 +207,32 @@ def reduce(folder):
         "filter did not cover a full two seconds",
     )
 
-    def window(start, end):
+    # The callback and key events use the predictor realm's monotonic epoch.
+    # For boundaries from Linux, bracket browser/host alignment with the CDP
+    # round trips. Include the clock anchor's span and browser clock granularity.
+    realms = {
+        r["realm"]
+        for r in trace["steps"]
+        if r["actor"] == actor and r["session"] == session
+    }
+    rounds = [
+        r for group in trace["clocks"] for r in group["rounds"] if r["realm"] in realms
+    ]
+    check(len(realms) == 1 and rounds, "missing predictor realm clock samples")
+    uncertainty = (inst["after_ns"] - inst["before_ns"]) / 1e6 + 0.2
+    lo = max(r["hostBeforeUnixMs"] - r["atUnixMs"] for r in rounds) - uncertainty
+    hi = min(r["hostAfterUnixMs"] - r["atUnixMs"] for r in rounds) + uncertainty
+    check(lo <= hi, "inconsistent host/browser clock alignment")
+
+    def window(start, end, end_on_host):
         counters = summarize([r for r in rows if start <= r["atUnixMs"] < end])
+        certain = possible = 0
+        for row in rows:
+            t = row["atUnixMs"]
+            if start <= t + lo and t + (hi if end_on_host else 0) < end:
+                certain += row["wireBytes"]
+            if start <= t + hi and t + (lo if end_on_host else 0) < end:
+                possible += row["wireBytes"]
         counters.update(
             start_unix_ms=start,
             end_unix_ms=end,
@@ -216,12 +240,14 @@ def reduce(folder):
             application_bytes_per_second=counters["application_bytes"]
             * 1000
             / (end - start),
+            clock_aligned_bytes_lower=certain,
+            clock_aligned_bytes_upper=possible,
         )
         return counters
 
     windows = {
-        "install_through_keyup": window(installed, court["upAtUnixMs"]),
-        "cut_first_2s": window(installed, installed + 2000),
+        "install_through_keyup": window(installed, court["upAtUnixMs"], False),
+        "cut_first_2s": window(installed, installed + 2000, True),
     }
     all_bytes = sum(r["wireBytes"] for r in offers)
     other = Counter()
@@ -248,6 +274,7 @@ def reduce(folder):
         "first_offer_unix_ms": offers[0]["atUnixMs"],
         "last_offer_unix_ms": offers[-1]["atUnixMs"],
         "phase_right_edges_unix_ms": dict(edges),
+        "host_minus_predictor_clock_ms": [lo, hi],
         "all_offered_application_bytes": all_bytes,
         "other_application_bytes_by_client_message_tag": dict(other),
         "walking": totals,
