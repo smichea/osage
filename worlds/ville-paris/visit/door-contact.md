@@ -21,3 +21,14 @@ The probe derives the horizontal axes from the four corners of each authored doo
 The visitor pushes toward the closed street face, opens the door and crosses the threshold. From inside, the visitor pushes sideways onto the open leaf, returns to the middle of the passage, closes the door and pushes back toward the street. In the final stage the visitor reopens the door, stops inside the future closing volume and closes it. The probe records the stationary position across the state change and requires a keyboard step out to free space on both the predictor and the authority. The authenticated reader independently confirms revisions 0 through 4. The final journal records exactly four accepted requests from one writer.
 
 `door-contact.json` preserves the matched sequence numbers, raw three-dimensional predicted and confirmed positions, distances in the panel's horizontal basis and the stationary/escape samples. `door-states.json` binds the observations to the durable journal, manifest, actual movement Wasm and parsed prediction script. The scope is a rigid leaf at its two authored endpoint poses. The measurements concern the visitor's capsule in an authenticated shared visit. [Live audio during opening, crossing and closing](live-courtyard-audio.md)
+
+## Browser results
+
+| Prediction path | Matched input/ACK pairs, street / open leaf / court | Terminal centre-to-plane distance, same order | Greatest horizontal difference over the three approaches |
+| --- | ---: | --- | ---: |
+| Page | 60 / 60 / 60 | 0.322502 / 0.322499 / 0.322501 m | 1.31 mm |
+| Worker | 60 / 61 / 61 | 0.322502 / 0.322505 / 0.322501 m | 4.09 mm |
+
+The last predicted and acknowledged coordinates agreed in each pair of terminal observations. Closing on a stationary actor at 0.086396 m (page) or 0.089213 m (worker) from the plane preserved its position. Keyboard movement then reached 0.692944 m and 0.719091 m on that same side. Each run had two authenticated sessions and the same logical door across all five revisions. On the earlier regional binary the visitor continued from −0.648 m to +2.176 m during the closed-door push; the oracle rejected that control.
+
+The three trials are in `bench/out/agent-roadmap/grenelle-door-collision/`, under `browser-page/`, `browser-worker-final/` and `prior-region-page/`. Both positive trials used regional binary SHA-256 `7b7dcc5d149c1f2c993102bbbc90d6d025e92bfefe6c44b38e4edcd6ff729920` and movement Wasm `3a0565ad67af6b887bbf473f1166d15c91e32ba43b65fe684b8a87016ec506b6`. The running worker's script matched the HTTP body's SHA-256 `776d9878894fa7016a796c4136ccbbb3081d29fa9f9773002bb6c661e81826ff`. The `door-states.json` digests were `d348d965619b9d7586a9e364fac6079714134aae9ef607b492a62ec6b1ea28ef` for the page and `200c22bb3f44dc5ba949348aa805681e1c2038fb21ac640d46cf804bb5d0c97d` for the worker.
