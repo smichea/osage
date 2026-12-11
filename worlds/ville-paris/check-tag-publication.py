@@ -48,8 +48,17 @@ def span(event):
     return [event['before_us'], event['after_us']]
 
 
+def verified(cell, receipt, recompute):
+    recorded = json.loads((cell/receipt).read_bytes())
+    actual = recompute(cell)
+    # The live QUIC auditor uses tuples for address pairs; JSON encodes them as arrays.
+    if json.dumps(actual, sort_keys=True, allow_nan=False) != json.dumps(recorded, sort_keys=True, allow_nan=False):
+        raise ValueError(f'{receipt} differs from the original trace and SDK evidence')
+    return actual
+
+
 def audit(cell):
-    scores = json.loads((cell/'score-latency.json').read_bytes())
+    scores = verified(cell, 'score-latency.json', SCORE['audit'])
     probe = (cell/'probe.log').read_bytes()
     trial = json.loads(probe.splitlines()[-1])
     probe_hash = hashlib.sha256(probe).hexdigest()
@@ -59,8 +68,9 @@ def audit(cell):
     events, rejected, trace_hash = sources(cell)
     admitted = {(a['region'], a['sessionId']): a['name'] for a in trial['admissions'] if 'sessionId' in a}
     quic = {}
-    if trial['transport'] == 'webtransport' and (cell/'netlog.json').exists():
-        delivery = json.loads((cell/'score-delivery.json').read_bytes())
+    if trial['transport'] == 'webtransport' and ((cell/'netlog.json').exists() or (cell/'score-delivery.json').exists()):
+        quic_audit = runpy.run_path(str(Path(__file__).with_name('check-score-delivery.py')))['audit']
+        delivery = verified(cell, 'score-delivery.json', quic_audit)
         if delivery['input_sha256']['probe.log'] != probe_hash:
             raise ValueError('QUIC attribution belongs to a different transport probe')
         quic = {(r['revision'], r['field']): r['exclusions'] for r in delivery['rows']}
