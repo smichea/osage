@@ -66,6 +66,8 @@ On 11 December 2026, with two players and 32 moving passers on the populated S3 
 
 Each global accounted for one enter and 43 state values on WS, or 41 on WT. The observer stayed at two entities throughout both measured phases. The WT traffic class dropped 99 packets across all sessions. Independently, the negative unit control feeds a foreign early state to the same inspector. The observer results cover the observer’s actual connection. Moving-player revocations and per-player filtering are exercised by the deterministic region oracle. The release executable from `606fc81` has SHA-256 `bdf3468be821833986e8b8c553420bc87c0e7f365c87db319a3ee4482a4626cc`, and the runner from `ed10c4a` produced receipt SHA-256 `473230bb583a9ea0966fd7e8c18a095e35821ac3afc99646b19874344d52de85`.
 
+The Linux corridor tick profiler optionally pins the region thread before starting Bevy and the gateway. The load generator inherits a separate mask at process launch. The runner verifies every thread’s actual CPU mask during the measurement and rejects server/client overlap on a physical core. Select masks with `--server-cpus` and `--client-cpus`. The `--profile-ticks` flag also gathers scheduler counters in an unpinned control. Each tick records the wall interval, region thread CPU time and runnable wait, summed CPU time and runnable wait on the Bevy pools, and counter reading time. Waiting for worker completion can overlap the workers’ CPU time. Unrelated host processes continue to use their original masks.
+
 # Reuse
 
 A world can set its own cell width, radius, allowed audience and follow policy through the world module API.

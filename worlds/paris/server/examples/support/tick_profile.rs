@@ -24,6 +24,7 @@ pub fn pin_server() -> Result<()> {
 
 #[derive(Clone, Copy, Default)]
 pub struct Cpu {
+    sampling_us: u64,
     main_run_ns: u64,
     main_wait_ns: u64,
     pool_run_ns: u64,
@@ -33,6 +34,7 @@ pub struct Cpu {
 impl Cpu {
     fn difference(self, before: Self) -> Self {
         Self {
+            sampling_us: before.sampling_us,
             main_run_ns: self.main_run_ns.saturating_sub(before.main_run_ns),
             main_wait_ns: self.main_wait_ns.saturating_sub(before.main_wait_ns),
             pool_run_ns: self.pool_run_ns.saturating_sub(before.pool_run_ns),
@@ -110,14 +112,18 @@ impl Timer {
             }
             ensure!(self.counters.len() >= 2 && self.counters.iter().any(|c| c.main), "missing region/Bevy counters");
         }
+        let before = Instant::now();
         self.before = self.read()?;
         self.start = Instant::now();
+        self.before.sampling_us = self.start.duration_since(before).as_micros() as u64;
         Ok(())
     }
 
     pub fn end(&self) -> Result<(Instant, u64, Cpu)> {
         let end = Instant::now();
-        Ok((end, end.duration_since(self.start).as_micros() as u64, self.read()?.difference(self.before)))
+        let mut cpu = self.read()?.difference(self.before);
+        cpu.sampling_us += end.elapsed().as_micros() as u64;
+        Ok((end, end.duration_since(self.start).as_micros() as u64, cpu))
     }
 }
 
@@ -134,6 +140,15 @@ pub fn summarise(ticks: &[&super::TickSample], seconds: f64) -> Value {
     let mut report = json!({"ticks_per_s":ticks.len() as f64/seconds,"end_to_end_period_us":pct(gaps)});
     if std::env::var_os("OSAGE_CORRIDOR_PROFILE_TICKS").is_some() {
         let values = |get: fn(&super::TickSample) -> u64| pct(ticks.iter().map(|t| get(t)).collect());
+        report["counter_read_wall_us"] = values(|t| t.cpu.sampling_us);
+        report["ticks_us_columns"] = json!([
+            "wall",
+            "region_cpu",
+            "region_runqueue",
+            "bevy_pool_cpu",
+            "bevy_pool_runqueue",
+            "counter_read_wall"
+        ]);
         report["region_thread_cpu_us"] = values(|t| t.cpu.main_run_ns / 1000);
         report["region_thread_runqueue_us"] = values(|t| t.cpu.main_wait_ns / 1000);
         report["bevy_workers_cpu_us"] = values(|t| t.cpu.pool_run_ns / 1000);
@@ -150,7 +165,8 @@ pub fn summarise(ticks: &[&super::TickSample], seconds: f64) -> Value {
                     t.cpu.main_run_ns / 1000,
                     t.cpu.main_wait_ns / 1000,
                     t.cpu.pool_run_ns / 1000,
-                    t.cpu.pool_wait_ns / 1000
+                    t.cpu.pool_wait_ns / 1000,
+                    t.cpu.sampling_us
                 ])
                 .collect::<Vec<_>>()
         );
