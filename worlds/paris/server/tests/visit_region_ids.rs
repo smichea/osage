@@ -146,8 +146,12 @@ fn door_request(target: u64, sequence: u64, revision: u64, open: bool, epoch: Op
 
 async fn apply(session: &mut osage_sdk::Session, request: ActionRequest) -> osage_sdk::v0::ActionResult {
     let sequence = request.request_id;
+    session.send(client_message::Message::ActionRequest(request)).await.unwrap();
+    reply(session, sequence).await
+}
+
+async fn reply(session: &mut osage_sdk::Session, sequence: u64) -> osage_sdk::v0::ActionResult {
     timeout(Duration::from_secs(8), async {
-        session.send(client_message::Message::ActionRequest(request)).await.unwrap();
         loop {
             if let Some(server_message::Message::ActionResult(reply)) =
                 session.next_message().await.unwrap().unwrap().message
