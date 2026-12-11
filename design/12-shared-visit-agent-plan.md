@@ -28,12 +28,12 @@ The shooter's gateway now publishes the other region's sporting poses and the co
 
 | Agent | Next deliverable | Acceptance |
 |---|---|---|
-| Network | Attribute the slow regional WebTransport actions to transport or server time. | Pair each action with the acting QUIC connection's RTT, repeated stream ranges and regional decision tick. Compare p95 with RTT plus two ticks. Record refused and unclassifiable actions separately. |
+| Network | Measure the delay between the scoring commit and its arrival on all three clients under increased regional load. | Keep raw and retransmission-free distributions, trace the acting socket and the slowest recipient, and report the number of attributable actions on each transport. |
 | Region replication | Measure reliable bytes and tick duration as the number of visible sporting players increases. | Compare the public course with scoped membership on the same recorded motions. Preserve exact displayed ticks, stable IDs, score and departure across a handoff. |
 | Browser | Exercise the rendered sporting interaction while the target crosses the ownership boundary. | Keep the original tabs connected, check the rendered target identity, and correlate each displayed ray with the resulting score before and after transfer. |
 | City production | Obtain the pedestrian edges, heights and datum along the chosen southern quay alignment. | Recheck all 101 stations and the access transition against a walkable surface before moving the 100 m test onto the quay. |
 
-The regional S5 run committed 24 attempts on each transport. It recovered the original scoring receipt after a two-second outage. Client confirmation p95 was 128.5 ms on WebSocket and 209.8 ms on WebTransport. On this machine the WebTransport application-echo comparison exceeded RTT plus two ticks twice. The run did not classify QUIC retransmissions. [Network measurements](q15-sporting-network.md#two-regional-gateways-on-the-mapped-bridge) · [Quay coverage](../worlds/ville-paris/visit/quay-coverage.md)
+The regional S5 run committed 24 attempts on each transport. It recovered the original scoring receipt after a two-second outage. Client confirmation p95 was 128.5 ms on WebSocket and 209.8 ms on WebTransport. On this machine the WebTransport application-echo comparison exceeded RTT plus two ticks twice. An independent traced run attributed 14 of 24 WebTransport actions to unambiguous, retransmission-free intervals. All 14 met the two-tick allowance. [Network measurements](q15-sporting-network.md#two-regional-gateways-on-the-mapped-bridge) · [Quay coverage](../worlds/ville-paris/visit/quay-coverage.md)
 
 ## Workstream evidence
 

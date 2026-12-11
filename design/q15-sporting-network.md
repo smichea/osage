@@ -209,7 +209,7 @@ Two ordinary Paris processes shared the score store, regional history, ID ledger
 | Bidirectional outage (ms) | 2,000.7 | 2,001.0 |
 | Reconnect admission elapsed (ms) | 281.1 | 841.4 |
 
-The shooter first recorded all 24 actions as pending. During a separate lost-reply trial B and its observer saw the point while A still waited. After reconnect A replayed the original operation and recovered identical result bytes. All three readers finished with 13 points at revision 25. A separate WebTransport request expired and was refused. On WebSocket, 22 intervals had zero namespace TCP retransmissions. All 22 met socket RTT plus two ticks, with 40.03 ms p95 above socket RTT. Regional WebTransport has application echoes only. Determining the retransmission-free QUIC percentile requires tracing the acting connection on A.
+The shooter first recorded all 24 actions as pending. During a separate lost-reply trial B and its observer saw the point while A still waited. After reconnect A replayed the original operation and recovered identical result bytes. All three readers finished with 13 points at revision 25. A separate WebTransport request expired and was refused. On WebSocket, 22 intervals had zero namespace TCP retransmissions. All 22 met socket RTT plus two ticks, with 40.03 ms p95 above socket RTT. The first regional WebTransport run recorded application echoes. A separate traced run on the same transport measured the connection's RTT.
 
 Run the wire trial from the repository root using a built SDK checkout. Add `--route-view` and choose another output directory for the actual route page, which checks the draw calls and submits through the ordinary controls. The page recorded two actions per transport. [Rendered results](../worlds/ville-paris/visit/route/sport.md)
 
@@ -219,3 +219,11 @@ python3 worlds/ville-paris/check-tag-wire.py "$manifest" "$paris_server" "$issue
 ```
 
 The wire receipt is `bench/out/agent-roadmap/s5-regional-wire/receipt.json`, SHA-256 `6cc05e718d87fbeace406819a32d6fc5b7fea458909284270097e6ed78b11da8`. It records the clocked server binary, manifest, S5 profile, per-action timings, score revisions and original/replayed bytes.
+
+### Attributing the regional WebTransport interval
+
+Add `--transports webtransport --quic-trace` to the wire command and use a fresh output directory. Match the browser's UDP endpoint and the shooter's admission in gateway A's trace, then compare STREAM offsets with the packets received on that connection. The target and observer have separate admissions on B. Reconnection creates another session.
+
+Of 24 committed actions in the traced run, 14 had a uniquely attributable request and ACK with no repeated reliable stream bytes. All 14 met the two-tick allowance above their adjusted QUIC RTT. Their action p95 was 133.8 ms, their adjusted RTT p95 was 107.454 ms, and the conservative p95 of the **paired** excess was 59.177 ms against a 66.667 ms allowance. Ten actions were excluded. Six intervals had repeated server stream data, four had an ambiguous ACK delay and the deliberate duplicate had an ambiguous request packet. One interval had overlapping causes. The trace describes this independent run and does not identify the cause of either slower response in the first run.
+
+The local receipt is `bench/out/agent-roadmap/s5-regional-wire-quic/receipt.json`, SHA-256 `c91c0aed34a5483ef9cddb8a4683dc5487b6195dba37f788f757f48caa56f849`. Its `webtransport/transport.json` records the exclusions per action. The receiver finished with the same 13 points at revision 25 after the two-second outage. [Trace classifier](../worlds/ville-paris/check-tag-quic.py)
