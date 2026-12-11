@@ -41,6 +41,8 @@ Between races (D-131), a selection screen shows what is chosen by sight: events 
 
 # Knowledge
 
+Pinewood can read a local [camera-cell light field](/algorithms/kart-boundary-light.md). Each covered tree group switches back to its fallback while another page loads. With one active camera the game and bench confine it to the connected set of baked cubes. On an animated page a nearby racing kart can switch the rendered pose, with both images prepared during page load.
+
 - Algorithms: [exact client prediction](/algorithms/exact-client-prediction.md), [timedemo bench](/algorithms/timedemo-bench.md), [land around a track](/algorithms/land-around-a-track.md), [sculpted scenery](/algorithms/sculpted-scenery.md), [particle pool](/algorithms/particle-pool.md).
 - Module it draws with: [osage-render](/modules/osage-render.md). Physics: [osage-kart-physics](/modules/kart-physics.md).
 - Oracle: [the render bench](/oracles/render-bench.md).

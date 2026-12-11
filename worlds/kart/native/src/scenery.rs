@@ -173,11 +173,16 @@ pub fn build(
     land: Res<Land>,
     roadside: Option<Res<Roadside>>,
     grains: Option<Res<track::Grains>>,
+    boundary: Option<Res<crate::boundary_woods::Field>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let track = &course.0.track;
+    let boundary = boundary.as_deref().filter(|field| field.track == course.0.about.id);
+    if let Some(field) = boundary {
+        field.shells(&mut commands);
+    }
     let frames = track::frames(track);
     let centre = frames.iter().map(|f| f.at).sum::<Vec2>() / frames.len() as f32;
     let matte = materials.add(StandardMaterial { perceptual_roughness: 0.85, ..default() });
@@ -253,7 +258,7 @@ pub fn build(
             let from = 35.0;
             let models = &roadside.models;
             let woods = osage_kart_roadside::woods(&land, &frames, track, &set.clearings, models, from, trees);
-            spawn_woods(&mut commands, &course.0.about.id, woods, &land, &frames);
+            spawn_woods(&mut commands, &course.0.about.id, woods, &land, &frames, boundary);
             Growth::Bushes
         } else if let Some(roadside) = &roadside {
             let (models, detail) = (&roadside.models, roadside.detail);
@@ -268,13 +273,21 @@ pub fn build(
             // forest they come nearer, behind the modelled trees.
             let from = if scenery == "forest" { 60.0 } else { osage_kart_roadside::WOODS_FROM };
             let woods = osage_kart_roadside::woods(&land, &frames, track, &set.clearings, models, from, trees);
-            spawn_woods(&mut commands, &course.0.about.id, woods, &land, &frames);
+            spawn_woods(&mut commands, &course.0.about.id, woods, &land, &frames, boundary);
             // Modelled woods stand far too: nothing procedural is needed.
             Growth::None
         } else {
             Growth::Real
         };
-        plant(&mut set, &land, track.half_width + track.verge, centre, look);
+        let hidden = plant(&mut set, &land, track.half_width + track.verge, centre, look, boundary);
+        for mesh in hidden.meshes() {
+            commands.spawn((
+                Part,
+                crate::boundary_woods::CoveredCards,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(matte.clone()),
+            ));
+        }
         spawn(&mut commands, &mut meshes, set, [matte, satin, concrete], cloth, glass, flag);
         return;
     }
@@ -283,7 +296,15 @@ pub fn build(
     landmarks::arches(&mut set, &course.0, &frames);
     landmarks::knoll(&mut set, &mut props, &course.0, &land);
     landmarks::fair(&mut set, &mut props, &course.0, &land);
-    plant(&mut set, &land, track.half_width + track.verge, centre, Growth::Toy);
+    let hidden = plant(&mut set, &land, track.half_width + track.verge, centre, Growth::Toy, boundary);
+    for mesh in hidden.meshes() {
+        props.commands.spawn((
+            Part,
+            crate::boundary_woods::CoveredCards,
+            Mesh3d(props.meshes.add(mesh)),
+            MeshMaterial3d(matte.clone()),
+        ));
+    }
     balloons(&mut set, &mut props, centre);
 
     // Clouds glow a little by themselves, as real ones do from the light
@@ -382,9 +403,17 @@ enum Growth {
 }
 
 /// Trees in groves, bushes, flowers in the meadows, a few rocks.
-fn plant(set: &mut Set, land: &Land, roadside: f32, centre: Vec2, growth: Growth) {
+fn plant(
+    set: &mut Set,
+    land: &Land,
+    roadside: f32,
+    centre: Vec2,
+    growth: Growth,
+    field: Option<&crate::boundary_woods::Field>,
+) -> Batch {
+    let mut covered = Batch::default();
     if growth == Growth::None {
-        return;
+        return covered;
     }
     let far = growth == Growth::Far;
     let trunk = Shape::lathe(&[(0.34, 0.0), (0.25, 0.55), (0.2, 1.0)], 6);
@@ -437,8 +466,9 @@ fn plant(set: &mut Set, land: &Land, roadside: f32, centre: Vec2, growth: Growth
         let foot = on_land(land, at) - Vec3::Y * 0.1;
         let stand =
             Transform::from_translation(foot).with_rotation(Quat::from_rotation_y(turn)).with_scale(Vec3::splat(size));
+        let batch = if field.is_some_and(|f| f.covers(at)) { &mut covered } else { &mut set.matte };
         let mut piece = |shape: &Shape, at: Vec3, scale: Vec3, paint: Paint| {
-            set.matte.add_within(foot, shape, stand * Transform::from_translation(at).with_scale(scale), paint);
+            batch.add_within(foot, shape, stand * Transform::from_translation(at).with_scale(scale), paint);
         };
         let crown = |(r, g, b): (f32, f32, f32)| Paint::blend((r * 0.6, g * 0.62, b * 0.7), (r, g, b));
         if kind < 0.42 {
@@ -464,7 +494,7 @@ fn plant(set: &mut Set, land: &Land, roadside: f32, centre: Vec2, growth: Growth
     }
 
     if far {
-        return;
+        return covered;
     }
     // Bushes, mostly along the outside of the barriers.
     for _ in 0..1500 {
@@ -486,7 +516,7 @@ fn plant(set: &mut Set, land: &Land, roadside: f32, centre: Vec2, growth: Growth
     }
 
     if matches!(growth, Growth::Real | Growth::Bushes) {
-        return;
+        return covered;
     }
     // Flowers: drifts of one colour each, in the meadows near the circuit.
     let colours = [(1.0, 1.0, 1.0), (1.0, 0.86, 0.2), (1.0, 0.5, 0.7), (0.95, 0.25, 0.2), (0.62, 0.45, 0.95)];
@@ -521,6 +551,7 @@ fn plant(set: &mut Set, land: &Land, roadside: f32, centre: Vec2, growth: Growth
             .with_scale(Vec3::new(1.0, 0.62, 0.8) * size);
         set.matte.add(&pebble, place, Paint::blend((0.42, 0.42, 0.44), (0.72, 0.71, 0.68)));
     }
+    covered
 }
 
 /// Clouds: puffs of flattened spheres, high and far.
@@ -642,12 +673,17 @@ fn spawn_woods(
     mut woods: Vec<osage_props::Woods>,
     land: &Land,
     frames: &[osage_kart_land::Frame],
+    boundary: Option<&crate::boundary_woods::Field>,
 ) {
     if let Some(dir) = std::env::var_os("OSAGE_WOODS_CHUNKS")
         && let Err(error) =
             crate::woods_holograms::write_chunks(std::path::Path::new(&dir), track, &woods, land, frames)
     {
         warn!(%error, "woods: cannot write the chunks");
+    }
+    if let Some(field) = boundary.filter(|field| field.track == track) {
+        field.spawn(commands, woods);
+        return;
     }
     if let Ok(server) = std::env::var(crate::woods_holograms::SERVER) {
         crate::woods_holograms::stream(commands, &server, track, &mut woods);
