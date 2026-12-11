@@ -117,6 +117,32 @@ The four fixed-region Rust gateway trials used a synthetic collider and sampled 
 
 Reproduce by adding `--blackout --screenshot --render-hz 24` to the mapped window command above. Add `--fixed-walk` for the fixed server. The native client binary SHA-256 is `8028e813ef591cecdb867578e00196692e50a4eadb1b85d696b04eb4a0a3b3c0`, and the release server is `efad3b794b433e378faeaeee88636dde482f833f4e382761ee423a433234faa3`.
 
+## Planted shoes on the Grenelle approach
+
+Two remote Paris passers patrolled parallel ten-metre lanes on the stepped Grenelle walk grid. The staged scene retains the source GLB and height field from manifest `c255457c…` and changes only the patrol endpoints in its header. The resulting visit manifest is `8d32da6c9f3c6f4253da2b88424959619bc8329d2337bbf8256d61816bd11ad0`. A real native T1 window connected to the ordinary region on local WebSocket. Both runs used the same camera, two installed human rigs, visible body meshes and 400×225 viewport on the Iris Xe.
+
+The opt-in `--passer-trace` records the final propagated Bevy joint transforms. At touchdown it selects a drawn, skinned shoe vertex within 5 mm of the lowest shoe height, choosing the one nearest the forefoot horizontally. It follows that same vertex until the anchor releases. The classifier uses the solver's contact state and clip ownership independently of the resulting displacement. An eligible stance has an observed out-of-contact sample before and after, one uninterrupted walk clip and a forefoot in the camera viewport throughout. The maximum horizontal distance from touchdown measures excursion. Summing the distances between samples measures path length. Every percentile uses nearest rank over complete stances, treating each stance equally.
+
+| Window run | Complete walk stances | At clip or detail boundary / cut by trace | Shoe excursion p95 | Shoe path p95 / max | Body path p95 |
+|---|---:|---:|---:|---:|---:|
+| Plain (clipped), 20 s after first contact | 20 | 120 / 2 | 1.108 cm | 1.164 / 1.289 cm | 63.97 cm |
+| Tonemapped, 35 s after first contact | 9 | 251 / 3 | 1.214 cm | 1.264 / 1.264 cm | 64.87 cm |
+
+The first run meets the replay's minimum of 20 stances from two actors and the Q11 distance target of 3 cm. The second has too few uninterrupted stances for that sample-size check. Its p95 equals its largest observation. In both runs the positive control follows the body over the same samples and travels more than 60 cm at p95. An independent synthetic shoe with a 5 cm slip and return scores 5 cm excursion and 10 cm total path. The forefoot joint's p95 path was only 0.0073 and 0.0095 cm, respectively. Using the joint alone would understate the shoe's movement.
+
+The footage shows the passer bodies and the mapped street. The deck and HUD obscure the lower legs in the two captured views. The trace qualifies engine-visible body meshes and viewport inclusion. Per-pixel shoe visibility, contact through animation blends, gait promotion and the populated S3 district remain unmeasured. The raw files retain the transitions and all recorded samples.
+
+Reproduce on a private X display with the asset manifest installed. Set `OSAGE_ASSETS`, `source_manifest`, `client` and `server` to the asset directory, original visit manifest and the two Cargo binaries. The `record` command stops the children it starts and writes the screenshot, logs, frame trace and scores. Add `--plain` to reproduce the first rendering mode.
+
+```sh
+runner=worlds/paris/server/tests/check-passer-feet.py
+python3 "$runner" stage "$source_manifest" "$receipt/fixture"
+c++ worlds/paris/server/tests/walk-key.cpp -lX11 -lXtst -o "$receipt/walk-key"
+python3 "$runner" record --manifest "$receipt"/fixture/manifests/*.json --server "$server" \
+  --client "$client" --key "$receipt/walk-key" --out "$receipt/plain" --plain --seconds 20
+python3 "$runner" score "$receipt/plain/feet.jsonl" --check
+```
+
 # Limits
 
 The block is rasterised at T1–T3; at T4 it is traced under the dome, its floor still 11 % darker than T3's under the same light: about 8 from Solari's realtime estimator (its reference path tracer, `OSAGE_PATHTRACE=1`, comes to 0.95 of T3), the rest the model (not the denoiser), and the dome is the centre probe's light wherever in the block a ray leaves it from. Solari traces the street's alpha-masked materials opaque. Beyond the block the picture is as sharp as the tiles: at 384 px over 200 degrees, nine times coarser than the picture; at 2048 px, near the picture's. Near the block, surface tiles leave holes where the eye sees behind an object no probe sees past; probes inside the cube close them, but only walking alone so far. Its environment light is seen from the block's centre: no shadow of a single thing outside falls inside it. Each block's arrays are made again when the walker enters it; decoding runs on the CPU.

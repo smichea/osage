@@ -169,6 +169,8 @@ The resident Bir-Hakeim lift passes the standing-capsule criterion on both nativ
 
 The Bistro height-field implementation now takes patrol endpoints, plans around static obstructions, and steers two walkers around a shared corner at 30 Hz. A closed passage and a passage too narrow for the body each yield no route. The multi-floor, streaming and population checks below remain open. [Walk-grid routing](../knowledge/algorithms/walk-grid-routing.md)
 
+A [native Grenelle window trial](../knowledge/modules/paris-native.md#planted-shoes-on-the-grenelle-approach) tracked a rendered shoe vertex over 20 complete near walk stances. Its horizontal path was 1.164 cm at p95 while the bodies travelled 63.97 cm over the same stances. A repeat produced nine complete stances and 1.264 cm at p95. Both runs encountered frequent animation transitions. These transitions, dense S3 population and promotions remain open.
+
 **Accept** on S3 and on a round trip out of scope. Preserve IDs, gait phase and route progress at every promotion. Target planted-foot slip <3 cm over one planted phase at p95, no jump >5 cm on promotion in a continuous walk, and no route through the closed door. A second client seeing the same actor keeps the same activity and root pose. Report population by AI, physics, animation and mesh level separately, along with planning calls and skinning time. Fail a test that silently reduces the prescribed population.
 
 ### Q12 — Articulated contact, ragdoll and recovery

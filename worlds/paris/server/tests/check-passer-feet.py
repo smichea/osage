@@ -7,6 +7,7 @@ import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256
 import json
+from itertools import pairwise
 import math
 from pathlib import Path
 import shutil
@@ -68,8 +69,10 @@ def record(args):
     trace = out / "feet.jsonl"
     server = [args.server, "--visit-manifest", args.manifest, "--content-url", "http://127.0.0.1:8765/",
               "--listen", address, "--webtransport", "off"]
-    client = [args.client, "ws://" + address, "--tier", "T1", "--whole", "--plain", "--cube-probes", "0",
+    client = [args.client, "ws://" + address, "--tier", "T1", "--whole", "--cube-probes", "0",
               "--street", fixture / "street", "--heading", str(heading), "--passer-trace", trace]
+    if args.plain:
+        client.append("--plain")
     with child(server, out / "server.log") as gateway:
         for _ in range(300):
             if gateway.poll() is not None:
@@ -120,14 +123,20 @@ def distance(a, b):
 def phase_metric(rows):
     start = rows[0]
     # Greatest excursion from touchdown also detects a shoe that slips and then returns.
-    return {key: max(distance(start[key], row[key]) for row in rows) for key in ("shoe", "ball", "root")}
+    result = {}
+    for key in ("shoe", "ball", "root"):
+        result[key] = max(distance(start[key], row[key]) for row in rows)
+        result[key + "_path"] = sum(distance(a[key], b[key]) for a, b in pairwise(rows))
+    return result
 
 
 def check_metric():
     # A 5 cm excursion returning to touchdown must fail the 3 cm target.
     rows = [{"shoe": [x, 0, 0], "ball": [0, 0, 0], "root": [0, 0, z]}
             for x, z in ((0., 0.), (.05, .1), (0., .2))]
-    assert phase_metric(rows) == {"shoe": .05, "ball": 0., "root": .2}
+    actual = phase_metric(rows)
+    assert actual["shoe"] == .05 and actual["shoe_path"] == .1
+    assert actual["ball"] == 0. and actual["root_path"] == .2
 
 
 def score(path):
@@ -140,6 +149,7 @@ def score(path):
     for (actor, side), track in tracks.items():
         prefix = False
         current = []
+        before = None
         previous = None
         for row in track:
             continuous = previous is not None and row["frame"] == previous["frame"] + 1
@@ -151,10 +161,13 @@ def score(path):
             if row["planted"]:
                 if not current:
                     prefix = continuous and not previous["planted"]
+                    before = previous
                 current.append(row)
             elif current:
                 if not prefix or not continuous:
                     counts["incomplete"] += 1
+                elif not (before["planned"] and row["planned"] and before["gait"] == row["gait"] == current[0]["gait"]):
+                    counts["blend_or_detail_boundary"] += 1
                 elif not all(r["visible"] for r in current):
                     counts["outside_view"] += 1
                 elif not all(r["gait"] == "Walk_Loop" for r in current):
@@ -175,8 +188,9 @@ def score(path):
 
     assert phases, "no complete visible walk stance was recorded"
     return {"source": path.name, "complete_visible_stances": len(phases), "excluded": counts,
-            "body_ids": sorted({p["actor"] for p in phases}), "per_stance_m": {k: quantiles(k) for k in ("shoe", "ball", "root")},
-            "stance_frames": quantiles("frames"), "phases": phases}
+            "body_ids": sorted({p["actor"] for p in phases}), "per_stance_m": {k: quantiles(k) for k in ("shoe", "ball", "root", "shoe_path", "ball_path", "root_path")},
+            "stance_frames": quantiles("frames"), "one_frame_stances": sum(p["frames"] == 1 for p in phases),
+            "phases": phases}
 
 
 if __name__ == "__main__":
@@ -188,6 +202,7 @@ if __name__ == "__main__":
     capture = commands.add_parser("record")
     for name in ("manifest", "out", "server", "client", "key"):
         capture.add_argument("--" + name, type=Path, required=True)
+    capture.add_argument("--plain", action="store_true", help="display untonemapped radiance")
     capture.add_argument("--seconds", type=int, default=20)
     capture.add_argument("--port", type=int, default=27882)
     scoring = commands.add_parser("score")
@@ -205,4 +220,4 @@ if __name__ == "__main__":
         if args.check:
             assert report["complete_visible_stances"] >= 20 and len(report["body_ids"]) == 2
             assert report["per_stance_m"]["root"]["p95"] > 0.03, "rigid-to-body control failed to move"
-            assert report["per_stance_m"]["shoe"]["p95"] < 0.03, "visible planted shoe exceeds the Q11 target"
+            assert report["per_stance_m"]["shoe_path"]["p95"] < 0.03, "visible planted shoe path exceeds the Q11 target"
