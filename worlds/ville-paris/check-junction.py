@@ -35,6 +35,14 @@ def lerp(a, b, t):
     return tuple(x + (y - x) * t for x, y in zip(a, b, strict=True))
 
 
+def route_point(nodes, distance):
+    for a, b in zip(nodes, nodes[1:]):
+        if a["distance_m"] <= distance <= b["distance_m"]:
+            t = (distance - a["distance_m"]) / (b["distance_m"] - a["distance_m"])
+            return lerp(a["xz"], b["xz"], t)
+    raise ValueError(f"The measured walk does not reach {distance} m")
+
+
 def triangles(contact, supports):
     result = []
     for shape in contact["shapes"]:
@@ -170,7 +178,7 @@ def measure(path, executable, altimetry):
     # The control uses a mapped portion of the existing walk on the bridge deck.
     a, b = route["route"][0]["xz"], route["route"][2]["xz"]
     mid = lerp(a, b, 0.5)
-    pos, neg = [], []
+    pos, neg, bend = [], [], []
     for j in range(COUNT):
         k = (j * 7 + SEED) % COUNT
         t = 0.07 + (k // 2) * 0.024
@@ -179,6 +187,9 @@ def measure(path, executable, altimetry):
         start = lerp(a, b, t)
         pos.append(dict(ends=[start, lerp(a, b, 1 - t)], collision_radius_m=RADIUS))
         neg.append(dict(ends=[start, branches[BOULEVARD]], collision_radius_m=RADIUS))
+        offset = (k // 2) * 0.65
+        ends = [route_point(route["route"], s + offset) for s in (35., 66.)]
+        bend.append(dict(ends=ends[::-1] if k % 2 else ends, collision_radius_m=RADIUS))
 
     def simulate(patrols, gate, forward):
         grid = dict(header, patrols=patrols)
@@ -192,8 +203,11 @@ def measure(path, executable, altimetry):
     other_node = common_endpoint(roads, other_ids)
     other_xz = project(other_node, manifest_frame)
     bridge = simulate(pos, mid, [b[i] - a[i] for i in (0, 1)])
-    if bridge["crossed"] != COUNT:
-        raise ValueError(f"Known bridge control crossed by {bridge['crossed']} of {COUNT} walkers")
+    start, end = (route_point(route["route"], s) for s in (59.5, 60.5))
+    quay = simulate(bend, route_point(route["route"], 60.), [b - a for a, b in zip(start, end, strict=True)])
+    for name, control in (("bridge", bridge), ("quay bend", quay)):
+        if control["crossed"] != COUNT:
+            raise ValueError(f"Known {name} control crossed by {control['crossed']} of {COUNT} walkers")
     with executable.open("rb") as binary:
         simulation_sha = hashlib.file_digest(binary, "sha256").hexdigest()
     receipt = dict(manifest_sha256=digest, reference_sha256=sha(block_bytes), seed=SEED, requested=COUNT,
@@ -205,6 +219,7 @@ def measure(path, executable, altimetry):
                 opposite_node=dict(roads=other_ids, longitude_latitude=other_node, xz=other_xz,
                                    mesh_supported=mesh_at(other_xz, faces), grid_supported=grid_at(other_xz)),
                 support_meshes=sorted(route["support_ids"]), profiles=profiles, bridge_deck_control=bridge,
+                bridge_to_quay_control=quay,
                 junction_attempt=simulate(neg, anchor, [branches[BOULEVARD][i] - anchor[i] for i in (0, 1)]))
     if altimetry:
         receipt["height_coverage"] = height_coverage(altimetry, manifest_frame, {"junction": anchor, "opposite": other_xz})
