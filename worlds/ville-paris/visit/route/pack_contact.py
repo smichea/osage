@@ -12,14 +12,9 @@ sys.path.insert(0, str(WORLD))
 import paging_affine
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("out", type=Path)
-    out = parser.parse_args().out
+def collision_shapes(glb):
     cooker = runpy.run_path(str(WORLD / "cook-pages.py"))
-    doc, meshes, digest = cooker["source"](out / "route.glb")
-    if json.loads((out / "route-path.json").read_text())["scene_sha256"] != digest:
-        raise ValueError("Route and scene revisions differ")
+    doc, meshes, digest = cooker["source"](glb)
     shapes = []
     for index, (_, matrix) in paging_affine.world_placements(doc).items():
         node = doc["nodes"][index]
@@ -33,6 +28,17 @@ def main():
     required = {"collider/road", "collider/rail", "collider/quay"}
     if not required.issubset(x["name"] for x in shapes):
         raise ValueError("Missing route supports")
+    return shapes, digest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    out = parser.parse_args().out
+    glb = out / "route.glb"
+    shapes, digest = collision_shapes(glb)
+    if json.loads((out / "route-path.json").read_text())["scene_sha256"] != digest:
+        raise ValueError("Route and scene revisions differ")
     data = dict(scene_sha256=digest, shapes=shapes)
     (out / "contact.json").write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     print(len(shapes), "colliders;", sum(len(s["indices"])//3 for s in shapes), "triangles")

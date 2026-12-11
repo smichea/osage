@@ -28,17 +28,30 @@ def cook(source, output):
 
     # Every existing regional cell, including holes, must retain its exact stored value.
     cell = wide["cell"]
-    offsets = [(a-b)/cell for a, b in zip(header["origin"], wide["origin"], strict=True)]
-    if header["cell"] != cell or len(offsets) != 2 or not all(v.is_integer() and v >= 0 for v in offsets):
+    offsets = [
+        (a - b) / cell for a, b in zip(header["origin"], wide["origin"], strict=True)
+    ]
+    if (
+        header["cell"] != cell
+        or len(offsets) != 2
+        or not all(v.is_integer() and v >= 0 for v in offsets)
+    ):
         raise ValueError("source walk grid is not aligned to the expanded grid")
     x, z = map(int, offsets)
     cols, rows = header["columns"], header["rows"]
-    if (x+cols > wide["columns"] or z+rows > wide["rows"] or len(before) != 4*cols*rows
-            or len(after) != 4*wide["columns"]*wide["rows"]):
+    if (
+        x + cols > wide["columns"]
+        or z + rows > wide["rows"]
+        or len(before) != 4 * cols * rows
+        or len(after) != 4 * wide["columns"] * wide["rows"]
+    ):
         raise ValueError("source walk grid does not fit on the expanded supports")
     for row in range(rows):
-        start = 4*((z+row)*wide["columns"]+x)
-        if before[4*row*cols:4*(row+1)*cols] != after[start:start+4*cols]:
+        start = 4 * ((z + row) * wide["columns"] + x)
+        if (
+            before[4 * row * cols : 4 * (row + 1) * cols]
+            != after[start : start + 4 * cols]
+        ):
             raise ValueError(f"expansion changes source walk heights at row {row}")
 
     # Keep spawn, authored patrols and any other header metadata from this visit.

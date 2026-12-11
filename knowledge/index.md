@@ -165,6 +165,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Regional score publication](oracles/regional-score-publication.md) - Pairs durable score revisions, gateway enqueue times and observations on individual public SDK connections.
 
 * [The render bench](oracles/render-bench.md) - Proves that a fidelity tier holds its frame-time budget on a machine, and records what was drawn.
+* [Grenelle route geometry](oracles/grenelle-route-geometry.md) - Locates playable surfaces, bank crossings and mapped courtyard boundaries.
 * [Grenelle road braking](oracles/grenelle-road-braking.md) - Measures a four-wheel chassis on the verified bridge triangles with dry and wet tyre calibrations.
 * [Grenelle visible wheel contacts](oracles/grenelle-wheel-view.md) - Checks the four suspension rays against the bridge tarmac and renders their contact points.
 * [Pedestrian impact](oracles/pedestrian-impact.md) - Measures contact time, penetration and rebound on a moving or stationary bonnet.

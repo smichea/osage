@@ -112,6 +112,16 @@ async function start() {
   const [path,mesh,door] = await Promise.all(content
     ? [content.json('route'),content.json('contact'),content.json('door')]
     : [readJson('route-path.json',signal),readJson('contact.json',signal)]);
+  let guidance;
+  const guidanceLabel = document.querySelector('#courtyard-guidance');
+  if (content?.has('courtyard')) {
+    const {courtyardGuide} = await import('./courtyard-guide.js');
+    guidance = courtyardGuide(path, await content.json('courtyard'));
+    guidanceLabel.hidden = false;
+    document.querySelector('h1').textContent = 'De la cour de Grenelle à la rive de Passy';
+    document.querySelector('#walk-instructions').textContent =
+      'Avancez avec les flèches ou ZQSD. Glissez pour regarder. Suivez la direction indiquée jusqu’à la cour, puis traversez le pont et revenez à la borne.';
+  }
   doorSpec = door;
   thread?.scene(path,mesh,query.get('confirmed-idle')==='1');
   const walker=await createWalker(path,mesh);
@@ -174,7 +184,7 @@ async function start() {
     distance+=Math.hypot(next.x-current.x,next.z-current.z);
     current=next;
   }
-  const names={'collider/road':'Chaussée du pont','collider/quay':'Passage du quai','collider/rail':'Tablier du métro'};
+  const names={'collider/road':'Chaussée du pont','collider/quay':'Passage du quai','collider/rail':'Tablier du métro','collider/courtyard-floor':'Passage de la cour'};
   function draw() {
     if (graphicsLost || signal.aborted) return;
     camera.rotation.set(pitch,yaw,0,'YXZ');
@@ -182,6 +192,10 @@ async function start() {
     drawTag?.(camera);
     district && district.draw(camera,canvas.height);
     renderer.render(scene,camera);
+    if (guidance) {
+      const text=guidance(current,yaw);
+      if (guidanceLabel.textContent!==text) guidanceLabel.textContent=text;
+    }
     const metres=Math.round(distance);
     document.querySelector('#distance').value=metres+' m parcouru'+(metres>1?'s':'');
     document.querySelector('#surface').textContent=!audit && visitSession?.supportsWalk && !prediction
