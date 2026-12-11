@@ -194,3 +194,28 @@ The initial stationary pair retained its successful WebSocket cell and an incomp
 The repeated stationary pair passed on both transports. Transverse span and every observed view-to-commit displacement were zero. All three sessions agreed at 24/24 view ticks in both runs and at 24/24 WS and 22/24 WT commit ticks. Each recovered score 13 and revision 25. The existing gate comparison distinguished historical and commit-time visibility in six of 24 WS selections and five of 23 WT selections with both gate samples. Action p95 was 118.5 ms on WS and 114.5 ms on WT. The independent RTT test passed 22/22 eligible WS selections and 21/21 WT selections.
 
 The local raw files live under `bench/out/agent-roadmap/s4-playground/`. The `moving/replicas.json` summary has SHA-256 `1fd4f6f28cd894905d39f51ff93b8d98af392da049111f87dd11f23e3be7d76d` and the `stationary-repeat/replicas.json` summary has `092b54896281b503a2f64c05760b07d8adbfaf7ec9ed850950adf2b923a45437`. Each binds its underlying game receipt. Both runs cooked fixture manifest `0115efd8e12846e0af8e5eab08f42296f28056d3bcfe03fccb89c1584861df8d` and used the ordinary sporting server `29d49c2e…`.
+
+## Two regional gateways on the mapped bridge
+
+Two ordinary Paris processes shared the score store, regional history, ID ledger and 30 Hz test clock on one Linux host. The shooter's SDK used gateway A. The target, moving gate and observer used B. The target walked 99.98 m on the bridge grid. A assembled its own local and remote poses at the displayed tick. Each round compares the decision with the line through both players and the moving gate at that tick. The obstacle had moved far enough by commit to change the geometric answer in four rounds on each transport.
+
+| S5, 24 committed actions per transport | WebSocket | WebTransport |
+|---|---:|---:|
+| Tagged / blocked / missed | 12 / 8 / 4 | 12 / 8 / 4 |
+| Matching displayed ticks on A, B and observer | 24 | 24 |
+| Submit to correlated reply, p50 / p95 / max (ms) | 102.4 / 128.5 / 128.7 | 115.5 / 209.8 / 233.2 |
+| Submit until all three replicas saw the credited target revision, p95 (ms) | 200.3 | 239.6 |
+| Within application echo RTT + two ticks | 24 / 24 | 22 / 24 |
+| Bidirectional outage (ms) | 2,000.7 | 2,001.0 |
+| Reconnect admission elapsed (ms) | 281.1 | 841.4 |
+
+The shooter first recorded all 24 actions as pending. During a separate lost-reply trial B and its observer saw the point while A still waited. After reconnect A replayed the original operation and recovered identical result bytes. All three readers finished with 13 points at revision 25. A separate WebTransport request expired and was refused. On WebSocket, 22 intervals had zero namespace TCP retransmissions. All 22 met socket RTT plus two ticks, with 40.03 ms p95 above socket RTT. Regional WebTransport has application echoes only. Determining the retransmission-free QUIC percentile requires tracing the acting connection on A.
+
+Run the wire trial from the repository root using a built SDK checkout. Add `--route-view` and choose another output directory for the actual route page, which checks the draw calls and submits through the ordinary controls. The page recorded two actions per transport. [Rendered results](../worlds/ville-paris/visit/route/sport.md)
+
+```sh
+python3 worlds/ville-paris/check-tag-wire.py "$manifest" "$paris_server" "$issuer" "$out" \
+  --sdk-root "$built_checkout" --regional --bridge-100m
+```
+
+The wire receipt is `bench/out/agent-roadmap/s5-regional-wire/receipt.json`, SHA-256 `6cc05e718d87fbeace406819a32d6fc5b7fea458909284270097e6ed78b11da8`. It records the clocked server binary, manifest, S5 profile, per-action timings, score revisions and original/replayed bytes.
