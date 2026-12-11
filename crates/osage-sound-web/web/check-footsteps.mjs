@@ -60,6 +60,27 @@ assert.deepEqual(block(),silence);
 const stale={close(){this.closed=true;}};
 send({type:'workerPort',generation:2,workerGeneration:241,port:stale});
 assert(stale.closed);
+// Mixed surfaces share one bank. Bind each tag to the admitted strike even while a
+// preceding heel awaits its sole. Compare every emitted sample to the direct ABI.
+const reference = new WebAssembly.Instance(module,{}).exports;
+reference.footsteps_reset();
+const schedule = new Map([[0,'paving'],[16,undefined],[25,'unknown'],[52,'paving']]);
+let eventId = 0;
+for (let b = 0; b < 240; b++) {
+  const material = schedule.get(b);
+  if (schedule.has(b)) {
+    eventId++;
+    send({type:'strike',generation:3,id:eventId,speed:1.5,material});
+    assert.equal(reference.footsteps_strike_material(eventId, 1.5, material === 'paving' ? 1 : 0),1);
+  }
+  const rendered = block();
+  const expected = new Float32Array(reference.memory.buffer,reference.footsteps_render(),128);
+  assert.deepEqual(rendered,expected);
+  if (schedule.has(b)) {
+    assert.equal(replies.at(-1).id,eventId);
+    assert.equal(replies.at(-1).material,material === 'paving' ? 'paving' : 'asphalt');
+  }
+}
 send({type:'dispose'});
 send({type:'workerPort',generation:3,workerGeneration:242,port:stale});
 const after=[new Float32Array(128),new Float32Array(128)];

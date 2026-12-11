@@ -64,6 +64,7 @@ if (isMainThread) {
     await until(()=>receipts.length>=8);
     const first=receipts.splice(0);
     assert(first.every((r,i)=>r.source==='worker' && r.workerGeneration===27 && r.id===i+1 &&
+      r.material===(r.id%2 ? 'asphalt' : 'paving') &&
       Number.isFinite(r.atUnixMs) && r.receivedFrame<=r.frame && r.firstNonzeroFrame>=r.frame));
     // Revoke the transferred channel, start another one with a different token and the same IDs.
     audio.reset();
@@ -77,10 +78,11 @@ if (isMainThread) {
     await until(()=>receipts.length>=1);
     assert.deepEqual(receipts.map(r=>[r.workerGeneration,r.id]),[[28,1]]);
     audio.reset();
-    assert(audio.strike(1));
+    assert(audio.strike(1,1.4,'paving'));
     await until(()=>receipts.at(-1)?.source==='page');
     assert.equal(receipts.at(-1).source,'page');
     assert.equal(receipts.at(-1).id,1);
+    assert.equal(receipts.at(-1).material,'paving');
     assert.equal(audio.workerPort(99),undefined,'a page generation already producing steps cannot be rebound');
     next.close();
     console.log('Eight PCM acknowledgements reached the producer with the main thread blocked; reset, stale ports, duplicate IDs and return to page passed.');
@@ -114,7 +116,8 @@ if (isMainThread) {
     if(command==='stale'){port.postMessage({generation:27,id:9,speed:1.4});return;}
     let id=0;
     const timer=setInterval(()=>{
-      port.postMessage({generation:27,id:++id,speed:1.4,atUnixMs:performance.timeOrigin+performance.now()});
+      id++;
+      port.postMessage({generation:27,id,speed:1.4,material:id%2 ? undefined : 'paving',atUnixMs:performance.timeOrigin+performance.now()});
       if(id===8) clearInterval(timer);
     },18);
   });

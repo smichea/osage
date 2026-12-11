@@ -4,7 +4,10 @@
 use std::cell::RefCell;
 
 use osage_sound::engine::BLOCK;
-use osage_sound_voices::{Drive, Voice, ambient::Footsteps};
+use osage_sound_voices::{
+    Drive, Voice,
+    ambient::{FootstepSurface, Footsteps},
+};
 
 #[derive(Default)]
 struct Footfalls {
@@ -29,13 +32,20 @@ pub extern "C" fn footsteps_reset() {
 /// admission before that quantum leaves the event unaccepted; the caller may try it later.
 #[unsafe(no_mangle)]
 pub extern "C" fn footsteps_strike(id_low: u32, speed: f32) -> u32 {
+    footsteps_strike_material(id_low, speed, 0)
+}
+
+/// Select the support beneath this strike (1 = limestone paving, otherwise asphalt).
+#[unsafe(no_mangle)]
+pub extern "C" fn footsteps_strike_material(id_low: u32, speed: f32, material: u32) -> u32 {
+    let surface = if material == 1 { FootstepSurface::LimestonePaving } else { FootstepSurface::Asphalt };
     VOICES.with_borrow_mut(|bank| {
         if bank.started.is_some() || !speed.is_finite() || speed <= 0. {
             return 0;
         }
         let Some(slot) = bank.voices.iter().position(Option::is_none) else { return 0 };
         let seed = (id_low / 2).wrapping_add(0x7629_6909);
-        bank.voices[slot] = Some(Footsteps::single_strike(seed, id_low & 1 != 0, speed));
+        bank.voices[slot] = Some(Footsteps::single_strike_on(seed, id_low & 1 != 0, speed, surface));
         bank.started = Some(slot);
         1
     })

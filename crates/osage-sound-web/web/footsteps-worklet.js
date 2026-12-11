@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
-// Each visit listener has an independent instance of the original asphalt footstep voice.
+// Each visit listener has an independent instance of the footstep voice.
 // Rendering is clocked by the audio output; the worklet does not extrapolate a walk.
 class FootstepProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -60,7 +60,8 @@ class FootstepProcessor extends AudioWorkletProcessor {
     if (this.events.length >= 32 || !Number.isSafeInteger(id) || id <= this.last ||
         !Number.isFinite(speed) || speed <= 0) return;
     this.last = id;
-    this.events.push({id,speed,source,atUnixMs,receivedFrame:currentFrame});
+    const material = event.material === 'paving' && this.api.footsteps_strike_material ? 'paving' : 'asphalt';
+    this.events.push({id,speed,material,source,atUnixMs,receivedFrame:currentFrame});
   }
 
   process(_inputs, outputs) {
@@ -70,7 +71,9 @@ class FootstepProcessor extends AudioWorkletProcessor {
     if (frames % block !== 0) throw Error('Unsupported footstep render quantum');
     for (let offset = 0; offset < frames; offset += block) {
       const next = this.events[0];
-      const started = next && this.api.footsteps_strike(next.id >>> 0, next.speed);
+      const started = next && (next.material === 'paving'
+        ? this.api.footsteps_strike_material(next.id >>> 0, next.speed, 1)
+        : this.api.footsteps_strike(next.id >>> 0, next.speed));
       const pointer = this.api.footsteps_render();
       // The footfall ABI allocates no memory on render. Reacquire after a memory change.
       if (!this.samples || this.samples.buffer !== this.api.memory.buffer)
@@ -81,8 +84,8 @@ class FootstepProcessor extends AudioWorkletProcessor {
         if (onset < 0) throw Error('Rendered step has no audible onset');
         this.events.shift();
         const frame = currentFrame + offset;
-        const {id, source, atUnixMs, receivedFrame} = next;
-        const receipt = {type:'strike', generation:this.generation, id, source, atUnixMs, receivedFrame,
+        const {id, source, material, atUnixMs, receivedFrame} = next;
+        const receipt = {type:'strike', generation:this.generation, id, source, material, atUnixMs, receivedFrame,
           frame, firstNonzeroFrame:frame + onset, sampleRate};
         if (source === 'worker') {
           receipt.workerGeneration = this.workerGeneration;

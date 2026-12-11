@@ -12,8 +12,11 @@ sound.footsteps_reset();
 for (let block = 0; block < blocks; block++) {
   const event = events[block];
   if (event?.reset) sound.footsteps_reset();
-  if (event?.id !== undefined && !sound.footsteps_strike(event.id, event.speed))
-    throw new Error('Wasm refused step ' + event.id);
+  if (event?.id !== undefined) {
+    const started = event.material === undefined ? sound.footsteps_strike(event.id, event.speed)
+      : sound.footsteps_strike_material(event.id, event.speed, event.material);
+    if (!started) throw new Error('Wasm refused step ' + event.id);
+  }
   const address = sound.footsteps_render();
   const samples = new Uint8Array(sound.memory.buffer, address, 128 * 4);
   pcm.set(samples, block * samples.length);

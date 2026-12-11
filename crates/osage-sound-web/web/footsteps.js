@@ -86,11 +86,11 @@ export function createFootstepAudio({onStrike, onError} = {}) {
       workerBound = true;
       return port2;
     },
-    strike(id, speed = 1.4) {
+    strike(id, speed = 1.4, material = 'asphalt') {
       speed = Math.fround(speed);
       if (!node || opening || context.state !== 'running' || workerBound || outstanding >= 32 ||
           !Number.isSafeInteger(id) || id <= last || !Number.isFinite(speed) || speed <= 0) return false;
-      node.port.postMessage({type:'strike',generation,id,speed,atUnixMs:performance.timeOrigin+performance.now()});
+      node.port.postMessage({type:'strike',generation,id,speed,material,atUnixMs:performance.timeOrigin+performance.now()});
       last = id;
       outstanding++;
       return true;

@@ -122,6 +122,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI};
 
 use crate::{
     Drive, Params, Voice,
+    contact::{Impact, Matter},
     dsp::{Band, Biquad, Low, NOMINAL_RMS, Noise, Pink, RATE, db},
 };
 
@@ -379,8 +380,14 @@ struct Roll {
     full: bool,
 }
 
-/// The steps of somebody walking on asphalt (the kind `footsteps`): see the
-/// module's documentation.
+/// The support under an explicitly triggered heel and its following sole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FootstepSurface {
+    Asphalt,
+    LimestonePaving,
+}
+
+/// The steps of somebody walking. Ambient playback uses the original asphalt tuning.
 pub struct Footsteps {
     step_length: f32,
     scuff: f32,
@@ -395,6 +402,7 @@ pub struct Footsteps {
     heel: Contact,
     sole: Contact,
     roll: Option<Roll>,
+    paving: Option<Impact>,
 }
 
 impl Footsteps {
@@ -428,13 +436,25 @@ impl Footsteps {
             heel,
             sole,
             roll: None,
+            paving: None,
         }
     }
 
     /// Land one foot on a presentation event. Render with zero drive speed to hear
     /// only that heel, its delayed sole, and their decay, independently of the audio clock.
     pub fn single_strike(seed: u32, right: bool, speed: f32) -> Self {
+        Self::single_strike_on(seed, right, speed, FootstepSurface::Asphalt)
+    }
+
+    /// The paving adds the existing limestone slab struck by a soft sole.
+    /// Surface selection does not consume the random sequence that controls gait.
+    pub fn single_strike_on(seed: u32, right: bool, speed: f32, surface: FootstepSurface) -> Self {
         let mut voice = Self::new(seed, &Params::default());
+        if surface == FootstepSurface::LimestonePaving {
+            voice.paving = Some(Impact::new(seed, &Matter::LIMESTONE.touched_by(&Matter::LEATHER)));
+            // Smooth cut stone gives less shoe scuff than the original asphalt.
+            voice.scuff *= 0.55;
+        }
         voice.side = usize::from(right);
         voice.phase = voice.next;
         let drive = Drive { speed, ..Drive::default() };
@@ -444,7 +464,10 @@ impl Footsteps {
 
     /// Whether any part of an explicitly triggered footfall is still due.
     pub fn sounding(&self) -> bool {
-        self.roll.is_some() || self.heel.awake() || self.sole.awake()
+        self.roll.is_some()
+            || self.heel.awake()
+            || self.sole.awake()
+            || self.paving.as_ref().is_some_and(Impact::sounding)
     }
 
     /// Steps a second at `speed`.
@@ -463,6 +486,9 @@ impl Footsteps {
         let full = drive.detail >= 0.5;
         let pitch = foot.pitch * self.chance.between(0.94, 1.06);
         let colour = foot.colour * self.chance.between(0.9, 1.1);
+        if let Some(paving) = &mut self.paving {
+            paving.strike(0, strength);
+        }
         self.heel.strike(&HEEL, Tread { strength, pitch, colour, thud: true, grains: full }, self.scuff);
         // The foot rolls in 100 to 150 ms at a walk, and in less of the
         // step's time at a run.
@@ -475,6 +501,9 @@ impl Footsteps {
         let strength = roll.strength * self.chance.between(0.85, 1.15);
         let pitch = roll.foot.pitch * self.chance.between(0.94, 1.06);
         let colour = roll.foot.colour * self.chance.between(0.9, 1.1);
+        if let Some(paving) = &mut self.paving {
+            paving.strike(0, strength * (SOLE.weight / HEEL.weight));
+        }
         self.sole.strike(&SOLE, Tread { strength, pitch, colour, thud: roll.full, grains: roll.full }, self.scuff);
     }
 }
@@ -512,10 +541,20 @@ impl Voice for Footsteps {
                 n = n.min(roll.after);
                 roll.after -= n;
             }
-            if self.heel.awake() || self.sole.awake() {
+            if self.heel.awake() || self.sole.awake() || self.paving.as_ref().is_some_and(Impact::sounding) {
                 let now = &mut out[at..at + n];
                 self.heel.render(now);
                 self.sole.render(now);
+                if let Some(paving) = &mut self.paving {
+                    let mut slab = [0.; 128];
+                    for chunk in now.chunks_mut(slab.len()) {
+                        let pcm = &mut slab[..chunk.len()];
+                        paving.render(&Drive::default(), pcm);
+                        for (sample, stone) in chunk.iter_mut().zip(pcm) {
+                            *sample += *stone;
+                        }
+                    }
+                }
                 now.iter_mut().for_each(|sample| *sample = bound(*sample));
             }
             self.phase += advance * n as u64;

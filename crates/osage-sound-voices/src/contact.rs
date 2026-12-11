@@ -199,7 +199,11 @@ impl Impact {
         }
     }
 
-    fn strike(&mut self, wait: usize, strength: f32) {
+    pub(crate) fn sounding(&self) -> bool {
+        !self.blows.is_empty() || self.still != 0.0
+    }
+
+    pub(crate) fn strike(&mut self, wait: usize, strength: f32) {
         // Not a number is no blow, nor is nothing.
         if strength.is_nan() || strength <= 0.0 {
             return;
