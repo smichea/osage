@@ -61,3 +61,15 @@ Separate Chromium 155 cold/warm profiles used one run per cell on the same i5-13
 | S5 impairment, stepped-roof bundle | 4,011 / 1,465 ms | 3,946 / 2,193 ms | 2,008,704 / 0 |
 
 S5 here covers the ground route in an isolated network namespace. Each trial crossed a two-second interruption and recovered the committed revision. The stepped-roof bundle uses regenerated contact data. Roof approval, the full S1/S4 programme and the ellipsoidal origin remain separate decisions. Two visible building vertices agree between the native glTF reader and Three.js to within 9 micrometres of the cooked reference. That figure measures coordinate transfer through the file. [Coordinate controls and source data](../worlds/ville-paris/visit/reference/frame-controls.json)
+
+### Cost of a door edit in the published block
+
+On revision `9854e28`, five runs on the i5-1335U repackaged the original ground bundle from its locally exported inputs. Each run started with an empty output directory and HTTP object cache. The OS page cache was retained, and a native build was running on the machine. The edit changed one colour channel on the moving panel. The HTTP check fetched the new manifest and door by digest and verified the previous revision was still readable.
+
+| Build | New file payload | HTTP body bytes | Median cook time |
+|---|---:|---:|---:|
+| Initial | 1,881,394 B | 1,881,394 B | 517 ms |
+| Same inputs | 0 B | 0 B | 515 ms |
+| Edited panel | 2,269 B | 2,269 B | 515 ms |
+
+The new manifest accounts for 1,373 B and the door for 896 B. Geometry, route and contacts kept their original hashes. These timings cover the packaging subprocess. Geometry authoring and export happen upstream. Reproduce from the repository root with `python3 worlds/ville-paris/visit/route/check-block-cook.py --route bench/out/grenelle-route --output bench/out/block-cook.json`. The JSON records input hashes, all five timing triplets and per-file byte counts. [Cook and HTTP oracle](../worlds/ville-paris/visit/route/check-block-cook.py)

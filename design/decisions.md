@@ -1830,3 +1830,7 @@ A world may want to know where its player looks. The survey of what a webcam can
 - **Engine code.** The package is under the engine's licence. What a world does with a gaze is the world's choice; the engine will hand a world derived events rather than a stream of gaze, when it hands it anything.
 
 Not decided here: the interaction a gaze serves, the native client, a learnt model. Measuring a person needs that person's say each time.
+
+## D-258 — Negotiate the simulation tick of a full entity snapshot
+
+A delayed volatile update can arrive after an entity has left and re-entered a client's view. Clients that offer `snapshot_tick_floor` in Hello receive the last simulation tick covered by each full entity snapshot. On join this is the last completed world step. For an entity that appears after a step this is the tick of that step. Both SDKs discard volatile values at or below the snapshot tick, including components absent from the snapshot. A refresh preserves a value received from a later tick. The region router omits the field for clients that did not offer the capability. This establishes the ordering contract for future spatial subscriptions. [Protocol](../spec/README.md) · [Region router](../crates/osage-region-link/src/lib.rs)
