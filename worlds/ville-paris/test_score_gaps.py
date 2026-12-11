@@ -37,3 +37,17 @@ class MissingPrefix(unittest.TestCase):
     def test_incorrect_score_completion_is_rejected(self):
         with self.assertRaisesRegex(ValueError,'disagrees'):
             self.observation([(1,[(0,4)]),(2,[(20,26)]),(3,[(4,20)])],complete=3)
+
+    def test_preexisting_offset_counts_overlaps_once_and_excludes_clock_guard(self):
+        priority = runpy.run_path(str(Path(__file__).with_name('check-score-prefix-priority.py')))
+        wire = STREAM['StreamRanges']([(2,[(0,11)]),(4,[(5,13)]),(7,[(10,18)]),(9,[(17,22)])])
+        # The comparison uses a 3-ms guard, so at 10 ms the ranges observed at 7 ms remain uncertain.
+        self.assertEqual(priority['framed_before'](wire, 5, 21, 10), 8)
+
+    def test_higher_offset_fixes_lower_positions_even_if_missing_bytes_were_not_framed_yet(self):
+        priority = runpy.run_path(str(Path(__file__).with_name('check-score-prefix-priority.py')))
+        wire = STREAM['StreamRanges']([(1,[(0,2)]),(5,[(8,10)]),(20,[(2,8)])])
+        written = [{'after_us':6000,'accepted':'true','end':16}, {'after_us':7000,'accepted':'false','end':30}]
+        upper = priority['AssignedPrefix'](wire, written)
+        self.assertEqual((upper.before(5), upper.before(9), upper.before(11)),(2,10,16))
+        self.assertEqual(priority['framed_before'](wire,2,8,11),0)
