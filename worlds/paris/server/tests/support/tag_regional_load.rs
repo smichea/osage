@@ -30,19 +30,21 @@ struct SocketSample {
     rotations: BTreeSet<[u32; 4]>,
     deltas: usize,
     corpus: Option<Vec<u8>>,
+    state_corpus: Option<Vec<u8>>,
     seed_messages: usize,
     rows: Vec<Traffic>,
     attribution: bytes::Attribution,
 }
 
 impl SocketSample {
-    fn new(first: u64, actor: Option<u64>, capture: bool) -> Self {
+    fn new(first: u64, actor: Option<u64>, capture: bool, capture_state: bool) -> Self {
         Self {
             first,
             actor,
             rotations: BTreeSet::new(),
             deltas: 0,
             corpus: capture.then(Vec::new),
+            state_corpus: capture_state.then(Vec::new),
             seed_messages: 0,
             rows: (0..TICKS).map(|_| Traffic::default()).collect(),
             attribution: Default::default(),
@@ -70,6 +72,9 @@ impl SocketSample {
         }
         match packet.message.as_ref() {
             Some(server_message::Message::State(s)) => {
+                if let Some(bytes) = &mut self.state_corpus {
+                    packet.encode_length_delimited(bytes).unwrap();
+                }
                 row.state += wire as u64;
                 let transform = table.id(osage_sdk::types::TRANSFORM);
                 for v in s.values.iter().filter(|v| Some(v.entity) == self.actor) {
@@ -271,6 +276,11 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
     // Two substeps per released tick. Refill while four ticks of inputs remain.
     let mut next_step = 25;
     let capture = std::env::var_os("OSAGE_CODEC_CORPUS").map(std::path::PathBuf::from);
+    let capture_state = std::env::var_os("OSAGE_POSE_STATE_CORPUS").map(std::path::PathBuf::from);
+    if let Some(directory) = &capture_state {
+        assert!(capture.is_some(), "pair the state corpus with OSAGE_CODEC_CORPUS");
+        fs::create_dir_all(directory).unwrap();
+    }
     if let Some(directory) = &capture {
         assert_eq!(encoding, "off", "capture an absolute source stream");
         fs::create_dir_all(directory).unwrap();
@@ -278,7 +288,12 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
     let mut samples: Vec<_> = sockets
         .iter()
         .map(|(peer, observer, _)| {
-            SocketSample::new(first, (!*observer).then(|| peer.actor(&peer.identity)), capture.is_some())
+            SocketSample::new(
+                first,
+                (!*observer).then(|| peer.actor(&peer.identity)),
+                capture.is_some(),
+                capture_state.is_some(),
+            )
         })
         .collect();
     for t in 0..TICKS {
@@ -360,6 +375,15 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
                 assert!(row.iter().all(|t| t.complete));
                 let mut output = fs::File::create_new(dir.join(&file)).unwrap();
                 std::io::Write::write_all(&mut output, sample.corpus.as_ref().unwrap()).unwrap();
+                if let Some(directory) = &capture_state {
+                    let state_file = format!("state-{file}");
+                    let mut output = fs::File::create_new(directory.join(&state_file)).unwrap();
+                    std::io::Write::write_all(&mut output, sample.state_corpus.as_ref().unwrap()).unwrap();
+                    result["state_corpus"] = json!({
+                        "file": state_file, "transform":peer.world.types().id(osage_sdk::types::TRANSFORM).unwrap(),
+                        "walk_pose":peer.world.types().id(types::WALK_POSE).unwrap()
+                    });
+                }
                 result["corpus"] = json!({
                     "file": file,
                     "display": peer.world.types().id(DISPLAY).unwrap(),

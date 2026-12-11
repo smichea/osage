@@ -10,7 +10,7 @@ sources:
   - id: q16
     title: Q16 — Two regions with a single writer per object
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T07:55:31Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T21:29:22Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -102,6 +102,8 @@ The local comparison receipt is `bench/out/agent-roadmap/regional-score-stages/p
 Reproduce with `worlds/paris/server/tests/experiments/compare-rotation-reuse.sh NEW_DIRECTORY GRENELLE_MANIFEST`. The script extracts the recorded server revision, builds one v1 SDK harness, records hashes and checks the failures against the same harness. Its `traffic.tsv` gives per-player channel averages, per-region p95 and complete view counts for each run. It uses a dedicated Cargo target beneath the new directory. It needs cached Cargo dependencies and a built web SDK in the checkout’s `node_modules`; set `OSAGE_NODE_MODULES` to use another built checkout’s module directory. [Isolated comparison](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/compare-rotation-reuse.sh)
 
 Set `OSAGE_REGIONAL_LOAD_TURNS=1` to change every walker's heading every eight ticks. The input batches cycle through 0, +0.93 and −0.47 radians. They project the same bridge walk onto the current heading so the experiment continues to exercise a nearby moving group. The trial checks each final acknowledged step and its resulting quaternion. The ordinary setting keeps the heading at zero.
+
+For same-socket, same-tick comparison of sporting geometry against motion datagrams, set `OSAGE_CODEC_CORPUS` and `OSAGE_POSE_STATE_CORPUS` to separate output directories with the absolute encoding. The SDK recorder preserves the datagram’s own tick independently of the reliable frame. The offline replay joins by entity on each connection, counts missing transforms and compares a wrong-tick control. [Pose duplication and reproduction](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#where-the-sporting-and-motion-channels-carry-the-same-geometry)
 
 Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on its bridge. By default the trial generates its own walkable test grid.
 
