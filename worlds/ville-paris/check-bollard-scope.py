@@ -41,12 +41,15 @@ def main():
     destinations = parser.add_mutually_exclusive_group()
     destinations.add_argument("--courtyard-and-passy", action="store_true", help="Visit the baked courtyard route and the Passy bank")
     destinations.add_argument("--cross-passy", action="store_true", help="Follow the extended bridge deck to the mapped Passy bank")
+    destinations.add_argument("--occupied", action="store_true", help="Bring both players into the populated passage under night and rain")
     parser.add_argument("--guide", choices=("writer-main", "writer-worker"),
                         help="Check all route labels; put the two pages on different real predictors")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.guide and not args.courtyard_and_passy:
+    if args.occupied:
+        args.guide = "writer-worker"
+    if args.guide and not (args.courtyard_and_passy or args.occupied):
         parser.error("--guide requires --courtyard-and-passy")
     if not args.inside:
         subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, __file__, *sys.argv[1:], "--inside"], check=True)
@@ -93,10 +96,11 @@ def main():
                                   for x in writer.args))
         second = "http://127.0.0.1:9223"
         tools["wait_http"](second + "/json/version", peer)
-        probe = HERE / "visit/route/check-bollard-scope.mjs"
+        probe = HERE / "visit/route" / ("check-occupied-passage.mjs" if args.occupied else "check-bollard-scope.mjs")
         probe_digest = sha(probe)
+        controls_digest = sha(probe.with_name("s6-browser-controls.mjs"))
         courtyard = []
-        if args.courtyard_and_passy:
+        if args.courtyard_and_passy or args.occupied:
             obj = manifest["files"]["courtyard"]
             courtyard = [store / obj["path"]]
             assert sha(courtyard[0]) == obj["sha256"]
@@ -112,12 +116,15 @@ def main():
         close_browser(peer, second)
         close_browser(writer, tools["DEBUGGER"])
         result.update(manifest_sha256=args.manifest.stem, model_sha256=manifest["files"]["bollardModel"]["sha256"],
-                      route_sha256=sha(route), server_sha256=sha(args.server), probe_sha256=probe_digest,
+                      route_sha256=sha(route), server_sha256=sha(args.server), probe_sha256=probe_digest, controls_sha256=controls_digest,
                       browser_pids=[writer.pid, peer.pid], browser=subprocess.check_output([args.browser, "--version"], text=True).strip())
         if args.guide:
             result["worker_sha256"] = sha(frozen_worker)
         (args.output / "receipt.json").write_text(json.dumps(result, indent=2) + "\n")
-        print(f"Bollard {result['object']} re-entered at revision 1 after {len(result['stations'])} walking legs.")
+        if args.occupied:
+            print(f"Both players saw moving passer {result['passer']} and recovered bollard {result['object']}.")
+        else:
+            print(f"Bollard {result['object']} re-entered at revision 1 after {len(result['stations'])} walking legs.")
 
 
 if __name__ == "__main__":
