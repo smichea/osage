@@ -288,23 +288,12 @@ fn step(
         if striding.sequenced {
             let steps = &mut striding.steps;
             let before = steps.applied;
-            let mut heading = 0.;
-            if fixed.is_some() {
-                if !steps.advance_one(&grid.0, &mut transform.translation, &mut heading) {
-                    transform.translation = grid.0.step(from, &walk::Stride::default(), dt);
-                }
-            } else {
-                steps.advance(&grid.0, &mut transform.translation, &mut heading, dt);
-            }
+            move_numbered(steps, &grid.0, &mut transform, &mut volatile, ids.walk_pose, dt, fixed.is_some());
             tracing::trace!(
                 target: "osage_input_timing", stage = "applied", tick = tick.as_ref().map(|t| t.0),
                 actor = id.map(|id| id.0), first = before.saturating_add(1), last = steps.applied,
                 pending = steps.pending_count()
             );
-            if steps.applied != before {
-                transform.rotation = Quat::from_rotation_y(heading);
-                volatile.set(ids.walk_pose, &walk_steps::pose(steps.applied, transform.translation));
-            }
         } else {
             let fresh = time.elapsed().saturating_sub(striding.received) < INTENT_LIFETIME;
             let stride =
@@ -318,6 +307,33 @@ fn step(
             tick.player_steps += 1;
             tick.player_distance_m += f64::from(displacement.length());
         }
+    }
+}
+
+// The live ECS schedule and recovery of an interrupted numbered tick use
+// exactly the same support grid, rotation and published acknowledgement.
+fn move_numbered(
+    steps: &mut walk_steps::Authority,
+    walk: &walk::Walk,
+    transform: &mut Transform,
+    volatile: &mut Volatile,
+    pose_id: u32,
+    dt: f32,
+    fixed: bool,
+) {
+    let from = transform.translation;
+    let before = steps.applied;
+    let mut heading = 0.;
+    if fixed {
+        if !steps.advance_one(walk, &mut transform.translation, &mut heading) {
+            transform.translation = walk.step(from, &walk::Stride::default(), dt);
+        }
+    } else {
+        steps.advance(walk, &mut transform.translation, &mut heading, dt);
+    }
+    if before != steps.applied {
+        transform.rotation = Quat::from_rotation_y(heading);
+        volatile.set(pose_id, &walk_steps::pose(steps.applied, transform.translation));
     }
 }
 
