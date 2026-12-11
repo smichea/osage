@@ -2,34 +2,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Exercise a failed sporting region on either side of a real action and an absent neighbour view.
-use super::{Peer, Region, TagTrial, launch, score};
-use bevy::math::Vec3;
-use osage_sdk::{
-    components, types as core,
-    v0::{ActionRequest, ActionResult, ActionStatus, Role, client_message, server_message},
-};
+use super::{Peer, Region, TagTrial, Vec3, launch, point, position, reply, score};
+use osage_sdk::v0::{ActionRequest, ActionStatus, Role, client_message};
 use osage_world_paris::{proto, tag, walk};
 use prost::Message;
-use std::time::Duration;
-use tokio::time::timeout;
-
-fn feet(peer: &Peer, actor: u64) -> Vec3 {
-    let t = peer.world.get::<components::Transform>(actor, core::TRANSFORM).unwrap().translation.unwrap();
-    Vec3::new(t.x, t.y, t.z)
-}
+#[cfg(target_os = "linux")]
+use {std::time::Duration, tokio::time::timeout};
 
 fn attempt(t: &TagTrial, sequence: u64) -> proto::TagAttempt {
     let [actor, target] = t.actors;
-    let eyes = feet(&t.a, actor) + Vec3::Y * walk::EYES;
-    let centre = feet(&t.b, target) + Vec3::Y * (walk::EYES * 0.5);
+    let eyes = position(&t.a, actor) + Vec3::Y * walk::EYES;
+    let centre = position(&t.b, target) + Vec3::Y * (walk::EYES * 0.5);
     assert!(eyes.distance(centre) < 100.);
-    let point = |v: Vec3| Some(proto::tag_attempt::Point { x: v.x, y: v.y, z: v.z });
     proto::TagAttempt {
         epoch: score(&t.a, actor).epoch,
         sequence,
         view_tick: t.site.tick,
-        origin: point(eyes),
-        direction: point((centre - eyes).normalize()),
+        origin: Some(point(eyes)),
+        direction: Some(point((centre - eyes).normalize())),
     }
 }
 
@@ -44,21 +34,6 @@ async fn queue(peer: &mut Peer, actor: u64, id: u64, shot: &proto::TagAttempt) {
         .await
         .unwrap();
     peer.ingress_barrier().await;
-}
-
-async fn answer(peer: &mut Peer, id: u64) -> ActionResult {
-    timeout(Duration::from_secs(8), async {
-        loop {
-            let packet = peer.session.next_message().await.unwrap().unwrap();
-            peer.world.apply(&packet);
-            if let Some(server_message::Message::ActionResult(r)) = packet.message {
-                assert_eq!(r.request_id, id);
-                break r;
-            }
-        }
-    })
-    .await
-    .expect("action answered on its own SDK connection")
 }
 
 fn stop(region: &mut Region) {
@@ -88,7 +63,7 @@ async fn losing_the_shooter_before_the_action_tick_leaves_the_target_score_untou
     assert_ne!(t.a.actor(&t.a.identity), actor);
     queue(&mut t.a, actor, 202, &shot).await;
     t.site.release();
-    let (r, ()) = tokio::join!(answer(&mut t.a, 202), t.b.at(t.site.tick));
+    let (r, ()) = tokio::join!(reply(&mut t.a, 202), t.b.at(t.site.tick));
     assert_eq!(r.status(), ActionStatus::Rejected, "{r:?}");
     let state = score(&t.b, target);
     assert_eq!((state.times_tagged, state.last_tag_revision), (0, 0));
@@ -119,7 +94,7 @@ async fn a_tag_committed_before_shooter_loss_replays_on_the_new_connection() {
     assert_ne!(t.a.actor(&t.a.identity), actor);
     queue(&mut t.a, actor, 302, &shot).await;
     t.site.release();
-    let (r, ()) = tokio::join!(answer(&mut t.a, 302), t.b.at(t.site.tick));
+    let (r, ()) = tokio::join!(reply(&mut t.a, 302), t.b.at(t.site.tick));
     assert_eq!(r.status(), ActionStatus::Ok, "{r:?}");
     let outcome = proto::TagResult::decode(r.result.as_slice()).unwrap();
     assert_eq!(outcome.decision(), proto::tag_result::Decision::Tagged);
@@ -152,14 +127,14 @@ async fn an_unavailable_neighbour_frame_cannot_become_a_successful_retry() {
     let shot = attempt(&t, 1);
     queue(&mut t.a, actor, 401, &shot).await;
     t.site.release();
-    let unavailable = answer(&mut t.a, 401).await;
+    let unavailable = reply(&mut t.a, 401).await;
     assert_eq!(unavailable.status(), ActionStatus::Rejected, "{unavailable:?}");
     assert!(unavailable.reason.contains("unavailable"), "{unavailable:?}");
     assert!(Command::new("kill").args(["-CONT", &pid]).status().unwrap().success());
     t.b.at(t.site.tick).await;
     queue(&mut t.a, actor, 402, &shot).await;
     t.site.release();
-    let (retry, ()) = tokio::join!(answer(&mut t.a, 402), t.b.at(t.site.tick));
+    let (retry, ()) = tokio::join!(reply(&mut t.a, 402), t.b.at(t.site.tick));
     assert_eq!(retry.status(), unavailable.status());
     assert_eq!(retry.reason, unavailable.reason);
     assert_eq!(score(&t.b, target).times_tagged, 0);
