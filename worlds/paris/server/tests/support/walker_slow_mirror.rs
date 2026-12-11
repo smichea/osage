@@ -22,14 +22,19 @@ async fn a_resumed_mirror_receives_each_returned_pose_and_applies_its_resident_i
         tokio::join!(site.start(Some("B"), "resident"), site.start(None, "resident"));
     let right = proto::Stroll { right: 1., ..Default::default() };
     let turn = proto::Stroll { forward: 1., heading: 0.75, ..Default::default() };
-    tokio::join!(a.steps(actor, 1, &[right; 12]), reference.steps(control_actor, 1, &[right; 12]));
+    let approach = [right; 12];
+    tokio::join!(a.steps(actor, 1, &approach), reference.steps(control_actor, 1, &approach));
     site.run("transfer-walker", &["A", "B", &id, &who, "102", "1"]);
     site.release();
     tokio::join!(a.at(102), reference.at(102), b.at(102), local_reference.at(102));
     let resident = b.actor(&b.identity);
     let control_resident = local_reference.actor(&local_reference.identity);
     assert_ne!(resident, actor);
-    tokio::join!(b.steps(resident, 1, &[turn; 10]), local_reference.steps(control_resident, 1, &[turn; 10]));
+    let resident_approach = [turn; 10];
+    tokio::join!(
+        b.steps(resident, 1, &resident_approach),
+        local_reference.steps(control_resident, 1, &resident_approach)
+    );
     for tick in 103..=107 {
         match tick {
             104 => assert_eq!(site.run("commit-walker", &["104", "1"]), "2"),
