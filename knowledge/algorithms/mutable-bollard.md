@@ -57,11 +57,14 @@ In the two-client scoped journey, the traveler and the stationary witness each h
 | Flat control | 1 | 2,104 | 140.000 m |
 | Original Grenelle walk grid, near the mapped door | 1 | 2,850 | 188.517 m |
 | Extended Grenelle grid, door and Passy end of the bridge | 2 | 8,876 | 590.117 m |
+| Extended grid and courtyard, door, courtyard and Passy | 3 | 12,790 | 849.701 m |
 
 Distances sum the horizontal displacements between observed batch endpoints. On extended manifest `aa2e9830`, traveler 1035 reached XZ (112.229, 88.220) on the cooked itinerary, returned to the departure point, then crossed the bridge to XZ (−55.752, −102.019) and returned to XZ (52.048, 66.604). Witness 1036 remained near post 1001. All 8,876 inputs were acknowledged in order on one connection. This exercise covers travel outside the doorway and across the river. The route geometry checker separately locates the river banks and evaluates courtyard coverage. [Mapped route coverage](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-s6-route-geometry.py)
 
+With courtyard manifest `efa73dc0`, the SDK trial follows the optional `courtyard` role from its junction with the cooked route, through the authored passage into the mapped 30.58 m² courtyard. The traveler reached XZ (132.924, 142.147), 4.8 mm from the interior checkpoint. The three excursions produced three out-of-scope leaves and three complete revision-one re-entries on the traveler's original connection. The stationary witness observed the same single mutation as in the two-excursion trial. The live region then recovered the original winner's receipt from its unchanged journal after restart. The SDK oracle measures region-owned movement and replication. Browser input, viewport visibility and passage clearance have separate witnesses.
+
 ```sh
-OSAGE_BOLLARD_TEST_MANIFEST="$EXTENDED_MANIFEST" OSAGE_BOLLARD_CROSS_PASSY=1 \
+OSAGE_BOLLARD_TEST_MANIFEST="$COURTYARD_OR_BRIDGE_MANIFEST" OSAGE_BOLLARD_CROSS_PASSY=1 \
   cargo test --offline -p osage-paris-server --test visit_region_ids bollard_leaves_interest -- --nocapture
 ```
 

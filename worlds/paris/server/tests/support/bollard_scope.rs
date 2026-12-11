@@ -59,14 +59,32 @@ fn excursions(path: Option<&Path>, start: [f32; 2]) -> Vec<Vec<[f32; 2]>> {
         return vec![vec![[start[0] + 70., start[1]]]];
     };
     let manifest: serde_json::Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
-    let record = &manifest["files"]["route"];
-    let bytes = fs::read(p.parent().unwrap().parent().unwrap().join(record["path"].as_str().unwrap())).unwrap();
-    assert_eq!(crate::digest_hex(&bytes), record["sha256"].as_str().unwrap());
-    let cooked: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let object = |role: &str| -> serde_json::Value {
+        let record = &manifest["files"][role];
+        let bytes = fs::read(p.parent().unwrap().parent().unwrap().join(record["path"].as_str().unwrap())).unwrap();
+        assert_eq!(crate::digest_hex(&bytes), record["sha256"].as_str().unwrap());
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    let cooked = object("route");
     let point = |v: &serde_json::Value| [v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32];
     let stations: Vec<_> = cooked["route"].as_array().unwrap().iter().map(|s| point(&s["xz"])).collect();
     assert!(stations.len() >= 2);
     let mut result = vec![stations.clone()];
+    if manifest["files"].get("courtyard").is_some() {
+        let courtyard = object("courtyard");
+        assert_eq!(courtyard["version"], 1);
+        assert_eq!(courtyard["support_id"], "courtyard-floor");
+        let approach: Vec<_> = courtyard["route_xz"].as_array().unwrap().iter().map(point).collect();
+        assert!(approach.len() >= 2);
+        assert_eq!(approach.last(), Some(&point(&courtyard["arrival_xz"])));
+        let branch = stations
+            .iter()
+            .position(|&s| distance(s, approach[0]) < 0.01)
+            .expect("courtyard route starts on the cooked Grenelle walk");
+        let mut itinerary = stations[..branch].to_vec();
+        itinerary.extend(approach);
+        result.push(itinerary);
+    }
     if std::env::var_os("OSAGE_BOLLARD_CROSS_PASSY").is_some() {
         let dir = point(&cooked["bridge_direction_xz"]);
         assert!((dir[0].hypot(dir[1]) - 1.).abs() < 0.0001);
