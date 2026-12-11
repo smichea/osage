@@ -10,7 +10,7 @@ sources:
   - id: q16
     title: Two regions with a single writer per object
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T13:28:30Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T14:57:31Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -54,6 +54,8 @@ The operator can append `--try` to `walker-transfer-status JOURNAL` and `walker-
 An [independent-service trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/independent-walker-service.md) compares two versions on the same stopped-owner handoff. While B waits for the walker transaction, its already admitted visitors can commit and retry an independently routed door mutation and obtain the original durable receipt. The replicated door catches up when B finishes its tick. The oracle compares every recovered traveller and resident pose with separate single-region references and retains the frozen walker checkpoint.
 
 An additional SDK trial enables the independent peer and repeats three crossings. The home socket and its single-region reference must agree on each pose and input, including when B takes authority again. A 60-tick window includes a 35 ms journal delay and compares each publicly received pose and membership with a single-region control, with either member as owner. Closing the home socket retires the remote walker and the resident continues moving. [Crossing oracle](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_round_trips.rs)
+
+On Grenelle, a resident and a newly admitted visitor on B both received confirmed movement while A held the transferred walker’s transaction under SIGSTOP. The observer on B recovered the walker after release. Its settled position matched the durable checkpoint and a single-region replay. All 240 healthy ticks inspected across WebSocket and WebTransport had exact checkpoints. The repaired observer saw one return per transport at the end of the outage. [Browser projection and movement trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-unrelated-progress.md)
 
 # Reuse
 

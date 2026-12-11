@@ -35,6 +35,27 @@ The four matched trials used server `1640190959611d4c84f6d0ba7b6f9d74cba4513f06f
 | `candidate-websocket-2` | During stop | 93.4 | 96.2 | 745.0 | 1,197.9 | 28.7 | 101.7 |
 | `candidate-webtransport-2` | During stop | 141.4 | 143.3 | 837.1 | 1,366.0 | 40.0 | 42.3 |
 
-The control delivered both Welcomes during the stop. In both candidate runs the B observer also received the resident’s and new visitor’s moving poses during the stop. A remained suspended and its checkpoint stayed byte-identical for at least 3,540 and 3,500 ms respectively. After resumption the single-region reference matched the traveller’s first moving and final settled positions at applied inputs 7/14 (WebSocket) and 8/18 (WebTransport). A’s final checkpoint also matched.
+The control delivered both Welcomes during the stop. In both candidate runs the B observer also received the resident’s and new visitor’s moving poses during the stop. A remained suspended and its checkpoint stayed byte-identical for at least 3,539.649 and 3,500.302 ms respectively. After resumption the single-region reference matched the traveller’s first moving and final settled positions at applied inputs 7/14 (WebSocket) and 8/18 (WebTransport). A’s final checkpoint also matched.
 
 Both initial candidate receipts record `course_finished=true` and `complete=false`. Their B observer had no traveller entity throughout either healthy window. The absent durations before/after were 2,127/4,790 ms on WebSocket and 2,704/11,036 ms on WebTransport, with zero enter or leave events inside the windows. The reference and traveller on A agreed throughout the two checked input sequences. In both control runs the observer had actor 1258 throughout both healthy windows and saw its final pose. The observer independently checked each returned entity against the original stable ID; its own actor and the two local players on B had different IDs.
+
+An additional WebSocket diagnostic (`diagnostic-websocket-1`, binary `f707725e…a211`) enabled `RUST_LOG=info,osage_walker_peer=debug`. For each requested world tick in `(healthy_*['clock']['first'], healthy_*['clock']['last']]`, `region-B.log` has both the worker checkpoint tick and the projection decision. B omitted the actor on all 60 requested ticks before and all 60 after the stop. The worker was one tick behind on 52/56 requests respectively, two ticks behind on 8/4. The projection waited 10.05–12.17 ms before the stop and 10.08–13.81 ms after. For example, B omitted actor 1258 at tick 568 after waiting 10.118 ms, then logged completion of checkpoint 568 roughly 20.5 ms later. These decisions match the independent SDK observer’s missing entity.
+
+## Restored projection on the same course
+
+The repaired server is `dba192892996ed2bd8b647bde71ca074aa7088859bb76f0447fc8202c01c27cc`. Its build also includes the change to replication when a different ECS entity takes over a stable ID (region.rs blob `5e1e1bbee…`). The earlier on/off pair retains its original server hash. Both repaired runs enabled the peer debug trace. These are individual observations from local Chromium, including synchronization and rendering time.
+
+| Receipt directory | Verified lock hold, at least | Join → Welcome / first entity / own pose / moving pose (ms) | New / resident input → confirmed motion (ms) | Traveller's reference inputs: first motion / settled |
+| --- | ---: | --- | --- | --- |
+| `healthy-websocket-1` | 3,012.302 ms | 94.0 / 95.3 / 1,080.9 / 1,430.8 | 26.6 / 29.6 | 11 / 16 |
+| `healthy-webtransport-1` | 2,903.088 ms | 150.4 / 152.1 / 1,089.9 / 1,436.2 | 254.8 / 34.2 | 8 / 13 |
+
+On both transports the B resident and the newly admitted B visitor moved during A’s confirmed hold. The third B client saw both independent poses. The traveller kept its original ID 1258 and A session 1. After release its numbered input was accepted, and the single-region reference reproduced the first moving and final settled poses. The latter also matched B’s observer and A’s persisted checkpoint.
+
+The trace contains the requested checkpoint at **240 of 240 timed ticks** across the two before/after windows on each transport. Before each stop the observer reported the traveller continuously. During each stop it recorded a departure. The observer was still missing the traveller when the after-window handshake began, then recorded a single entry after 2,664.3 ms on WebSocket and 1,617.0 ms on WebTransport, with no further departure before the sample ended. The corresponding entry occurred 2,664.3–5,778.3 ms and 1,617.0–3,898.8 ms after SIGCONT, bounded on the observer's own clock by its last held sample and the start of the post-release observation. The interval between those observation windows does not have a continuous browser event record. The coupled controls kept the traveller visible throughout their healthy windows.
+
+Recreate the trace reduction on the diagnostic run or either repaired run. It checks the stable actor, requires a decision at every requested tick, verifies the checkpoint tick and retains the browser’s membership events independently. Each `peer-projection.json` records the hashes of its two inputs.
+
+```sh
+python3 worlds/paris/server/tests/experiments/check-peer-projection.py "$output/healthy-websocket-1"
+```
