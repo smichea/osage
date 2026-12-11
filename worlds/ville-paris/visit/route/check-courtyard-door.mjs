@@ -127,7 +127,8 @@ async function visit(){
   try{
     // S5 can slow the approach before the first measured press. Keep the same
     // waypoints, SDK and camera tolerances, and the usual deadline inside the trial.
-    const approachTimeoutMs=networkMode ? 90000 : 30000;
+    const approachTimeoutMs=networkMode ? Number(process.env.OSAGE_S5_APPROACH_MS ?? 90000) : 30000;
+    if(!Number.isSafeInteger(approachTimeoutMs) || approachTimeoutMs<=0)throw Error('Invalid approach deadline');
     for(const xz of [...route.route.slice(1,5).map(st=>st.xz),...court.route_xz.slice(1,-1),[door.eye[0],door.eye[2]]])await walk.go(xz,approachTimeoutMs);
     await walk.aim([door.target[0],door.target[2]]);
   }finally{await walk.keys([]);}

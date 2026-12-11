@@ -15,6 +15,9 @@ import sys
 import tempfile
 
 WORLD = Path(__file__).resolve().parent
+APPROACH_MS = 90000
+PROBES = ("door-network-observer.mjs", "door-network-writes.mjs", "s6-browser-controls.mjs",
+          "check-courtyard-door.mjs", "check-door-network.mjs")
 ORDER = (
     ("page", "websocket", ("single", "double")),
     ("worker", "websocket", ("double", "single")),
@@ -69,7 +72,7 @@ def trial(world, built, server, manifest, output, mode, transport, arm, assets):
             "--collision", mode, "--s5", transport]
     if arm == "double":
         args += ["--walk-send", "two-packets"]
-    env = dict(os.environ, RUST_LOG="info,osage_input_timing=trace")
+    env = dict(os.environ, RUST_LOG="info,osage_input_timing=trace", OSAGE_S5_APPROACH_MS=str(APPROACH_MS))
     with output.with_suffix(".log").open("x") as log:
         subprocess.run(args, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
     net = json.loads((output / "network.json").read_bytes())
@@ -100,7 +103,8 @@ def main():
         raise FileExistsError(report_file)
     with tempfile.TemporaryDirectory(prefix="osage-door-resend-") as stage:
         world, built, server, assets = freeze(Path(stage), args.built_root, args.server)
-        report = dict(server_sha256=digest(server), manifest_sha256=digest(args.manifest),
+        probes = {name: digest(world / "visit/route" / name) for name in PROBES}
+        report = dict(probe_files_sha256=probes, server_sha256=digest(server), manifest_sha256=digest(args.manifest),
                       assets=assets, observer_sha256=digest(world / "visit/route/door-network-observer.mjs"),
                       scenario_sha256=digest(world / "visit/route/check-door-network.mjs"), trials=[])
         write(report_file, report)
@@ -109,7 +113,7 @@ def main():
                 name = f"{mode}-{transport}-{arm}"
                 output = args.output / name
                 print(name, flush=True)
-                row = dict(name=name, complete=False)
+                row = dict(name=name, complete=False, approach_guard_ms=APPROACH_MS)
                 report["trials"].append(row)
                 write(report_file, report)
                 try:
