@@ -5,7 +5,18 @@
 
 The shared ground visit is integrated on local main. Cold and warm visits on WebSocket and WebTransport carry the same manifest, object ID, door revision and 3,399-step contact trace across a browser, native watcher and delegated agent. The original review below records the starting point at `3601393`. The execution receipts follow the plan.
 
-## Current assignments
+## Next engineering decisions
+
+| Owner | Next deliverable | Acceptance evidence |
+|---|---|---|
+| Browser and rendering | Compare the browser district pages with the resident scene on all three native descent paths, then measure the browser target on the reference laptop. | Match first contact tick, surface, camera pose and final fine tile IDs. Report actual framebuffer size, cadence and network bodies. The resident Rust/Wasm replay already matches the three native contact ticks in Chromium. [Hosted descent](../worlds/ville-paris/visit/s1-local.md#hosted-browser-descent) |
+| Region authority | Extend the disjoint ID allocator to recovery of a persisted object and a fenced ownership transfer between two Paris regions. | Both live SDK readers must observe the original ID and revision across a crash at either side of the durable commit. The existing two-process trial proves region-specific allocation and fail-fast startup for an invalid ledger. [Operator procedure](../worlds/ville-paris/visit/region-ids.md) · [Full Q16 acceptance](07-city-scale-quality.md#q16--two-regions-with-a-single-writer-per-object) |
+| Walking | Test a change that affects the preceding service backlog and compare real-time positions under the same stop, turn and outage controls. | Preserve causality and exactly-once physical steps. In the 40 slowest Worker commands, instantaneous delivery of just the final command saved zero slots. A receiver-side 60 Hz pacer delayed 223 of 676 steady-walk commands. [Paired FIFO replay](q14-worker-fifo-jitter.md) |
+| City production | Survey the pedestrian edges and access transition on the chosen level of the southern quay. | Identify the datum and source for width, longitudinal slope and cross-slope. The two cached axes have zero stations on a modelled quay over their southern 100 m. [Survey coverage](../worlds/ville-paris/visit/quay-coverage.md) |
+
+The hosted shared visit also passes selective cache loss on both S5 transports. After removal of the stored GLB, four other verified responses came from disk, only the 1,477,164-byte visual crossed the content origin, and the returning reader saw the other player's committed door edit. [Chromium cache trial](../worlds/ville-paris/visit/export-block.md#revisit-with-one-missing-http-cache-entry)
+
+## Workstream evidence
 
 | Owner | Evidence that determines the next step | Deliverable |
 |---|---|---|
