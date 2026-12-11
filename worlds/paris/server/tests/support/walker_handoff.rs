@@ -57,24 +57,7 @@ impl Trial {
             cmd.args(["--visit-walker-region", region, "--visit-walker-store"]).arg(&self.record);
         }
         let mut process = Region(cmd.stdout(Stdio::null()).spawn().unwrap());
-        let credential =
-            TestIssuer::insecure_dev().issue("osage-paris", principal, Level::A1, Duration::from_secs(300)).unwrap();
-        let greeting = with_identity(hello("walker-handoff", "1", Role::Player, Tier::T1Minimal), &credential);
-        let session = timeout(Duration::from_secs(15), async {
-            loop {
-                assert!(process.0.try_wait().unwrap().is_none(), "Paris region {name:?} exited before SDK join");
-                if let Ok(session) = connect_websocket(&format!("ws://{address}"), greeting.clone()).await {
-                    break session;
-                }
-                sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("gateway accepts the SDK while the shared tick is paused");
-        let identity = session.welcome().identity.as_ref().unwrap().per_world_id.clone();
-        let world = World::new(session.welcome());
-        let mut peer = Peer { session, world, identity };
-        peer.ingress_barrier().await;
+        let peer = Peer::connect(&mut process, address, Role::Player, principal).await;
         (process, peer)
     }
 
@@ -112,6 +95,28 @@ struct Peer {
 }
 
 impl Peer {
+    async fn connect(process: &mut Region, address: std::net::SocketAddr, role: Role, principal: &str) -> Self {
+        let credential =
+            TestIssuer::insecure_dev().issue("osage-paris", principal, Level::A1, Duration::from_secs(300)).unwrap();
+        let greeting = with_identity(hello("walker-handoff", "1", role, Tier::T1Minimal), &credential);
+        let session = timeout(Duration::from_secs(15), async {
+            loop {
+                assert!(process.0.try_wait().unwrap().is_none(), "Paris region exited before SDK join");
+                if let Ok(session) = connect_websocket(&format!("ws://{address}"), greeting.clone()).await {
+                    break session;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("gateway accepts the SDK while the shared tick is paused");
+        let identity = session.welcome().identity.as_ref().unwrap().per_world_id.clone();
+        let world = World::new(session.welcome());
+        let mut peer = Peer { session, world, identity };
+        peer.ingress_barrier().await;
+        peer
+    }
+
     // The gateway processes this A1 refusal after forwarding all earlier messages on the same socket.
     // This lets the operator release a tick without depending on sleep or network timing.
     async fn ingress_barrier(&mut self) {
@@ -334,3 +339,6 @@ mod round_trips;
 #[cfg(target_os = "linux")]
 #[path = "walker_slow_mirror.rs"]
 mod slow_mirror;
+
+#[path = "contact_trial.rs"]
+mod contact_trial;
