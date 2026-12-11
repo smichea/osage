@@ -208,31 +208,36 @@ async fn crossings(count: u64, independent: bool) {
         // replace its real acknowledgement with the previous pose under the new tick.
         let lock = fs::File::open(site.record.with_extension("json.transaction.lock")).unwrap();
         lock.lock().unwrap();
-        let clock = site.clock.clone();
-        let release = async move {
-            let mut period = tokio::time::interval(Duration::from_nanos(1_000_000_000 / 30));
-            let mut guard = Some(lock);
-            for tick in first..=last {
-                period.tick().await;
-                let staged = clock.with_extension("next");
-                fs::write(&staged, tick.to_string()).unwrap();
-                fs::rename(staged, &clock).unwrap();
-                if tick == first {
+        let mut injected_delay = Some(lock);
+        let period = Duration::from_nanos(1_000_000_000 / 30);
+        let window = std::time::Instant::now();
+        let mut delay = Duration::ZERO;
+        for tick in first..=last {
+            // Keep one release in flight. Bursting the clock through future ticks while
+            // observers still wait for T exercises overload rather than a healthy mirror.
+            let next_release = tokio::time::Instant::now() + period;
+            site.release();
+            let released = std::time::Instant::now();
+            let hold = async {
+                if let Some(lock) = injected_delay.take() {
                     sleep(Duration::from_millis(35)).await;
-                    drop(guard.take());
+                    drop(lock);
+                    delay = released.elapsed();
                 }
+            };
+            tokio::join!(hold, a.at(tick), b.at(tick), reference.at(tick));
+            assert!(b.world.entities().any(|id| id == actor), "missing mirror {actor} at live tick {tick}");
+            assert_eq!(b.actor(&who), actor);
+            assert_eq!(b.pose(actor), reference.pose(actor), "confirmed peer pose at tick {tick}");
+            assert_eq!(a.pose(actor), reference.pose(actor), "home pose at tick {tick}");
+            if tick < last {
+                tokio::time::sleep_until(next_release).await;
             }
-        };
-        let read = async {
-            for tick in first..=last {
-                tokio::join!(a.at(tick), b.at(tick), reference.at(tick));
-                assert_eq!(b.actor(&who), actor, "healthy peer membership at tick {tick}");
-                assert_eq!(b.pose(actor), reference.pose(actor), "confirmed peer pose at tick {tick}");
-                assert_eq!(a.pose(actor), reference.pose(actor), "home pose at tick {tick}");
-            }
-        };
-        tokio::join!(release, read);
-        site.tick = last;
+        }
+        println!(
+            "common clock {first}..={last}: all 60 exact poses, elapsed {:?}, first release to unlock {delay:?}",
+            window.elapsed()
+        );
         assert_eq!(a.pose(actor).0.applied, applied + 6);
         #[cfg(target_os = "linux")]
         if count.is_multiple_of(2) {
