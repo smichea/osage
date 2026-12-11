@@ -23,3 +23,27 @@ The oracle compares the actual regional transform with the authored hinge, and t
 The visitor's proximity is measured by this trial. The door action uses the existing authenticated write rules. The acoustic plane and visible moving leaf do not implement a new obstacle in the regional walking grid. Audio propagation is measured separately by the acoustic replay using the same manifest and state receipt.
 
 On manifest `2c4c9aab…`, the owner was region `courtyard` at epoch 1. The reader's session 1 and writer's session 2 observed entity 1035 at closed revision 0, open revision 1 and closed revision 2. The writer remained 1.887 m horizontally from the centre of the leaf. Removing only the leaf changed 48,044 framebuffer pixels while closed, 10,684 after opening it −90°, and 48,002 after closing again. Both clicks returned OK. The final journal contained exactly the two accepted operations from the writer's incarnation. The three screenshots, paired frames, journal and network receipt are in `bench/out/agent-roadmap/grenelle-door-acoustics/browser-final/`. The SHA-256 of `door-states.json` is `42f388115e924ea3b51be0d8656457e5b987ad62a5af4809142e2146f732e18f`.
+
+## What the listener hears across the threshold
+
+The stereo recordings replay the states in the signed-in clients' receipt through the native room renderer. The source and listener are 1.50 m above the floor and 2.10 m apart. Twelve independent rays from the source, threshold midpoint and listener found the original sidewalls, ceiling and floor within 0.002 mm of the acoustic cell faces. The sound ray passes through the finite portal and intersects the closed panel once. Opening the panel by 90° clears that ray.
+
+| Frequency | Authored attenuation | Measured attenuation |
+| ---: | ---: | ---: |
+| 250 Hz | 6.021 dB | 6.041 dB |
+| 1,000 Hz | 13.979 dB | 13.954 dB |
+| 4,000 Hz | 26.021 dB | 25.946 dB |
+
+The independent measurement uses both channels of each untouched PCM16 WAV, from 0.5 to 1.5 seconds. It checks the tone frequency and measures the pressure ratio with `20 log10(RMS closed / RMS open)`. The table reports attenuation as positive loss. The largest deviation is 0.075 dB against a ±3 dB tolerance. All three recordings from the reclosed door are byte-identical to the initial closed pose. Disconnecting the portal yields all-zero samples for the full two seconds at each frequency.
+
+```sh
+world=worlds/ville-paris
+out="$bench/grenelle-door-acoustics"
+source_manifest="$bench/grenelle-footstep-materials/dressed/manifests/d5a57cb274a5d18ca8a1fe611bbdcb57329c36cda3b9f68c4ff6d559eb0ea452.json"
+manifest="$out/store/manifests/2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432.json"
+python3 "$world/check-courtyard-door-geometry.py" "$manifest" "$source_manifest"
+python3 "$world/check-visit-door-audio.py" "$built/target/debug/ville-paris" "$manifest" "$out/browser-final/door-states.json" "$out/wav"
+python3 "$world/check-courtyard-door-levels.py" "$manifest" "$out/wav"
+```
+
+A separate listening example applies the same unscaled render to eight limestone footsteps. `listening/footsteps-open-then-closed.wav` places the open passage first and the reclosed passage second, separated by 250 ms. Integrated stereo energy decreases by 6.47 dB for that source. These native outputs measure authored direct transmission. Browser sound for a moving listener, reflections and device latency remain separate measurements. [How the acoustic profiles are cooked](courtyard-door-authoring.md)
