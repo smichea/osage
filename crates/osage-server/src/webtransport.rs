@@ -18,7 +18,7 @@ use osage_proto::{
 use osage_region_link::Delivery;
 use prost::Message as _;
 use tokio::{
-    sync::mpsc::{self, Sender, UnboundedReceiver},
+    sync::mpsc::{self, Sender},
     time::timeout,
 };
 use wtransport::{
@@ -91,7 +91,7 @@ async fn session(incoming: IncomingSession, gateway: &Gateway) -> Result<()> {
     let connection = incoming.await?.accept().await?;
     let (send, recv) = timeout(HELLO_TIMEOUT, connection.accept_bi()).await??;
     let (to_session, incoming) = mpsc::channel(INBOX);
-    let (out, outbox) = mpsc::unbounded_channel();
+    let (out, outbox) = gateway.outbox();
     let reader = tokio::spawn(read(connection.clone(), recv, to_session));
     let writer = tokio::spawn(write(connection.clone(), send, outbox));
     let result = gateway.run("webtransport", incoming, out, reader, writer).await;
@@ -134,7 +134,7 @@ async fn read(connection: Connection, mut stream: RecvStream, to_session: Sender
 }
 
 /// Carries the session's messages until every sender is gone.
-async fn write(connection: Connection, mut stream: SendStream, mut outbox: UnboundedReceiver<Delivery>) {
+async fn write(connection: Connection, mut stream: SendStream, mut outbox: crate::outbox::Outgoing) {
     while let Some(delivery) = outbox.recv().await {
         let automatic = matches!(delivery, Delivery::Automatic(_));
         let mut message = ServerMessage::from(delivery);

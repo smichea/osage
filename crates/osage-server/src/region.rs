@@ -569,8 +569,14 @@ fn broadcast_state(tick: Res<Tick>, keyframe: Res<Keyframe>, sessions: Res<Sessi
             changes.entry(value.entity).or_default().push(value);
         }
         for (&session, view) in &scope.views {
-            let values: Vec<_> =
-                view.continuing_ids().filter_map(|id| changes.get(id)).flatten().map(|v| (*v).clone()).collect();
+            let ordered = || view.continuing_ids().filter_map(|id| changes.get(id)).flatten();
+            let is_transform =
+                |v: &&&EntityComponent| v.component.as_ref().is_some_and(|c| c.r#type == schema::TRANSFORM);
+            let values: Vec<_> = ordered()
+                .filter(is_transform)
+                .chain(ordered().filter(|v| !is_transform(v)))
+                .map(|v| (*v).clone())
+                .collect();
             if values.is_empty() {
                 continue;
             }

@@ -13,14 +13,15 @@ type SpatialEntity<'a> = (
     &'a ReplicatedVisibility,
     Option<&'a Owner>,
     Option<&'a Discrete>,
-    Option<&'a Volatile>,
+    Option<Ref<'a, Volatile>>,
 );
 
 #[derive(Default)]
 pub(super) struct View {
     pub(super) subscriptions: HashMap<u64, u64>,
     visible: BTreeSet<u64>,
-    entered: BTreeSet<u64>,
+    snapshotted: BTreeSet<u64>,
+    distance_order: Vec<u64>,
 }
 
 impl View {
@@ -34,11 +35,11 @@ impl View {
     }
 
     pub(super) fn continuing_ids(&self) -> impl Iterator<Item = &u64> {
-        self.visible.difference(&self.entered)
+        self.distance_order.iter()
     }
 
     pub(super) fn continues(&self, id: u64) -> bool {
-        self.visible.contains(&id) && !self.entered.contains(&id)
+        self.visible.contains(&id) && !self.snapshotted.contains(&id)
     }
 }
 
@@ -101,12 +102,13 @@ impl Cells {
 pub(super) struct Spatial {
     config: SpatialInterest,
     cells: Cells,
+    volatile_types: HashMap<u64, Vec<u32>>,
     pub(super) views: HashMap<u64, View>,
 }
 
 impl Spatial {
     pub(super) fn new(config: SpatialInterest) -> Self {
-        Self { config, cells: Cells::default(), views: HashMap::new() }
+        Self { config, cells: Cells::default(), volatile_types: HashMap::new(), views: HashMap::new() }
     }
 }
 
@@ -133,8 +135,27 @@ pub(super) fn update(
     let gone: Vec<_> = scope.cells.locations.keys().copied().filter(|id| get(id).is_none()).collect();
     for id in gone {
         scope.cells.remove(id);
+        scope.volatile_types.remove(&id);
     }
-    for (id, t, vis, owner, ..) in &entities {
+    let mut refresh = BTreeSet::new();
+    for (id, t, vis, owner, _, volatile) in &entities {
+        match volatile {
+            Some(v) if !v.0.is_empty() => {
+                let previous = scope.volatile_types.entry(id.0).or_default();
+                if (previous.is_empty() || v.is_changed()) && !previous.iter().eq(v.0.keys()) {
+                    if previous.iter().any(|t| !v.0.contains_key(t)) {
+                        refresh.insert(id.0);
+                    }
+                    previous.clear();
+                    previous.extend(v.0.keys());
+                }
+            }
+            _ => {
+                if scope.volatile_types.remove(&id.0).is_some() {
+                    refresh.insert(id.0);
+                }
+            }
+        }
         let loc = Location {
             cell: cell(t.translation, f64::from(scope.config.cell_metres.get())),
             global: vis.reach == Reach::Global,
@@ -152,9 +173,8 @@ pub(super) fn update(
                 .values()
                 .filter(|id| get(id).is_some_and(|(_, _, v, ..)| v.reach == Reach::NearbyOrSubscribed)),
         );
-        if let Some(anchor) = anchors.0.get(&session).filter(|id| permitted(id))
-            && let Some((x, z)) = scope.cells.locations.get(anchor).and_then(|p| p.cell)
-        {
+        let anchor = anchors.0.get(&session).filter(|id| permitted(id));
+        if let Some((x, z)) = anchor.and_then(|id| scope.cells.locations.get(id)).and_then(|p| p.cell) {
             let r = i64::from(scope.config.radius_cells);
             for dx in -r..=r {
                 for dz in -r..=r {
@@ -178,12 +198,28 @@ pub(super) fn update(
             };
             send(leave(*id, reason));
         }
-        view.entered.clear();
-        for id in visible.difference(&view.visible) {
+        view.snapshotted.clear();
+        for id in visible.iter().filter(|id| !view.visible.contains(id) || refresh.contains(id)) {
             let (_, transform, _, _, discrete, volatile) = get(id).expect("permitted replicated entity");
-            send(enter(*id, transform, discrete, volatile, tick.0));
-            view.entered.insert(*id);
+            send(enter(*id, transform, discrete, volatile.as_deref(), tick.0));
+            view.snapshotted.insert(*id);
         }
+        view.distance_order.clear();
+        view.distance_order.extend(visible.difference(&view.snapshotted));
+        if let Some((_, t, ..)) = anchor.and_then(get) {
+            let origin = t.translation.xz();
+            view.distance_order.sort_by_cached_key(|id| {
+                // Positive squared distances sort in the same order as their bits.
+                get(id).map_or(u32::MAX, |(_, t, ..)| origin.distance_squared(t.translation.xz()).to_bits())
+            });
+        }
+        tracing::trace!(
+            session,
+            tick = tick.0,
+            visible = visible.len(),
+            snapshotted = view.snapshotted.len(),
+            "scoped region membership"
+        );
         view.visible = visible;
     }
 }
@@ -238,6 +274,61 @@ mod tests {
                 server_message::Message::EntityLeave(_) => (),
                 _ => panic!("unexpected scoped replication packet"),
             }
+        }
+    }
+
+    #[test]
+    fn deleting_volatile_types_refreshes_the_whole_entity_at_the_removal_tick() {
+        let (mut gateway, link) = osage_region_link::in_process();
+        let mut app = super::super::app(link, 1, Schema::new(&District), District);
+        let member = Member {
+            kind: Kind::Human,
+            role: Role::Observer,
+            persistent_identity: false,
+            snapshot_tick_floor: true,
+            controller: Default::default(),
+            owner: String::new(),
+        };
+        gateway.to_region.send(ToRegion::Join { session: 1, member }).unwrap();
+        let entity = app
+            .world_mut()
+            .spawn((
+                Replicated(7),
+                Transform::default(),
+                public(true),
+                Volatile(BTreeMap::from([(12, vec![1]), (13, vec![2])])),
+            ))
+            .id();
+        for (tick, keys) in [(1, vec![12, 13]), (2, vec![13]), (3, vec![])] {
+            match tick {
+                2 => {
+                    app.world_mut().get_mut::<Volatile>(entity).unwrap().0.remove(&12);
+                }
+                3 => {
+                    app.world_mut().entity_mut(entity).remove::<Volatile>();
+                }
+                _ => {}
+            }
+            app.update();
+            let mut snapshots = Vec::new();
+            while let Ok(message) = gateway.from_region.try_recv() {
+                if let ToGateway::Send { session: 1, message } = message
+                    && let Some(server_message::Message::EntityEnter(e)) = message.message
+                {
+                    snapshots.push(e);
+                }
+            }
+            assert_eq!(snapshots.len(), 1);
+            assert_eq!(snapshots[0].snapshot_tick, Some(tick));
+            assert_eq!(
+                snapshots[0]
+                    .components
+                    .iter()
+                    .map(|c| c.r#type)
+                    .filter(|&t| t != schema::TRANSFORM)
+                    .collect::<Vec<_>>(),
+                keys
+            );
         }
     }
 
