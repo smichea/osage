@@ -56,6 +56,10 @@ struct Binding {
 struct Member {
     generation: u64,
     resumed: bool,
+    #[serde(default)]
+    lost_through: u64,
+    #[serde(default)]
+    lost_generation: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,8 +143,10 @@ impl Body {
         if row.from < next {
             let old =
                 self.pending.iter().chain(self.last.iter()).find(|r| r.from <= row.from && row.through <= r.through);
-            if old.is_some_and(|r| r.generation == row.generation && r.owner == row.owner && r.evidence == row.evidence)
-            {
+            if old.is_some_and(|r| {
+                (r.generation == row.generation && r.owner == row.owner && r.evidence == row.evidence)
+                    || matches!(&r.evidence,Evidence::Missing(reason) if reason==OVERFLOW)
+            }) {
                 return Ok(false);
             }
             return Err(invalid("stale or conflicting contact observation"));
@@ -250,6 +256,79 @@ impl Pair {
             .iter()
             .position(|body| body.id == actor && body.owner == region)
             .ok_or_else(|| invalid("contact observation from unassigned owner"))
+    }
+    /// A restart declaration belongs to its author. Reconstruct only intervals
+    /// for which that region actually owned the body; the live peer can still
+    /// supply preceding observations even if the contact solver has moved.
+    fn recover(&mut self, members: &BTreeMap<String, Member>) -> io::Result<bool> {
+        let first = self.start();
+        let mut changed = false;
+        for body in &mut self.bodies {
+            loop {
+                let from = body.next(first)?;
+                if !members.values().any(|m| m.lost_through >= from.tick) {
+                    break;
+                }
+                let mut owner = body.owner.clone();
+                let mut until = members[&owner].lost_through;
+                if let Some(path) = &body.walker {
+                    let at = |tick| WalkerCoordinator::owner_at(path.clone(), body.id, tick);
+                    let key = match at(from.tick) {
+                        Ok(v) => v,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                            // The last assigned participant can explicitly report loss after the walker left.
+                            let status = WalkerCoordinator::status(path.clone())?;
+                            if status["actor"].as_u64() != Some(body.id)
+                                || status["ended_tick"].as_u64().is_none_or(|ended| ended > from.tick)
+                            {
+                                break;
+                            }
+                            json!({"owner":status["owner"],"epoch":status["epoch"]})
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    owner = key["owner"].as_str().ok_or_else(|| invalid("unknown historical contact owner"))?.into();
+                    until = members.get(&owner).map_or(0, |m| m.lost_through);
+                    if until < from.tick {
+                        break;
+                    }
+                    if key.get("tick").is_some() {
+                        // Consecutive ticks in the same monotonic ownership epoch form one interval.
+                        let mut lo = from.tick;
+                        let mut hi = until;
+                        while lo < hi {
+                            let middle = lo + (hi - lo).div_ceil(2);
+                            let same = match at(middle) {
+                                Ok(v) => v["owner"] == key["owner"] && v["epoch"] == key["epoch"],
+                                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                                Err(e) => return Err(e),
+                            };
+                            if same {
+                                lo = middle;
+                            } else {
+                                hi = middle - 1;
+                            }
+                        }
+                        until = lo;
+                    }
+                }
+                if until < from.tick {
+                    break;
+                }
+                body.append(
+                    first,
+                    Observation {
+                        from,
+                        through: Stamp::new(until, 2)?,
+                        owner: owner.clone(),
+                        generation: members[&owner].lost_generation,
+                        evidence: Evidence::Missing("regional restart has no observation for this interval".into()),
+                    },
+                )?;
+                changed = true;
+            }
+        }
+        Ok(changed)
     }
     fn solve(&mut self, target: Stamp, solver: &str, generation: u64) -> io::Result<bool> {
         let mut changed = false;
@@ -464,6 +543,7 @@ impl ContactStore {
         Ok(r)
     }
     pub(crate) fn assignment(&self, tick: u64) -> io::Result<Option<Assignment>> {
+        let _txn = self.file.transaction()?;
         Ok(self.fenced()?.pair.filter(|p| tick >= p.first_tick).map(|p| Assignment {
             actors: p.view.actors,
             local: p.bodies.each_ref().map(|b| b.owner == self.region),
@@ -588,6 +668,7 @@ impl ContactStore {
         let _txn = self.file.transaction()?;
         let mut r = self.fenced()?;
         let p = r.pair.as_mut().ok_or_else(|| invalid("no assigned contact pair"))?;
+        let recovered = p.recover(&r.members)?;
         let index = if let Some(proof) = proof {
             let index =
                 p.bodies.iter().position(|b| b.id == actor).ok_or_else(|| invalid("unassigned contact actor"))?;
@@ -603,8 +684,9 @@ impl ContactStore {
             index
         } else {
             let index = p.local(actor, &self.region)?;
-            if matches!(&evidence, Evidence::Pose { .. }) && p.bodies[index].walker.is_some() {
-                return Err(invalid("tracked walker pose requires an authority permit"));
+            if matches!(&evidence, Evidence::Pose { body_epoch,.. } if *body_epoch!=1 || p.bodies[index].walker.is_some())
+            {
+                return Err(invalid("walker pose requires a matching authority permit"));
             }
             index
         };
@@ -624,7 +706,8 @@ impl ContactStore {
                 generation: self.generation,
                 evidence,
             },
-        )? {
+        )? || recovered
+        {
             self.file.save(&r)?;
         }
         Ok(())
@@ -643,9 +726,10 @@ impl ContactStore {
                 "contact solve from non-owner of smaller actor",
             ));
         }
+        let recovered = p.recover(&r.members)?;
         let changed = p.solve(target, &self.region, self.generation)?;
         let done = p.solved().is_some_and(|s| s >= target);
-        if changed {
+        if changed || recovered {
             self.file.save(&r)?;
         }
         if done { Ok(()) } else { Err(waiting()) }
@@ -662,29 +746,12 @@ impl ContactStore {
             return Ok(());
         }
         m.resumed = true;
-        if let Some(p) = &mut r.pair
-            && tick >= p.first_tick
-        {
-            let first = p.start();
-            let through = Stamp::new(tick, 2)?;
-            for b in &mut p.bodies {
-                if b.owner != self.region {
-                    continue;
-                }
-                let from = b.next(first)?;
-                if from <= through {
-                    b.append(
-                        first,
-                        Observation {
-                            from,
-                            through,
-                            owner: self.region.clone(),
-                            generation: self.generation,
-                            evidence: Evidence::Missing("regional restart has no observation for this interval".into()),
-                        },
-                    )?;
-                }
-            }
+        if tick >= m.lost_through {
+            m.lost_through = tick;
+            m.lost_generation = self.generation;
+        }
+        if let Some(p) = &mut r.pair {
+            p.recover(&r.members)?;
         }
         self.file.save(&r)
     }

@@ -181,3 +181,159 @@ fn a_restarted_member_reports_only_its_unrecorded_local_substeps() {
     assert_eq!(v.inside, Some(true));
     assert!(v.events.is_empty());
 }
+
+#[test]
+fn a_certified_new_owner_takes_the_unsolved_prefix_and_keeps_the_original_pair_receipt() {
+    let site = Site::new();
+    let a = site.open("A").unwrap();
+    let b = site.open("B").unwrap();
+    site.pair("A", "B");
+    let permit = |region: &str, epoch, tick| Authority {
+        region: region.into(),
+        epoch,
+        actor: 10,
+        tick,
+        walker: site.0.join("walker"),
+    };
+    let original = permit("A", 1, 1);
+    a.bind_authority(&original).unwrap();
+    for ss in 1..=2 {
+        a.observe_at(&original, ss, [0x36; 16], [0.; 3], [0.; 3], 0.2).unwrap();
+        pose(&b, 20, 1, ss, if ss == 1 { 0.5 } else { 0.3 }, 0.).unwrap();
+    }
+    let next = permit("B", 2, 2);
+    b.bind_authority(&next).unwrap();
+    assert_eq!(a.resolve(1).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let journal = fs::read(site.path()).unwrap();
+    site.pair("A", "B");
+    assert_eq!(fs::read(site.path()).unwrap(), journal);
+    assert!(ContactStore::pair(site.path(), 10, "B", 20, "B", 1).is_err(), "original assignment is immutable");
+    assert!(a.bind_authority(&permit("A", 1, 2)).is_err());
+    assert!(a.observe_at(&next, 1, [0x36; 16], [0.; 3], [0.; 3], 0.2).is_err());
+    assert!(pose(&b, 10, 2, 1, 0., 0.).is_err(), "tracked bodies require a certificate");
+    b.resolve(1).unwrap();
+    let begin = b.view().unwrap().unwrap().events.remove(0);
+    assert_eq!(begin.solver, "B");
+    assert_eq!(begin.owners, ["A", "B"]);
+    assert_eq!(begin.body_epochs, [1, 1]);
+    for ss in 1..=2 {
+        b.observe_at(&next, ss, [0x36; 16], [0.; 3], [0.; 3], 0.2).unwrap();
+        pose(&b, 20, 2, ss, 0.6, 0.).unwrap();
+    }
+    b.resolve(2).unwrap();
+    let v = b.view().unwrap().unwrap();
+    assert_eq!(v.revisions, [2; 2]);
+    assert_eq!(v.events.len(), 2);
+    assert_eq!(v.events[1].episode_id, begin.episode_id);
+    assert_eq!(v.events[1].owners, ["B", "B"]);
+    assert_eq!(v.events[1].body_epochs, [2, 1]);
+}
+
+#[test]
+fn saturation_preserves_all_sealed_poses_then_recovers_without_an_event_storm() {
+    let site = Site::new();
+    let a = site.open("A").unwrap();
+    let b = site.open("B").unwrap();
+    site.pair("A", "B");
+    // 128 real low-body samples, then one extendible gap (no peer has answered).
+    for tick in 1..=68 {
+        for ss in 1..=2 {
+            pose(&a, 10, tick, ss, 0., 0.).unwrap();
+        }
+    }
+    let contact = a.fenced().unwrap().pair.unwrap();
+    assert_eq!(contact.bodies[0].pending.len(), MAX_PENDING + 1);
+    assert!(matches!(&contact.bodies[0].pending[MAX_PENDING - 1].evidence, Evidence::Pose { .. }));
+    assert!(matches!(&contact.bodies[0].pending[MAX_PENDING].evidence,Evidence::Missing(reason) if reason==OVERFLOW));
+    pose(&a, 10, 68, 1, 0., 0.).unwrap(); // read-only retry inside the discarded suffix
+    // Delayed high-body slots are consumed in order. Until the gap the pair
+    // alternates at every substep, far beyond the retained 32 transitions.
+    for tick in 1..=68 {
+        for ss in 1..=2 {
+            pose(&b, 20, tick, ss, if ss == 1 { 0.6 } else { 0.3 }, 0.).unwrap();
+        }
+        a.resolve(tick).unwrap();
+    }
+    let v = a.view().unwrap().unwrap();
+    assert_eq!(v.phase, "unresolved");
+    assert_eq!(v.reason, OVERFLOW);
+    assert_eq!(v.revisions, [127; 2]);
+    assert_eq!(v.events.len(), 32);
+    assert_eq!(v.events[0].revisions, [96; 2]);
+    assert_eq!(v.events[31].revisions, [127; 2]);
+    assert!(v.inside.is_none());
+    for ss in 1..=2 {
+        pose(&a, 10, 69, ss, 0., 0.).unwrap();
+        pose(&b, 20, 69, ss, 0.3, 0.).unwrap();
+    }
+    a.resolve(69).unwrap();
+    let restored = a.view().unwrap().unwrap();
+    assert_eq!(restored.inside, Some(true));
+    assert_eq!(restored.events, v.events);
+    assert_eq!(restored.revisions, [127; 2]);
+}
+
+#[test]
+fn restart_after_a_transfer_preserves_the_live_previous_owners_late_samples() {
+    use crate::checkpoint::WalkerCheckpoint;
+    use prost::Message;
+    let site = Site::new();
+    let a = site.open("A").unwrap();
+    let b = site.open("B").unwrap();
+    a.resume(0).unwrap();
+    b.resume(0).unwrap();
+    site.pair("A", "B");
+    let path = site.0.join("walker.json");
+    let walker =
+        WalkerCoordinator::open(path.clone(), "A".into(), [19; 32], site.0.join("ledger"), site.0.join("clock"))
+            .unwrap();
+    WalkerCoordinator::request(path.clone(), "A", "B", 10, "traveller", 1).unwrap();
+    // A real v2 journal at a completed transfer boundary. The fixed-world
+    // SDK oracle supplies these same checkpoints through the movement hooks.
+    let image = |tick| {
+        let mut cp = WalkerCheckpoint {
+            tick,
+            actor: 10,
+            manifest: vec![19; 32],
+            namespace: vec![0x36; 16],
+            ..Default::default()
+        };
+        cp.controller.per_world_id = "traveller".into();
+        json!({"tick":tick,"data":cp.encode_to_vec()})
+    };
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let op = &mut ledger["operation"];
+    op["home_session"] = json!(1);
+    op["captured"] = image(1);
+    op["boundary"] = image(2);
+    op["first_target_tick"] = json!(3);
+    op["confirmed"] = image(3);
+    fs::write(&path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+    let first = a.certify(&walker, 10, 1).unwrap().unwrap();
+    let late = a.certify(&walker, 10, 2).unwrap().unwrap();
+    for ss in 1..=2 {
+        a.observe_at(&first, ss, [0x36; 16], [0.; 3], [0.; 3], 0.2).unwrap();
+        pose(&b, 20, 1, ss, 0.6, 0.).unwrap();
+        pose(&b, 20, 2, ss, 0.3, 0.).unwrap();
+    }
+    drop(b);
+    let restarted = site.open("B").unwrap();
+    let moved = restarted.certify(&walker, 10, 3).unwrap().unwrap();
+    assert_eq!((moved.region.as_str(), moved.epoch), ("B", 2));
+    restarted.resume(3).unwrap();
+    let observed = ContactStore::status(site.path()).unwrap();
+    assert_eq!(observed["observed_through"][0]["tick"], 1, "B cannot declare A's tick 2 unavailable");
+    for ss in 1..=2 {
+        a.observe_at(&late, ss, [0x36; 16], [0.; 3], [0.; 3], 0.2).unwrap();
+    }
+    restarted.resolve(3).unwrap();
+    let result = restarted.view().unwrap().unwrap();
+    assert_eq!((result.through_tick, result.through_substep), (3, 2));
+    assert_eq!(result.phase, "unresolved");
+    assert_eq!(result.revisions, [1, 1]);
+    let e = &result.events[0];
+    assert_eq!((e.kind.as_str(), e.tick, e.solver.as_str()), ("begin", 2, "B"));
+    assert_eq!(e.owners, ["A", "B"]);
+    assert_eq!(e.generations, [1, 1]);
+    assert_eq!(e.solver_generation, 2);
+}
