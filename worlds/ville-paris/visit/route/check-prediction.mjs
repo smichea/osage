@@ -178,6 +178,15 @@ try {
   }
   const restored=await tab.evaluate('performance.now()');
   await pause(2000);
+  if (mode==='sustained') {
+    await tab.waitFor(`(() => {
+      const cap=walkSamples.find(s=>s.kind==='physical' && s.t>=${beforeCut} && s.t<${restored} && s.n-s.ack===48);
+      const resumed=cap && walkSamples.find(s=>s.kind==='physical' && s.n>cap.n && s.t>=${restored});
+      if (!resumed) return false;
+      return new Set(walkSamples.filter(s=>s.kind==='server' && s.n>=resumed.n && s.server>=resumed.t)
+        .map(s=>s.n)).size >= 60;
+    })()`);
+  }
   await key('keyUp');
   const released=await tab.evaluate('performance.now()');
   await pause(1600);
@@ -233,7 +242,8 @@ try {
       const latest=uniqueAuthority.findLast(s=>s.t<=now.t);
       if (latest) arrivalErrors.push(distance(now.p,latest.p));
     }
-    console.log(JSON.stringify({transport,digest,actor:finalA.actor,waitingFrames,acks:uniqueAuthority.length,steps:physical.length,display_frames:display.length,
+    console.log(JSON.stringify({transport,digest,actor:finalA.actor,waitingFrames,sustainedRecovery:mode==='sustained',
+      acks:uniqueAuthority.length,steps:physical.length,display_frames:display.length,
       input_to_capsule_ms:moved.t-keydown.t,input_to_camera_ms:shown.t-keydown.t,input_to_matching_ack_ms:acknowledged.t-keydown.t,
       outage_ack_gap_ms:outage.gap,cap_repeated_steps:blocked.length,cap_last_input:blocked[0].n,final_ack:finalA.n,
       submissionTiming:submissionTiming(samples,beforeCut),same_input_p95_m:p95(errors),same_input_samples:errors.length,latest_received_p95_m:p95(arrivalErrors),

@@ -293,9 +293,10 @@ def measure(args):
                         marker = tmp / (transport + "-moving")
                         log = args.output / (transport + "-prediction.log")
                         samples = args.output / (transport + "-poses.json")
+                        walking = "sustained" if args.sustained_recovery else "controlled"
                         proc = managed(browser_stack, log, "node", Path(__file__).with_name("check-prediction.mjs"),
                                        DEBUGGER, SITE, GATEWAY, transport, digest, marker, samples,
-                                       "baseline" if args.prediction_baseline else "controlled",
+                                       "baseline" if args.prediction_baseline else walking,
                                        env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential})
                         limit = time.monotonic() + 90
                         while not marker.exists():
@@ -385,6 +386,8 @@ if __name__ == "__main__":
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
     parser.add_argument("--fixed-walk", action="store_true", help="Run two 60 Hz Paris walking substeps per live region tick")
+    parser.add_argument("--sustained-recovery", action="store_true",
+                        help="Keep walking until 60 distinct post-recovery poses arrive in a prediction trial")
     parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--static-replay", action="store_true", help="Walk a pinned manifest without starting a gateway or region")
@@ -399,6 +402,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.static_replay and not args.bin_dir:
         parser.error("--bin-dir is required for live visits")
+    if args.sustained_recovery and not args.prediction:
+        parser.error("--sustained-recovery requires --prediction")
     if args.static_replay and args.fixed_walk:
         parser.error("--fixed-walk requires a live region")
     if args.inside:
