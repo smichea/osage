@@ -345,7 +345,7 @@ fn regional_score_refresh_cost() {
                 measure(
                     &mut reader,
                     &mut reference,
-                    (pair + call as usize) % 2 == 0,
+                    (pair + call as usize).is_multiple_of(2),
                     100 + retained as u64 + call,
                     &mut unchanged,
                 );
@@ -353,7 +353,13 @@ fn regional_score_refresh_cost() {
             assert_equal(&reference, &reader, &writer, retained);
             credit(&mut writer, retained, 100 + retained as u64 + UNCHANGED);
             assert_eq!((reference.revision, reader.data.revision), (retained as u64, retained as u64));
-            measure(&mut reader, &mut reference, pair % 2 == 0, 100 + retained as u64 + UNCHANGED, &mut changed);
+            measure(
+                &mut reader,
+                &mut reference,
+                pair.is_multiple_of(2),
+                100 + retained as u64 + UNCHANGED,
+                &mut changed,
+            );
             assert_equal(&reference, &reader, &writer, retained + 1);
             changed_sizes.push(fs::metadata(reader.path()).unwrap().len());
         }
