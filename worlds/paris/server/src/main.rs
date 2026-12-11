@@ -26,6 +26,7 @@
 //! world's `paris.world/1`.
 
 mod contact;
+mod regional_tag;
 mod visit;
 mod walker_handoff;
 
@@ -87,6 +88,10 @@ fn main() -> anyhow::Result<()> {
     let mut walker_store: Option<PathBuf> = None;
     let mut tick_file = None;
     let mut ledger_path = None;
+    let mut tag_history = None;
+    let mut tag_region = None;
+    let mut tag_peer = None;
+    let mut tag_gate_region = None;
     let mut tag_course: Option<PathBuf> = None;
     let mut tag_store: Option<PathBuf> = None;
     let mut street: Option<PathBuf> = None;
@@ -121,6 +126,22 @@ fn main() -> anyhow::Result<()> {
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--visit-tag-history" => {
+                anyhow::ensure!(tag_history.is_none(), "duplicate --visit-tag-history");
+                tag_history = Some(PathBuf::from(args.next().context("--visit-tag-history needs a file")?));
+            }
+            "--visit-tag-region" => {
+                anyhow::ensure!(tag_region.is_none(), "duplicate --visit-tag-region");
+                tag_region = Some(args.next().context("--visit-tag-region needs a name")?);
+            }
+            "--visit-tag-peer" => {
+                anyhow::ensure!(tag_peer.is_none(), "duplicate --visit-tag-peer");
+                tag_peer = Some(args.next().context("--visit-tag-peer needs a name")?);
+            }
+            "--visit-tag-gate-region" => {
+                anyhow::ensure!(tag_gate_region.is_none(), "duplicate --visit-tag-gate-region");
+                tag_gate_region = Some(args.next().context("--visit-tag-gate-region needs a name")?);
+            }
             "--visit-tag-course" => tag_course = Some(args.next().context("--visit-tag-course needs a file")?.into()),
             "--visit-tag-store" => tag_store = Some(args.next().context("--visit-tag-store needs a file")?.into()),
             "--visit-door-store" => door_path = Some(args.next().context("--visit-door-store needs a file")?.into()),
@@ -172,6 +193,24 @@ fn main() -> anyhow::Result<()> {
         "tag requires both --visit-tag-course and --visit-tag-store"
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
+    let regional_tag = regional_tag::RegionalTag::configured(
+        tag_history,
+        tag_region,
+        tag_peer,
+        tag_gate_region,
+        ledger_path.as_deref(),
+        tick_file.as_deref(),
+    )?;
+    if let Some(sport) = &regional_tag {
+        anyhow::ensure!(
+            tag_course.is_some() && fixed_walk && !rest.iter().any(|arg| arg == "--region-at"),
+            "regional tag needs a local fixed-walk sporting visit"
+        );
+        anyhow::ensure!(
+            walker_region.iter().chain(contact_region.iter()).all(|name| name == sport.region()),
+            "tag, walker and contact must name the same local region"
+        );
+    }
     anyhow::ensure!(!route_door_actions || door_region.is_some(), "--visit-route-door-actions requires --door-region");
     anyhow::ensure!(
         walker_region.is_some() == walker_store.is_some(),
@@ -292,12 +331,18 @@ fn main() -> anyhow::Result<()> {
             use osage_world_paris::tag::{SportingParis, TagCourse, TagStore};
             use sha2::{Digest, Sha256};
             let bytes = std::fs::read(&course_path).with_context(|| format!("reading {}", course_path.display()))?;
-            let course: TagCourse = serde_json::from_slice(&bytes)?;
+            let mut course: TagCourse = serde_json::from_slice(&bytes)?;
             let digest = visit::hex(&visit.digest);
             course.validate(&digest).map_err(anyhow::Error::msg)?;
-            let store = TagStore::open(journal_path, format!("{digest}/{}", visit::hex(&Sha256::digest(&bytes))))?;
+            let binding = format!("{digest}/{}", visit::hex(&Sha256::digest(&bytes)));
+            let (store, history) = if let Some(regional) = regional_tag {
+                let (score, history) = regional.open(journal_path, &binding, &mut course)?;
+                (score, Some(history))
+            } else {
+                (TagStore::open(journal_path, binding)?, None)
+            };
             return run_scoped_visit(
-                SportingParis::new(world, store, course).map_err(anyhow::Error::msg)?,
+                SportingParis::new(world, store, course).map_err(anyhow::Error::msg)?.with_regional_history(history),
                 config,
                 rest,
                 fixed_walk,
