@@ -229,9 +229,23 @@ async function openClients(gateway, transport, credentials, playground, peerGate
           withIdentity(hello('paris-score-load','1',v0.Role.PLAYER,v0.Tier.T1_MINIMAL),token));
       if (session.transport !== transport) throw Error('Unexpected load player transport');
       const world = new World(session.welcome);
-      const extra = {region,session,messages:0,inputs:0,min:Infinity,max:-Infinity};
+      const player = id => world.get(id,'paris.tag_player/1',peers.b.schemas.player);
+      const scorer = peers.a.mine, recipient = peers.b.mine;
+      const extra = {region,session,messages:0,inputs:0,min:Infinity,max:-Infinity,actions:new Set(),hits:new Map()};
+      extra.current = () => ({action:Number(player(peers.a.mine)?.lastActionRevision),
+        target:Number(player(recipient)?.lastTagRevision),count:Number(player(recipient)?.timesTagged)});
       extras.push(extra);
-      session.onMessage(m => {world.apply(m); extra.messages++;});
+      session.onMessage(m => {
+        const changes = world.apply(m);
+        extra.messages++;
+        for (const e of changes) {
+          if (e.kind !== 'entered' && !(e.kind === 'changed' && e.typeName === 'paris.tag_player/1')) continue;
+          const state = player(e.entity);
+          if (!state) continue;
+          if (e.entity === scorer && state.lastActionRevision) extra.actions.add(Number(state.lastActionRevision));
+          if (e.entity === recipient && state.lastTagRevision) extra.hits.set(Number(state.lastTagRevision),Number(state.timesTagged));
+        }
+      });
       const actor = await timeout(() => world.controlledBy(session.welcome.identity.perWorldId),'admit background player');
       row.actor = extra.actor = String(actor);
       const feet = () => xyz(world.get(actor,types.transform,components.TransformSchema)?.translation);
@@ -429,6 +443,13 @@ async function openClients(gateway, transport, credentials, playground, peerGate
     walkTo,
     startLoad,
     loadStats,
+    async loadReceipts(revision,count) {
+      await timeout(() => extras.every(e => {
+        const s=e.current();
+        return s.action === revision && s.target === revision && s.count === count;
+      }), 'every background player sees the recovered score');
+      return extras.map(e => ({actor:e.actor,region:e.region,actions:[...e.actions],hits:[...e.hits],final:e.current()}));
+    },
     admissions: () => admissions,
     beginMotion,
     endMotion,
@@ -678,6 +699,11 @@ ${proto} dport ${cutPort} counter drop
       rounds.some(r => r.expectedAtCommit !== undefined && r.expected !== r.expectedAtCommit),
       'At least one real result must distinguish historic and commit-time visibility');
   if (route.bridgeOffset) assert.ok(rounds.every(r => Math.abs(r.rangeM-100)<.12), 'both assigned players must finish 100 m apart');
+  const loadReceipts = await tab.evaluate('tag.loadReceipts(' + [last+1,hits.length+1].join(',') + ')');
+  for (const extra of loadReceipts) {
+    assert.deepEqual(extra.actions.filter(r => r <= last), rounds.map(r => r.revision));
+    assert.deepEqual(extra.hits,[...hits.map((r,i) => [r.revision,i+1]),[last+1,hits.length+1]]);
+  }
   const cutScoreObservations = route.peerGateway && await tab.evaluate(
       'tag.scoreTimes(' + [last+1,hits.length+1,last+1].join(',') + ')');
   const durable = JSON.parse(await readFile(journalFile, 'utf8'));
@@ -686,7 +712,7 @@ ${proto} dport ${cutPort} counter drop
   console.log(JSON.stringify({
     transport,
     subjects,
-    backgroundPlayers,
+    backgroundPlayers,loadReceipts,
     admissions:await tab.evaluate('tag.admissions()'),
     regionalEndpoints:route.peerGateway && {A:'127.0.0.1:'+route.wtPort,B:'127.0.0.1:'+route.wtPortB},
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},
