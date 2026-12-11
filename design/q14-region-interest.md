@@ -64,3 +64,26 @@ cargo build --release -p osage-paris-server --example corridor_replication
 python worlds/ville-paris/check-replication.py "$visit_manifest" "$junction_receipt" \
     target/release/examples/corridor_replication bench/out/corridor-baseline
 ```
+
+
+## Scoped state scheduling at 16,000 B/s
+
+The following four spatial trials ran on the same route and machine, with the same durations, 32 passers and three sessions. The Paris region used the scheduler from `27f7c68` at 16,000 B/s. Percentiles still refer to received state envelopes. Transform cadence counts distinct state ticks applied by the SDK to each passer’s transform and divides the total by the sum of actual visible times. The receipt retains per-passer counts and visible times, including passers with zero updates.
+
+| Link | Transport | Player 1 B/s | Player 2 B/s | Player 1 p95 state B/s | Player 2 p95 state B/s | Player 1 passer Hz | Player 2 passer Hz |
+|---|---|---:|---:|---:|---:|---:|---:|
+| local | WS | 15015 → 15275 | 15018 → 15275 | 15355 → 15545 | 15355 → 15545 | 7.30 → 7.26 | 7.30 → 7.26 |
+| local | WT | 15280 → 15411 | 15280 → 15410 | 15360 → 15545 | 15360 → 15545 | 7.49 → 7.28 | 7.49 → 7.28 |
+| s5 | WS | 15245 → 15206 | 15245 → 15181 | 15869 → 15545 | 16383 → 15545 | 7.54 → 7.14 | 7.53 → 7.13 |
+| s5 | WT | 14529 → 14630 | 14427 → 14632 | 15345 → 15545 | 15355 → 15545 | 7.26 → 6.78 | 7.21 → 6.78 |
+
+Fifteen of the sixteen player-phase p95 values met 16,000 B/s. On S5/WS, the second stationary player received 16,383 B/s at p95, 2.4% over budget. The moving players received 14.6–15.4 kB/s and travelled 59.61–59.94 m net. The observer retained the two global entities, recorded 101 B/s p95 in every phase and received zero passer updates. Eight values coalesced across all 12 scoped queues, with zero purges and zero queue drops. The S5/WT qdisc recorded 94 drops.
+
+| Link | Transport | Ticks, plateau → moving | Plateau p95 / p99 ms | Moving p95 / p99 ms |
+|---|---|---:|---:|---:|
+| local | WS | 586 → 589 | 14.60 / 31.70 | 13.55 / 31.79 |
+| local | WT | 596 → 595 | 6.50 / 15.22 | 10.16 / 23.75 |
+| s5 | WS | 595 → 586 | 6.22 / 10.38 | 10.48 / 22.34 |
+| s5 | WT | 577 → 578 | 19.68 / 48.66 | 14.85 / 36.33 |
+
+The local WS and S5/WT trials exceeded the 25 ms tick target at p99. The trials used three clients and shared CPUs, and provide no qualification for the four-dedicated-vCPU fixture. The candidate executable was built at `3f02589` (SHA-256 `4cc205934d57be3bbf065e9de1bdc72e4b24cd4a9efb727621989ab38dadd90a`). The complete comparative receipt has SHA-256 `18f1dd4bfeca2fb68794b82ab92a57a55d0cb467c3ef9296d9063dee9065cc9a`.
