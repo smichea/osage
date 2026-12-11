@@ -12,9 +12,12 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 from urllib.parse import urlsplit
+
+from courtyard_door_network import DoorNetwork
 
 HERE = Path(__file__).resolve().parent
 S5 = runpy.run_path(str(HERE / "visit/route/check-s5.py"))
@@ -31,14 +34,21 @@ def main():
     trial = parser.add_mutually_exclusive_group()
     trial.add_argument("--collision", choices=("page", "worker"), help="measure physical door contacts and region acknowledgements")
     trial.add_argument("--live-audio", action="store_true", help="capture the remote and local worklet outputs at the passage")
+    parser.add_argument("--s5", choices=("websocket", "webtransport"),
+                        help="impair two authenticated clients and cut only the visitor pressing against the leaf")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.s5 and not args.collision:
+        parser.error("--s5 requires --collision page or worker")
     if not args.inside:
         subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, __file__, *sys.argv[1:], "--inside"], check=True)
         return
     S5["isolate_network"]()
-    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    if args.s5:
+        S5["netem"]()
+    else:
+        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     args.output.mkdir(parents=True, exist_ok=True)
     assert args.manifest.stem == sha(args.manifest)
     files = json.loads(args.manifest.read_bytes())["files"]
@@ -47,6 +57,7 @@ def main():
     door_role = json.loads((store / files["door"]["path"]).read_bytes())
     assert acoustic["door_sha256"] == files["door"]["sha256"] and acoustic["door_id"] == door_role["id"]
     region_name = "courtyard"
+    network = DoorNetwork(S5, args.output, args.s5, args.server, args.manifest) if args.s5 else None
     with TemporaryDirectory() as stage, ExitStack() as stack:
         tmp = Path(stage)
         if args.live_audio or args.collision:
@@ -81,38 +92,59 @@ def main():
                                   env=dict(os.environ, OSAGE_VISIT_BUILT_ROOT=str(args.built_root)))
             S5["wait_http"](S5["SITE"]+"/route.html", host)
         ledger, journal = tmp / "ids", tmp / "door.json"
-        flags = [args.server, "--visit-manifest", args.manifest, "--content-url", S5["SITE"]+"/"]
+        server = args.server
+        if network:
+            server = tmp / "paris-server"
+            subprocess.run(["cp", "--reflink=auto", "--", args.server, server], check=True)
+            if network.report["server_sha256"] != sha(server):
+                raise RuntimeError("server changed during staging")
+        flags = [server, "--visit-manifest", args.manifest, "--content-url", S5["SITE"]+"/"]
         subprocess.run([*flags,"--create-entity-id-ledger",ledger,"1000","32"], check=True, capture_output=True)
+        bind = "0.0.0.0" if network else "127.0.0.1"
+        region_env = os.environ.copy()
+        if network:
+            region_env.update(RUST_LOG="info,osage_door_motion=trace,osage_server::gateway=info", NO_COLOR="1")
         region = S5["managed"](stack, args.output/"region.log", *flags, "--visit-fixed-walk", "--trust-dev-issuer",
                                "--entity-id-ledger", ledger, "--visit-door-store", journal, "--door-region", region_name,
-                               "--visit-bollard-store", tmp/"bollard.json", "--webtransport","off",
-                               "--listen", f"127.0.0.1:{S5['WS']}")
-        principals = ["courtyard-writer","courtyard-reader"]
+                               "--visit-bollard-store", tmp/"bollard.json", "--webtransport", f"{bind}:{S5['WT']}" if network else "off",
+                               "--listen", f"{bind}:{S5['WS']}", env=region_env)
+        if network:
+            network.ready(stack, region)
+        principals = ["courtyard-walker","courtyard-operator"] if network else ["courtyard-writer","courtyard-reader"]
         creds = [subprocess.check_output([args.built_root/"target/debug/osage-dev-credential",p,"A1","osage-paris","60"],
                                           text=True).strip() for p in principals]
         browser = S5["start_browser"](stack, args, tmp, "door",
                                       ["--mute-audio", "--disable-audio-output"] if args.live_audio else [])
         probe = HERE / "visit/route/check-courtyard-door.mjs"
         probe_sha = sha(probe)
-        subprocess.run(["node", probe, S5["DEBUGGER"], S5["SITE"], S5["GATEWAY"],args.manifest,args.output,region_name],
-                       timeout=360, check=True, env=dict(os.environ,OSAGE_SCOPE_CREDS=json.dumps(creds),OSAGE_DOOR_COLLISION=args.collision or "",OSAGE_LIVE_DOOR_AUDIO=str(args.built_root) if args.live_audio else ""))
+        env = dict(os.environ, OSAGE_SCOPE_CREDS=json.dumps(creds), OSAGE_DOOR_COLLISION=args.collision or "",
+                   OSAGE_LIVE_DOOR_AUDIO=str(args.built_root) if args.live_audio else "")
+        walker_gateway = network.gateway("walker") if network else S5["GATEWAY"]
+        probe_args = [S5["DEBUGGER"], S5["SITE"], walker_gateway, args.manifest, args.output, region_name]
+        if network:
+            env.update(OSAGE_DOOR_NETWORK=args.collision, OSAGE_DOOR_TRANSPORT=args.s5,
+                       OSAGE_OPERATOR_GATEWAY=network.gateway("operator"))
+            network.run(stack, probe, probe_args, env, journal)
+        else:
+            subprocess.run(["node", probe, *probe_args], timeout=360, check=True, env=env)
         assert region.poll() is None
         S5["stop_browser"](browser)
-        record = json.loads((args.output/"page-states.json").read_bytes())
+        record = json.loads((args.output / ("network-client.json" if network else "page-states.json")).read_bytes())
         persisted = json.loads(journal.read_bytes())
         assert bytes(persisted["manifest_sha256"]).hex()==args.manifest.stem and persisted["owner"]==region_name
         door = persisted["door"]
         final_revision = 6 if args.live_audio else (4 if args.collision else 2)
         assert str(door["identity"]["entity"])==record["entity"] and door["revision"]==final_revision and not door["open"]
-        assert list(door["writers"])==principals[:1]
-        incarnations = list(door["writers"][principals[0]].values())
+        principal = principals[1] if network else principals[0]
+        assert list(door["writers"])==[principal]
+        incarnations = list(door["writers"][principal].values())
         assert len(incarnations)==1
         assert [(r["sequence"],r["revision"],r["desired"],r["accepted"]) for r in incarnations[0]]==[
             (r,r,r%2==1,True) for r in range(1,final_revision+1)]
         (args.output/"journal.json").write_bytes(journal.read_bytes())
-        record.update(server_sha256=sha(args.server),journal_sha256=sha(journal),probe_sha256=probe_sha,
+        record.update(server_sha256=sha(server),journal_sha256=sha(journal),probe_sha256=probe_sha,
                       browser=subprocess.check_output([args.browser,"--version"],text=True).strip())
-        if args.collision:
+        if args.collision and not network:
             proof = json.loads((args.output / "door-contact.json").read_bytes())
             served = map(json.loads, (args.output / "live-served.ndjson").read_text().splitlines())
             assets = {row["path"]: row["sha256"] for row in served}
@@ -130,6 +162,12 @@ def main():
             record.update(audio_backend_flags=required_flags, live_audio_sha256=sha(args.output / "live-audio.json"),
                           live_bands_sha256=sha(args.output / "live-bands.json"))
         (args.output/"door-states.json").write_text(json.dumps(record,indent=2)+"\n")
+        if network:
+            region.terminate()
+            region.wait(timeout=5)
+            network.report.update(launcher_sha256=sha(Path(__file__)), s5_profile_sha256=sha(HERE / "visit/route/check-s5.py"))
+            network.finish(journal, args.output / "door-states.json", args.output / "region.log",
+                           args.output / "live-served.ndjson")
         print(f"Two clients confirmed door {record['entity']} through closed revision {final_revision}.")
 
 
