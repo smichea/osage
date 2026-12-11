@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[path = "late_gateway.rs"]
+mod late_gateway;
+
 use std::{
     fs,
     path::{Path, PathBuf},
