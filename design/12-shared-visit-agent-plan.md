@@ -76,7 +76,9 @@ Deliver one repeatable visit. A person opens grenelle-door from one client. A se
 
 ## Future study
 
-Review [zhoujingyu.com](https://zhoujingyu.com/) for work relevant to Osage.
+Jingyu Zhou's Neural Deformable Optimizer (NeDO) is a candidate for a client-side garment study. Its learned solver proposes successive vertex updates, leaving room to constrain penetration between iterations. The authors report 64.98 effective frames/s on their 45.4K-triangle, two-layer outfit. This is a result on their equipment and workload. [Researcher's site](https://zhoujingyu.com/) · [Project](https://zhoujingyu.com/nedo/) · [Paper, Table 4](https://zhoujingyu.com/nedo.pdf#page=18)
+
+Osage already has a small reproducible control. The marshal's 0.55 × 0.42 m flag uses 77 vertices and 120 triangles, attaches seven vertices along its staff and updates near cameras within 120 m. A future experiment can replay the same hand motion with one flag and then several visible flags. Measure attachment error, cloth/body intersections and incremental frame time over the current procedural wave before considering an animated garment. The shared visit's authoritative walker capsule and current network budget give separate controls. The external solver has not been benchmarked in Osage. [Current flag mesh and motion](../worlds/kart/native/src/crowd.rs)
 
 ## First study results, 11 December 2026
 
