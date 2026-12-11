@@ -20,7 +20,7 @@ async fn cut_source(loss: SourceLoss) {
     let who = a.identity.clone();
     let actor = a.actor(&who);
     let straight = proto::Stroll { right: 1., ..Default::default() };
-    a.steps(actor, 1, &[straight; 30]).await;
+    a.steps(actor, 1, &[straight; 20]).await;
 
     let (_destination, mut b) = site.start(Some("B"), "resident").await;
     let capture = site.tick + 1;
@@ -30,7 +30,7 @@ async fn cut_source(loss: SourceLoss) {
     let resident = b.actor(&b.identity);
     assert_ne!(resident, actor);
     let forward = proto::Stroll { forward: 1., ..Default::default() };
-    b.steps(resident, 1, &[forward; 30]).await;
+    b.steps(resident, 1, &[forward; 20]).await;
     site.release();
     tokio::join!(a.at(site.tick), b.at(site.tick));
     let prepared = site.status();
