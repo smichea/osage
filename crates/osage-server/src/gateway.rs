@@ -96,12 +96,14 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
         registry: Registry::default(),
         webtransport: endpoint.as_ref().map(|(_, advert)| advert.clone()),
     });
-    tokio::spawn(route(gateway.clone(), from_region));
     if let Some((endpoint, _)) = endpoint {
         tokio::spawn(webtransport::serve(endpoint, gateway.clone()));
     }
     tracing::info!(address = %listener.local_addr()?, "gateway listening (WebSocket)");
-    websocket::serve(listener, gateway).await
+    tokio::select! {
+        result = websocket::serve(listener, gateway.clone()) => result,
+        () = route(gateway.clone(), from_region) => Err(anyhow!("region link closed")),
+    }
 }
 
 /// Carries what the region sends to the sessions, in order.
@@ -109,7 +111,6 @@ async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGatew
     while let Some(message) = from_region.recv().await {
         gateway.router.lock().expect("router").deliver(message);
     }
-    tracing::error!("the region's link is closed");
 }
 
 impl Gateway {

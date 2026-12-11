@@ -16,6 +16,7 @@ mod gateway;
 mod identity;
 mod outbox;
 mod region;
+mod shared_tick;
 mod websocket;
 mod webtransport;
 pub mod world;
@@ -42,6 +43,8 @@ pub struct Config {
     pub tick_hz: u32,
     /// Pace the live region against absolute monotonic deadlines.
     pub absolute_region_deadlines: bool,
+    /// Read the inclusive released world tick from this operator-owned file.
+    pub region_tick_file: Option<PathBuf>,
     /// Corresponding Source of this server as it runs (AGPL section 13).
     pub source_url: String,
     /// Identity issuers this world trusts (D-013).
@@ -80,6 +83,7 @@ impl Default for Config {
             world_name: "osage-demo".to_owned(),
             tick_hz: 30,
             absolute_region_deadlines: false,
+            region_tick_file: None,
             source_url: "https://github.com/smichea/osage".to_owned(),
             trusted_issuers: Vec::new(),
             sanctioned: HashSet::new(),
@@ -114,8 +118,7 @@ pub fn serve_with_entity_ids(
 ) -> Result<()> {
     let (gateway, region) = osage_region_link::in_process();
     spawn_gateway(listener, config.clone(), gateway)?;
-    run_region_with_entity_ids(region, &config, world, ids);
-    Ok(())
+    run_configured_region(region, &config, world, ids)
 }
 
 /// The gateway alone, on a thread of its own, for the region at the other end
@@ -138,7 +141,8 @@ pub fn spawn_gateway(
 /// A region alone, running `world` on the calling thread until the process
 /// ends, for the gateway at the other end of `link`.
 pub fn run_region(link: osage_region_link::RegionEnd, tick_hz: u32, world: impl world::WorldModule) {
-    run_region_with_clock(link, tick_hz, world, false, world::EntityIds::default());
+    let schema = schema::Schema::new(&world);
+    region::app(link, tick_hz, schema, world, false, world::EntityIds::default()).run();
 }
 
 /// Run a separately hosted region with a supplied entity allocator and configured clock.
@@ -148,18 +152,24 @@ pub fn run_region_with_entity_ids(
     world: impl world::WorldModule,
     ids: world::EntityIds,
 ) {
-    run_region_with_clock(link, config.tick_hz, world, config.absolute_region_deadlines, ids);
+    run_configured_region(link, config, world, ids).expect("region stopped");
 }
 
-fn run_region_with_clock(
+fn run_configured_region(
     link: osage_region_link::RegionEnd,
-    tick_hz: u32,
+    config: &Config,
     world: impl world::WorldModule,
-    absolute: bool,
     ids: world::EntityIds,
-) {
+) -> Result<()> {
     let schema = schema::Schema::new(&world);
-    region::app(link, tick_hz, schema, world, absolute, ids).run();
+    let pace = config.absolute_region_deadlines && config.region_tick_file.is_none();
+    let mut app = region::app(link, config.tick_hz, schema, world, pace, ids);
+    if let Some(path) = &config.region_tick_file {
+        shared_tick::run(app, path, config.tick_hz)
+    } else {
+        app.run();
+        Ok(())
+    }
 }
 
 fn random_secret() -> Vec<u8> {
