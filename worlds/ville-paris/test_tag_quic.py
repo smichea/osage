@@ -1,14 +1,52 @@
 # SPDX-FileCopyrightText: The osage contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Regressions for the packet/range evidence used by check-tag-quic.py."""
+import json
 from pathlib import Path
 import runpy
 import unittest
+from tempfile import TemporaryDirectory
 
 audit = runpy.run_path(str(Path(__file__).with_name('check-tag-quic.py')))
 
 
 class QuicAudit(unittest.TestCase):
+    def test_regional_first_quinn_handle_is_scoped_to_the_actor_server(self):
+        def line(second, event):
+            return f'2026-01-01T00:00:{second:02d}Z {event}\n'
+        endpoints = {'A':'127.0.0.1:7879','B':'127.0.0.1:7881'}
+        def join(second, session, name):
+            return line(second,f'session joined session={session} who={name} transport="webtransport"')
+        def frame(second, handle):
+            return line(second,f'drive{{id={handle}}}: STREAM id=client bidirectional stream 1 off=0 len=8 fin=false')
+        with TemporaryDirectory() as tmp:
+            a = Path(tmp)/'server.log'
+            b = a.with_name('target-server.log')
+            actor = (line(0,'gateway listening (WebTransport) address='+endpoints['A']+' certificate=test')
+                     + join(1,1,'tag-wire-a') + frame(2,4) + line(6,'session left session=1')
+                     + join(7,2,'tag-wire-a'))
+            a.write_text(actor)
+            b.write_text(line(0,'gateway listening (WebTransport) address='+endpoints['B']+' certificate=test')
+                         + join(3,1,'tag-wire-b') + frame(3,4) + join(4,2,'guest-2'))
+            self.assertEqual(audit['server_trace'](a,endpoints)['handle'],4)
+            a.write_text(actor+frame(2,5))
+            with self.assertRaisesRegex(ValueError,'isolate one A game stream'):
+                audit['server_trace'](a,endpoints)
+
+    def test_regional_chromium_ready_source_must_belong_to_the_actor_endpoint(self):
+        regional = {'A':'127.0.0.1:7879','B':'127.0.0.1:7881'}
+        events = []
+        for n,region in enumerate(['B','A','B','A']):
+            source = {'id':100+n}
+            events.extend([dict(type=1,source=source,time=str(n*300)),
+                           dict(type=2,source=source,time=str(n*300),params={'peer_address':regional[region]})])
+        names = {'QUIC_SESSION_WEBTRANSPORT_SESSION_READY':1,'QUIC_SESSION_PACKET_RECEIVED':2}
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'netlog.json'
+            path.write_text(json.dumps(dict(events=events,constants=dict(logEventTypes=names))))
+            with self.assertRaisesRegex(ValueError,'NetLog endpoints'):
+                audit['client_trace'](path,regional)
+
     def test_refragmentation_and_fin_are_scoped_to_stream(self):
         events = {
             4: [(10, [(0, 8), (4, 8)], None), (11, [(8, 10)], 10),

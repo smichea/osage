@@ -600,6 +600,7 @@ ${proto} dport ${cutPort} counter drop
   console.log(JSON.stringify({
     transport,
     subjects,
+    regionalEndpoints:route.peerGateway && {A:'127.0.0.1:'+route.wtPort,B:'127.0.0.1:'+route.wtPortB},
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},
     walk,
     motion,

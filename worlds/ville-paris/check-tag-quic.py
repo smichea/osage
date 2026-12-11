@@ -73,9 +73,10 @@ def stream_repeats(events):
     return sorted(result, key=lambda r:r['at_ms'])
 
 
-def server_trace(path):
+def server_trace(path, endpoints=None):
     joins, leaves, streams = [], [], defaultdict(lambda:defaultdict(list))
-    for line in path.read_text().splitlines():
+    actor_log = path.read_text()
+    for line in actor_log.splitlines():
         found = QUINN_STREAM.search(line)
         joined = JOIN.search(line)
         left = LEAVE.search(line)
@@ -88,14 +89,40 @@ def server_trace(path):
             offset, length = int(off), int(size)
             streams[int(handle)][stream].append((t, [(offset, offset+length)], offset+length if fin=='true' else None))
         elif joined:
+            if endpoints and 'transport="webtransport"' not in line:
+                raise ValueError('Regional shooter admission must use WebTransport')
             joins.append((t, int(joined[1]), joined[2]))
         else:
             leaves.append((t, int(left[1])))
-    if len(joins) != 4 or [j[2] for j in joins[:2]] != ['tag-wire-a','tag-wire-b'] or joins[3][2] != 'tag-wire-a':
+    peer_start = None
+    if endpoints:
+        # Quinn handles and application session numbers are local to one process.
+        # B's log witnesses admissions only. Never merge its STREAM offsets with A's.
+        peer_log = path.with_name('target-server.log').read_text().splitlines()
+        peer_joins = []
+        for line in peer_log:
+            if found := JOIN.search(line):
+                if 'transport="webtransport"' not in line:
+                    raise ValueError('Regional target and observer must use WebTransport')
+                peer_joins.append((datetime.fromisoformat(line.split()[0]).timestamp()*1000, found[2]))
+        if ([j[2] for j in joins] != ['tag-wire-a','tag-wire-a'] or len(peer_joins) != 2 or
+            peer_joins[0][1] != 'tag-wire-b' or not re.fullmatch(r'guest-\d+',peer_joins[1][1]) or
+            not joins[0][0] < peer_joins[0][0] < peer_joins[1][0] < joins[1][0]):
+            raise ValueError('Expected A original and rejoining shooter, B authenticated target then observer')
+        if any(f'gateway listening (WebTransport) address={address} ' not in log for address,log in
+               [(endpoints['A'],actor_log),(endpoints['B'],'\n'.join(peer_log))]):
+            raise ValueError('Regional server traces disagree with the declared WebTransport endpoint')
+        peer_start = peer_joins[0][0]
+        if len({j[1] for j in joins}) != 2:
+            raise ValueError('Regional rejoin must be a distinct gateway session')
+    elif len(joins) != 4 or [j[2] for j in joins[:2]] != ['tag-wire-a','tag-wire-b'] or joins[3][2] != 'tag-wire-a':
         raise ValueError('Expected the original actor to connect alone, then the target, observer and actor rejoin')
     # The application stream first sends the actor's Welcome, after authenticating
     # it and before the JS barrier allows the target to connect.
-    handles = [h for h, values in streams.items() if values.get(GAME_STREAM) and values[GAME_STREAM][0][0] < joins[1][0]]
+    boundary = peer_start if endpoints else joins[1][0]
+    handles = [h for h, values in streams.items() if values.get(GAME_STREAM) and values[GAME_STREAM][0][0] < boundary]
+    if endpoints and len(handles) != 1:
+        raise ValueError('Could not isolate one A game stream before the target joined B')
     # A second connection can finish its QUIC handshake just before gateway INFO.
     # The earliest game stream must already exist well before the target entry.
     handles.sort(key=lambda h: streams[h][GAME_STREAM][0][0])
@@ -107,17 +134,29 @@ def server_trace(path):
     stop = next(t for t,session in leaves if session == joins[0][1])
     all_events = {s:[e for e in frames if e[0]<=stop] for s,frames in streams[handle].items()}
     events = [(t,ranges) for t,ranges,_ in all_events[GAME_STREAM]]
-    return dict(handle=handle, start_ms=events[0][0], end_ms=stop, repeats=stream_repeats(all_events), events=events)
+    return dict(handle=handle, session=joins[0][1], start_ms=events[0][0], end_ms=stop,
+                repeats=stream_repeats(all_events), events=events)
 
 
-def client_trace(path):
+def client_trace(path, regional=None, refusals=0):
     doc = json.loads(path.read_bytes())  # A truncated NetLog cannot support an absence claim.
     c = doc['constants']
     names = {v:k for k,v in c['logEventTypes'].items()}
     ready = [(e['source']['id'], int(e['time'])) for e in doc['events']
              if names[e['type']] == 'QUIC_SESSION_WEBTRANSPORT_SESSION_READY']
-    if len(ready) != 4 or len({s for s,_ in ready}) != 4 or ready[1][1]-ready[0][1] < 100:
-        raise ValueError('Expected four separate sessions led by the isolated first actor')
+    count = 4 + (refusals if regional else 0)
+    if len(ready) != count or len({s for s,_ in ready}) != count or ready[1][1]-ready[0][1] < 100:
+        raise ValueError('Unexpected WebTransport admissions or ambiguous first browser session')
+    expected_peer = regional['A'] if regional else '127.0.0.1:7879'
+    if regional:
+        addresses = defaultdict(set)
+        sources = {s for s,_ in ready}
+        for e in doc['events']:
+            if e['source']['id'] in sources and names[e['type']] == 'QUIC_SESSION_PACKET_RECEIVED':
+                addresses[e['source']['id']].add(e['params']['peer_address'])
+        endpoints = [addresses[s] for s,_ in ready]
+        if regional['A'] == regional['B'] or endpoints != [{regional['A']},{regional['B']},{regional['B']}] + [{regional['A']}]*(count-3):
+            raise ValueError('NetLog endpoints must identify shooter on A, both B sessions, then A rejoin(s)')
     source = ready[0][0]
     clock_offset = int(c['timeTickOffset'])
     pending, packets, acks, received, endpoints = defaultdict(list), [], [], [], set()
@@ -153,7 +192,7 @@ def client_trace(path):
                 packets.append(dict(time=sent, number=fields['packet_number'], kind=fields['transmission_type'],
                                     ranges=game))
             pending.clear()
-    if len(endpoints) != 1 or next(iter(endpoints))[1] != '127.0.0.1:7879' or not packets or not acks:
+    if len(endpoints) != 1 or next(iter(endpoints))[1] != expected_peer or not packets or not acks:
         raise ValueError('Missing isolated actor endpoint, 1-RTT packets or transport ACKs')
     return dict(source=source, endpoint=next(iter(endpoints)), packets=packets, acks=acks,
                 repeats=stream_repeats(all_streams), received=received)
@@ -195,15 +234,24 @@ def classify(row, client, server):
                 out.update(ack_delay_ms=delay, ack_adjusted_rtt_ms=round(adjusted,3),
                            # Integer-ms receive event and peer ACK-delay quantization.
                            conservative_excess_ms=round(row['actionMs']-(adjusted-2.),3))
-    out['eligible'] = (not server_repeat and not client_repeat and not retry_packets and not row['duplicate']
-                       and 'conservative_excess_ms' in out)
+    exclusions = []
+    if server_repeat: exclusions.append('server stream bytes or FIN repeated')
+    if client_repeat: exclusions.append('client stream bytes or FIN repeated')
+    if retry_packets: exclusions.append('client retransmission packet')
+    if row['duplicate']: exclusions.append('deliberate duplicate')
+    if len(candidates) != 1: exclusions.append('request packet not unique')
+    elif 'raw_ack_rtt_ms' not in out: exclusions.append('no matching ACK')
+    elif 'ack_adjusted_rtt_ms' not in out: exclusions.append('packet not largest in first matching ACK')
+    out['excluded_because'] = exclusions
+    out['eligible'] = not exclusions
     return out
 
 
 def audit(cell):
-    trial = json.loads((cell/'probe.log').read_text().splitlines()[0])
-    client = client_trace(cell/'netlog.json')
-    server = server_trace(cell/'server.log')
+    trial = json.loads((cell/'probe.log').read_text().splitlines()[-1])
+    endpoints = trial.get('regionalEndpoints')
+    client = client_trace(cell/'netlog.json', endpoints, trial['retry'].get('duplicateSessionRefusals',0))
+    server = server_trace(cell/'server.log', endpoints)
     rows = [classify(r,client,server) for r in sorted([*trial['rounds'],*trial.get('expiredDuringPlay',[])],
                                                       key=lambda r:r['sequence'])]
     # Independently cross-check the two endpoint identities with server STREAM
@@ -221,13 +269,24 @@ def audit(cell):
             matches += 1
     if matches < len(rows):
         raise ValueError('Insufficient cross-endpoint evidence')
+    late_server_repeats = [r for r in server['repeats'] if r['at_ms']>rows[-1]['end_unix_ms']]
+    if endpoints and not any(r['stream'] == GAME_STREAM for r in late_server_repeats):
+        raise ValueError('No repeated server game-stream bytes or FIN in the regional lost-reply control')
     qualified = [r for r in rows if r['eligible']]
-    return dict(source_hashes={name:digest(cell/name) for name in ('probe.log','netlog.json','server.log')},
-                actor_netlog_source=client['source'], actor_socket=client['endpoint'], quinn_handle=server['handle'],
+    sources = ['probe.log','netlog.json','server.log']
+    if endpoints:
+        sources.append('target-server.log')
+    return dict(source_hashes={name:digest(cell/name) for name in sources}, regional_endpoints=endpoints,
+                actor_gateway_session=server['session'], actor_netlog_source=client['source'], actor_socket=client['endpoint'], quinn_handle=server['handle'],
                 matched_server_to_client_ranges=matches, guard_ms=GUARD_MS,
                 server_repeated_frames=len(server['repeats']), client_repeated_packets=len(client['repeats']),
-                late_server_repeats=[r for r in server['repeats'] if r['at_ms']>rows[-1]['end_unix_ms']],
+                late_server_repeats=late_server_repeats,
                 rows=rows, summary=dict(attempts=len(rows), eligible=len(qualified),
+                    exclusions={reason:sum(reason in r['excluded_because'] for r in rows) for reason in
+                                sorted({reason for r in rows for reason in r['excluded_because']})},
+                    eligible_accepted=sum(r['status'] == 1 for r in qualified),
+                    eligible_accepted_paired_excess_p95_ms=q95(
+                        [r['conservative_excess_ms'] for r in qualified if r['status'] == 1]),
                     retransmitted_stream_intervals=sum(bool(r['server_repeats'] or r['client_repeats']) for r in rows),
                     not_precisely_attributable_rtt=sum('ack_adjusted_rtt_ms' not in r for r in rows),
                     eligible_action_p95_ms=q95([r['action_ms'] for r in qualified]),

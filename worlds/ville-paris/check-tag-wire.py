@@ -126,7 +126,7 @@ def start_clock(stack, clock):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, env):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace):
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
         sides.append(('B', PEER_WS, PEER_WT))
@@ -140,6 +140,10 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
             config = ['--visit-fixed-walk', '--region-tick-file', clock, '--entity-id-ledger', ids,
                       '--visit-tag-history', score.with_suffix('.frames'), '--visit-tag-region', region,
                       '--visit-tag-peer', 'B' if region == 'A' else 'A', '--visit-tag-gate-region', 'B']
+        env = dict(os.environ)
+        if trace:
+            env['RUST_LOG'] = ('info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
+                               if region == 'A' else 'info')
         proc = NETWORK['managed'](stack, directory/('server.log' if region == 'A' else 'target-server.log'),
             server, '--visit-manifest', manifest, '--content-url', site+'/', '--visit-tag-course', course,
             '--visit-tag-store', score, '--trust-dev-issuer', '--listen', f'127.0.0.1:{ws}',
@@ -202,10 +206,7 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    region_env = dict(os.environ)
-                    if trace:
-                        region_env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
-                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,region_env)
+                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ('tag-wire-a','tag-wire-b')]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -287,8 +288,8 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.route_view and not args.regional:
         parser.error('--route-view requires --regional')
-    if args.regional and args.quic_trace:
-        parser.error('--quic-trace currently decodes one server trace only')
+    if args.route_view and args.quic_trace:
+        parser.error('--quic-trace needs the timed SDK wire probe')
     if args.inside:
         for key in ('manifest','server','issuer','out','sdk_root','source'):
             setattr(args,key,getattr(args,key).resolve())
