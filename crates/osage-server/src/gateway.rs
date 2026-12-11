@@ -235,7 +235,7 @@ impl Gateway {
         };
         let identity = admission.identity().clone();
 
-        out.send(Delivery::automatic(self.welcome(session, &identity)))?;
+        out.send(Delivery::automatic(self.welcome(session, &identity, hello.capabilities.as_ref())))?;
         let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
             snapshot_tick_floor,
@@ -334,7 +334,12 @@ impl Gateway {
             .send(Delivery::automatic(ServerMessage { message: Some(server_message::Message::ActionResult(result)) }));
     }
 
-    fn welcome(&self, session: u64, identity: &Identity) -> ServerMessage {
+    fn welcome(
+        &self,
+        session: u64,
+        identity: &Identity,
+        caps: Option<&osage_proto::v0::Capabilities>,
+    ) -> ServerMessage {
         let world = WorldDescriptor {
             name: self.config.world_name.clone(),
             tick_rate_hz: self.tick_hz,
@@ -357,6 +362,7 @@ impl Gateway {
                 }),
                 server_time_us: now_us(),
                 world: Some(world),
+                suffix_components: osage_proto::suffix::negotiated(caps, &self.schemas),
                 schemas: Some(self.schemas.clone()),
             })),
         }

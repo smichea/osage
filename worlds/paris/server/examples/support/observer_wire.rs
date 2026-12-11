@@ -62,6 +62,7 @@ impl Audit {
             Some(Message::EntityEnter(e)) => self.count("enter", e.entity),
             Some(Message::EntityLeave(e)) => self.count("leave", e.entity),
             Some(Message::ComponentChanged(e)) => self.count("component", e.entity),
+            Some(Message::ComponentSuffix(e)) => self.count("component", e.entity),
             Some(Message::State(state)) => {
                 for value in &state.values {
                     self.count("state", value.entity);

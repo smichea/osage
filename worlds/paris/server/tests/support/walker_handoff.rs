@@ -104,9 +104,22 @@ struct Peer {
 
 impl Peer {
     async fn connect(process: &mut Region, address: std::net::SocketAddr, role: Role, principal: &str) -> Self {
+        Self::connect_with_suffix(process, address, role, principal, false).await
+    }
+
+    async fn connect_with_suffix(
+        process: &mut Region,
+        address: std::net::SocketAddr,
+        role: Role,
+        principal: &str,
+        compact: bool,
+    ) -> Self {
         let credential =
             TestIssuer::insecure_dev().issue("osage-paris", principal, Level::A1, Duration::from_secs(300)).unwrap();
-        let greeting = with_identity(hello("walker-handoff", "1", role, Tier::T1Minimal), &credential);
+        let mut greeting = with_identity(hello("walker-handoff", "1", role, Tier::T1Minimal), &credential);
+        if compact {
+            greeting.capabilities.as_mut().unwrap().suffix_components = vec!["paris.tag_display/1".into()];
+        }
         let session = timeout(Duration::from_secs(15), async {
             loop {
                 assert!(process.0.try_wait().unwrap().is_none(), "Paris region exited before SDK join");
@@ -120,6 +133,11 @@ impl Peer {
         .expect("gateway accepts the SDK while the shared tick is paused");
         let identity = session.welcome().identity.as_ref().unwrap().per_world_id.clone();
         let world = World::new(session.welcome());
+        if compact {
+            assert_eq!(session.welcome().suffix_components, [world.types().id("paris.tag_display/1").unwrap()]);
+        } else {
+            assert!(session.welcome().suffix_components.is_empty());
+        }
         let mut peer = Peer { session, world, identity };
         peer.ingress_barrier().await;
         peer

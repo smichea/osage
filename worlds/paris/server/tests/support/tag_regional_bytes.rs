@@ -119,6 +119,12 @@ impl Attribution {
             Packet::ComponentChanged(change) if change.component.is_some() && !change.removed => {
                 self.reliable.component(table, change.entity, change.component.as_ref().unwrap(), wire);
             }
+            Packet::ComponentSuffix(d) => {
+                let ty = &table.get(d.r#type).unwrap().name;
+                let row = self.reliable.entities.entry(d.entity).or_default().entry(ty.clone()).or_default();
+                add(row, "literal_prefix", d.prefix.len());
+                add(row, "suffix_envelope", wire - d.prefix.len());
+            }
             Packet::EntityEnter(enter) => {
                 let mut shared = wire;
                 for c in &enter.components {

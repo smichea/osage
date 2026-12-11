@@ -49,3 +49,13 @@ The Rust and TypeScript tests read the same serialized server messages. Each ste
 cargo test -p osage-sdk --test replica_trace
 npm test -w @osage/sdk
 ```
+
+### Optional reliable component suffixes
+
+A receiver can list reliable component names in `Hello.capabilities.suffix_components`. The gateway returns the chosen reliable type IDs in `Welcome.suffix_components` for that connection. An empty list in either direction retains absolute messages. The regional simulation continues to emit absolute component values.
+
+Each connection starts with an empty dictionary keyed by entity and negotiated type. Before every reliable `EntityEnter`, clear that entity’s dictionary, then remember eligible snapshot values in their transmitted order. Every snapshot stays absolute. Clear all entries for an `EntityLeave`, or the affected entry for a component removal. Only ordered reliable deliveries update the dictionary. A scoped gateway applies its output purges before computing suffixes. Volatile datagrams never establish a base.
+
+A `ComponentSuffix` stands for one ordinary component change. Append its positive `suffix_bytes` count of trailing bytes from the previous value to its literal `prefix` and store the reconstructed bytes. Readers process this on receipt, before frame selection or rendering. The sender uses this encoding only when its complete protobuf envelope is shorter. Differences anywhere in the current authoritative value, including a changed epoch, remain exact.
+
+Both endpoints retain at most 1,024 keys of up to 1,024 bytes each. Receiving a larger absolute value removes that key. With a full dictionary, update existing keys and skip new keys until space is available. A missing base, zero or excessive suffix size, or reconstructed size above 1,024 bytes ends the usable stream. A new connection negotiates and builds its own dictionary.

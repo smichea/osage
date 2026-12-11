@@ -13,7 +13,7 @@ out=$(realpath -m "$1")
 export OSAGE_ID_TEST_MANIFEST
 OSAGE_ID_TEST_MANIFEST=$(realpath -e "$2")
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-revision=$(git -C "$repo" rev-parse --verify "${3:-HEAD}^{commit}")
+revision=$(git -C "$repo" rev-parse --verify "${3:-6378a37}^{commit}")
 web_modules=$(realpath -e "${OSAGE_NODE_MODULES:-$repo/node_modules}")
 server_revision=027be88884116b669041341843de4538baa28d28
 mkdir "$out"

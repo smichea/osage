@@ -15,6 +15,7 @@ import {
   type Welcome,
 } from "./gen/osage/v0/protocol_pb.js";
 import { FrameReader, frame } from "./framing.js";
+import { ComponentBases } from "./suffix.js";
 
 /** Protocol version spoken by this SDK. */
 export const PROTOCOL_VERSION = "0.1";
@@ -87,7 +88,7 @@ export interface ReliableFrameTiming {
 }
 
 type FrameObserver = (message: ServerMessage, timing: ReliableFrameTiming) => void;
-type Deliver = (bytes: Uint8Array, timing?: Omit<ReliableFrameTiming, "decodedUnixMs">) => void;
+type Deliver = (bytes: Uint8Array, timing?: Omit<ReliableFrameTiming, "decodedUnixMs">, datagram?: boolean) => void;
 
 type Listener = (message: ServerMessage) => void;
 
@@ -106,17 +107,45 @@ export class Session {
   /** Messages received before the first listener, handed to it. */
   private pending: ServerMessage[] | undefined = [];
 
+  private readonly bases?: ComponentBases;
+  private invalid = false;
+  private pendingBytes = 0;
+
   constructor(
     private readonly link: Link,
     readonly welcome: Welcome,
-  ) {}
+  ) {
+    if (welcome.suffixComponents.length) this.bases = new ComponentBases(welcome.suffixComponents);
+  }
 
   get transport(): Transport {
     return this.link.transport;
   }
 
+  /** @internal A reliable decode failure invalidates every subsequent reference. */
+  invalidate(): void {
+    this.invalid = true;
+    this.pending = undefined;
+    this.link.close();
+  }
+
   /** @internal */
-  deliver(message: ServerMessage): void {
+  deliver(message: ServerMessage, wireBytes?: number): void {
+    if (this.invalid) return;
+    if (this.bases || message.message.case === "componentSuffix") {
+      try {
+        if (!this.bases) throw new Error("unrequested compact component");
+        if (this.pending) {
+          const suffix = message.message.case === "componentSuffix" ? message.message.value.suffixBytes : 0;
+          this.pendingBytes += 128 + (wireBytes ?? toBinary(ServerMessageSchema, message).length) + suffix;
+          if (this.pendingBytes > 4 * 1024 * 1024) throw new Error("compact reader backlog full");
+        }
+        message = this.bases.expand(message);
+      } catch {
+        this.invalidate();
+        return;
+      }
+    }
     if (this.pending) this.pending.push(message);
     for (const listener of this.listeners) listener(message);
   }
@@ -203,14 +232,29 @@ async function open(makeLink: (deliver: Deliver) => Promise<Link>, helloMessage:
   let session: Session | undefined;
   let settle!: { resolve: (session: Session) => void; reject: (error: Error) => void };
   const welcomed = new Promise<Session>((resolve, reject) => (settle = { resolve, reject }));
-  const link: Link = await makeLink((bytes, timing) => {
-    const message = fromBinary(ServerMessageSchema, bytes);
+  const link: Link = await makeLink((bytes, timing, datagram) => {
+    let message: ServerMessage;
+    try {
+      message = fromBinary(ServerMessageSchema, bytes);
+    } catch (error) {
+      if (datagram) return;
+      if (session) return session.invalidate();
+      link.close();
+      return settle.reject(error instanceof Error ? error : new Error("malformed Welcome"));
+    }
+    if (datagram && message.message.case !== "state") return;
     if (observe && timing) observe(message, { ...timing, decodedUnixMs: performance.timeOrigin + performance.now() });
-    if (session) return session.deliver(message);
+    if (session) return session.deliver(message, bytes.length);
     const first = message.message;
     // A datagram may overtake the Welcome on the stream; its state is of no use yet.
     if (first.case === "state") return;
     if (first.case === "welcome") {
+      const wanted = new Set(helloMessage.capabilities?.suffixComponents);
+      const allowed = first.value.schemas?.types.filter(t => !t.volatile && wanted.has(t.name)).map(t => t.id) ?? [];
+      if (first.value.suffixComponents.some(id => !allowed.includes(id))) {
+        link.close();
+        return settle.reject(new Error("unrequested compact component"));
+      }
       session = new Session(link, first.value);
       return settle.resolve(session);
     }
@@ -292,7 +336,7 @@ async function webTransportLink(endpoint: WebTransportEndpoint, deliver: Deliver
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      deliver(value);
+      deliver(value, undefined, true);
     }
   })().catch(() => {});
 

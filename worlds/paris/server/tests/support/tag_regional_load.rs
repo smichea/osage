@@ -28,6 +28,7 @@ struct SocketSample {
     first: u64,
     actor: Option<u64>,
     rotations: BTreeSet<[u32; 4]>,
+    deltas: usize,
     rows: Vec<Traffic>,
     attribution: bytes::Attribution,
 }
@@ -38,6 +39,7 @@ impl SocketSample {
             first,
             actor,
             rotations: BTreeSet::new(),
+            deltas: 0,
             rows: (0..TICKS).map(|_| Traffic::default()).collect(),
             attribution: Default::default(),
         }
@@ -52,6 +54,10 @@ impl SocketSample {
             return;
         };
         self.attribution.record(table, packet, wire);
+        if matches!(packet.message, Some(server_message::Message::ComponentSuffix(_))) {
+            self.deltas += 1;
+            row.display += wire as u64;
+        }
         match packet.message.as_ref() {
             Some(server_message::Message::State(s)) => {
                 row.state += wire as u64;
@@ -86,10 +92,16 @@ async fn frame(peer: &mut Peer, tick: u64, visible_players: usize, mut sample: O
     let ty = peer.world.types().id(DISPLAY).unwrap();
     timeout(Duration::from_secs(8), async {
         loop {
-            let (packet, wire) = peer.session.next_message_with_size().await.unwrap().expect("live SDK channel");
-            if let Some(sample) = sample.as_deref_mut() {
-                sample.receive(tick, peer.world.types(), &packet, wire);
-            }
+            let (packet, _) = peer
+                .session
+                .next_message_observed(|packet, wire| {
+                    if let Some(sample) = sample.as_deref_mut() {
+                        sample.receive(tick, peer.world.types(), packet, wire);
+                    }
+                })
+                .await
+                .unwrap()
+                .expect("live SDK channel");
             peer.world.apply(&packet);
             let mut observe = |id, c: &osage_sdk::v0::Component| {
                 if c.r#type != ty {
@@ -192,7 +204,7 @@ fn commands(axis: super::Vec2, first: u64, count: u64, turns: bool) -> Vec<proto
         .collect()
 }
 
-async fn population(scoped: bool, players: usize, turns: bool) -> Value {
+async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -> Value {
     let mut site = Trial::with_fixture(|root| crate::fixture_with_grid(root, 224, 20));
     let axis = course(&site);
     let mut sockets = Vec::new();
@@ -209,11 +221,13 @@ async fn population(scoped: bool, players: usize, turns: bool) -> Value {
         });
         for i in 0..=players / 2 {
             let observer = i == players / 2;
-            let peer = Peer::connect(
+            let compact = encoding == "all" || (encoding == "mixed" && (i % 2 == usize::from(label == "B")));
+            let peer = Peer::connect_with_suffix(
                 &mut region,
                 addr,
                 if observer { Role::Observer } else { Role::Player },
                 &format!("load-{label}-{i}"),
+                compact,
             )
             .await;
             sockets.push((peer, observer, label));
@@ -311,8 +325,10 @@ async fn population(scoped: bool, players: usize, turns: bool) -> Value {
                     (id, kind)
                 })
                 .collect();
+            let compact = !peer.session.welcome().suffix_components.is_empty();
+            assert_eq!(sample.deltas > 0, compact, "wire matches this session's negotiation");
             json!({
-                "controlled_actor": actor, "received_quaternion_bits": sample.rotations, "entities": entities, "wire_breakdown": sample.attribution,
+                "compact":compact,"suffix_messages":sample.deltas,"controlled_actor": actor, "received_quaternion_bits": sample.rotations, "entities": entities, "wire_breakdown": sample.attribution,
                 "region": region,
                 "role": if *observer { "observer" } else { "player" },
                 "expected_visible_players": visible(*observer),
@@ -343,10 +359,12 @@ async fn sdk_player_density_and_replication_cost() {
         Ok("1") => true,
         _ => panic!("OSAGE_REGIONAL_LOAD_TURNS must be 0 or 1"),
     };
+    let encoding = std::env::var("OSAGE_REGIONAL_LOAD_SUFFIX").unwrap_or_else(|_| "off".into());
+    assert!(matches!(encoding.as_str(), "all" | "off" | "mixed"));
     let mut cells = Vec::new();
     for scoped in [false, true] {
         for players in [2, 8, 16] {
-            let cell = population(scoped, players, turns).await;
+            let cell = population(scoped, players, turns, &encoding).await;
             eprintln!(
                 "{} · {} players: {} reliable B/tick",
                 cell["scope"], players, cell["all_reliable_bytes_per_tick"]["mean"]
@@ -354,7 +372,7 @@ async fn sdk_player_density_and_replication_cost() {
             cells.push(cell);
         }
     }
-    let report = json!({"version":2,"turn_every_eight_ticks":turns,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
+    let report = json!({"version":3,"suffix_encoding":encoding,"turn_every_eight_ticks":turns,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
     if let Some(path) = std::env::var_os("OSAGE_REGIONAL_LOAD_REPORT") {
         fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     } else {

@@ -49,6 +49,7 @@ pub fn hello(implementation: &str, version: &str, role: Role, tier: Tier) -> Hel
             tier: tier.into(),
             max_datagram_size: 0,
             snapshot_tick_floor: true,
+            suffix_components: Vec::new(),
             content_kinds: vec!["builtin".to_owned()],
         }),
         credentials: Some(Credentials { credential: Some(credentials::Credential::Anonymous(Anonymous {})) }),
@@ -193,7 +194,11 @@ pub struct Session {
 pub struct SessionSender(Sender);
 
 /// Receiving half of a [`Session`], see [`Session::split`].
-pub struct SessionReceiver(Receiver);
+pub struct SessionReceiver {
+    receiver: Receiver,
+    bases: osage_proto::suffix::Bases,
+    failed: bool,
+}
 
 enum Sender {
     WebSocket(SplitSink<Socket, Message>),
@@ -270,7 +275,8 @@ pub async fn connect_websocket(url: &str, hello: Hello) -> Result<Session> {
     let (socket, _) =
         connect_async_with_config(url, None, true).await.with_context(|| format!("connecting to {url}"))?;
     let (sink, stream) = socket.split();
-    let (sender, receiver) = (SessionSender(Sender::WebSocket(sink)), SessionReceiver(Receiver::WebSocket(stream)));
+    let (sender, receiver) =
+        (SessionSender(Sender::WebSocket(sink)), SessionReceiver::new(Receiver::WebSocket(stream)));
     handshake(sender, receiver, hello).await
 }
 
@@ -290,15 +296,27 @@ pub async fn connect_webtransport(endpoint: &WebTransportEndpoint, hello: Hello)
     let datagrams = Arc::new(AtomicU64::new(0));
     let task = tokio::spawn(receive_webtransport(connection.clone(), recv, to_receiver, datagrams.clone()));
     let sender = SessionSender(Sender::WebTransport { stream, connection, _endpoint: client });
-    handshake(sender, SessionReceiver(Receiver::WebTransport { messages, task, datagrams }), hello).await
+    handshake(sender, SessionReceiver::new(Receiver::WebTransport { messages, task, datagrams }), hello).await
 }
 
 async fn handshake(mut sender: SessionSender, mut receiver: SessionReceiver, hello: Hello) -> Result<Session> {
+    let offered = hello.capabilities.clone();
     sender.send(client_message::Message::Hello(hello)).await?;
     loop {
         let first = receiver.next_message().await.ok_or_else(|| anyhow!("connection closed before Welcome"))??;
         return match first.message {
-            Some(server_message::Message::Welcome(welcome)) => Ok(Session { welcome, sender, receiver }),
+            Some(server_message::Message::Welcome(welcome)) => {
+                if !welcome.suffix_components.is_empty() {
+                    let schema = welcome.schemas.as_ref().context("suffix negotiation without a schema")?;
+                    let valid = osage_proto::suffix::negotiated(offered.as_ref(), schema);
+                    anyhow::ensure!(
+                        welcome.suffix_components.iter().all(|id| valid.contains(id)),
+                        "unrequested compact component"
+                    );
+                    receiver.bases = osage_proto::suffix::Bases::new(&welcome.suffix_components);
+                }
+                Ok(Session { welcome, sender, receiver })
+            }
             Some(server_message::Message::Goodbye(goodbye)) => {
                 Err(Refused { reason: goodbye.reason(), detail: goodbye.detail }.into())
             }
@@ -341,7 +359,8 @@ async fn receive_webtransport(
             }
             datagram = connection.receive_datagram() => {
                 let Ok(datagram) = datagram else { continue };
-                if let Ok(message) = decode_received(&datagram.payload()) {
+                if let Ok(message) = decode_received(&datagram.payload())
+                    && matches!(message.0.message, Some(server_message::Message::State(_))) {
                     datagrams.fetch_add(1, Ordering::Relaxed);
                     let _ = to_receiver.try_send(Ok(message));
                 }
@@ -371,6 +390,14 @@ impl Session {
     /// Returns the message and the actual protobuf payload length, excluding transport framing.
     pub async fn next_message_with_size(&mut self) -> Option<Result<(ServerMessage, usize)>> {
         self.receiver.next_message_with_size().await
+    }
+
+    /// Observe the original wire envelope before optional reliable component reconstruction.
+    pub async fn next_message_observed(
+        &mut self,
+        observe: impl FnOnce(&ServerMessage, usize),
+    ) -> Option<Result<(ServerMessage, usize)>> {
+        self.receiver.next_message_observed(observe).await
     }
 
     pub async fn send(&mut self, message: client_message::Message) -> Result<()> {
@@ -411,6 +438,10 @@ impl SessionSender {
 }
 
 impl SessionReceiver {
+    fn new(receiver: Receiver) -> Self {
+        Self { receiver, bases: Default::default(), failed: false }
+    }
+
     /// Next message from the gateway; `None` once the connection is closed.
     pub async fn next_message(&mut self) -> Option<Result<ServerMessage>> {
         self.next_message_with_size().await.map(|result| result.map(|(message, _)| message))
@@ -418,7 +449,27 @@ impl SessionReceiver {
 
     /// Returns the message and the actual protobuf payload length, excluding transport framing.
     pub async fn next_message_with_size(&mut self) -> Option<Result<(ServerMessage, usize)>> {
-        match &mut self.0 {
+        self.next_message_observed(|_, _| {}).await
+    }
+
+    async fn next_message_observed(
+        &mut self,
+        observe: impl FnOnce(&ServerMessage, usize),
+    ) -> Option<Result<(ServerMessage, usize)>> {
+        if self.failed {
+            return None;
+        }
+        let result = self.next_wire().await?.and_then(|(mut packet, size)| {
+            observe(&packet, size);
+            self.bases.decode(&mut packet).map_err(anyhow::Error::msg)?;
+            Ok((packet, size))
+        });
+        self.failed = result.is_err();
+        Some(result)
+    }
+
+    async fn next_wire(&mut self) -> Option<Result<(ServerMessage, usize)>> {
+        match &mut self.receiver {
             Receiver::WebSocket(stream) => loop {
                 match stream.next().await? {
                     Ok(Message::Binary(bytes)) => return Some(decode_received(&bytes)),
@@ -433,7 +484,7 @@ impl SessionReceiver {
 
     /// Server messages received as datagrams so far (WebTransport only).
     pub fn datagrams(&self) -> u64 {
-        match &self.0 {
+        match &self.receiver {
             Receiver::WebSocket(_) => 0,
             Receiver::WebTransport { datagrams, .. } => datagrams.load(Ordering::Relaxed),
         }
@@ -454,6 +505,17 @@ fn from_hex(hex: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_malformed_reliable_frame_ends_the_reference_stream() {
+        let (tx, messages) = mpsc::channel(2);
+        let task = tokio::spawn(std::future::pending());
+        let mut receiver = SessionReceiver::new(Receiver::WebTransport { messages, task, datagrams: Arc::default() });
+        tx.send(decode_received(&[0xff])).await.unwrap();
+        tx.send(Ok((ServerMessage::default(), 0))).await.unwrap();
+        assert!(receiver.next_message().await.unwrap().is_err());
+        assert!(receiver.next_message().await.is_none());
+    }
 
     #[test]
     fn received_length_includes_unknown_fields_skipped_by_prost() {

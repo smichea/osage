@@ -101,7 +101,16 @@ pub(super) async fn check_late_snapshot(reader: &mut Peer, expected: &Snapshot, 
 
 #[tokio::test]
 async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
-    let mut t = TagTrial::configured(true).await;
+    check_scope_round_trip(false).await;
+}
+
+#[tokio::test]
+async fn compact_scope_reentry_restores_the_legacy_pose() {
+    check_scope_round_trip(true).await;
+}
+
+async fn check_scope_round_trip(compact: bool) {
+    let mut t = TagTrial::configured_reader(true, compact).await;
     let [_, target] = t.actors;
     let reference_target = t.reference_actors[1];
     let gate = gate_id(&t.b);
@@ -297,6 +306,15 @@ async fn a_held_neighbour_cannot_hold_each_new_walking_tick() {
 /// the sending region's absolute pose, including after the walker changes owner.
 #[tokio::test]
 async fn a_new_reader_gets_the_absolute_turn_of_a_held_walker_on_each_owner() {
+    check_late_owner_rotation(false).await;
+}
+
+#[tokio::test]
+async fn compact_reader_gets_the_absolute_turn_on_both_owners() {
+    check_late_owner_rotation(true).await;
+}
+
+async fn check_late_owner_rotation(compact: bool) {
     let mut t = TagTrial::new().await;
     let actor = t.actors[0];
     let mut received = Vec::new();
@@ -324,8 +342,14 @@ async fn a_new_reader_gets_the_absolute_turn_of_a_held_walker_on_each_owner() {
 
         let tick = t.site.tick;
         assert!(capture_at(&mut t.b, tick).await);
-        let mut late =
-            Peer::connect(&mut t.b_process, t.b_address, Role::Observer, &format!("late-turn-{index}")).await;
+        let mut late = Peer::connect_with_suffix(
+            &mut t.b_process,
+            t.b_address,
+            Role::Observer,
+            &format!("late-turn-{index}"),
+            compact,
+        )
+        .await;
         t.advance(1).await;
         let actual = timeout(Duration::from_secs(5), async {
             loop {
@@ -348,4 +372,61 @@ async fn a_new_reader_gets_the_absolute_turn_of_a_held_walker_on_each_owner() {
         authoritative.push(Some(rotation));
     }
     assert_eq!(received, authoritative, "first snapshots before and after handoff need absolute quaternions");
+}
+
+/// Frozen or ordinary legacy SDK and opted-in TS SDK on the same actual gateway.
+#[tokio::test]
+#[ignore = "requires built packages/sdk-ts/dist and Node with WebSocket"]
+async fn mixed_typescript_readers_reconnect_on_the_same_gate() {
+    let mut t = TagTrial::new().await;
+    let directory = tempfile::tempdir().unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/experiments/suffix-readers.mjs");
+    let mut child = super::super::Region(
+        std::process::Command::new("node")
+            .arg(script)
+            .arg(format!("ws://{}", t.b_address))
+            .arg(directory.path())
+            .arg(t.actors[0].to_string())
+            .spawn()
+            .unwrap(),
+    );
+    for stage in 1..=2 {
+        let ready = directory.path().join(format!("ready-{stage}"));
+        timeout(Duration::from_secs(10), async {
+            while !ready.exists() {
+                assert!(child.0.try_wait().unwrap().is_none(), "Node SDK reader exited before handshake");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let actor = t.actors[0];
+        let first = 2 * stage - 1;
+        let heading = if stage == 1 { 0.93 } else { -0.47 };
+        let turn = [proto::Stroll { heading, ..Default::default() }; 2];
+        tokio::join!(t.a.steps(actor, first, &turn), t.ra.steps(t.reference_actors[0], first, &turn));
+        if stage == 2 {
+            let capture = t.site.tick + 1;
+            t.site.run("transfer-walker", &["A", "B", &actor.to_string(), &t.a.identity, &capture.to_string(), "1"]);
+            t.advance(1).await;
+            t.advance(1).await;
+            t.site.run("commit-walker", &[&(capture + 2).to_string(), "1"]);
+            t.advance(1).await;
+            assert_eq!(t.site.status()["owner"], "B");
+        }
+        for _ in 0..7 {
+            t.advance(1).await;
+        }
+    }
+    let status = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(status) = child.0.try_wait().unwrap() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(status.success());
 }

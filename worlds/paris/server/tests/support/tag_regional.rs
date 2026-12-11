@@ -216,12 +216,16 @@ impl TagTrial {
     }
 
     async fn configured(scoped: bool) -> Self {
+        Self::configured_reader(scoped, false).await
+    }
+
+    async fn configured_reader(scoped: bool, compact: bool) -> Self {
         let site = Trial::with_fixture(|root| super::super::fixture_with_grid(root, 224, 20));
         let axis = course(&site);
         let (mut a_process, address_a) = launch_config(&site, "A", scoped);
         let (mut r_process, address_r) = launch_config(&site, "R", scoped);
         let (a, ra) = tokio::join!(
-            Peer::connect(&mut a_process, address_a, Role::Player, "left"),
+            Peer::connect_with_suffix(&mut a_process, address_a, Role::Player, "left", compact),
             Peer::connect(&mut r_process, address_r, Role::Player, "left")
         );
         let (mut b_process, address_b) = launch_config(&site, "B", scoped);

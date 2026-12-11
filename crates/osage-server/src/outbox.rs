@@ -25,7 +25,12 @@ pub(crate) enum Outbox {
     Scoped(Arc<Shared>, mpsc::Sender<()>),
 }
 
-pub(crate) enum Outgoing {
+pub(crate) struct Outgoing {
+    queue: OutputQueue,
+    suffix: osage_proto::suffix::Bases,
+}
+
+enum OutputQueue {
     Public(mpsc::UnboundedReceiver<Delivery>),
     Scoped(Arc<Shared>, mpsc::Receiver<()>),
 }
@@ -38,11 +43,11 @@ pub(crate) struct Shared {
 pub(crate) fn channel(scoped: bool) -> (Outbox, Outgoing) {
     if !scoped {
         let (tx, rx) = mpsc::unbounded_channel();
-        return (Outbox::Public(tx), Outgoing::Public(rx));
+        return (Outbox::Public(tx), Outgoing::new(OutputQueue::Public(rx)));
     }
     let state = Arc::new(Shared { state: Mutex::new(Queue::new(LIMIT)), overload: Notify::new() });
     let (tx, rx) = mpsc::channel(1);
-    (Outbox::Scoped(state.clone(), tx), Outgoing::Scoped(state, rx))
+    (Outbox::Scoped(state.clone(), tx), Outgoing::new(OutputQueue::Scoped(state, rx)))
 }
 
 impl Outbox {
@@ -99,7 +104,22 @@ impl Outbox {
 }
 
 impl Outgoing {
+    fn new(queue: OutputQueue) -> Self {
+        Self { queue, suffix: Default::default() }
+    }
+
     pub(crate) async fn recv(&mut self) -> Option<Delivery> {
+        let mut delivery = self.queue.recv().await?;
+        // Only this transport's surviving, ordered reliable deliveries can become references.
+        if let Delivery::Automatic(packet) = &mut delivery {
+            self.suffix.encode(packet);
+        }
+        Some(delivery)
+    }
+}
+
+impl OutputQueue {
+    async fn recv(&mut self) -> Option<Delivery> {
         match self {
             Self::Public(rx) => rx.recv().await,
             Self::Scoped(shared, rx) => loop {
@@ -412,6 +432,33 @@ mod tests {
             "fast_ticks=512 slow_ticks=1 peak_charged_bytes={} oldest_age_ms={} coalesced={} purged={}",
             q.peak, q.max_age_ms, q.coalesced, q.purged
         );
+    }
+
+    #[tokio::test]
+    async fn scoped_suffixes_reference_only_transport_visible_controls() {
+        let (tx, mut rx) = channel(true);
+        let send = |m| tx.send(Delivery::automatic(control(m))).unwrap();
+        let component = |value: &[u8]| Component { r#type: 2, value: value.to_vec() };
+        let snapshot = |v: &[u8]| {
+            Message::EntityEnter(EntityEnter { entity: 7, components: vec![component(v)], snapshot_tick: Some(9) })
+        };
+        let change = |v: &[u8]| {
+            Message::ComponentChanged(ComponentChanged { entity: 7, component: Some(component(v)), removed: false })
+        };
+        let leave = Message::EntityLeave(EntityLeave { entity: 7, reason: 1 });
+        let welcome = Message::Welcome(osage_proto::v0::Welcome { suffix_components: vec![2], ..Default::default() });
+        send(welcome);
+        rx.recv().await.unwrap();
+        send(snapshot(b"initial-value"));
+        send(change(b"first-value"));
+        send(leave.clone());
+        send(snapshot(b"new-reference"));
+        send(change(b"end-reference"));
+        let next = |d: Delivery| ServerMessage::from(d).message.unwrap();
+        assert_eq!(next(rx.recv().await.unwrap()), leave);
+        assert_eq!(next(rx.recv().await.unwrap()), snapshot(b"new-reference"));
+        let Message::ComponentSuffix(d) = next(rx.recv().await.unwrap()) else { panic!("expected compact change") };
+        assert_eq!((d.prefix, d.suffix_bytes), (b"end".to_vec(), 10));
     }
 
     #[test]

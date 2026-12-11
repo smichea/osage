@@ -42,6 +42,7 @@ message ServerMessage {
     ActionResult action_result = 7;
     // To device bridges only.
     DeviceCommand device_command = 8;
+    ComponentSuffix component_suffix = 9;
     Goodbye goodbye = 15;
   }
 }
@@ -78,6 +79,8 @@ message Capabilities {
   repeated string content_kinds = 3;
   // The client applies the optional inclusive floor on reliable EntityEnter snapshots.
   bool snapshot_tick_floor = 4;
+  // Names of reliable component types for which this reader can reconstruct ComponentSuffix.
+  repeated string suffix_components = 5;
 }
 
 message Anonymous {}
@@ -179,6 +182,8 @@ message Welcome {
   uint64 server_time_us = 4;
   WorldDescriptor world = 5;
   SchemaBundle schemas = 6;
+  // Subset of suffix_components accepted for this connection, as session-local type IDs.
+  repeated uint32 suffix_components = 7;
 }
 
 // ------------------------------------------------------------- replication
@@ -216,6 +221,15 @@ message ComponentChanged {
   uint64 entity = 1;
   Component component = 2;
   bool removed = 3;
+}
+
+// A reliable ComponentChanged encoded against the same entity and type on this stream.
+message ComponentSuffix {
+  uint64 entity = 1;
+  uint32 type = 2;
+  bytes prefix = 3;
+  // Append this many bytes from the end of the preceding absolute or reconstructed value.
+  uint32 suffix_bytes = 4;
 }
 
 message EntityComponent {
