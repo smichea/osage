@@ -1,0 +1,45 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Authoring the courtyard door for an acoustic comparison
+
+Run the recipe from the repository root. It resolves the original objects locally, verifies their content hashes, and writes both the input and output manifests to the destination store. The populated input has 53 roles. The new manifest replaces the `door` role and adds `doorAcoustics`, `doorAcousticsClosed` and `doorAcousticsOpen`.
+
+```sh
+bench=bench/out/agent-roadmap
+python3 worlds/ville-paris/bundle-door-acoustics.py \
+  "$bench"/grenelle-footstep-materials/dressed/manifests/d5a57cb274a5d18ca8a1fe611bbdcb57329c36cda3b9f68c4ff6d559eb0ea452.json \
+  "$bench"/grenelle-door-acoustics/store
+```
+
+The resulting manifest is `2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432`. Its `doorAcoustics` JSON links the input manifest, contact, visual, courtyard and door hashes, plus the replacement door hash. Its `profiles` entries name manifest roles containing glTF binary objects. The regional door keeps its logical ID `grenelle-door`. Run each visit with its own manifest-bound journal.
+
+## Measured fit and authored choices
+
+Building `BATIMENT0000000241922939` contains the visit's authored street-to-court passage. The final route segment gives its direction. The bottom edges of both full-height sidewalls in `collider/courtyard-passage` give the inner width, lowest common longitudinal station, and headroom. The threshold is 1.60 m inward from the start of the common wall run, leaving space for the two 1.50 m deep measurement volumes. They span the 2.00 m width and 2.75 m height of the passage. These volumes describe the local comparison inside the passage. Their dimensions do not model the entire courtyard or street. [Mapped courtyard and route](../../../knowledge/oracles/grenelle-route-geometry.md)
+
+The cook supplies a timber panel 1.910 m wide, 2.693 m high and 45 mm thick on the visual door. Local +X follows the closed leaf and +Z points into the court. The pivot is at (126.350, 0.132, 151.042) m, with a frame yaw of 138.581°. Opening rotates the leaf −90° about local Y. The panel, frame, pivot and material coefficients are authored additions. The visit collision mesh for walking retains its original hash.
+
+## Direct-path comparison
+
+The source and listener are 1.50 m above the floor and 1.05 m on each side of the shared room face. In both native object profiles, the room graph connects them through `grenelle-passage-portal`. The closed panel contributes a single two-triangle sheet at 1.05 m along the path. The open panel clears it. One acoustic surface represents transmission through the full thickness of the visual timber. A hard graph closure would instead eliminate the direct path and preclude a finite closed-door level.
+
+| Frequency | Authored energy transmission | Expected closed attenuation |
+| --- | ---: | ---: |
+| 250 Hz | 0.25 | 6.02 dB |
+| 1,000 Hz | 0.04 | 13.98 dB |
+| 4,000 Hz | 0.0025 | 26.02 dB |
+
+These are scene reference coefficients. No field recording or measurement of an actual timber panel enters the recipe. To inspect the intersection, run the native visitor on each profile from the output store.
+
+```sh
+store="$bench"/grenelle-door-acoustics/store
+for profile in 9792c7f8fabd54457a9fde43c98e5a1b9391c14afcec925c38478203157c0e63 \
+               a856b0e9b091ed2e7ef9b6c8d4b460cd6f9b2b9903686f45b14c5aa320d2c207
+do
+  target/release/ville-paris --scene "$store/objects/$profile.glb" --inspect-object \
+    --ray 124.939206,1.62,151.197501 126.328483,1.62,149.622728
+done
+```
+
+Both profiles return a connected 2.100 m room path. The first returns `grenelle-door-panel` in `ray.acoustic`, and the second returns an empty array.
