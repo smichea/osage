@@ -392,6 +392,21 @@ The historical window begins at the end of the last ordinary action and includes
 
 Run the regional score-stream command with `--score-reader-format off` or `mixed`. Use `python3 worlds/ville-paris/check-score-codec.py --compare ROOT` to verify the four named subdirectories and rebuild the comparison. Raw evidence is in `bench/out/agent-roadmap/regional-mixed-transport`. The four-cell comparison SHA-256 is `353ebe28bcd29148e173d6414cbbe0101894efbb5045843bf3ac83f424a2746b`. The server SHA-256 is `b94e45ea3bc0a92f9caf064095d114f4c75f4629725c0c596b8d9050a4eed0e2` and `session.js` is `7d6f86f61310f141d07a3153cc13440fb3a2e6fb982f4bc696cffb259b393812`. [Comparison and validation](../worlds/ville-paris/check-score-codec.py)
 
+#### Which missing bytes had Quinn already accepted when the score entered the queue?
+
+Two Grenelle S5 runs used the same instrumented server, SDK, Chromium and seven ordinary readers. Each delivered 48 points to the shooter, target and observer. Both recorded the retransmission witness and all three readers observed the recovered score at revision 97 after the shooter rejoined on a new connection. The writer recorded the end of its last completed reliable write and the end of its current offer under the same lock as the score enqueue. These offsets are local to the application stream on each connection. The receiver oracle located every earlier byte still missing just before Chromium observed a contiguous prefix through the score. [Per-session offset measurement](../crates/osage-server/src/gateway.rs) · [Write and gap audit](../worlds/ville-paris/check-score-write-prefix.py)
+
+| Reader format | Delayed observations / 144 | Final missing bytes already accepted / total | Previously established by guarded STREAM or write timing | Enqueues overlapping an open write / 144 |
+|---|---:|---:|---:|---:|
+| Absolute | 68 | 6,491 / 6,491 | 2,028 | 48 |
+| Mixed | 57 | 4,832 / 4,832 | 1,566 | 41 |
+
+All 11,323 final missing bytes lay below the completed-write boundary. Each affected observation contributes its own byte count. At 89 score enqueues the two writer bounds differed, by at most 48 bytes. Acceptance inside those intervals is unknown. No final hole intersected one. Assigning this score priority at enqueue on the same append-only stream could not move it ahead of the observed final holes. The measurement addresses that instant. Earlier scheduling at durable commit and delivery on independent streams require their own trials. A completed write establishes acceptance by wtransport/Quinn. The transport can still buffer, frame and retransmit those bytes before Chromium receives them.
+
+For the absolute run, the p95 commit-to-SDK brackets in milliseconds were 57.1–59.1 on the shooter, 136.8–138.8 on the target and 161.5–163.5 on the observer. For mixed they were 127.3–129.3, 163.1–165.1 and 110.2–112.2. There is one run per format. The direction varies among readers and the 144 observations share a run and score revisions. A latency effect cannot be estimated from these two cells.
+
+Append `--score-writer-bounds` to the regional WebTransport command above with each reader format. The local receipts under `bench/out/agent-roadmap/regional-independent-service/{off-1,mixed-1}/webtransport` include the gap, writer and guarded-priority JSON. The combined comparison SHA-256 is `10d58a2127bab156fc7e981dad6bea39ae6e8819e350d3b53c98c808ec77e121`. Server SHA-256 is `b423cae1bc61db2150720ea0120b541dcaa02b038121eb611ebc8fc0d8af39f9`, and the SDK retained `session.js` SHA-256 `7d6f86f61310f141d07a3153cc13440fb3a2e6fb982f4bc696cffb259b393812`.
+
 #### Received volatile traffic alongside reliable poses
 
 The same four Chromium NetLogs captured incoming QUIC DATAGRAM payload lengths on all seven original connections. The probe supplied the boundaries of the 96-action window. The audit identifies each original socket by its SDK admission, region endpoint and Chromium connection source. It moves each time boundary inward by 3 ms for the lower count and outward by 3 ms for the upper count. Rates use the measured duration of that cell's SDK window. The comparison is receive-side and excludes QUIC/UDP/IP headers, ACKs, control streams and uplink traffic. [Independent datagram audit](../worlds/ville-paris/check-score-datagrams.py)
