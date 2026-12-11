@@ -39,3 +39,22 @@ The structural and dressed versions cook independently to `ceb4c074…` and `a71
 The full physical outing through both riverbank stations measures 658.70 m. At 60 Hz the 28,402 eye positions have identical hashes in both variants. Accounting for travel between samples and the whole 16:9 near plane leaves at least 0.791 m to the static dressed geometry, including the entrance decorations. This trial covers the registered path. Dynamic pedestrian contacts and free exploration require their own measurements. [Camera clearance](s6-camera-clearance.md)
 
 In Chromium the final worker bundle `d8334645…` moved 2.060 m outbound and 2.093 m inbound during 90 isolated inputs each at the measured road seam. The test ran the original bundled controller in a module worker with an appended test message handler and no network reconciliation. The main-thread check repeated the two approaches and stopped at a one-metre barrier both when it formed part of the road mesh and when supplied separately. [Worker observation](route/check-courtyard-views.mjs) · [Main-thread wall controls](route/check-bridge-diagonal.mjs)
+
+## A pedestrian inside the courtyard
+
+The optional patrol variant keeps the dressed visit's geometry, appearance catalog, furniture, grid and ordering of all 32 regional pedestrians. It assigns the last patrol the 14.40 m segment from the street-side approach to the courtyard interior. The ordinary Paris region computes the path, avoidance and reversals. To observe a complete excursion, start a fresh region through the public WebSocket census example. The geometry check uses Shapely from the courtyard cook environment.
+
+```sh
+world=worlds/ville-paris
+out=bench/out/agent-roadmap/s6-courtyard-pedestrians
+patrol=$(python3 "$world/bundle-courtyard-patrol.py" "$dressed" "$out/dressed")
+cargo build --offline -p osage-paris-server --example district_population
+probe=${CARGO_TARGET_DIR:-target}/debug/examples/district_population
+"$probe" "$dressed" > "$out/control.json"
+"$probe" "$patrol" --track-patrol 31 23 > "$out/trace.json"
+python3 "$world/check-courtyard-patrol.py" "$patrol" "$dressed" "$out/control.json" "$out/trace.json" > "$out/patrol.json"
+```
+
+A public observer received the same 32 walker IDs, appearance seeds, body radii and content references in the two fresh regions. On `ecd13b19…` it saw actor 33 traverse the exterior footprint at tick 33 and enter the mapped inner ring at tick 237. After turning inside, the actor left the ring at tick 380 and returned to the street at tick 584. The 688 consecutive 30 Hz poses crossed the flat courtyard floor. Accounting for the whole 0.20 m radius and an extra 0.0477 m for travel between samples left at least 0.751 m to the support edge and 0.751 m to colliders in the 1.75 m body-height slab. These observations used an empty passage with an observer. The simulation may yield or steer around other people.
+
+Applying the same patrol recipe to the original sealed entrance `efa73dc0…` yields `a333df82…`. The region still moves the walker across the interior grid and the SDK still observes both crossings. Running the final check against this input rejects the excursion because its swept body intersects a wall (−0.248 m). Both source manifests remain available independently.

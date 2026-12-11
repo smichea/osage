@@ -23,13 +23,21 @@ struct Motion {
     max_displacement_m: f32,
 }
 
-async fn observe(path: &Path) -> Result<Value> {
+async fn observe(path: &Path, trace: Option<(usize, u64)>) -> Result<Value> {
     let visit = visit::load(path)?;
     let manifest: Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let header_path = manifest["files"]["walkHeader"]["path"].as_str().context("walk header")?;
     let root = path.parent().and_then(Path::parent).context("bundle root")?;
     let header: Value = serde_json::from_slice(&std::fs::read(root.join(header_path))?)?;
     let patrols = header["patrols"].as_array().context("requires explicit Grenelle patrols")?;
+    let trace_start: Option<[f32; 2]> = trace
+        .map(|(index, _)| -> Result<_> {
+            let patrol = patrols.get(index).context("trace patrol index out of range")?;
+            Ok(serde_json::from_value(patrol["ends"][0].clone())?)
+        })
+        .transpose()?;
+    let mut tracked = None;
+    let mut samples = Vec::new();
     let dir = tempfile::tempdir()?;
     let world = ParisWorld {
         walk: Arc::new(visit.walk),
@@ -50,7 +58,7 @@ async fn observe(path: &Path) -> Result<Value> {
     let mut replica = World::new(&welcome);
     let mut motion = BTreeMap::<u64, Motion>::new();
     // The echoed marker is ordered after admissions. Keep consuming motion during the observation.
-    let finished = tokio::time::sleep(Duration::from_secs(3));
+    let finished = tokio::time::sleep(Duration::from_secs(trace.map_or(3, |(_, seconds)| seconds)));
     tokio::pin!(finished);
     let mut marker_sent = false;
     loop {
@@ -82,6 +90,18 @@ async fn observe(path: &Path) -> Result<Value> {
                 ensure!(xyz.iter().all(|v| v.is_finite()), "nonfinite position");
                 let m =
                     motion.entry(entity).or_insert(Motion { first: (tick, xyz), last: tick, max_displacement_m: 0. });
+                if let Some([x, z]) = trace_start {
+                    if m.first.0 == tick && (xyz[0] - x).hypot(xyz[2] - z) < 0.5 {
+                        ensure!(tracked.is_none_or(|old| old == entity), "ambiguous patrol at trace start");
+                        tracked = Some(entity);
+                    }
+                    if tracked == Some(entity) {
+                        match samples.last() {
+                            Some((old, pose)) if *old == tick => ensure!(*pose == xyz, "conflicting poses at {tick}"),
+                            _ => samples.push((tick, xyz)),
+                        }
+                    }
+                }
                 m.last = tick;
                 m.max_displacement_m = m.max_displacement_m.max((xyz[0] - m.first.1[0]).hypot(xyz[2] - m.first.1[2]));
             }
@@ -118,16 +138,29 @@ async fn observe(path: &Path) -> Result<Value> {
         rows.len(),
         patrols.len()
     );
-    Ok(
-        json!({"manifest_sha256":visit::hex(&visit.digest),"declared_patrols":patrols.len(),"public_entities":replica.entities().count(),
-       "role":"observer","moving_pedestrians":rows,"vehicle_actors":0,"animal_actors":0}),
-    )
+    let mut report = json!({"manifest_sha256":visit::hex(&visit.digest),"declared_patrols":patrols.len(),"public_entities":replica.entities().count(),
+       "role":"observer","moving_pedestrians":rows,"vehicle_actors":0,"animal_actors":0});
+    if let Some((index, _)) = trace {
+        report["patrol_trace"] =
+            json!({"patrol_index":index,"actor":tracked.context("never sampled trace start")?,"samples":samples});
+    }
+    Ok(report)
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let path = std::env::args_os().nth(1).context("expected manifests/<digest>.json")?;
-    let report = tokio::time::timeout(Duration::from_secs(60), observe(Path::new(&path))).await??;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (path, trace) = match args.as_slice() {
+        [path] => (path, None),
+        [path, flag, index, duration] if flag == "--track-patrol" => {
+            let seconds = duration.parse()?;
+            ensure!((1..=300).contains(&seconds), "observation must last 1..300 seconds");
+            (path, Some((index.parse()?, seconds)))
+        }
+        _ => bail!("expected manifests/<digest>.json [--track-patrol INDEX SECONDS]"),
+    };
+    let timeout = Duration::from_secs(60 + trace.map_or(0, |(_, seconds)| seconds));
+    let report = tokio::time::timeout(timeout, observe(Path::new(path), trace)).await??;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
