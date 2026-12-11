@@ -110,14 +110,20 @@ pub fn in_process() -> (GatewayEnd, RegionEnd) {
 /// Only ordinary state may take the datagram path on a capable transport.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Delivery {
-    Automatic(ServerMessage),
+    Automatic(Box<ServerMessage>),
     ReliableState(StateDatagram),
+}
+
+impl Delivery {
+    pub fn automatic(message: ServerMessage) -> Self {
+        Self::Automatic(Box::new(message))
+    }
 }
 
 impl From<Delivery> for ServerMessage {
     fn from(delivery: Delivery) -> Self {
         match delivery {
-            Delivery::Automatic(message) => message,
+            Delivery::Automatic(message) => *message,
             Delivery::ReliableState(state) => Self { message: Some(server_message::Message::State(state)) },
         }
     }
@@ -149,7 +155,7 @@ impl<T: From<Delivery>> Route<T> {
         {
             enter.snapshot_tick = None;
         }
-        (self.out)(Delivery::Automatic(message).into());
+        (self.out)(Delivery::automatic(message).into());
     }
 }
 

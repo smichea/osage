@@ -155,13 +155,13 @@ impl Gateway {
             Ok(admission) => admission,
             Err(Refusal(reason, detail)) => {
                 tracing::info!(session, ?reason, %detail, "session refused");
-                out.send(Delivery::Automatic(goodbye(reason, detail)))?;
+                out.send(Delivery::automatic(goodbye(reason, detail)))?;
                 return Ok(());
             }
         };
         let identity = admission.identity().clone();
 
-        out.send(Delivery::Automatic(self.welcome(session, &identity)))?;
+        out.send(Delivery::automatic(self.welcome(session, &identity)))?;
         let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
             snapshot_tick_floor,
@@ -247,7 +247,7 @@ impl Gateway {
             }
         }
         let _ = out
-            .send(Delivery::Automatic(ServerMessage { message: Some(server_message::Message::ActionResult(result)) }));
+            .send(Delivery::automatic(ServerMessage { message: Some(server_message::Message::ActionResult(result)) }));
     }
 
     fn welcome(&self, session: u64, identity: &Identity) -> ServerMessage {
