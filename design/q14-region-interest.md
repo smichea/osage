@@ -134,3 +134,25 @@ OSAGE_PASSER_TRACE=1 python3 worlds/ville-paris/check-replication.py "$manifest"
 OSAGE_PASSER_HZ=60 OSAGE_PASSER_REPLAY=bench/out/passer-32/s5-wt-spatial.poses.json \
     cargo test -p osage-paris-native --bin paris corridor_pose_replay -- --ignored --nocapture
 ```
+
+
+## S5/WT tick CPU and scheduling on four logical CPUs
+
+A matched unpinned control and five fixed-affinity trials used the same release executable, 31 independent player sessions, one observer and 32 moving passers. The region held 65 replicated entities throughout every measured tick. Each run used a fresh S5 network namespace, three seconds of warm-up after the last join, then two 20-second phases. Pose tracing was disabled. The two figures in each table cell refer to the stationary and moving phases, respectively.
+
+| Trial | Observed ticks/s | Step wall p95 ms | Step wall p99 ms | Region and Bevy CPU p99 ms | Tick completion interval p99 ms |
+|---|---:|---:|---:|---:|---:|
+| Unpinned | 29.80 / 29.65 | 16.11 / 19.00 | 26.64 / 29.57 | 6.28 / 8.46 | 49.18 / 49.24 |
+| Fixed 1 | 29.85 / 29.75 | 14.44 / 16.47 | 21.25 / 25.40 | 5.94 / 6.68 | 47.20 / 50.85 |
+| Fixed 2 | 29.80 / 29.80 | 15.04 / 17.41 | 27.19 / 27.02 | 7.09 / 6.70 | 49.16 / 51.77 |
+| Fixed 3 | 29.85 / 29.65 | 13.63 / 15.59 | 20.24 / 22.20 | 5.88 / 6.62 | 44.21 / 47.54 |
+| Fixed 4 | 29.60 / 29.40 | 19.84 / 26.06 | 34.31 / 38.90 | 6.66 / 7.03 | 51.87 / 58.87 |
+| Fixed 5 | 29.75 / 29.60 | 19.18 / 21.98 | 30.46 / 39.74 | 6.31 / 6.40 | 50.59 / 56.76 |
+
+The fixed runs placed the region coordinator, four Bevy pool threads, gateway and four Tokio workers on CPUs 4–7 of a shared i5-1335U. The generator ran its 32 SDK sessions on a single event loop restricted to 0–3 and 8–11. The masks have no common physical core or SMT sibling. Across 430 inspections after admission, every observed kernel affinity and last-executed CPU matched its role. Linux exposed a 400–900 MHz powersave range on the four selected cores. Other users and host processes retained access to those cores.
+
+The region was configured for 30 Hz. The wall clock spans Bevy First to Last and excludes the pacing sleep. Tick completion intervals include this sleep and host scheduling. Linux per-thread `schedstat` deltas measure execution and runnable wait on the region coordinator and Bevy pools. Summed worker CPU can run in parallel, and summed worker waits can overlap each other and the coordinator. The gateway uses the server mask and is outside the Bevy CPU total. For each tick the receipt retains all counters together, including wall time spent reading them. The largest phase p99 for the reads was 0.28 ms.
+
+Of 5,941 fixed-affinity ticks, 106 took more than 25 ms. The wall p99 exceeded 25 ms in 7 of the ten phases. Taking the specific tick at the wall p99 of each phase, coordinator runnable wait was 1.35–16.44 ms and summed Bevy worker runnable wait was 17.23–54.43 ms. In the highest-p99 phase (fixed 5, movement), the 39.74 ms tick used 0.73 ms of coordinator CPU and 5.58 ms of worker CPU. Its coordinator accumulated 5.03 ms of runnable wait and the workers accumulated 54.43 ms in total. The remaining coordinator wall time includes blocking for worker completion. The four-dedicated-vCPU qualification with two 60 Hz physics substeps remains open.
+
+Reproduce both conditions with the same populated-corridor command and executable. Run an unpinned control with `--policy spatial --profile s5 --transport wt --players 31 --seconds 20 --profile-ticks`. For the repeated fixed trial add `--server-cpus 4-7 --client-cpus 0-3,8-11 --repetitions 5`. Use masks matching the host topology. The generator verifies every reported mask before saving a cell. The measured source is `55d00a7` and the executable SHA-256 is `ea992ccfddfd3b18e8e0856edee1beb72305235fe07c01039828ec697d157589`. Control receipt SHA-256 `ba84be96de802349b5f09146a22d4e8e938a304bed04fe760b829f4268ca94f5`. Fixed receipt SHA-256 `fa24c8800f4784ef3a9c9aac6fabd75a0fa1799abb86dbfcb22237540c634d45`.
