@@ -6,7 +6,10 @@ pub(crate) mod runtime;
 #[cfg(test)]
 mod tests;
 
-use crate::journal::{JournalFile, lock_file};
+use crate::{
+    handoff::WalkerCoordinator,
+    journal::{JournalFile, lock_file},
+};
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,6 +23,10 @@ use std::{
 
 const MAX_PENDING: usize = 128;
 const MAX_EVENTS: usize = 32;
+const OVERFLOW: &str = "contact observation window full";
+fn initial_epoch() -> u64 {
+    1
+}
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -98,18 +105,36 @@ struct Observation {
 struct Body {
     id: u64,
     owner: String,
+    #[serde(default)]
+    initial_owner: Option<String>,
+    #[serde(default = "initial_epoch")]
+    active_epoch: u64,
+    #[serde(default)]
+    active_since: u64,
+    #[serde(default)]
+    walker: Option<PathBuf>,
     body_epoch: u64,
     pending: VecDeque<Observation>,
     last: Option<Observation>,
 }
 impl Body {
     fn new(id: u64, owner: &str) -> Self {
-        Self { id, owner: owner.into(), body_epoch: 0, pending: VecDeque::new(), last: None }
+        Self {
+            id,
+            owner: owner.into(),
+            initial_owner: None,
+            active_epoch: 1,
+            active_since: 0,
+            walker: None,
+            body_epoch: 0,
+            pending: VecDeque::new(),
+            last: None,
+        }
     }
     fn next(&self, first: Stamp) -> io::Result<Stamp> {
         self.pending.back().or(self.last.as_ref()).map_or(Ok(first), |r| r.through.next())
     }
-    fn append(&mut self, first: Stamp, row: Observation) -> io::Result<bool> {
+    fn append(&mut self, first: Stamp, mut row: Observation) -> io::Result<bool> {
         let next = self.next(first)?;
         if row.from < next {
             let old =
@@ -128,18 +153,22 @@ impl Body {
                 return Err(invalid("stale walker owner epoch"));
             }
             self.body_epoch = *body_epoch;
-        } else if let Some(back) = self.pending.back_mut()
-            && back.generation == row.generation
+        }
+        if self.pending.len() >= MAX_PENDING {
+            // Preserve every sealed pose; reserve one compressible interval
+            // to acknowledge observations the bounded window cannot retain.
+            row.evidence = Evidence::Missing(OVERFLOW.into());
+        }
+        if matches!(&row.evidence, Evidence::Missing(_))
+            && let Some(back) = self.pending.back_mut()
             && back.evidence == row.evidence
+            && (back.generation == row.generation && back.owner == row.owner
+                || matches!(&row.evidence,Evidence::Missing(reason) if reason==OVERFLOW))
         {
             back.through = row.through;
+            back.owner = row.owner;
+            back.generation = row.generation;
             return Ok(true);
-        }
-        if self.pending.len() >= MAX_PENDING && matches!(row.evidence, Evidence::Pose { .. }) {
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, "contact sample window full"));
-        }
-        if self.pending.len() > MAX_PENDING {
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, "contact gap window full"));
         }
         self.pending.push_back(row);
         Ok(true)
@@ -164,6 +193,14 @@ pub(crate) struct Assignment {
     pub first_tick: u64,
 }
 
+// Constructed only after the walker journal attests this actor and tick.
+pub(crate) struct Authority {
+    pub region: String,
+    pub epoch: u64,
+    actor: u64,
+    tick: u64,
+    walker: PathBuf,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ContactEvent {
     pub event_id: String,
@@ -176,6 +213,8 @@ pub(crate) struct ContactEvent {
     pub solver_generation: u64,
     pub body_epochs: [u64; 2],
     pub generations: [u64; 2],
+    #[serde(default)]
+    pub owners: [String; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -212,7 +251,7 @@ impl Pair {
             .position(|body| body.id == actor && body.owner == region)
             .ok_or_else(|| invalid("contact observation from unassigned owner"))
     }
-    fn solve(&mut self, target: Stamp, generation: u64) -> io::Result<bool> {
+    fn solve(&mut self, target: Stamp, solver: &str, generation: u64) -> io::Result<bool> {
         let mut changed = false;
         while self.solved().is_none_or(|s| s < target) {
             let [Some(low), Some(high)] = self.bodies.each_ref().map(|b| b.pending.front()) else { break };
@@ -256,7 +295,8 @@ impl Pair {
                             tick: next.tick,
                             substep: next.substep,
                             revisions: view.revisions,
-                            solver: low.owner.clone(),
+                            solver: solver.into(),
+                            owners: [low.owner.clone(), high.owner.clone()],
                             solver_generation: generation,
                             body_epochs: [*ea, *eb],
                             generations: [low.generation, high.generation],
@@ -361,7 +401,9 @@ impl ContactStore {
         let _txn = file.transaction()?;
         let mut r = read(&file)?;
         if let Some(p) = &r.pair {
-            if p.first_tick == first_tick && p.bodies.each_ref().map(|b| (b.id, b.owner.as_str())) == selected {
+            if p.first_tick == first_tick
+                && p.bodies.each_ref().map(|b| (b.id, b.initial_owner.as_deref().unwrap_or(&b.owner))) == selected
+            {
                 return file.sync_directory();
             }
             return Err(invalid("different contact pair already assigned"));
@@ -429,6 +471,62 @@ impl ContactStore {
             first_tick: p.first_tick,
         }))
     }
+    pub(crate) fn certify(&self, walker: &WalkerCoordinator, actor: u64, tick: u64) -> io::Result<Option<Authority>> {
+        let (path, ledger, clock, manifest) = walker.contact_binding();
+        if ledger != self.binding.ledger || clock != self.binding.clock || manifest != self.binding.manifest {
+            return Err(invalid("contact walker belongs to a different clock, ledger or manifest"));
+        }
+        let Some((region, epoch)) = walker.contact_authority(actor, tick)? else { return Ok(None) };
+        let proof = Authority { region, epoch, actor, tick, walker: path.to_owned() };
+        self.bind_authority(&proof)?;
+        Ok(Some(proof))
+    }
+    fn bind_authority(&self, proof: &Authority) -> io::Result<()> {
+        let _txn = self.file.transaction()?;
+        let mut r = self.fenced()?;
+        let pair = r.pair.as_mut().ok_or_else(|| invalid("no assigned contact pair"))?;
+        let b =
+            pair.bodies.iter_mut().find(|b| b.id == proof.actor).ok_or_else(|| invalid("unassigned contact actor"))?;
+        if !r.members.contains_key(&proof.region)
+            || b.walker.as_ref().is_some_and(|path| path != &proof.walker)
+            || proof.epoch == 0
+            || (proof.epoch == b.active_epoch && proof.region != b.owner)
+            || (proof.epoch < b.active_epoch && proof.tick >= b.active_since)
+            || (proof.epoch > b.active_epoch && proof.tick < b.active_since)
+        {
+            return Err(invalid("conflicting walker contact authority"));
+        }
+        let mut changed = false;
+        if b.walker.is_none() {
+            b.walker = Some(proof.walker.clone());
+            changed = true;
+        }
+        if proof.epoch > b.active_epoch {
+            b.initial_owner.get_or_insert_with(|| b.owner.clone());
+            b.active_epoch = proof.epoch;
+            b.active_since = proof.tick;
+            b.owner = proof.region.clone();
+            changed = true;
+        }
+        if changed {
+            self.file.save(&r)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn observe_at(
+        &self,
+        proof: &Authority,
+        substep: u8,
+        namespace: [u8; 16],
+        feet: [f32; 3],
+        velocity: [f32; 3],
+        radius: f32,
+    ) -> io::Result<()> {
+        self.pose(proof.actor, proof.tick, substep, namespace, proof.epoch, feet, velocity, radius, Some(proof))
+    }
+    pub(crate) fn missing_at(&self, proof: &Authority, substep: u8, reason: &str) -> io::Result<()> {
+        self.unavailable(proof.actor, proof.tick, substep, reason, Some(proof))
+    }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe(
         &self,
@@ -441,6 +539,21 @@ impl ContactStore {
         velocity: [f32; 3],
         radius: f32,
     ) -> io::Result<()> {
+        self.pose(actor, tick, substep, namespace, body_epoch, feet, velocity, radius, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn pose(
+        &self,
+        actor: u64,
+        tick: u64,
+        substep: u8,
+        namespace: [u8; 16],
+        body_epoch: u64,
+        feet: [f32; 3],
+        velocity: [f32; 3],
+        radius: f32,
+        proof: Option<&Authority>,
+    ) -> io::Result<()> {
         if !radius.is_finite()
             || radius <= 0.0
             || radius * 2. > crate::walk::EYES
@@ -452,19 +565,49 @@ impl ContactStore {
             actor,
             Stamp::new(tick, substep)?,
             Evidence::Pose { namespace, body_epoch, feet, velocity, radius },
+            proof,
         )
     }
     pub(crate) fn missing(&self, actor: u64, tick: u64, substep: u8, reason: &str) -> io::Result<()> {
+        self.unavailable(actor, tick, substep, reason, None)
+    }
+    fn unavailable(
+        &self,
+        actor: u64,
+        tick: u64,
+        substep: u8,
+        reason: &str,
+        proof: Option<&Authority>,
+    ) -> io::Result<()> {
         if reason.is_empty() || reason.len() > 256 {
             return Err(invalid("invalid unavailable contact observation reason"));
         }
-        self.publish(actor, Stamp::new(tick, substep)?, Evidence::Missing(reason.into()))
+        self.publish(actor, Stamp::new(tick, substep)?, Evidence::Missing(reason.into()), proof)
     }
-    fn publish(&self, actor: u64, stamp: Stamp, evidence: Evidence) -> io::Result<()> {
+    fn publish(&self, actor: u64, stamp: Stamp, evidence: Evidence, proof: Option<&Authority>) -> io::Result<()> {
         let _txn = self.file.transaction()?;
         let mut r = self.fenced()?;
         let p = r.pair.as_mut().ok_or_else(|| invalid("no assigned contact pair"))?;
-        let index = p.local(actor, &self.region)?;
+        let index = if let Some(proof) = proof {
+            let index =
+                p.bodies.iter().position(|b| b.id == actor).ok_or_else(|| invalid("unassigned contact actor"))?;
+            let b = &p.bodies[index];
+            if proof.region != self.region
+                || proof.actor != actor
+                || proof.tick != stamp.tick
+                || b.walker.as_ref() != Some(&proof.walker)
+                || (proof.epoch != b.active_epoch && stamp.tick >= b.active_since)
+            {
+                return Err(invalid("wrong contact observation permit"));
+            }
+            index
+        } else {
+            let index = p.local(actor, &self.region)?;
+            if matches!(&evidence, Evidence::Pose { .. }) && p.bodies[index].walker.is_some() {
+                return Err(invalid("tracked walker pose requires an authority permit"));
+            }
+            index
+        };
         if let Evidence::Pose { namespace, .. } = &evidence {
             if p.namespace.is_some_and(|n| n != *namespace) {
                 return Err(invalid("different contact entity namespace"));
@@ -495,9 +638,12 @@ impl ContactStore {
             return Err(invalid("contact query precedes first tick"));
         }
         if p.bodies[0].owner != self.region {
-            return Err(invalid("contact solve from non-owner of smaller actor"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "contact solve from non-owner of smaller actor",
+            ));
         }
-        let changed = p.solve(target, self.generation)?;
+        let changed = p.solve(target, &self.region, self.generation)?;
         let done = p.solved().is_some_and(|s| s >= target);
         if changed {
             self.file.save(&r)?;
