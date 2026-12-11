@@ -16,7 +16,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-09 and 2026-11-10"
     title: osage design
-generated: { by: "claude-code/claude-fable-5-2", at: "2026-11-10T06:45:00Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:22:36Z" }
 ---
 
 # Problem
@@ -78,7 +78,7 @@ Rollback of the whole world on the client (as SuperTuxKart does) predicts contac
 
 `a_client_predicts_its_kart_exactly` in the kart world's tests: 600 steps with a drift and a wall, then server and client states compared for equality. Run by `cargo test -p osage-world-kart`.
 
-Paris applies the same rule to its walk grid. The client retains up to 48 steps, sends up to 24 consecutive steps starting with the oldest unacknowledged one, and integrates the same 60 Hz movement on both ends. At capacity the predictor holds its feet and keeps resending until an acknowledgement releases space. The authority retains elapsed-time credit up to the history bound and spends at most four steps per 30 Hz region tick to catch up after an interruption. A missing input stalls the queue. A mismatch corrects the capsule on the receiving frame, then the camera offset decays at 12 per second, snapping for offsets greater than a metre. Run `cargo test -p osage-world-paris walk_steps` for the deterministic delayed-collider trial and see the [Paris native client](/modules/paris-native.md) for the WebSocket and WebTransport oracle.
+Paris applies the same rule to its walk grid. The client retains up to 48 steps, sends up to 24 consecutive steps starting with the oldest unacknowledged one, and integrates the same 60 Hz movement on both ends. At capacity the Rust predictor holds its predicted feet, continues retransmitting the oldest batch and reconciles partial acknowledgements. It resumes numbering new input only after the authority acknowledges the final retained sequence. The normal Paris authority retains elapsed-time credit up to the history bound and spends at most four steps per 30 Hz region tick to catch up after an interruption. The visit’s optional fixed clock always advances the controlled body in two 60 Hz steps per region tick. A missing input stalls the queue. A mismatch corrects the capsule on the receiving frame, then the camera offset decays at 12 per second, snapping for offsets greater than a metre. Run `cargo test -p osage-world-paris walk_steps` for the deterministic delayed-collider trial and see the [Paris native client](/modules/paris-native.md) for the WebSocket and WebTransport oracle.
 
 # Reuse
 

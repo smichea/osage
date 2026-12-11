@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/paris/native
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, client, bevy, light]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-18T15:00:00Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:22:36Z" }
 ---
 
 # Purpose
@@ -74,7 +74,7 @@ Without the render cap, the three further WebSocket and three WebTransport windo
 
 # Invariants
 
-For a local player the announced `paris.walk_steps/1` and `paris.walk_pose/1` types enable fixed 60 Hz prediction. The native client replays unacknowledged strolls against the authoritative capsule and fades the resulting camera offset. An older server uses the existing 20 Hz stroll sender and metre-distance correction. The Rust SDK disables Nagle on the WebSocket input connection so a previous small frame's acknowledgement does not hold up the next step. [Prediction](/algorithms/exact-client-prediction.md)
+For a local player the announced `paris.walk_steps/1` and `paris.walk_pose/1` types enable fixed 60 Hz prediction. The native client replays unacknowledged strolls against the authoritative capsule and fades the resulting camera offset. Reaching 48 outstanding numbered steps suspends new predictions until the retained inputs are all acknowledged. The input clock continues retransmitting the oldest outstanding batch during that pause. An older server uses the existing 20 Hz stroll sender and metre-distance correction. The Rust SDK disables Nagle on the WebSocket input connection so a previous small frame's acknowledgement does not hold up the next step. [Prediction](/algorithms/exact-client-prediction.md)
 
 Run `python3 worlds/paris/server/tests/check-walk-s5.py` from a Linux checkout with user namespaces, nftables, iproute2 and the Rust dependencies installed. It builds the live test, then runs one walk per transport in a separate network namespace using the shared visit's S5 traffic-control profile. A headless SDK session uses the native predictor through the Paris gateway. The harness compares feet at the server's emission timestamp on the same host and at the acknowledged input sequence. A 500 ms delay in installing the client's wall collider exercises visual convergence separately. After the wall trial, a two-second link cut tests the capped input window and the return to walking on the same session. The synthetic straight street measures the walking controller; the full S3 population and the rendered native viewer have their own tests.
 

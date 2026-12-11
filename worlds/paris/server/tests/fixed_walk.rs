@@ -92,11 +92,19 @@ fn continuous_prediction_after_two_seconds_without_delivery() {
         let mut baseline = 0;
         let mut caught_up = None;
         let mut last = (0, 0.);
+        let mut frozen = 0;
+        let mut longest_pause = 0;
+        let mut previous = feet;
+        let mut saturated_sequence = 0;
+        let mut acked_saturation_at = None;
         // Ten warmup ticks, a two-second loss of all input, then three seconds of
-        // immediate delivery. The player keeps generating two 60 Hz inputs per tick.
+        // immediate delivery. The player keeps sampling its held input at 60 Hz.
         for tick in 0..160 {
             for _ in 0..2 {
-                prediction.advance(&grid, &mut feet, Stride { right: 1., ..Default::default() }, DT);
+                assert!(prediction.advance(&grid, &mut feet, Stride { right: 1., ..Default::default() }, DT));
+            }
+            if tick >= 70 && acked_saturation_at.is_none() {
+                assert_eq!(prediction.last_predicted(), saturated_sequence);
             }
             if !(10..70).contains(&tick) {
                 let (seq, packet) = prediction.packet().unwrap();
@@ -114,23 +122,35 @@ fn continuous_prediction_after_two_seconds_without_delivery() {
             }
             if tick == 69 {
                 assert_eq!(last.0, 48);
+                saturated_sequence = prediction.last_predicted();
             }
+            if tick >= 70 && pose.applied >= saturated_sequence {
+                acked_saturation_at.get_or_insert(tick - 69);
+            }
+            if tick >= 10 && (feet + prediction.visual_offset).distance(previous) < 0.0001 {
+                frozen += 1;
+                longest_pause = longest_pause.max(frozen);
+            } else {
+                frozen = 0;
+            }
+            previous = feet + prediction.visual_offset;
             if tick >= 70 && last.0 <= baseline {
                 caught_up.get_or_insert(tick - 69);
             }
         }
         println!(
-            "fixed={fixed} baseline={baseline} pending={} distance_m={:.5} recovery_ticks={caught_up:?}",
+            "fixed={fixed} initial_pending={baseline} final_pending={} final_distance_m={:.5} recovery_ticks={caught_up:?} saturation_acked_ticks={acked_saturation_at:?} longest_visible_pause_ticks={longest_pause}",
             last.0, last.1
         );
-        if fixed {
-            assert!(caught_up.is_none());
-            assert_eq!(last.0, 46);
-            assert!((last.1 - 46. * WALK * DT).abs() < 0.001);
-        } else {
-            assert!(caught_up.is_some_and(|ticks| ticks <= 24));
-            assert_eq!(last.0, baseline);
-            assert!((last.1 - baseline as f32 * WALK * DT).abs() < 0.001);
-        }
+        assert!(acked_saturation_at.is_some_and(|ticks| ticks <= 24));
+        assert!(caught_up.is_some_and(|ticks| ticks <= 24));
+        assert!(last.0 <= 1);
+        assert!((last.1 - last.0 as f32 * WALK * DT).abs() < 0.001);
+        assert!(longest_pause <= 60);
+        // Each retained sequence produced exactly one rightward step, also
+        // across the cut. A dropped or duplicated input changes this distance.
+        let issued = prediction.last_predicted();
+        assert!(issued > saturated_sequence);
+        assert!((feet.x - initial.x - issued as f32 * WALK * DT).abs() < 0.001);
     }
 }

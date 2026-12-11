@@ -88,6 +88,7 @@ impl Authority {
 pub struct Prediction {
     pending: VecDeque<Stride>,
     applied: u64,
+    draining: bool,
     accumulator: f32,
     pub visual_offset: Vec3,
     last_pose: Option<proto::WalkPose>,
@@ -104,9 +105,13 @@ impl Prediction {
         let mut send = false;
         while self.accumulator >= DT {
             self.accumulator -= DT;
-            if self.pending.len() < HISTORY {
+            if !self.draining {
                 *feet = walk.step(*feet, &input, DT);
                 self.pending.push_back(input);
+                // A fixed-step server consumes inputs at the same rate as this clock.
+                // After saturation, let it acknowledge this bounded history before
+                // allocating another sequence. packet() continues to offer the oldest.
+                self.draining = self.pending.len() == HISTORY;
             }
             send = true;
         }
@@ -141,6 +146,9 @@ impl Prediction {
         }
         let previous = *feet;
         self.pending.drain(..(snapshot.applied - self.applied) as usize);
+        if self.pending.is_empty() {
+            self.draining = false;
+        }
         self.applied = snapshot.applied;
         self.last_pose = Some(*snapshot);
         *feet = Vec3::new(snapshot.x, snapshot.y, snapshot.z);
