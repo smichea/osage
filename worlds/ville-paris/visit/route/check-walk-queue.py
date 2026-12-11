@@ -115,7 +115,11 @@ def measure(path, oracle, events, fixed):
         assert selected
         if fixed:
             assert all(t['calls']==2 and t['applied']<=2 for t in selected)
-        return dict(ticks=len(selected), commands_admitted=sum(t['enqueued'] for t in selected),
+        duration = (selected[-1]['end'] - selected[0]['end']) / 1000
+        return dict(ticks=len(selected), ticks_per_s=round((len(selected)-1)/duration, 2),
+                    unused_of_two_slots=sum(max(0, 2-t['applied']) for t in selected),
+                    ticks_applying_over_two=sum(t['applied']>2 for t in selected),
+                    commands_admitted=sum(t['enqueued'] for t in selected),
                     commands_applied=sum(t['applied'] for t in selected),
                     empty_ticks=sum(t['applied']==0 for t in selected),
                     arrivals_per_tick=stats([t['enqueued'] for t in selected]),

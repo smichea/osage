@@ -199,3 +199,41 @@ The live Rust gateway oracle then ran one player with a partial client collider 
 All four fixed trials acknowledged the saturated history, reached a zero final gap and agreed to the reporting precision at the same input sequence. Three of four failed the 0.10 m simultaneous p95 target before and after the cut. Draining resolves the persistent queue with a visible pause. Timely prediction on the fixed region remains open. The single-player headless trials measure controller samples and exclude GPU presentation. They also use a different street and population from the 31-player quay trial. Separate controls on the ordinary Paris region passed the existing S5 oracle on WS and WT. Ordinary motion p95 measured 0.07000 and 0.09333 m, and both ended with a zero gap.
 
 Reproduce with `python3 worlds/paris/server/tests/check-walk-s5.py --fixed-walk`, or pass `--binary PATH` to reuse a built Rust test executable. The measured release executable has SHA-256 `7aba85c28aa7fb3d259d0374fdc73a04f56241a8b0907235cb615113b8ffa2f1`. The ordinary Paris region remains selectable by omitting `--fixed-walk`.
+
+### Where the pre-cut fixed-clock delay accumulates
+
+Two matched pairs ran the same browser, public manifest, split content origin, spatial interest, S5 configuration and release server on a shared host. The first pair ran the ordinary clock before fixed walk, the second reversed the order. Each server ran WS and WT. Only the region clock flag changed. The browser sent numbered neutral input while stationary for about 2.6 s before the first forward input. None of the following intervals includes the network blackout.
+
+The probe joins each numbered input to its first SDK submission, first gateway dispatch, acceptance by the Paris controller and actual application on the height grid. Submission to gateway includes browser transport, the S5 network and gateway decoding. Gateway to queue includes waiting for the region input poll. Queue wait ends as the controller finishes applying the input. For the subset of sequence numbers published in a state, the browser also records the region's emission timestamp before return transport. All clocks ran on the same machine. Fixed walk can publish the second substep's sequence without ever sending a state at the first one's sequence.
+
+| Clock and pair | Link | Commands ahead at first movement | First moving command age at application (ms) | First command queue wait (ms) | Median commands ahead during last 0.5 s idle / steady walk |
+|---|---|---:|---:|---:|---:|
+| Ordinary 1 | WS | 0 | 55.0 | 0.2 | 1 / 1 |
+| Ordinary 1 | WT | 0 | 68.0 | 0.2 | 2 / 1 |
+| Fixed 1 | WS | 4 | 122.8 | 57.4 | 4 / 7 |
+| Fixed 1 | WT | 2 | 98.8 | 34.6 | 4 / 4 |
+| Fixed 2 | WS | 7 | 144.5 | 100.4 | 8 / 5 |
+| Fixed 2 | WT | 3 | 94.0 | 32.6 | 6 / 5 |
+| Ordinary 2 | WS | 0 | 105.3 | 0.1 | 2 / 1 |
+| Ordinary 2 | WT | 1 | 56.5 | 0.1 | 2 / 1 |
+
+Steady walking begins 0.5 s after the first moving input and ends at the cut. Latencies below are milliseconds. Individual stages use all matched commands (97–123 per cell). The last column uses the 40–58 published endpoint sequences. Medians of different stages and populations need not add.
+
+| Clock and pair | Link | SDK to gateway p50 | Gateway to queue p50 | Queue to application p50 | Application to state stamp p50 | SDK to state stamp p50 / p95 |
+|---|---|---:|---:|---:|---:|---:|
+| Ordinary 1 | WS | 41.4 | 16.3 | 0.1 | 0.4 | 52.0 / 80.3 |
+| Ordinary 1 | WT | 41.5 | 16.0 | 0.2 | 0.5 | 57.6 / 82.8 |
+| Fixed 1 | WS | 41.0 | 14.3 | 102.1 | 0.7 | 161.8 / 180.0 |
+| Fixed 1 | WT | 43.2 | 17.5 | 67.2 | 0.5 | 116.5 / 135.1 |
+| Fixed 2 | WS | 42.2 | 19.6 | 67.1 | 0.3 | 130.6 / 181.3 |
+| Fixed 2 | WT | 41.2 | 18.7 | 67.4 | 0.3 | 122.6 / 158.5 |
+| Ordinary 2 | WS | 43.8 | 16.9 | 0.1 | 0.5 | 60.9 / 87.3 |
+| Ordinary 2 | WT | 41.9 | 17.1 | 0.2 | 0.7 | 65.1 / 78.3 |
+
+The region received bursts of four to seven numbered neutral samples in one tick before movement. The four fixed cells still had three to seven pending at the final sampled tick before keydown. Every fixed tick in the measured service windows ran the controller twice and could consume at most two commands, even while local input continued at 60 Hz. The steady region rate was 29.36–29.76 ticks/s in the fixed cells. Input jitter, prior unused slots and differences between production and consumption rates can therefore leave several old commands ahead of the first moving one. The ordinary region used up to four accumulated credits and exceeded two commands on 9–27 ticks per steady window. All eight browsers finished within 1 mm of authority after key release. These measurements isolate controller delay for one walking browser. They do not qualify GPU presentation, the 32-session fixture or the 10 cm prediction target.
+
+A deterministic test removes the transport and host scheduling from this comparison. After three ticks without deliveries, six neutral inputs arrive together and then two moving inputs arrive every tick for a second. The fixed controller retains four queued inputs throughout that second and starts moving two region ticks later than the ordinary controller. Both apply all 66 inputs in sequence and finish at the same position. Reproduce with `cargo test -p osage-world-paris --lib an_idle_input_burst`.
+
+Set `RUST_LOG=info,osage_input_timing=trace` when running the browser `check-s5.py --prediction --split-content-origin --spatial-interest` command, once with `--fixed-walk` and once without it. Run `python3 worlds/ville-paris/visit/route/check-walk-queue.py OUTPUT` in each output directory. The diagnostic logs only numerical session, actor, tick and queue information. It does not change input acceptance, ordering or physics.
+
+Measured source `c72597c`, release server SHA-256 `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`. Raw receipt SHA-256 in run order: ordinary 1 `14a527d2cd4802a9a9ee57237484ba70d22f6d0417669b04d1997c68e4f67d18`, fixed 1 `8613a863e72d6301dd4af233c76692c48028c7372335f19668452a31b3958803`, fixed 2 `2918ed6374510291d9fcc0125e5ebe5120d063db1905c8141ae2841efba5cccc`, ordinary 2 `00bfb44adccb4ce2c438be1127c7bfdab26e62c42373877332b50c0e9ab5c6bb`.
