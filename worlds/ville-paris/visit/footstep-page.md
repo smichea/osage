@@ -38,3 +38,5 @@ An earlier fixture started walking while the GLB still loaded. With the previous
 ## Reconnecting inside the same document
 
 Add `--reconnect` to each invocation to destroy the admitted loopback TCP tuple after a partial stride. The route reconnects as the same principal: session 1 becomes session 2, and actor 1035 becomes 1036. The button stays active in the original document and the same single audio context. In the main predictor the first actor covered 0.443 m and the new actor covered 0.560 m in silence. Only the new actor's own 0.767 m crossing triggered a PCM onset. The worker recorded separate silent fragments of 0.397 and 0.513 m, then one onset bracketed by worker positions at 0.741 and 0.764 m. Each complete WAV had exactly one audible attack. The measured sockets, poses, thresholds and PCM are in `grenelle-footsteps/reconnect-{main,worker}-direct`.
+
+The mapped roadway, quay and limestone crossing has a separate [material and waveform trial](footstep-materials.md).

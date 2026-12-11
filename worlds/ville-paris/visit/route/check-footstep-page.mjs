@@ -81,7 +81,7 @@ async function watchMotion(){
   const cadence=FootstepCadence.prototype.advance,apply=World.prototype.apply,p=shoeProbe;
   FootstepCadence.prototype.advance=function(before,after,walking){
     const id=cadence.call(this,before,after,walking);
-    if(id)p.events.push({origin:'main',id,atUnixMs:performance.timeOrigin+performance.now(),at:[after.x,after.y,after.z]});
+    if(id)p.events.push({origin:'main',id,atUnixMs:performance.timeOrigin+performance.now(),pose:{x:after.x,y:after.y,z:after.z,support:after.support,grounded:after.grounded},material:this.material,speed:this.speed});
     return id;
   };
   let last;
@@ -97,7 +97,8 @@ async function watchMotion(){
   document.querySelector('#footstep-audio').addEventListener('click',e=>p.trustedClick=e.isTrusted,true);
 }
 
-const sender=workerStrikes();
+const materials=process.argv[7]==='--materials' ? await (await import('./footstep-materials.mjs')).materialTrial(process.argv[8],process.argv[9],out) : undefined;
+const sender=workerStrikes(materials?.breakpoint);
 const tab=await openTab(debug,sender.event),{call,evaluate,waitFor}=tab;
 const report={mode,runs:[]};
 async function mark(label){await evaluate('shoeProbe.mark('+JSON.stringify(label)+')');}
@@ -184,6 +185,7 @@ async function analyse(label){
   }
   const {motion,...summary}=data;
   report.runs.push(summary);await save();
+  if(materials)await materials.validate(data,raw);
 }
 try{
   await call('Page.enable');
@@ -191,14 +193,16 @@ try{
   await call('Page.addScriptToEvaluateOnNewDocument',{source:'('+recorder.toString()+')()'});
   const reconnect=process.argv[7]==='--reconnect';
   const stall=process.argv[7]==='--stall';
-  for(const label of (reconnect?['reconnect']:stall?['stall']:['fresh','rejoined'])){
+  for(const label of (materials?['materials']:reconnect?['reconnect']:stall?['stall']:['fresh','rejoined'])){
     await enter(tab,token,mode==='worker',site,gateway,undefined,watchMotion);
     await waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
+    if(materials)await materials.approach(tab);
     assert.equal(await evaluate("document.querySelector('#footstep-audio').getAttribute('aria-pressed')"),'false');
     await waitFor("!document.querySelector('#footstep-audio').disabled");
     await evaluate("document.querySelector('#footstep-audio').scrollIntoView({block:'center'});true");
     await click(tab,'#footstep-audio');await waitFor("shoeProbe.ready && document.querySelector('#footstep-audio').getAttribute('aria-pressed')==='true'");
     await evaluate('shoeProbe.timeOrigin=performance.timeOrigin');
+    if(materials){await materials.cross(tab,mark,analyse);break;}
     if(stall){
       await (await import('./footstep-stall.mjs')).checkStall({tab,mark,analyse,out});
       break;
@@ -212,7 +216,7 @@ try{
     await walkThrough(label==='fresh'?9.80:.80);await mark('end');await sleep(200);await analyse(label);
     if(label==='fresh'){await call('Page.navigate',{url:'about:blank'});await waitFor("location.href==='about:blank'");}
   }
-  if(!reconnect && !stall){
+  if(!reconnect && !stall && !materials){
     assert.notDeepEqual(report.runs[0].session,report.runs[1].session);
     assert.notEqual(report.runs[0].actor,report.runs[1].actor);
   }

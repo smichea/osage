@@ -30,6 +30,7 @@ def main():
         parser.add_argument(name, type=lambda s: Path(s).resolve())
     parser.add_argument("--mode", choices=("main", "worker"), required=True)
     variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--materials", action="store_true", help="cross both sides of the mapped courtyard paving")
     variant.add_argument("--stall", action="store_true", help="block the page while the worker walks and produces audio")
     variant.add_argument("--reconnect", action="store_true", help="cut the live WebSocket without reloading the page")
     parser.add_argument("--browser", default="chromium")
@@ -80,11 +81,13 @@ def main():
             helpers.append(probe.with_name("footstep-rejoin.mjs"))
         if args.stall:
             helpers.append(probe.with_name("footstep-stall.mjs"))
+        if args.materials:
+            helpers.append(probe.with_name("footstep-materials.mjs"))
         hashes = {file.name: digest(file.read_bytes()) for file in helpers}
         try:
             subprocess.run(["node", probe, TOOLS["DEBUGGER"], site, TOOLS["GATEWAY"], args.mode, args.output,
-                            *(["--reconnect"] if args.reconnect else ["--stall"] if args.stall else [])],
-                           check=True, timeout=155, env=dict(os.environ, OSAGE_FOOTSTEP_CREDENTIAL=credential))
+                            *(["--reconnect"] if args.reconnect else ["--stall"] if args.stall else ["--materials",args.manifest,args.built_root] if args.materials else [])],
+                           check=True, timeout=250 if args.materials else 155, env=dict(os.environ, OSAGE_FOOTSTEP_CREDENTIAL=credential))
         finally:
             (args.output / "served-scripts.json").write_text(json.dumps(deliveries, indent=2) + "\n")
         assert region.poll() is None
@@ -97,6 +100,11 @@ def main():
         receipt.update(server_sha256=digest(args.server.read_bytes()), manifest_sha256=digest(args.manifest.read_bytes()),
                        browser=subprocess.check_output([args.browser,"--version"],text=True).strip(),
                        probe_sha256=hashes[probe.name], harness_sha256=hashes, reconnect=args.reconnect, stall=args.stall, sources=[r for r in deliveries if r["path"].startswith(("/sound/", "/route/"))])
+        if args.materials:
+            samples = (args.output / "material-steps.json").read_bytes()
+            material = json.loads(samples)
+            assert {r["sha256"] for r in deliveries if r["path"] == "/sound/osage_sound_web.wasm"} == {material["wasmSha256"]}
+            receipt["material_steps_sha256"] = digest(samples)
         (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
         print(f"{args.mode}: independent PCM confirmed {sum(len(run['onsets']) for run in receipt['runs'])} strikes.")
 
