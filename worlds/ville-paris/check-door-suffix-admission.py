@@ -26,22 +26,6 @@ def digest(path):
 
 
 def log_events(path, actor, session):
-    suffix, restored_suffix = {}, {}
-    for w in writes:
-        predictor = w.get("predictor", {})
-        if predictor.get("packetIndex") == 2:
-            event = {
-                "id": w["id"],
-                "unix_ms": [w["atUnixMs"] + clock[0], w["doneUnixMs"] + clock[1]],
-            }
-            for n in range(int(w["first"]), int(w["last"]) + 1):
-                require(
-                    n > int(predictor["applied"]) + 24,
-                    "suffix offer inside its acknowledged prefix",
-                )
-                suffix.setdefault(n, event)
-                if event["unix_ms"][0] > removed[1]:
-                    restored_suffix.setdefault(n, event)
     queued, applied, gateway = {}, {}, []
     tail = 0
     with path.open() as f:
@@ -246,6 +230,22 @@ def reduce(folder):
         (anchor["unix_ns"] + times[op] - anchor[k]) / 1e6
         for op, k in (("remove_start_ns", "after_ns"), ("removed_ns", "before_ns"))
     ]
+    suffix, restored_suffix = {}, {}
+    for w in writes:
+        predictor = w.get("predictor", {})
+        if predictor.get("packetIndex") == 2:
+            event = {
+                "id": w["id"],
+                "unix_ms": [w["atUnixMs"] + clock[0], w["doneUnixMs"] + clock[1]],
+            }
+            for n in range(int(w["first"]), int(w["last"]) + 1):
+                require(
+                    n > int(predictor["applied"]) + 24,
+                    "suffix offer inside its acknowledged prefix",
+                )
+                suffix.setdefault(n, event)
+                if event["unix_ms"][0] > removed[1]:
+                    restored_suffix.setdefault(n, event)
     queued, applied, gateway = log_events(folder / "region.log", actor, session)
     gw_low, gw_high = gateway_bounds(
         gateway, writes, members, clock, writes[-1]["atUnixMs"] + clock[0]
