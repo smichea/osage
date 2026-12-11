@@ -5,7 +5,7 @@
 //! (D-136).
 //!
 //!     paris [ws://HOST:7878] [--tier T1..T4] [--street DIR] [--offline] [--fov DEGREES]
-//!           [--at X,Y,Z] [--heading DEGREES] [--shot FILE] [--film DIR SECONDS [--run]]
+//!           [--walk-trace FILE] [--at X,Y,Z] [--heading DEGREES] [--shot FILE] [--film DIR SECONDS [--run]]
 //!           [--plain] [--whole] [--cube-probes HOW_MANY] [--block-probes] [--ring] [--ring-cell METRES]
 //!
 //! The walker goes where the arrows say (Shift runs), looks where W A S D
@@ -33,6 +33,7 @@ mod light;
 mod look;
 mod net;
 mod street;
+mod walk_trace;
 mod walker;
 
 use std::path::PathBuf;
@@ -106,6 +107,7 @@ fn main() -> anyhow::Result<()> {
     let mut server = Some("ws://127.0.0.1:7878".to_owned());
     let mut tier = Tier::T2;
     let mut street: Option<PathBuf> = None;
+    let mut trace_path: Option<PathBuf> = None;
     let (mut shot_file, mut at, mut heading) = (None, None, 0.0f32);
     let mut fov = 70.0f32;
     let (mut plain, mut whole, mut cube_probes, mut run) = (false, false, osage_world_paris::tiles::PROBES, false);
@@ -116,6 +118,7 @@ fn main() -> anyhow::Result<()> {
         match arg.as_str() {
             "--tier" => tier = need(args.next(), "--tier T1..T4")?.parse().map_err(anyhow::Error::msg)?,
             "--street" => street = Some(need(args.next(), "--street needs a folder")?.into()),
+            "--walk-trace" => trace_path = Some(need(args.next(), "--walk-trace needs a JSONL file")?.into()),
             "--offline" => server = None,
             "--shot" => shot_file = Some(PathBuf::from(need(args.next(), "--shot needs a file")?)),
             "--at" => {
@@ -152,6 +155,9 @@ fn main() -> anyhow::Result<()> {
         &read(std::fs::read(street.join("walk.bin")), "walk.bin")?,
     )
     .map_err(anyhow::Error::msg)?;
+    if trace_path.is_some() {
+        eprintln!("paris: walk grid {} and {}", street.join("walk.json").display(), street.join("walk.bin").display());
+    }
     let shot = match shot_file {
         Some(file) => Some(Shot { file, eyes: need(at, "--shot needs --at X,Y,Z")?, heading }),
         None => None,
@@ -177,6 +183,16 @@ fn main() -> anyhow::Result<()> {
 
     let assets = AssetPlugin { file_path: root.to_string_lossy().into_owned(), ..default() };
     let mut app = App::new();
+    let street_path = std::fs::canonicalize(&options.street)?;
+    app.register_asset_source(
+        "street",
+        bevy::asset::io::AssetSourceBuilder::platform_default(&street_path.to_string_lossy(), None),
+    );
+    if let Some(path) = trace_path {
+        anyhow::ensure!(online, "--walk-trace needs a gateway");
+        app.insert_resource(walk_trace::WalkTrace::create(&path)?)
+            .add_systems(Update, walk_trace::frame.after(walker::Walking));
+    }
     if offscreen {
         // No window: the picture is drawn off screen.
         let windowless = WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() };

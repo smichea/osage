@@ -44,6 +44,22 @@ done
 python3 tools/animation/pedestrian-crowd.py "$out"
 ```
 
+## Mapped bridge and quay
+
+For a repeatable mapped receipt, build `cargo build -p osage-paris-server --bin paris-server --example walk_controller` and `cargo build -p osage-paris-native --bin paris`. The runner stages the visual and walk objects from the specified manifest after checking their SHA-256 digests. On Linux it creates an isolated S5 network namespace for each trial. The two clients join the ordinary gateway and independently use the same walk grid as the server.
+
+```bash
+runner=worlds/paris/server/tests/check-grenelle-walk.py
+python3 "$runner" --manifest "$manifest" --transport ws --mode headless \
+    --server target/debug/paris-server --client target/debug/examples/walk_controller --out "$receipt/headless-ws-1"
+c++ worlds/paris/server/tests/walk-key.cpp -lXtst -lX11 -o "$receipt/walk-key"
+# Run on a dedicated X display with XTest enabled.
+python3 "$runner" --manifest "$manifest" --transport wt --mode window --key "$receipt/walk-key" \
+    --server target/debug/paris-server --client target/debug/paris --out "$receipt/window-wt-1" --screenshot
+```
+
+The stepped Grenelle manifest `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c` uses visual `c5c5819a…`, walk header `e7a06e81…` and heights `463cc8b9…`. The approach runs from the gateway spawn. Ordinary walking begins at route distance 47 m, crosses the tablier/quay handoff at 52.937 m, stops near 54.06 m, then walks back across the handoff to 50.4 m. The receipt compares authoritative feet with the latest client frame at or before each server timestamp on the same host. It records both streams, the four phase markers and the qdisc counters. The phase p95 excludes the first 200 ms after each input change. At 60 Hz, three headless controller trials per transport gave 7.00–9.34 cm p95 during either moving phase and zero steady-state error at both stops. This SDK example supplies programmatic strides. Window trials send key events through XTest to the process owning the mapped window and capture the ordinary Bevy controller.
+
 # Invariants
 
 For a local player the announced `paris.walk_steps/1` and `paris.walk_pose/1` types enable fixed 60 Hz prediction. The native client replays unacknowledged strolls against the authoritative capsule and fades the resulting camera offset. An older server uses the existing 20 Hz stroll sender and metre-distance correction. The Rust SDK disables Nagle on the WebSocket input connection so a previous small frame's acknowledgement does not hold up the next step. [Prediction](/algorithms/exact-client-prediction.md)

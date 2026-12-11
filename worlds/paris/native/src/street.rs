@@ -20,8 +20,7 @@ use osage_world_paris::tiles::Block;
 
 use crate::{NITS, clip, walker::Me};
 
-/// The street's model and its sky, under the asset manifest's content.
-const MODEL: &str = "orca/bistro/out/bistro.gltf";
+/// The street's lighting reference under the asset manifest's content.
 const SKY: &str = "orca/bistro/src/Bistro_v5_2/san_giuseppe_bridge_4k.hdr";
 /// The sky's strength, as the scene's Falcor file and the bake set it.
 const SKY_STRENGTH: f32 = 10.0;
@@ -66,8 +65,20 @@ struct Around {
 #[derive(Resource, Default)]
 pub struct Placed(pub bool);
 
-fn load(mut commands: Commands, server: Res<AssetServer>, mut ambient: ResMut<GlobalAmbientLight>) {
-    commands.insert_resource(Model { gltf: server.load(MODEL), sky: server.load(SKY), placed: false, lit: false });
+fn load(
+    mut commands: Commands,
+    options: Res<crate::Options>,
+    server: Res<AssetServer>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+) {
+    let file = if options.street.join("route.glb").is_file() { "route.glb" } else { "bistro.gltf" };
+    info!("paris: loading street geometry {}", options.street.join(file).display());
+    commands.insert_resource(Model {
+        gltf: server.load(format!("street://{file}")),
+        sky: server.load(SKY),
+        placed: false,
+        lit: false,
+    });
     commands.init_resource::<Placed>();
     // The sky lights the street (below); no light from nowhere.
     ambient.brightness = 0.0;
@@ -96,7 +107,7 @@ fn place(
         return;
     }
     if server.load_state(&model.gltf).is_failed() {
-        error!("the street did not load: {MODEL} (tools/bistro/export.py)");
+        error!("the street did not load from {}", options.street.display());
         model.placed = true;
         return;
     }
