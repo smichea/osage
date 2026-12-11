@@ -55,4 +55,12 @@ Run the [SDK trial](tests/support/tag_regional.rs) on the content-addressed brid
 cargo test --locked -p osage-paris-server --test visit_region_ids regional_tag -- --nocapture
 ```
 
-The comparison uses real loopback SDK connections and the two players' published positions to reconstruct the line of sight. The action's read of neighbour history does not project distant avatars or gates onto the shooter's screen. The bridge run exercises a trusted shared filesystem. Browser visibility across the boundary, impaired-network timings on two regions and the mapped quay-side course have separate acceptance criteria.
+### Display on the two gateways
+
+The regional options above enable `paris.tag_display/1` in Welcome. Connect the ordinary shared visit page to either gateway. On a complete tick its Paris world entity carries `TagDisplay { tick, complete: true }`. Every player and gate visible to that client carries a value with the same tick and a full pose. The client waits for matching values before drawing a selectable frame and submits the tick of the frame it drew. A remote player has its public walker appearance and score under the same entity ID as its simulator. The gate has the same ID, bounds and orientation on both gateways.
+
+With `--visit-spatial-interest`, the gate and the world marker are global. Local and remote walkers enter and leave each player's three-by-three neighbourhood of 32 m cells. An observer without a player anchor sees the gate and world marker. Use an unscoped deployment when the acceptance test calls for observing both players from 100 m away.
+
+If a neighbour is still finishing the tick, the gateway can wait up to two nominal ticks for its poses. Once the neighbour has also missed the preceding tick, the gateway continues immediately. An unavailable frame produces `complete: false` and withdraws the remote display entities. A restarted neighbour must publish fresh objects under its new generation. Existing scores and committed receipts keep their normal recovery semantics.
+
+The SDK trial uses real loopback connections and a trusted shared filesystem. Its display checks cover cell membership, restart and a prolonged pause of the other process. The browser runner accepts `--regional --route-view` to exercise the same feature through the ordinary visit page. [SDK display checks](tests/support/tag_regional_display.rs) · [Browser runner](../../ville-paris/check-tag-wire.py)

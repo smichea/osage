@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/paris/world
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, streaming, light]
-generated: { by: "OpenAI/Codex", at: "2026-12-11T09:16:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T09:43:51Z" }
 ---
 
 # Purpose
@@ -94,5 +94,7 @@ The [Grenelle junction check](https://github.com/smichea/osage/blob/main/worlds/
 ## Sporting visit
 
 The optional sporting course exposes `paris.tag/1` on a player's controlled avatar. The stable operation key combines the server's persisted epoch, the avatar's replicated ID and the client's action sequence. The gateway supplies the player's authenticated per-world identity. A new operation checks ownership and the past view; a returning player can recover the identical outcome of a committed operation after a lost reply or a restart. A single atomic JSON replacement records the last 64 outcomes per principal, the sender's action revision and any recipient's score. Misses and blocked attempts have reliable outcomes. Configure a single region with the immutable manifest, a matching course JSON and a private journal path. Two named regions can share a bound score and geometry journal pair. Each simulator contributes its players at the same displayed tick, and the gate comes from its configured region. The stable regional score epoch permits replay across gateways and region restarts. [Sporting visit and reproduction](https://github.com/smichea/osage/blob/main/worlds/paris/server/sporting-visit.md) · [Historical geometry](/algorithms/paris-tag-history.md)
+
+In a two-region sporting visit each gateway publishes a reliable `paris.tag_display/1` world marker and the poses for the same tick on the individual player and gate entities. The page assembles the objects admitted to that session before it enables selection. A remote display player carries the public walker appearance, avatar content reference and score. Its entity has no local input owner, controller identity or movement component. A remote gate carries its public bounds. Its moving collider lives on the designated simulator. An arriving walker checkpoint can promote an existing display entity in place, preserving its network ID. Spatial visits retain the ordinary nearby reach for walkers and global reach for gates. [Regional display](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/tag_geometry/display.rs)
 
 Sporting visits select immediate WebSocket sends through the gateway configuration. On the mapped S5 action trial this reduced the p95 excess above socket RTT from 130.91 to 26.82 ms across intervals without TCP retransmissions. The server sent about 25 more data segments per second on the acting client’s connection. [Sporting network trials](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md)

@@ -10,7 +10,7 @@ sources:
   - id: q15
     title: Q15 — One authoritative answer to a shared interaction
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T09:16:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T09:43:51Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -31,17 +31,23 @@ A request names an exact recorded tick. Its session must have owned its actor at
 
 In a two-region sporting visit each simulator publishes a numbered snapshot under its process generation, course digest, allocator namespace and clock. Capture fixed walkers after the second movement substep, before handoff systems convert a simulated body to its outgoing replica. Capture the moving obstacle after its course system runs. On a request, check the age of the displayed tick in the receiving gateway's own history. Read both members' slots for that exact tick and validate their generations and distinct body IDs. Authenticate the historical acting body by its stable ID and per-world principal. Read the recipient principal from the same snapshot as the intersected body. At the adjudication tick, verify that the same entity ID and principal are still present. A short rendezvous allows the other region to finish publishing that tick. The score transaction can then credit that player across a change of simulator. A departure followed by a new admission cannot credit the replacement avatar.
 
+## Drawing the selectable frame
+
+Each gateway reads the same two sealed slots to publish the sporting scene. On the local Paris world entity, `paris.tag_display/1` carries the tick and a completion flag. Each visible player and gate carries a reliable value of that type with its own tick, translation, rotation and scale. The server assembles the objects by replicated ID. It publishes a distant player with its public appearance and current score, and a gate with its authored bounds. Spatial replication applies to each object. The world marker contains no roster or coordinates. [Regional display implementation](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/tag_geometry/display.rs)
+
+The ordinary visit page discovers this component in Welcome. It waits for a complete world marker and matching poses for every sporting object in its current membership. The marker and pose changes can arrive in either order. A membership change or an explicit incomplete marker invalidates the assembled view. When the player acts, the page submits the tick of the frame it actually drew. The receiving gateway applies the 200 ms history check independently. [Browser frame assembly](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/tag.js)
+
 # Invariants
 
 Every pose and volume in one selection comes from the same exact tick. A view 200 ms old remains eligible. An older view expires. A future or unavailable frame cannot select an avatar. A client origin within tolerance never shifts the actual selection line. A regional snapshot includes simulated player bodies with a controller identity, including a transferred actor without a local session. Departures take effect in their published tick even though the region physically despawns their entities in its later replication phase.
 
 # Cost
 
-Memory scales with the number of sampled actors and volumes times the number of ticks in 200 ms. A secondary cap retains at most 64 snapshots. A selection scans one frame's avatars and blockers. The shared deployment retains 64 on-disk slots per region and atomically replaces one slot per tick. A regional query reads both slots.
+Memory scales with the number of sampled actors and volumes times the number of ticks in 200 ms. A secondary cap retains at most 64 snapshots. A selection scans one frame's avatars and blockers. The shared deployment retains 64 on-disk slots per region and atomically replaces one slot per tick. A regional query reads both slots. Each complete display tick also sends one reliable pose per sporting object admitted to that session and a world marker. The cost grows with the visible population and the update rate.
 
 # Failure modes
 
-The world author supplies root-space game volumes and must schedule their movement before capture. Visual scenery and decorative passers have no implicit tag volume. A malformed registered box invalidates the frame's geometry. A restart advances regional membership and invalidates frames written by its predecessor. Missing history, mismatched generations and duplicate simulated IDs prevent a definitive geometric decision. The two processes require a trusted shared filesystem.
+The world author supplies root-space game volumes and must schedule their movement before capture. Visual scenery and decorative passers have no implicit tag volume. A malformed registered box invalidates the frame's geometry. A restart advances regional membership and invalidates frames written by its predecessor. Missing history, mismatched generations and duplicate simulated IDs prevent a definitive geometric decision. The two processes require a trusted shared filesystem. A live peer that sealed the previous tick gets up to two nominal region ticks to publish the current display frame. If its preceding frame is already missing, the gateway publishes an incomplete marker immediately and withdraws its display replicas. The local walkers continue stepping. Current-target verification during adjudication has its own two-tick bound.
 
 # Alternatives
 
@@ -54,6 +60,8 @@ A larger virtual course could index its shapes spatially. An interaction requiri
 The live three-session [S5 wire oracle](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md) records the replicated gate and both avatars at one tick, then checks the real action, repeat and lost-reply recovery on the published Grenelle visit. Its optional WebTransport trace pairs a selection with the QUIC packet carrying its request, the corresponding ACK and the send-side STREAM ranges at both endpoints. The receipt identifies intervals suitable for the RTT-plus-two-ticks comparison. The synthetic playground runs the same sessions with a stationary or moving player and compares exact-tick replicated poses at the three clients.
 
 A [three-process regional trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional.rs) compares the clear and blocked 100 m attempts with an independent single-region game. A moving target and gate make the historic and current rays yield different outcomes. [Recovery oracles](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_faults.rs) stop or kill a process and verify the public score and receipt.
+
+The [regional display tests](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_display.rs) exercise spatial exit and re-entry, process loss and a held neighbour. The world tests also check that an imported movement checkpoint takes over the existing display entity with one replicated ID.
 
 # Reuse
 
