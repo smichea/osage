@@ -135,7 +135,7 @@ def start_clock(stack, clock, hold_file=None):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False):
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
         sides.append(('B', PEER_WS, PEER_WT))
@@ -155,7 +155,9 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
         if trace:
             env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
         if score_trace:
-            env['RUST_LOG'] = env.get('RUST_LOG','info') + ',osage_tag_commit=trace,osage_publication=trace'
+            env['RUST_LOG'] = env.get('RUST_LOG','info') + ',osage_tag_commit=trace'
+        if publication_trace:
+            env['RUST_LOG'] += ',osage_publication=trace'
             env['OSAGE_TRACE_PUBLIC_COMPONENT'] = 'paris.tag_player/1'
         proc = NETWORK['managed'](stack, directory/('server.log' if region == 'A' else 'target-server.log'),
             server, '--visit-manifest', manifest, '--content-url', site+'/', '--visit-tag-course', course,
@@ -175,7 +177,8 @@ def run(args, setup_inputs=inputs):
     source = getattr(args, 'source', HERE.parents[1])
     background = getattr(args, 'score_background_players', 0)
     rounds = getattr(args, 'score_rounds', 24)
-    score_trace = bool(getattr(args, 'score_commit_trace', False) or background)
+    publication_trace = getattr(args, 'score_publication_trace', False)
+    score_trace = bool(getattr(args, 'score_commit_trace', False) or background or publication_trace)
     probe = HERE/'visit/route'/('check-regional-tag-view.mjs' if route_view else 'check-tag-wire.mjs')
     NETWORK['isolate_network']()
     if args.local:
@@ -190,7 +193,7 @@ def run(args, setup_inputs=inputs):
     report = dict(inputs=setup_inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
                   probe_sha256=digest(probe), walk_probe_sha256=digest(HERE/'visit/route/tag-wire-walk.mjs'),
                   topology='regional' if regional else 'single', route_view=route_view,
-                  score_commit_trace=score_trace, score_background_players=background, score_rounds=rounds,
+                  score_commit_trace=score_trace, score_publication_trace=publication_trace, score_background_players=background, score_rounds=rounds,
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
@@ -231,7 +234,7 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace)
+                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -299,7 +302,7 @@ def run(args, setup_inputs=inputs):
                             delivery = runpy.run_path(str(HERE/'check-score-delivery.py'))['audit'](cell_dir)
                             write(cell_dir/'score-delivery.json', delivery)
                             summary['quic_score_delivery_ms'] = delivery['summary']
-                    if score_trace:
+                    if publication_trace:
                         publication = runpy.run_path(str(HERE/'check-tag-publication.py'))['audit'](cell_dir)
                         write(cell_dir/'score-publication.json', publication)
                         summary['score_publication_ms'] = publication['summary']
@@ -320,6 +323,7 @@ if __name__=='__main__':
     parser.add_argument('--regional',action='store_true',help='Place the shooter on A and the target, observer and gate on B')
     parser.add_argument('--score-commit-trace',action='store_true',
                         help='Measure the first SDK score observation from the durable regional journal commit')
+    parser.add_argument('--score-publication-trace',action='store_true',help='Include durable commit and per-session public FIFO publication timing')
     parser.add_argument('--score-rounds',type=int,default=24,help='Regional wire attempts; each six yield three target points')
     parser.add_argument('--score-background-players',type=int,default=0,
                         help='Additional moving SDK players, equally split between the two sporting gateways')
@@ -337,7 +341,7 @@ if __name__=='__main__':
         parser.error('--score-rounds requires a multiple of six, at least 24, on the regional wire probe')
     if args.score_background_players < 0 or args.score_background_players % 2:
         parser.error('--score-background-players must be a nonnegative even count')
-    if (args.score_commit_trace or args.score_background_players) and (not args.regional or args.route_view):
+    if (args.score_commit_trace or args.score_background_players or args.score_publication_trace) and (not args.regional or args.route_view):
         parser.error('score timing and extra sporting players require the regional score wire probe')
     if args.boundary_handoff and args.target_handoff:
         parser.error('select one walker handoff trial')
