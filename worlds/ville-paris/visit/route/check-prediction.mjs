@@ -2,9 +2,52 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Called by check-s5.py --prediction inside its impaired network namespace.
 import assert from 'node:assert/strict';
-import {writeFile, access} from 'node:fs/promises';
+import {writeFile, readFile, access} from 'node:fs/promises';
 import {setTimeout as pause} from 'node:timers/promises';
 import {openTab} from './browser-tab.mjs';
+
+// Each send contains the oldest pending inputs, from the current ack + 1
+// through the packet's recorded sequence. Match first sends to actual server poses.
+function submissionTiming(rows, beforeCut) {
+  const inputs=new Map(), times={localToSend:[],sendToRegionStamp:[],regionStampToReceipt:[]};
+  let ack=0;
+  for (const row of rows) {
+    if (row.kind==='physical') {
+      ack=row.ack;
+      if (row.forward && row.t<beforeCut && !inputs.has(row.n)) inputs.set(row.n,{local:row.t});
+    } else if (row.kind==='replay') {
+      ack=row.n;
+    } else if (row.kind==='send' && row.t<beforeCut) {
+      assert(row.n>ack && row.n-ack<=24);
+      for (let seq=ack+1;seq<=row.n;seq++) {
+        const input=inputs.get(seq);
+        if (input && input.sent===undefined) input.sent=row.t;
+      }
+    } else if (row.kind==='server' && row.server<beforeCut) {
+      const input=inputs.get(row.n);
+      if (!input || input.sent===undefined || input.counted) continue;
+      input.counted=true;
+      times.localToSend.push(input.sent-input.local);
+      times.sendToRegionStamp.push(row.server-input.sent);
+      times.regionStampToReceipt.push(row.t-row.server);
+    }
+  }
+  const samples=times.localToSend.length;
+  assert(samples>=8,'insufficient matched walking samples before the outage');
+  const result={samples};
+  for (const [name,values] of Object.entries(times)) {
+    values.sort((a,b)=>a-b);
+    const at=q=>Math.round(values[Math.ceil(q*samples)-1]*10)/10;
+    result[name]={p50_ms:at(.5),p95_ms:at(.95)};
+  }
+  return result;
+}
+
+if (process.argv[2]==='--timing') {
+  const {samples,beforeCut}=JSON.parse(await readFile(process.argv[3],'utf8'));
+  console.log(JSON.stringify(submissionTiming(samples,beforeCut)));
+  process.exit(0);
+}
 
 const [debug, site, gateway, transport, digest, marker, out, mode] = process.argv.slice(2);
 const tab = await openTab(debug);
@@ -193,7 +236,7 @@ try {
     console.log(JSON.stringify({transport,digest,actor:finalA.actor,waitingFrames,acks:uniqueAuthority.length,steps:physical.length,display_frames:display.length,
       input_to_capsule_ms:moved.t-keydown.t,input_to_camera_ms:shown.t-keydown.t,input_to_matching_ack_ms:acknowledged.t-keydown.t,
       outage_ack_gap_ms:outage.gap,cap_repeated_steps:blocked.length,cap_last_input:blocked[0].n,final_ack:finalA.n,
-      same_input_p95_m:p95(errors),same_input_samples:errors.length,latest_received_p95_m:p95(arrivalErrors),
+      submissionTiming:submissionTiming(samples,beforeCut),same_input_p95_m:p95(errors),same_input_samples:errors.length,latest_received_p95_m:p95(arrivalErrors),
       same_time_p95_m:p95(simultaneous),same_time_samples:simultaneous.length,recovery_same_time_p95_m:p95(recovery),replayed_max:Math.max(...replay.map(s=>s.remaining)),
       final_capsule_error_m:distance(finalP.p,finalA.p),final_display_error_m:distance(finalD.p,finalA.p),
       authoritative_displacement_m:distance(finalA.p,base.p)}));
