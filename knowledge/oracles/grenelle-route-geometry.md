@@ -1,0 +1,48 @@
+---
+type: Attested Computation
+title: The playable ground between Grenelle and Passy
+description: Trace the current walk grid across the mapped Seine and measure its separation from each mapped inner footprint.
+status: draft
+tags: [oracle, paris, geometry, walking]
+runtime: shell
+parameters:
+  - { name: manifest, type: path, required: true }
+executor:
+  resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-s6-route-geometry.py
+  receipt: [opposite_bank, outbound, mapped_courtyards]
+attester:
+  resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-s6-route-geometry.py
+generated: { by: "OpenAI/Codex", at: "2026-12-11T00:00:00Z" }
+---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Inputs
+
+The original bollard manifest `25453c59…` and the full-support manifest `aa2e9830…` use the same published contact triangles, door, bollard and route. The source extract records the original IGN layer queries and their response hashes. It includes 39 building footprints and the Seine polygon `SURF_EAU0000000000144775`. The bridge footprint is Institut Paris Region feature `75056155` (2015). Its local axes are metres east and south. [IGN extract and provenance](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/reference/block.geojson) · [Bridge footprint](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/reference/bridge.geojson)
+
+# Computation
+
+Trace the nine published walking segments towards Grenelle. From the same spawn, traverse 200 m against the manifest's unit bridge direction. Split each segment at every intersected edge of the projected ground triangles, mapped water rings and cell boundaries. For each open interval, determine contact coverage, water membership including polygon holes, and the ground beneath the walker. A cell whose entire 3 × 3 neighbourhood contains finite heights within a 0.40 m range conservatively supports the regional 0.20 m terrain disc throughout that cell on this 0.25 m grid. The checker reports a finite centre separately when this sufficient condition fails. It treats the post's anchor as a geographic point on the road. Walking and object interaction have separate live oracles. [Terrain movement](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/walk.rs) · [Geometry checker](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-s6-route-geometry.py)
+
+For each mapped inner ring, calculate the minimum X/Z separation from every road and quay triangle, including edge crossings and polygon containment. Also trace the straight line from the final Grenelle station towards the nearest point of the nearest inner ring. The result distinguishes an individual failed approach from a gap to **all** published ground. Distances describe the cooked local terrain and recorded outlines. The deck uses an authored cross-section, the route carries nine published height controls, and a footprint hole supplies no entrance or floor elevation. [Surface construction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/build_route.py)
+
+```sh
+out=bench/out/agent-roadmap
+check=worlds/ville-paris/check-s6-route-geometry.py
+python3 "$check" --expect cropped "$out/grenelle-mutable-bollard/store/manifests/25453c59cb3ae019b072d4c05d54819b46c2966173e7f8b45f83f0968fb38949.json"
+python3 "$check" --expect full "$out/grenelle-two-client/store/manifests/aa2e9830f694d599301ab62374fee5fe5cb85020a02230b10c0970db28ecd9a5.json"
+```
+
+# Measurements
+
+The bollard anchor at (54.2593, 67.1467) lies 1.950 m from the spawn. Towards Grenelle the 93.458 m route passes above the mapped shoreline 18.838 m from the spawn and ends at (112.2285, 88.2203). The authored door hinge is 0.920 m from this station and 21.171 m from the nearest mapped building exterior, `BATIMENT0000000241922884`. Both grids meet the neighbourhood clearance check on all nine segments.
+
+Towards Passy the cropped grid loses the full neighbourhood at 3.050 m and the centre ground at 3.347 m. The extended grid meets the neighbourhood check for all 200 m. In plan view the bridge passes above water for 0–63.582 m and 76.761–188.701 m. The endpoint at (−55.7525, −102.0187) is on the deck inside the mapped bridge footprint, 11.299 m beyond the last water edge. This endpoint establishes arrival above the Passy bank. A ramp onto Avenue du Président Kennedy would require a separate ground connection. The projected contact triangles themselves have a 4.8 µm seam on the Passy leg and a 6.7 µm seam across one Grenelle waypoint. Neither creates an absent grid cell.
+
+| Inner footprint (IGN building ID) | Last Grenelle station to courtyard boundary | Minimum separation from any road/quay triangle |
+| --- | ---: | ---: |
+| BATIMENT0000000241922939 | 53.504 m | 45.779 m |
+| BATIMENT0000000241922924 | 102.722 m | 68.895 m |
+
+Towards the nearer inner ring at (134.2575, 136.9788), the straight line from the last station loses its grid centre at 2.502 m and its surface at 2.570 m. In these two manifests the positive gaps rule out a continuous approach from any other road or quay triangle as well. Local receipts for both variants are in `bench/out/agent-roadmap/grenelle-two-client/geometry/`.
