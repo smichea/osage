@@ -86,3 +86,16 @@ python3 worlds/ville-paris/visit/route/check-walk-recovery.py "$before_s5" "$aft
 | Drain 2 | `3dcf62547a82f6bf43aa30cc13e6cab886dbf5d230d9019d63af4c883cf63dc7` |
 
 A default-clock compatibility run on integrated client `889dd63` used the same executable, public interest and same-origin content. WebSocket and WebTransport both confirmed the complete 48-step window before producing new input. The physical holds were 2.31 and 2.43 s. Ordinary pre-cut same-time p95 was 9.3 and 11.6 cm, and measured 7.0 and 9.3 cm after the new steps began. The local `drain-default/receipt.json` SHA-256 is `3fc31a76bece3719609c09f36d435339dc9a13629e8adefef900abff4e81c3a0`.
+
+### Input submission before the outage
+
+The colocated S5 captures record the local numbered physics step, the first SDK send containing it, the region timestamp on the corresponding authoritative pose and the time the browser receives that pose. The packet carries the interval from the current acknowledgement plus one through its last numbered input. Count each matching sequence once, before the outage, while W is held. The first send timestamp is taken at the SDK call. The interval to the region timestamp includes uplink, scheduling and queued simulation work.
+
+| Region and transport | Matched sequences | Local step to first send, median / p95 (ms) | First send to region stamp, median / p95 (ms) |
+|---|---:|---:|---:|
+| Ordinary, WebSocket | 74 | 0.2 / 2.1 | 51.5 / 64.0 |
+| Ordinary, WebTransport | 74 | 0.1 / 1.7 | 60.2 / 73.4 |
+| Two substeps, WebSocket | 75 | 0.2 / 4.4 | 152.0 / 168.2 |
+| Two substeps, WebTransport | 73 | 0.2 / 3.4 | 149.0 / 163.3 |
+
+These are the ordinary delayed-grant run and the fixed region before the saturation change, using the same server executable with SHA-256 `bb2ead4b692a15d5b275ed62f556924a7909cc26eca8123ae1a783519815849a`. They ran separately on the shared laptop. The earlier ordinary hosted run had median first-send to region intervals of 66.8 ms on WebSocket and 61.5 ms on WebTransport. Measure ingress and per-input queue residence inside the region to explain the extra interval. Recalculate the counts and percentiles from a saved capture with `node worlds/ville-paris/visit/route/check-prediction.mjs --timing path/to/websocket-poses.json`.
