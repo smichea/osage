@@ -194,13 +194,20 @@ def summarize(folder):
         if default_paced:
             result = pair[arm]
             report = read(folder / name / "suffix-admission.json")
-            require(report["sender"] == sender and
-                    all(digest(folder / name / src) == checksum for src, checksum in report["sha256"].items()),
-                    f"{name}: FIFO result refers to different browser or region evidence")
+            core_files = {"network.json", "region.log", "network-client.json", "network-trace.json"}
+            require(report["sender"] == sender, f"{name}: incorrect FIFO sender label")
             reconciliation = read(folder / name / "reconciliation.json")
-            require(all(digest(folder / name / src) == checksum
-                        for src, checksum in reconciliation["source_sha256"].items()),
-                    f"{name}: reconciliation result refers to different browser or region evidence")
+            for label, references, required_files in (
+                ("FIFO", report["sha256"], core_files | {"walk-bytes.json"}),
+                ("reconciliation", reconciliation["source_sha256"], core_files),
+            ):
+                require(
+                    references.keys() == required_files and all(
+                        digest(folder / name / source) == checksum
+                        for source, checksum in references.items()
+                    ),
+                    f"{name}: incomplete or mismatched {label} evidence",
+                )
             result["outstanding_and_prefix_locked"] = report["outstanding_and_prefix_locked_at_restore"]
             result["evidence"].update({file: digest(folder / name / file)
                                        for file in ("reconciliation.json", "suffix-admission.json")})
