@@ -197,6 +197,8 @@ In the optional bollard visit, a nearby authenticated player can detach the 1.08
 
 The extended S6 visit has a playable entrance through the southwest wall of IGN building `BATIMENT0000000241922939`. The original inner ring supplies the courtyard footprint; the paving, passage and fittings are authored. The travelling visitor can go from the courtyard to the Passy side of the bridge and back while a second page stays near the post. The 658.70 m physical path has the same eye coordinates in the plain and dressed scenes. Their 39 collision shapes are identical. The three detours in the separate 849.70 m regional SDK circuit include an additional visit to the old quay door before the courtyard and Passy. [Playable visit](../worlds/ville-paris/visit/courtyard-route.md) · [Independent geometry and controls](../knowledge/oracles/grenelle-route-geometry.md)
 
+Two independent keyboard players now meet in the covered passage with the 32-person district population. Each saw the other player and the same moving pedestrian at two distinct positions. One page used the authored courtyard lights at night, the other used the wet surfaces and rain animation. Both returned to revision 1 of the bollard after it left their area of interest. The occupied run covers the courtyard branch. The full daylight circuit above covers Passy. Local footstep timing, reference-device response and frame pacing remain open. [Two-browser encounter and captures](../worlds/ville-paris/visit/occupied-passage.md)
+
 ## Sharing a world across clients
 
 ### Q14 — Interest, snapshots and prediction
