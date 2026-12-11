@@ -77,7 +77,7 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
         site.run("transfer-walker", if epoch == 1 { &request[..5] } else { &request });
 
         // Replay the original A→B request and decision amid the inverse leg and again after returning home.
-        if epoch == 2 || epoch == 3 {
+        if epoch == 2 || epoch == 3 || epoch == count {
             let previous = fs::read(&site.record).unwrap();
             let original = first_capture.to_string();
             let old_first = (first_capture + 2).to_string();
