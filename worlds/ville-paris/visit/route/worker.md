@@ -66,3 +66,18 @@ In separate 260 ms main-thread stalls the worker numbered 16–17 moving command
 The four receipt SHA-256 prefixes in run order are `58c1b415ba5d`, `e24b0d7c323c`, `9590ce16ba54` and `8d5452233477`. Run the comparison script for each pair to recover both first packets, per-phase queue distributions, speeds, numbered-command checks and the independent gateway and visibility measurements.
 
 On the recorded service slots, perfect delivery of just the late command advanced zero of the 40 Worker tail commands. The shortest ideal delivery window that reached an earlier region tick extended back 27–135 numbered commands. A receiver-side 60 Hz pacer delayed 223 of 676 steady commands. [Worker FIFO replay and controls](../../../../design/q14-worker-fifo-jitter.md)
+
+## Predicted movement at the mutable courtyard door
+
+The optional `doorAcoustics` visit binds its published door geometry to the same capsule sweep as the region. Both predictors first solve the movement against the existing static scene and bollard. A dedicated instance of the application Wasm module then limits that accepted segment against the door leaf. Each new numbered step records the replicated open flag, revision and owner epoch locally. Reconciliation replays each remaining step with its own original door pose. The server receives ordinary walking inputs and applies the authoritative state when it consumes them.
+
+The Welcome component table enables this constraint only when the region advertises its door store through `paris.door/1`. A region without that type has no panel. On first admission or scope loss in a region with a door, the exact pose may be unknown. For prediction only, the walker tries the open and closed leaf on the same segment and keeps the nearer stop. This lets the player move freely away from both footprints. A subsequent current snapshot restores the exact leaf. The worker consumes its own replica before reconciling a pose from the same packet. A new socket instantiates a fresh worker, replays the verified geometry and reacquires its walking grant. Visits without this recipe retain their ordinary walker.
+
+With the pinned Node dependencies and the application Wasm built, check the rotated real threshold, the mutable bollard and a ten-input replay spanning two revisions:
+
+```sh
+bench=bench/out/agent-roadmap
+node worlds/ville-paris/visit/route/check-door-motion.mjs \
+  "$bench/grenelle-door-acoustics/store/manifests/2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432.json" \
+  target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm
+```
