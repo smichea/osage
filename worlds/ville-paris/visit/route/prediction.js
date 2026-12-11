@@ -25,7 +25,7 @@ export class FootstepCadence {
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
 export class WalkPrediction {
-  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false} = {}) {
+  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false, pacedSuffix = false} = {}) {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
@@ -33,6 +33,8 @@ export class WalkPrediction {
     this.draining = false;
     this.confirmedIdle = confirmedIdle;
     this.twoPackets = twoPackets;
+    this.pacedSuffix = pacedSuffix;
+    this.lastSuffix = undefined;
     this.idle = null;
     this.applied = pose.applied;
     this.lastPose = pose;
@@ -89,8 +91,19 @@ export class WalkPrediction {
     session.sendWalk(this.entity, first, this.pending.slice(0,24));
     // The region accepts consecutive packets of at most 24 steps within its
     // 48-step history. Always repeat the prefix first, including after loss.
-    if (this.twoPackets && this.pending.length>24) {
-      session.sendWalk(this.entity, first+24n, this.pending.slice(24,48));
+    if (this.pending.length<=24) return;
+    const suffixFirst=first+24n;
+    if (this.pacedSuffix) {
+      const last=this.applied+BigInt(this.pending.length);
+      const now=performance.now();
+      const prior=this.lastSuffix;
+      // Each sequence retains its original command. Matching both endpoints
+      // identifies the same suffix even during a partial acknowledgement.
+      if (prior && prior.first===suffixFirst && prior.last===last && now-prior.at<100) return;
+      session.sendWalk(this.entity,suffixFirst,this.pending.slice(24,48));
+      this.lastSuffix={first:suffixFirst,last,at:now};
+    } else if (this.twoPackets) {
+      session.sendWalk(this.entity,suffixFirst,this.pending.slice(24,48));
     }
   }
 
@@ -107,6 +120,7 @@ export class WalkPrediction {
     this.applied = pose.applied;
     this.pending.splice(0, Number(count));
     this.panelHistory?.splice(0,Number(count));
+    if (this.pending.length<=24) this.lastSuffix = undefined;
     if (!this.pending.length) this.draining = false;
     this.walker.reset(pose);
     this.position = {...pose, support:previous.support, grounded:recheck ? false : previous.grounded};

@@ -7,9 +7,9 @@ import {WalkPrediction} from './prediction.js';
 const base=9007199254740997n, entity=873n;
 const spawn={applied:base,x:0,y:0,z:0,grounded:true};
 const commands=Array.from({length:49},(_,i)=>({forward:1,right:0,heading:i/48,run:false}));
-function predictor(twoPackets) {
+function predictor(options={}) {
   const walker={reset(p){this.x=p.x;this.z=p.z},move(dx,dz){this.x+=dx;this.z+=dz;return {x:this.x,y:0,z:this.z,grounded:true}}};
-  return new WalkPrediction(walker,entity,spawn,twoPackets===undefined?{}:{twoPackets});
+  return new WalkPrediction(walker,entity,spawn,options);
 }
 function packets(p) {
   const sent=[];
@@ -21,7 +21,7 @@ function packets(p) {
 }
 for(const twoPackets of [undefined,true]) {
   test(twoPackets?'offer two consecutive packets up to 48 retained inputs':'default offers only the oldest 24 inputs',()=>{
-    const p=predictor(twoPackets);
+    const p=predictor({twoPackets});
     assert.deepEqual(packets(p),[]);
     for(let n=1;n<=48;n++) {
       p.step(commands[n-1]);
@@ -41,3 +41,42 @@ for(const twoPackets of [undefined,true]) {
     p.step(commands[48]);assert.deepEqual(packets(p),[[base+49n,[commands[48]]]]);
   });
 }
+
+test('paced suffix retries identical ranges after 100 ms and changed ranges immediately', t=>{
+  let ms=1000;
+  t.mock.method(performance,'now',()=>ms);
+  const p=predictor({pacedSuffix:true});
+  const window=(first,last)=>[base+BigInt(first),commands.slice(first-1,last)];
+  for (let n=1;n<=24;n++) p.step(commands[n-1]);
+  assert.deepEqual(packets(p),[window(1,24)]);
+  for (let n=25;n<=48;n++) {
+    p.step(commands[n-1]);
+    assert.deepEqual(packets(p),[window(1,24),window(25,n)],'new tail is offered immediately');
+    assert.deepEqual(packets(p),[window(1,24)],'unchanged suffix is withheld');
+  }
+  ms+=99.9;assert.deepEqual(packets(p),[window(1,24)]);
+  ms=1100;assert.deepEqual(packets(p),[window(1,24),window(25,48)],'lost suffix is retried at 100 ms');
+  p.reconcile({...spawn,applied:base+3n});
+  assert(p.draining);
+  assert.deepEqual(packets(p),[window(4,27),window(28,48)],'same tail with shifted prefix is a new suffix');
+  p.reconcile({...spawn,applied:base+2n});
+  p.reconcile({...spawn,applied:base+49n});
+  assert.deepEqual(packets(p),[window(4,27)],'stale or impossible ACK cannot enable a retry');
+  ms+=500;assert.deepEqual(packets(p),[window(4,27),window(28,48)]);
+  assert.deepEqual(packets(p),[window(4,27)],'no burst of missed retries after a pause');
+  p.reconcile({...spawn,applied:base+24n});
+  assert.deepEqual(packets(p),[window(25,48)]);
+  p.reconcile({...spawn,applied:base+48n});
+  assert.deepEqual(packets(p),[]);
+  for (let n=0;n<25;n++) p.step(commands[n]);
+  assert.deepEqual(packets(p),[[base+49n,commands.slice(0,24)],[base+73n,[commands[24]]]]);
+
+  // A new session may receive the same actor and base sequence. Its first
+  // suffix has no timing relationship to the previous predictor instance.
+  for (let i=0;i<2;i++) {
+    const next=predictor({pacedSuffix:true});
+    commands.slice(0,25).forEach(row=>next.step(row));
+    assert.deepEqual(packets(next),[window(1,24),window(25,25)]);
+    assert.deepEqual(packets(next),[window(1,24)]);
+  }
+});
