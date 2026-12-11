@@ -256,6 +256,19 @@ python3 worlds/ville-paris/check-score-delivery.py "$out/webtransport"
 
 The local sources are `bench/out/agent-roadmap/s5-regional-score-q-0/receipt.json` (SHA-256 `c922699ac6e58dda50c9de569ccb02017b7b044d2526941fc8c01eaa0086a2b0`) and `s5-regional-score-q-4/receipt.json` under the same parent (`77de8e24650405fa24a614bf91a4c7045a391dac109a8b53c3aec369f7db41c3`). Each cell contains the latency observations for every revision. [Score trace analysis](../worlds/ville-paris/check-tag-score.py) · [QUIC recipient attribution](../worlds/ville-paris/check-score-delivery.py)
 
+### Isolating the shooter's connection during a durable point
+
+The compact-pose build repeated the six-player S5 run. All four moving background clients independently applied the 25 revisions and 13 received points. The fault filter recorded the original shooter's local and server ports before admitting another client. The second and third players on A, the target on B and the observer on B read point 13 while the shooter's own result was still pending. After reconnect the correlated result used the same receipt bytes and commit tick.
+
+| Original shooter connection | WebSocket | WebTransport |
+|---|---:|---:|
+| Bidirectional loss duration (ms) | 2,000.39 | 2,000.57 |
+| Dropped downstream / upstream packets | 87 / 4 | 13 / 3 |
+| Time to last primary score reader, p95 over 12 points (ms) | 116.6–118.6 | 166.4–168.4 |
+| Quiet points / p95 to last reader (ms) | 2 / 88.9–90.9 | 5 / 151.5–153.5 |
+
+A previous trial on the same compact build filtered the whole gateway's outgoing port. Its WebTransport cell completed 24 normal actions. During the lost-reply control, Chromium sent the request and retried the same stream offsets four times. The server trace contained no revision 25. The temporary journal was unavailable after that run, so the evidence cannot establish whether the original request reached adjudication or had expired. This partial result is retained in `bench/out/agent-roadmap/s5-regional-score-q-4-compact/`. The successful isolated trial used server SHA-256 `8d160fed307c23d3d120551f43020d49e5cabe9340ffed444d183765937b89be` and produced `s5-regional-score-q-4-compact-isolated/receipt.json` under the same parent, SHA-256 `f2e173fc4dbcdd9ac33c3e4237beae1defd9491b1effd4dcce951dd7111a1584`. Independent runs and small sample counts preclude assigning the latency difference to the pose encoding.
+
 ## Reliable pose traffic at two and eight players
 
 Two local simulators each admitted half the moving players and one unanchored observer. The oracle warmed up each population, sent two numbered walking steps per player per tick and read 48 ticks on every socket, first under public visibility and then with the ordinary spatial policy. All players remained close enough to see one another. The public observers saw the players, while each spatial observer saw the global objects. The measurements are serialized protobuf envelope bytes at the SDK. [Reproduction and timing scope](../knowledge/algorithms/shared-region-tick.md#oracle)
