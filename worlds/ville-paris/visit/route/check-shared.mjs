@@ -54,6 +54,7 @@ try {
   assert.equal(descriptor.digest, '11'.repeat(32));
   visit.ready();
   assert.equal(view.enabled, true);
+  assert.equal(view.entity, 4n);
   visit.submit();
   assert.equal(view.enabled, false);
   const initial = writes[0];
@@ -65,6 +66,7 @@ try {
   sockets[0].close();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(view.state, undefined);
+  assert.equal(view.entity, undefined);
   const timeout = Date.now() + 5000;
   while (sockets.length < 2 && Date.now() < timeout) await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(sockets.length, 2);

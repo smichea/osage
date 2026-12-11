@@ -20,6 +20,7 @@ async def read_native(pipe, expected=None):
         if (state.get("connected") and state["id"] == expected["object"]
                 and state["revision"] == expected["revision"]):
             assert state["manifest_sha256"] == expected["manifest"]
+            assert state["entity"] == expected["entity"]
             assert state["open"] == (expected["open"] == "true")
             return state
     raise RuntimeError("Native observer exited before the shared revision")
@@ -71,6 +72,8 @@ async def check(args):
             if browser.returncode:
                 raise RuntimeError(f"{transport} browser visit failed ({browser.returncode})")
             receipt = json.loads(output)
+            assert previous["entity"] == receipt["before"]["entity"]
+            assert previous["id"] == receipt["before"]["object"]
             assert previous["revision"] == receipt["before"]["revision"]
             assert previous["manifest_sha256"] == receipt["before"]["manifest"]
             assert previous["open"] == (receipt["before"]["open"] == "true")

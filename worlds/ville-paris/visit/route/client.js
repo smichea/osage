@@ -59,6 +59,7 @@ async function start() {
       details.textContent = [label, update.message, update.transport].filter(Boolean).join(' · ');
       details.dataset.revision = doorState?.revision.toString() ?? '';
       details.dataset.object = doorState?.id ?? '';
+      details.dataset.entity = update.entity?.toString() ?? '';
       details.dataset.open = doorState?.open.toString() ?? '';
       details.dataset.manifest = update.digest ?? '';
     });

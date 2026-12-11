@@ -67,7 +67,8 @@ export function joinVisit(gateway, transport, credential, report) {
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
   function view() {
     const ready = Boolean(active && sessionDigest === digest && digest && sceneReady && state);
-    report({state:ready ? state : undefined, pending:Boolean(pending), receipt:ready && pending && !sent, message, reloadRequired,
+    report({state:ready ? state : undefined, entity:ready ? target : undefined,
+      pending:Boolean(pending), receipt:ready && pending && !sent, message, reloadRequired,
       enabled:ready && !sent && active.writable, transport:active?.session.transport, digest:reloadRequired ? undefined : digest});
   }
   function accept(next) {

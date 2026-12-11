@@ -89,6 +89,7 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     const info = () => evaluate("({...document.querySelector('#door-status').dataset,status:document.querySelector('#door-status').textContent})");
     const before = await info();
     assert.equal(before.object,'grenelle-door');
+    assert.match(before.entity,/^[1-9][0-9]*$/);
     assert(['true','false'].includes(before.open));
     assert(before.status.includes(transport));
     const routeResult = await evaluate('routeAudit.advance(routeAudit.fixture.end)');
@@ -106,6 +107,7 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     }
     await waitFor("!document.querySelector('#door-action').disabled && document.querySelector('#door-action').textContent.includes('Vérifier')");
     const after = await info();
+    assert.equal(after.entity,before.entity);
     assert.equal(after.manifest, before.manifest);
     assert.equal(after.open, before.open === 'true' ? 'false' : 'true');
     assert.equal(BigInt(after.revision), BigInt(before.revision)+1n);
@@ -113,6 +115,7 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     await evaluate("document.querySelector('#door-action').click()");
     await waitFor("document.querySelector('#door-status').textContent.includes('Confirmé')");
     const confirmed = await info();
+    assert.equal(confirmed.entity,after.entity);
     assert.equal(confirmed.revision,after.revision);
     assert.equal(confirmed.open,after.open);
     assert.equal(await evaluate('receiptAudit.sends'), reloaded ? 1 : 2);
