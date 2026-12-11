@@ -86,6 +86,7 @@ def trial(world, built, server, manifest, output, mode, transport, arm, assets):
     subprocess.run([sys.executable, world / "check-door-network-trace.py", manifest, output,
                     output / "positions-and-latency.json"], check=True)
     subprocess.run([sys.executable, world / "check-door-reconciliation.py", output], check=True)
+    subprocess.run([sys.executable, world / "check-door-walk-bytes.py", output, output / "walk-bytes.json"], check=True)
 
 
 def main():
