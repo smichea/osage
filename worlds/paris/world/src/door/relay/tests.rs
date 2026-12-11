@@ -41,7 +41,6 @@ fn action(session: u64) -> WorldAction {
             action: "paris.door.set/1".into(),
             request_id: 9,
             arguments: vec![0, 255, 1, 128, 42],
-            ..Default::default()
         },
     }
 }
