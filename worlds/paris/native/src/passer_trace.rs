@@ -10,29 +10,36 @@ use std::collections::HashMap;
 #[derive(Resource)]
 pub struct PasserTrace(pub crate::walk_trace::WalkTrace);
 
+#[derive(Default)]
+pub(crate) struct TraceState {
+    frame: u64,
+    contacts: HashMap<(Entity, usize), usize>,
+}
+
+type SolvedPasser<'a> = (
+    Entity,
+    &'a Human,
+    &'a Skeleton,
+    &'a GlobalTransform,
+    &'a Children,
+    Option<&'a FootStance>,
+    Option<&'a FootCyclePhase>,
+);
+
 pub fn record(
     trace: Res<PasserTrace>,
-    mut frame: Local<u64>,
-    mut contacts: Local<HashMap<(Entity, usize), usize>>,
-    actors: Query<(
-        Entity,
-        &Human,
-        &Skeleton,
-        &GlobalTransform,
-        &Children,
-        Option<&FootStance>,
-        Option<&FootCyclePhase>,
-    )>,
+    mut state: Local<TraceState>,
+    actors: Query<SolvedPasser>,
     joints: Query<&GlobalTransform>,
     skins: Query<&SoleSkin>,
     meshes: Query<&ViewVisibility, With<SkinnedMesh>>,
     camera: Query<(&Camera, &GlobalTransform), With<osage_render::OsageCamera>>,
 ) {
-    *frame += 1;
+    state.frame += 1;
     let Ok((camera, view)) = camera.single() else { return };
     let Some(rect) = camera.logical_viewport_rect() else { return };
     let stamp = crate::walk_trace::now();
-    contacts.retain(|(actor, _), _| actors.contains(*actor));
+    state.contacts.retain(|(actor, _), _| actors.contains(*actor));
     for (actor, human, skeleton, root, children, stance, phase) in &actors {
         let body_visible = children.iter().any(|part| meshes.get(part).is_ok_and(|v| v.get()));
         for (side, names) in [["thigh_l", "calf_l", "foot_l", "ball_l"], ["thigh_r", "calf_r", "foot_r", "ball_r"]]
@@ -54,7 +61,7 @@ pub fn record(
             if planted && let Ok(skin) = skins.get(ankle) {
                 // Select a sole vertex at touchdown, then retain its index throughout the contact.
                 let points: Vec<_> = skin.posed_vertices(transforms, Vec3::ZERO).collect();
-                let i = *contacts.entry(key).or_insert_with(|| {
+                let i = *state.contacts.entry(key).or_insert_with(|| {
                     let lowest = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
                     points
                         .iter()
@@ -69,11 +76,13 @@ pub fn record(
                 vertex = Some(i);
                 point = points.get(i).map(|p| p.to_array());
             } else {
-                contacts.remove(&key);
+                state.contacts.remove(&key);
             }
-            trace.0.row(json!({"frame":*frame,"time_us":stamp,"actor":actor.to_bits(),"side":side,"gait":human.act.0,
+            trace.0.row(
+                json!({"frame":state.frame,"time_us":stamp,"actor":actor.to_bits(),"side":side,"gait":human.act.0,
                 "planted":planted,"visible":visible,"planned":phase.is_some(),"root":root.translation().to_array(),
-                "ball":ball.to_array(),"vertex":vertex,"shoe":point}));
+                "ball":ball.to_array(),"vertex":vertex,"shoe":point}),
+            );
         }
     }
 }
