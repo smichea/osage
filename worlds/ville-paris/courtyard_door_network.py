@@ -207,4 +207,3 @@ class DoorNetwork:
         self.report.update(complete=True, journal_sha256=fingerprint(journal), states_sha256=fingerprint(states),
                            region_log_sha256=fingerprint(region_log))
         publish(self.out / "network.json", self.report)
-
