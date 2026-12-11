@@ -214,6 +214,35 @@ await closePage(reload);
   assert.equal(resets,count+1);
   assert.equal(sweeps,steps+2);
 }
+// Saturate once, renew the oldest packet while partially acknowledged and
+// restart from the last pose with exactly one newly sampled movement.
+{
+  let x=0;
+  const walker={reset(p){x=p.x;},move(dx){x+=dx;return {x,y:0,z:0};}};
+  const prediction=new WalkPrediction(walker,9n,{applied:100n,x:0,y:0,z:0});
+  const right={right:1,forward:0,heading:0};
+  const left={right:-1,forward:0,heading:0};
+  const packets=[];
+  const session={sendWalk(entity,first,steps){packets.push({entity,first,count:steps.length});}};
+  for (let i=0;i<120;i++) prediction.step(right);
+  const capped=x;
+  assert.equal(prediction.pending.length,48);
+  prediction.send(session);
+  assert.deepEqual(packets.at(-1),{entity:9n,first:101n,count:24});
+  prediction.reconcile({applied:124n,x:24*1.4*stepTime,y:0,z:0});
+  for (let i=0;i<120;i++) prediction.step(left);
+  assert.equal(prediction.pending.length,24);
+  assert(Math.abs(x-capped)<1e-9);
+  prediction.send(session);
+  assert.deepEqual(packets.at(-1),{entity:9n,first:125n,count:24});
+  prediction.reconcile({applied:148n,x:capped,y:0,z:0});
+  prediction.step(left);
+  assert.equal(prediction.pending.length,1);
+  assert(Math.abs(x-(capped-1.4*stepTime))<1e-9);
+  prediction.send(session);
+  assert.deepEqual(packets.at(-1),{entity:9n,first:149n,count:1});
+}
+
 const hash = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
 const file = new TextEncoder().encode('{"id":"grenelle-door"}');
 const manifest = new TextEncoder().encode(JSON.stringify({version:1,scene:'grenelle-ground',
