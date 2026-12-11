@@ -219,7 +219,10 @@ def run(args):
                 assert changed["written"] == changed["transfer"]
                 assert all((folder / name).is_file() for name in first["role_paths"].values())
                 if args.geometry_variant:
-                    assert "walkHeights" in different
+                    if args.unchanged_walk_grid:
+                        assert set(different) == {"visual", "contact", "route", "manifest"}, different
+                    else:
+                        assert "walkHeights" in different
                     assert rows["fresh"]["role_paths"] == changed["role_paths"]
                     assert rows["fresh"]["written"] == rows["fresh"]["transfer"]
                 else:
@@ -257,6 +260,8 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("."))
+    parser.add_argument("--unchanged-walk-grid", action="store_true",
+                        help="Require a geometry edit to change only the visual, contact, route and manifest")
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--route", type=Path, help="already exported route directory")
     parser.add_argument("--geometry-variant", type=Path, help="edited export with a changed walk surface, paired with --route")
@@ -266,6 +271,8 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--trials", type=int, default=5)
     args = parser.parse_args()
+    if args.unchanged_walk_grid and not args.geometry_variant:
+        parser.error("--unchanged-walk-grid requires --geometry-variant")
     if args.geometry_variant and not args.route:
         parser.error("--geometry-variant requires an original exported --route")
     if args.trials < 1:
