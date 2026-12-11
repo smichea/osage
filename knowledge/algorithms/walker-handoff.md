@@ -37,7 +37,7 @@ The pilot synchronizes a shared journal and exchanges data on each active transf
 
 # Failure modes
 
-An incomplete or stale destination acknowledgement prevents a commit. A missing input queue can preserve the pose at the cut yet diverge on the very next tick. Source and destination require matching scene and allocator identities. The fixture assumes one trusted storage authority.
+An incomplete or stale destination acknowledgement prevents a commit. A missing input queue can preserve the pose at the cut yet diverge on the very next tick. Source and destination require matching scene and allocator identities. When a live peer is paused or the decision is outstanding, both regions can wait at the boundary with their gateways open. On restart the destination checks for a sealed, unfinished tick and replays it before announcing readiness. Loss of the home process closes the original socket and the destination retires the walker. The fixture assumes one trusted storage authority.
 
 # Alternatives
 
