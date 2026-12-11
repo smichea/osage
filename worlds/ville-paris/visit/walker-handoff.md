@@ -71,7 +71,7 @@ paris-server walker-owner-at "$journal" "$actor" 108
 paris-server walker-owner-at "$journal" "$actor" 109
 ```
 
-The answer names the actor, tick, simulator and epoch. A decision for 109 alone is insufficient to answer 109. A tick before the first captured state, an unexecuted tick, or another actor yields an error. Positions and per-substep contact geometry require their own history.
+The answer names the actor, tick, simulator and epoch. A decision for 109 alone is insufficient to answer 109. A tick before the first captured state, an unexecuted tick, or another actor yields an error. An early version of the pilot could decide a first target tick several slots after the final source tick. If an imported journal contains such a gap, the query reports no execution there, including after the actor has returned home. Positions and per-substep contact geometry require their own history.
 
 When deploying the new journal format, stop both processes that use the old format before starting an upgraded region. Status and exact receipt retries can inspect a live old journal. A region admission or administrative write that would upgrade a live old journal returns an error. In a trial with two original v1 executables, both regions subsequently completed tick 101. Once they stopped, upgraded executables opened the same file in version 2. Restarting the home process ends its original socket.
 
