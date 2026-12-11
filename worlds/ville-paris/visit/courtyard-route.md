@@ -58,3 +58,15 @@ python3 "$world/check-courtyard-patrol.py" "$patrol" "$dressed" "$out/control.js
 A public observer received the same 32 walker IDs, appearance seeds, body radii and content references in the two fresh regions. On `ecd13b19…` it saw actor 33 traverse the exterior footprint at tick 33 and enter the mapped inner ring at tick 237. After turning inside, the actor left the ring at tick 380 and returned to the street at tick 584. The 688 consecutive 30 Hz poses crossed the flat courtyard floor. Accounting for the whole 0.20 m radius and an extra 0.0477 m for travel between samples left at least 0.751 m to the support edge and 0.751 m to colliders in the 1.75 m body-height slab. These observations used an empty passage with an observer. The simulation may yield or steer around other people.
 
 Applying the same patrol recipe to the original sealed entrance `efa73dc0…` yields `a333df82…`. The region still moves the walker across the interior grid and the SDK still observes both crossings. Running the final check against this input rejects the excursion because its swept body intersects a wall (−0.248 m). Both source manifests remain available independently.
+
+## Foot-contact materials
+
+Pass `--footstep-materials` to `visit/route/build_courtyard.py` when cooking the courtyard from the bridge. To upgrade an existing courtyard, run the following command with its source manifest and a destination directory.
+
+```sh
+python3 worlds/ville-paris/bundle-footstep-materials.py "$source_manifest" "$store"
+```
+
+Both recipes read the active visual mesh. Every primitive of `collider/road` must have the tarmac finish and every primitive of `collider/courtyard-floor` must have the authored limestone finish. Their exported contact shapes gain `footstepMaterial` values of `asphalt` and `paving` respectively. The quay's visual material is labelled as a path, so it retains the default footstep. The other 37 shapes and the walk grid retain their geometry. The bollard now references the new contact hash.
+
+The dressed courtyard built from the bridge and the upgraded dressed courtyard both produced manifest `422bb39f…`. Upgrading the populated variant `ecd13b19…` produced `d5a57cb2…`, including its original pedestrian routes. A second upgrade returned the same manifest. [Browser recordings on both sides of each crossing](footstep-materials.md)

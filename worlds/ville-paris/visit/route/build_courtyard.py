@@ -245,7 +245,7 @@ def add_court(scene, route, block, dressed=False):
     return recipe
 
 
-def cook(source, output, dressed=False):
+def cook(source, output, dressed=False, footstep_materials=False):
     manifest = copy_visit_manifest(source, output)
     files = manifest["files"]
 
@@ -254,6 +254,7 @@ def cook(source, output, dressed=False):
 
     route = json.loads(read("route"))
     old_contact = json.loads(read("contact"))
+    old_contact_digest = files["contact"]["sha256"]
     if (
         route["scene_sha256"] != old_contact["scene_sha256"]
         or route["scene_sha256"] != files["visual"]["sha256"]
@@ -276,7 +277,7 @@ def cook(source, output, dressed=False):
         files["visual"] = immutable(output, "objects", ".glb", glb.read_bytes())
         from pack_contact import collision_shapes
 
-        shapes, digest = collision_shapes(glb)
+        shapes, digest = collision_shapes(glb, footstep_materials=footstep_materials)
         if digest != files["visual"]["sha256"]:
             raise ValueError("collision extraction differs from the published scene")
     contact = dict(scene_sha256=files["visual"]["sha256"], shapes=shapes)
@@ -295,7 +296,12 @@ def cook(source, output, dressed=False):
         road = lambda data: next(
             s for s in data["shapes"] if s["name"] == "collider/road"
         )
-        if road(contact) != road(old_contact):
+        if bollard["contact_sha256"] != old_contact_digest:
+            raise ValueError("bollard does not identify the input contact")
+        previous = road(old_contact).copy()
+        if footstep_materials:
+            previous.setdefault("footstepMaterial", road(contact)["footstepMaterial"])
+        if road(contact) != previous:
             raise ValueError("the bollard road mesh changed")
         bollard["contact_sha256"] = files["contact"]["sha256"]
         files["bollard"] = immutable(output, "objects", ".json", encoded(bollard))
@@ -308,5 +314,6 @@ if __name__ == "__main__":
     for field in ["source", "output"]:
         parser.add_argument(field, type=Path)
     parser.add_argument("--dressed", action="store_true", help="Add authored visual finishes to the courtyard")
+    parser.add_argument("--footstep-materials", action="store_true", help="Publish the acoustic finish of the road and courtyard floor")
     args = parser.parse_args()
-    print(cook(args.source, args.output, args.dressed))
+    print(cook(args.source, args.output, args.dressed, args.footstep_materials))

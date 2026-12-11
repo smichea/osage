@@ -48,7 +48,8 @@ def audit(plain, dressed):
             verified(i, role)
     contacts = pair("contact")
     for i in range(2):
-        extracted, digest = collision_shapes(verified(i, "visual"))
+        tagged = any("footstepMaterial" in s for s in contacts[i]["shapes"])
+        extracted, digest = collision_shapes(verified(i, "visual"), footstep_materials=tagged)
         if digest != contacts[i]["scene_sha256"] or extracted != contacts[i]["shapes"]:
             raise ValueError("the served colliders differ from the active visual scene")
     if contacts[0]["shapes"] != contacts[1]["shapes"]:
