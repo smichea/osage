@@ -43,6 +43,24 @@ def stage_route(tmp):
 
 
 class VisitBundle(unittest.TestCase):
+    def test_descent_adds_only_the_native_replay_and_checks_its_landing_surface(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            route, _, _ = stage_route(tmp)
+            store = Path(tmp) / "store"
+            original = json.loads(build(route, store).read_bytes())
+            replay = Path(tmp) / "replay.json"
+            trajectory = {"id": "quay", "expected_support": "quay"}
+            data = {"version": 1, "routes": [trajectory]}
+            replay.write_text(json.dumps(data))
+            published = json.loads(build(route, store, descent_replay=replay).read_bytes())
+            extra = published["files"].pop("descent")
+            self.assertEqual(published, original)
+            self.assertEqual((store / extra["path"]).read_bytes(), replay.read_bytes())
+            trajectory["expected_support"] = "roof"
+            replay.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "absent"):
+                build(route, store, descent_replay=replay)
+
     def test_full_support_extends_declared_ground_and_preserves_the_route_crop(self):
         with tempfile.TemporaryDirectory() as tmp:
             route, data, contact = stage_route(tmp)

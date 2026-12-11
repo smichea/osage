@@ -39,6 +39,7 @@ paris-soundscape = { path = "../../tools/paris-soundscape" }
 rodio = { optional = true, version = "0.22.2", default-features = false, features = ["playback"] }
 osage-render.workspace = true
 osage-dynamics.workspace = true
+osage-grenelle-descent = { path = "descent" }
 rapier3d = "0.36.1"
 ruzstd = "0.9.1"
 zstd = { version = "0.13.5", default-features = false }

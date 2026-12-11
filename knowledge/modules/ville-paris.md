@@ -39,6 +39,8 @@ The rigid replay can time a window of public physics steps with `--time-physics-
 
 The viewer follows the GLB object tree when placing static geometry. The headless inspector identifies the model path in each geometry channel. `--predict-impact` returns that path with the first instant of a geometric capsule contact. [Object profile](/modules/osage-objects.md) · [Ballistic impact](/algorithms/ballistic-impact.md)
 
+The optional [hosted descent](/modules/grenelle-descent.md) runs the same resident Rust capsule in WebAssembly and displays the recorded camera keys over the mapped scene. The visit cooker binds the original native replay bytes to the same manifest as the contact mesh.
+
 # Interfaces
 
 The local IGN road axes identify both the upper Quai de Grenelle and the lower Port de Grenelle. The preserved terrain queries and municipal levels leave the first 100 m of both pedestrian floors unresolved. The coverage check distinguishes the elevated bridge collision from the lower route at plan-view intersections. [Coverage, source limits and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md)

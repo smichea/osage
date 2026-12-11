@@ -179,7 +179,7 @@ def grid_files(output, files, route, contact_bytes, full_support=False):
     return result, hinge
 
 
-def build(route_dir, output, full_support=False):
+def build(route_dir, output, full_support=False, descent_replay=None):
     files = {}
     inputs = {}
     for role, file in (("visual", "route.glb"), ("route", "route-path.json"), ("contact", "contact.json")):
@@ -199,6 +199,18 @@ def build(route_dir, output, full_support=False):
     spec["hinge"] = hinge
     spec["placement"] = "Authored doorway beside the last route station, on the sampled road or quay."
     files["door"] = immutable(output, "objects", ".json", encoded(spec))
+    if descent_replay is not None:
+        payload = descent_replay.read_bytes()
+        replay = json.loads(payload)
+        if not isinstance(replay, dict) or replay.get("version") != 1 or not replay.get("routes"):
+            raise ValueError("Expected a native version 1 descent replay")
+        supports = {s["name"] for s in json.loads(inputs["contact"])["shapes"]}
+        for trajectory in replay["routes"]:
+            if not isinstance(trajectory, dict) or f"collider/{trajectory.get('expected_support')}" not in supports:
+                raise ValueError("Descent replay expects a surface absent from this visit")
+            if any(trajectory.get(k) is not None for k in ("lift", "bonnet", "ragdoll_activation")):
+                raise ValueError("The hosted descent supports one capsule and fixed terrain")
+        files["descent"] = immutable(output, "objects", ".json", payload)
     frame = dict(horizontal="WGS84-local-tangent", longitude_deg=2.28755943222,
                  latitude_deg=48.8557191467, axes=["east", "up", "south"], units="m",
                  vertical="NGF-IGN69", origin_height_m=route["height_controls"]["vertical_datum_m"])
@@ -211,5 +223,6 @@ if __name__ == "__main__":
     parser.add_argument("route_dir", type=Path)
     parser.add_argument("bundle_dir", type=Path)
     parser.add_argument("--full-walk-support", action="store_true", help="Include the full extents of the route’s declared ground colliders in the walk grid")
+    parser.add_argument("--descent-replay", type=Path, help="Include this native capsule replay in the hosted visit")
     args = parser.parse_args()
-    print(build(args.route_dir, args.bundle_dir, args.full_walk_support))
+    print(build(args.route_dir, args.bundle_dir, args.full_walk_support, args.descent_replay))

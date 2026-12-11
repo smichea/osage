@@ -32,6 +32,10 @@ for name in ("build/three.module.js", "build/three.core.js", "examples/jsm/loade
 ROUTE = WORLD / "visit/route"
 ROUTE_OUT = WORLD.parents[1] / "bench/out/grenelle-route"
 FILES["/route.html"] = ROUTE / "route.html"
+FILES["/descent.html"] = ROUTE / "descent.html"
+FILES["/route/descent.js"] = ROUTE / "descent.js"
+FILES["/route/descent-physics.js"] = ROUTE / "descent-physics.js"
+FILES["/route/descent.wasm"] = WORLD.parents[1] / "target/wasm32-unknown-unknown/release/osage_grenelle_descent.wasm"
 FILES["/rapier/rapier.es.js"] = THREE.parent / "@dimforge/rapier3d-compat/rapier.es.js"
 # Serve the same compiled SDK as the other browser clients on the shared route.
 for prefix, directory in (("/osage-sdk/", WORLD.parents[1] / "packages/sdk-ts/dist"),
@@ -46,7 +50,7 @@ ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
 for name in ROUTE_ARTIFACTS:
     FILES["/route/data/" + name] = ROUTE_OUT / name
 
-MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+MIME = {".wasm": "application/wasm", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css", ".glb": "model/gltf-binary", ".json": "application/json",
         ".bin": "application/octet-stream", ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
 

@@ -5130,6 +5130,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-grenelle-descent"
+version = "0.1.0"
+dependencies = [
+ "osage-dynamics",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osage-hologram"
 version = "0.1.0"
 dependencies = [
@@ -5542,6 +5551,7 @@ dependencies = [
  "image",
  "ktx2",
  "osage-dynamics",
+ "osage-grenelle-descent",
  "osage-humans",
  "osage-objects",
  "osage-render",
