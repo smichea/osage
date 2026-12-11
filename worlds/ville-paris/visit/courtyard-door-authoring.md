@@ -43,3 +43,16 @@ done
 ```
 
 Both profiles return a connected 2.100 m room path. The first returns `grenelle-door-panel` in `ray.acoustic`, and the second returns an empty array.
+
+## Listening during a shared visit
+
+**Écouter les pas dans le passage** activates a stationary paved-footstep source at `source_m`. The separate **Son des pas** control follows the player's own walking motion. The stationary source takes one step every 0.536 seconds while a path exists. The listener follows the displayed walker's eye at 1.65 m above the feet. Turning or pitching the camera changes the source direction in the listener's head frame.
+
+On the source side the sound travels directly. Across the threshold the source-to-eye segment must cross the finite rectangular aperture. If it intersects the panel in its replicated pose, the three material transmission coefficients filter the sound. This also covers a listener standing behind the rotated open panel. Leaving the two measurement volumes, hiding the tab, losing graphics or dropping the connection clears the remote audio tail. Entering a valid volume begins a fresh interval. A door action receipt alone cannot change the acoustic pose.
+
+Run the geometry and audio-control checks against the cooked manifest with Node. They cover a turned head, an open leaf still intercepting an oblique path, a ray outside the jamb, an undefined pose, re-entry, and worklet failure.
+
+```sh
+node worlds/ville-paris/visit/route/check-courtyard-audio.mjs \
+  "$store/manifests/2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432.json"
+```

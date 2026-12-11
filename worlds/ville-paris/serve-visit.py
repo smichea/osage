@@ -40,7 +40,7 @@ FILES["/route/descent-pages.js"] = ROUTE / "descent-pages.js"
 FILES["/route/visual-pages.js"] = ROUTE / "visual-pages.js"
 FILES["/route/descent.js"] = ROUTE / "descent.js"
 FILES["/route/descent-physics.js"] = ROUTE / "descent-physics.js"
-for name in ("footsteps.js", "footsteps-worklet.js"):
+for name in ("footsteps.js", "footsteps-worklet.js", "remote-footsteps-worklet.js"):
     FILES["/sound/" + name] = WORLD.parents[1] / "crates/osage-sound-web/web" / name
 FILES["/sound/osage_sound_web.wasm"] = BUILT / "target/wasm32-unknown-unknown/release/osage_sound_web.wasm"
 FILES["/route/bollard-motion.wasm"] = BUILT / "target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm"
@@ -51,7 +51,7 @@ for prefix, directory in (("/osage-sdk/", BUILT / "packages/sdk-ts/dist"),
                           ("/protobuf/", THREE.parent / "@bufbuild/protobuf/dist/esm")):
     for module in directory.rglob("*.js"):
         FILES[prefix + module.relative_to(directory).as_posix()] = module
-for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js", "district-walkers.js", "passer-scope.js", "passer-detail.js", "courtyard-guide.js", "conditions.js", "bollard-view.js", "bollard-pose.js", "bollard-motion.js", "bollard-session.js", "walk-thread.js"):
+for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js", "district-walkers.js", "passer-scope.js", "passer-detail.js", "courtyard-guide.js", "courtyard-audio.js", "conditions.js", "bollard-view.js", "bollard-pose.js", "bollard-motion.js", "bollard-session.js", "walk-thread.js"):
     FILES["/route/" + name] = ROUTE / name
 FILES["/route/walk-worker.bundle.js"] = BUILT / "bench/out/walk-worker/walk-worker.bundle.js"
 FILES["/route/check-worker.bundle.js"] = BUILT / "bench/out/walk-worker/check-worker.bundle.js"

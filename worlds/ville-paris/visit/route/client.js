@@ -29,8 +29,8 @@ async function start() {
     loading.abort();
     visitSession?.stop();
   },{once:true});
-  let content, doorSpec, doorLeaf, doorState, prediction;
-  let graphicsLost=false, actionEnabled=false, sceneStatus='';
+  let content, doorSpec, doorLeaf, doorState, prediction, courtyardAudio;
+  let graphicsLost=false, actionEnabled=false, sceneStatus='', cameraActor;
   let previous=performance.now(), accumulator=0;
   const button=document.querySelector('#door-action');
   const soundButton=document.querySelector('#footstep-audio');
@@ -114,6 +114,7 @@ async function start() {
     visitSession = joinVisit(gateway.href, transport, token, update => {
       if (update.doorAvailable!==undefined) button.hidden=!update.doorAvailable;
       doorState = update.state;
+      courtyardAudio?.update();
       if (doorLeaf) {
         doorLeaf.visible = Boolean(doorState);
         if (doorState) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorState.open ? doorSpec.angle_deg : 0);
@@ -235,6 +236,7 @@ async function start() {
     if (graphicsLost || signal.aborted) return;
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
+    courtyardAudio?.update();
     conditions.draw(camera);
     drawTag?.(camera);
     district && district.draw(camera,canvas.height);
@@ -366,6 +368,22 @@ async function start() {
     soundButton.disabled=Boolean(thread && !thread.supportsFootsteps);
     if(soundButton.disabled) soundButton.title='Mettez à jour le module de marche pour activer le son.';
   }).catch(()=>{soundButton.title='Son des pas indisponible sur cette visite.';});
+  if (visitSession && content?.has('doorAcoustics')) {
+    const audioButton=document.querySelector('#courtyard-audio');
+    Promise.all([import('./courtyard-audio.js'),import('/sound/footsteps.js'),content.json('doorAcoustics')])
+      .then(([{courtyardPath,installCourtyardAudio},{createRemoteFootstepAudio},recipe])=>{
+        signal.throwIfAborted();
+        if (!createRemoteFootstepAudio) throw Error('Module audio indisponible.');
+        const pathToListener=courtyardPath(recipe,doorSpec,content);
+        courtyardAudio=installCourtyardAudio(audioButton,createRemoteFootstepAudio,()=>{
+          if (document.hidden || graphicsLost || !doorState ||
+              (visitSession.supportsWalk && (cameraActor===undefined || cameraActor!==prediction?.entity))) return;
+          return pathToListener(camera.position.toArray(),camera.rotation.y,camera.rotation.x,doorState);
+        },error=>showSceneStatus('Son du passage indisponible. '+error.message),signal);
+      }).catch(error=>{
+        if (!signal.aborted) showSceneStatus('Son du passage indisponible. '+error.message);
+      });
+  }
   let walkTimer, simTime, remainder;
   const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
   function stride() {
@@ -374,6 +392,7 @@ async function start() {
   }
   function sendInput() {thread?.input(stride());}
   function refreshWorker() {
+    courtyardAudio?.update();
     if (graphicsLost || document.hidden) keys.clear();
     resetSteps();
     if (!thread) return;
@@ -403,7 +422,7 @@ async function start() {
   signal.addEventListener('abort',()=>clearInterval(walkTimer),{once:true});
   visitSession?.onWalk((actor,pose) => {
     const changed=prediction?.entity!==actor;
-    if (changed) {keys.clear();sendInput();}
+    if (changed) {cameraActor=undefined;courtyardAudio?.reset();keys.clear();sendInput();}
     if (thread) {
       thread.grant(actor);
       if(actor===undefined) {prediction=undefined;keys.clear();sendInput();}
@@ -450,6 +469,7 @@ async function start() {
     previous=t;
     if (prediction) {
       current=prediction.display(elapsed);
+      cameraActor=prediction.entity;
       if(thread?.latest) distance=thread.latest.travelled;
     } else if (!visitSession?.supportsWalk) {
       accumulator+=Math.min(.15,elapsed);
