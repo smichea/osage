@@ -333,3 +333,7 @@ async fn a_missing_player_image_cannot_end_a_known_contact() {
 
 #[path = "contact_faults.rs"]
 mod faults;
+
+#[cfg(target_os = "linux")]
+#[path = "contact_saturation.rs"]
+mod saturation;
