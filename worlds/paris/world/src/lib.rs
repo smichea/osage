@@ -25,6 +25,7 @@ pub mod tag;
 pub use fixed_walk::{FixedParisWalk, WalkTick};
 pub mod door;
 mod passers;
+pub mod road_vehicle;
 mod spatial;
 pub use spatial::SpatialParis;
 pub mod tag_geometry;
