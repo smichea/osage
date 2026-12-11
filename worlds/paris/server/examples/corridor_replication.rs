@@ -7,7 +7,7 @@ mod visit;
 
 use anyhow::{Context, Result, ensure};
 use osage_sdk::{
-    Session, World, connect_websocket, connect_webtransport, discover, hello, intent,
+    Session, World, WorldEvent, connect_websocket, connect_webtransport, discover, hello, intent,
     v0::{ClientMessage, Role, Tier, client_message, server_message},
 };
 use osage_server::{
@@ -21,6 +21,7 @@ use osage_world_paris::{ParisWorld, SpatialParis, TICK_HZ, Walkers, door::DoorSt
 use prost::Message;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -83,6 +84,41 @@ fn position(world: &World, entity: Option<u64>) -> Option<[f32; 2]> {
     Some([at.x, at.z])
 }
 
+#[derive(Default)]
+struct Passer {
+    since: Option<Instant>,
+    visible: Duration,
+    last_tick: Option<u64>,
+    updates: u64,
+}
+
+impl Passer {
+    fn leave(&mut self, at: Instant) {
+        if let Some(since) = self.since.take() {
+            self.visible += at.saturating_duration_since(since);
+        }
+    }
+}
+
+fn is_passer(world: &World, entity: u64) -> bool {
+    world.get::<proto::Walker>(entity, types::WALKER).is_some_and(|walker| walker.passer_by)
+}
+
+fn cadence(passers: BTreeMap<u64, Passer>, end: Instant) -> Value {
+    let mut rows = Vec::new();
+    let mut updates = 0u64;
+    let mut seconds = 0.;
+    for (entity, mut passer) in passers {
+        passer.leave(end);
+        let visible = passer.visible.as_secs_f64();
+        seconds += visible;
+        updates += passer.updates;
+        rows.push(json!({"entity":entity,"visible_s":visible,"updates":passer.updates}));
+    }
+    json!({"passer_seconds":seconds,"applied_transforms":updates,"per_visible_passer_hz":
+        (seconds>0.).then(||updates as f64/seconds), "passers":rows})
+}
+
 async fn session_run(
     session: Session,
     role: Role,
@@ -109,6 +145,11 @@ async fn session_run(
         let mut volatile_windows = vec![0usize; phase.as_secs() as usize];
         let mut control_bytes = 0;
         let phase_begin = end - phase;
+        let mut passers: BTreeMap<_, _> = world
+            .entities()
+            .filter(|&id| is_passer(&world, id))
+            .map(|id| (id, Passer { since: Some(phase_begin), ..Default::default() }))
+            .collect();
         let mut min_entities = world.entities().count();
         let mut max_entities = min_entities;
         let datagrams = rx.datagrams();
@@ -150,7 +191,29 @@ async fn session_run(
                         Some(server_message::Message::Goodbye(ref e))=>anyhow::bail!("gateway closed {e:?}"),
                         _=>{}
                     }
-                    world.apply(&frame);
+                    let at = Instant::now().min(end);
+                    let tick = match &frame.message {
+                        Some(server_message::Message::State(state)) => Some(state.tick),
+                        _ => None,
+                    };
+                    for event in world.apply(&frame) {
+                        match event {
+                            WorldEvent::Entered(id) if is_passer(&world, id) => {
+                                passers.entry(id).or_default().since.get_or_insert(at);
+                            }
+                            WorldEvent::Left(id) => {
+                                if let Some(passer) = passers.get_mut(&id) { passer.leave(at); }
+                            }
+                            WorldEvent::Changed { entity, type_name } if type_name == osage_sdk::types::TRANSFORM => {
+                                if let (Some(passer), Some(tick)) = (passers.get_mut(&entity), tick)
+                                    && passer.since.is_some() && passer.last_tick != Some(tick) {
+                                    passer.updates += 1;
+                                    passer.last_tick = Some(tick);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     min_entities=min_entities.min(world.entities().count());
                     max_entities=max_entities.max(world.entities().count());
                     if controlled.is_none() && role==Role::Player {
@@ -174,7 +237,7 @@ async fn session_run(
         let mut ranked = volatile_windows.clone();
         ranked.sort_unstable();
         let volatile_p95 = ranked[(95 * ranked.len()).div_ceil(100) - 1];
-        rows.push(json!({"phase":name,"down_bytes":bytes_down,"up_bytes":bytes_up,
+        rows.push(json!({"phase":name,"down_bytes":bytes_down,"up_bytes":bytes_up,"cadence":cadence(passers,end),
             "state_bytes_by_second":volatile_windows,"state_p95_Bps":volatile_p95,"control_bytes":control_bytes,
             "down_Bps":bytes_down as f64/phase.as_secs_f64(),"up_Bps":bytes_up as f64/phase.as_secs_f64(),
             "min_entities":min_entities,"max_entities":max_entities,"end_entities":world.entities().count(),
