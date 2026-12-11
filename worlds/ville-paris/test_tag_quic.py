@@ -10,6 +10,31 @@ from tempfile import TemporaryDirectory
 audit = runpy.run_path(str(Path(__file__).with_name('check-tag-quic.py')))
 
 
+delivery = runpy.run_path(str(Path(__file__).with_name('check-score-delivery.py')))
+
+
+class ScoreDelivery(unittest.TestCase):
+    def test_observer_and_target_have_distinct_roles_even_on_the_same_gateway(self):
+        guest = {'region': 'B', 'sessionId': '2', 'perWorldId': 'guest-2'}
+        delivery['verify_identity']('o', guest, 'guest-2', None)
+        with self.assertRaises(ValueError):
+            delivery['verify_identity']('b', guest, 'guest-2', '1259')
+        target = {'region': 'B', 'sessionId': '1', 'perWorldId': 'tag-wire-b', 'actor': '1259'}
+        with self.assertRaises(ValueError):
+            delivery['verify_identity']('b', target, 'tag-wire-a', '1259')
+
+    def test_recipient_offsets_require_the_full_range_in_the_emission_window(self):
+        received = [(500, [(10, 50)])]
+        self.assertEqual(delivery['match_ranges'](received, [(430, [(5, 32)]), (460, [(32, 55)])], 400, 600), 1)
+        for sent in [[(430, [(10, 49)])], [(520, [(0, 100)])]]:
+            with self.assertRaises(ValueError):
+                delivery['match_ranges'](received, sent, 400, 600)
+
+    def test_overlapping_admission_candidates_refuse_attribution(self):
+        with self.assertRaises(ValueError):
+            delivery['only']([7, 10], 'observer source')
+
+
 class QuicAudit(unittest.TestCase):
     def test_regional_first_quinn_handle_is_scoped_to_the_actor_server(self):
         def line(second, event):
