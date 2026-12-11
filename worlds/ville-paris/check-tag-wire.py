@@ -173,7 +173,8 @@ def run(args, setup_inputs=inputs):
     regional = getattr(args, 'regional', False)
     route_view = getattr(args, 'route_view', False)
     boundary_handoff = getattr(args, 'boundary_handoff', False)
-    target_handoff = getattr(args, 'target_handoff', False) or boundary_handoff
+    target_boundary = getattr(args, 'target_boundary_handoff', False)
+    target_handoff = getattr(args, 'target_handoff', False) or boundary_handoff or target_boundary
     source = getattr(args, 'source', HERE.parents[1])
     background = getattr(args, 'score_background_players', 0)
     rounds = getattr(args, 'score_rounds', 24)
@@ -197,8 +198,10 @@ def run(args, setup_inputs=inputs):
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
-    if boundary_handoff:
-        report['boundary_handoff'] = True
+    if target_boundary or boundary_handoff:
+        report['target_boundary_handoff' if target_boundary else 'boundary_handoff'] = True
+        if target_boundary:
+            report['target_page_sha256'] = digest(HERE/'visit/route/tag-target-page.mjs')
         report['boundary_probe_sha256'] = digest(HERE/'visit/route/tag-view-boundary.mjs')
     elif target_handoff:
         report['target_handoff'] = True
@@ -243,7 +246,7 @@ def run(args, setup_inputs=inputs):
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials),'OSAGE_TAG_ROUNDS':str(rounds)}
                     if target_handoff:
                         env['OSAGE_TAG_HANDOFF'] = json.dumps(dict(server=str(server),journal=str(state.with_suffix('.walker')),
-                            clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff))
+                            clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff or target_boundary,targetBoundary=target_boundary))
                     if trace:
                         env['OSAGE_TAG_QUIC_TRACE']='1'
                     command=['node',probe,NETWORK['DEBUGGER'],site,NETWORK['GATEWAY']]
@@ -328,6 +331,7 @@ if __name__=='__main__':
     parser.add_argument('--score-background-players',type=int,default=0,
                         help='Additional moving SDK players, equally split between the two sporting gateways')
     parser.add_argument('--target-handoff',action='store_true',help='Transfer the rendered target from B to A across a real click')
+    parser.add_argument('--target-boundary-handoff',action='store_true',help='Drive the target page across a bridge boundary while the shooter remains on A')
     parser.add_argument('--boundary-handoff',action='store_true',help='Walk the route player across a fixed bridge boundary and delay the ownership decision')
     parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
     parser.add_argument('--browser',default=shutil.which('chromium'))
@@ -343,9 +347,9 @@ if __name__=='__main__':
         parser.error('--score-background-players must be a nonnegative even count')
     if (args.score_commit_trace or args.score_background_players or args.score_publication_trace) and (not args.regional or args.route_view):
         parser.error('score timing and extra sporting players require the regional score wire probe')
-    if args.boundary_handoff and args.target_handoff:
+    if sum([args.boundary_handoff,args.target_handoff,args.target_boundary_handoff])>1:
         parser.error('select one walker handoff trial')
-    if (args.target_handoff or args.boundary_handoff) and not (args.route_view and args.bridge_100m):
+    if (args.target_handoff or args.boundary_handoff or args.target_boundary_handoff) and not (args.route_view and args.bridge_100m):
         parser.error('walker handoff trials require --route-view and --bridge-100m')
     if args.route_view and not args.regional:
         parser.error('--route-view requires --regional')

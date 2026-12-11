@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {openTab} from './browser-tab.mjs';
+import {walkTargetPage} from './tag-target-page.mjs';
 import {crossBoundary} from './tag-view-boundary.mjs';
 import {transferTarget} from './tag-view-handoff.mjs';
 import {walkToWaypoint} from './tag-wire-walk.mjs';
@@ -188,9 +189,14 @@ try {
   await waitFor("document.querySelector('#join-visit')?.hidden===false");
   await invoke(inspectRoute);
   await evaluate("document.querySelector('#credential').value="+JSON.stringify(credentialA)+";document.querySelector('#join-visit').requestSubmit()");
-  await invoke(secondPlayer,gatewayB,transport,credentialB);
+  const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
+  let walk;
+  if(config?.targetBoundary) {
+    const targetUrl=new URL('/route.html',site);targetUrl.searchParams.set('world',gatewayB);
+    walk=await walkTargetPage(tab,targetUrl,transport,credentialB,waypoint);
+  } else await invoke(secondPlayer,gatewayB,transport,credentialB);
   await waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && remote.feet() && court.camera");
-  const walk=await evaluate('('+walkToWaypoint.toString()+')('+JSON.stringify(waypoint.goal)+','+
+  if(!walk)walk=await evaluate('('+walkToWaypoint.toString()+')('+JSON.stringify(waypoint.goal)+','+
     JSON.stringify(waypoint.bridgeOffset)+',()=>court.camera,remote.feet,remote.walk)');
   // The marked bridge course can run behind the route's initial heading.
   // Turn towards its known endpoint through ordinary captured pointer drags.
@@ -205,12 +211,12 @@ try {
     await drag(x,y);
     dx-=x; dy-=y;
   }
-  await waitFor('court.frame?.distance>=99.8');
-  const clear=await shoot(1,false);
+  const minDistance=config?.targetBoundary ? 85 : 99.8;
+  await waitFor('court.frame?.distance>='+minDistance);
+  const clear=await shoot(1,false,undefined,minDistance);
   await evaluate("document.querySelector('#walk').focus()");
-  const blocked=await shoot(2,true);
+  const blocked=await shoot(2,true,undefined,minDistance);
   await waitFor('remote.score()?.[0]>=1');
-  const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
   const handoff=config && (config.boundary ? await crossBoundary(config,waypoint,tab,shoot,clear) :
     await transferTarget(config,tab,shoot,clear));
   console.log(JSON.stringify({transport,walk,clear,blocked,handoff,targetScore:await evaluate('remote.score()'),
