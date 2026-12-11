@@ -334,16 +334,38 @@ impl TagTrial {
 
     // Sample an actual change of the SDK gate image, then shoot the immediately preceding view.
     async fn next_view(&mut self, obstruction: bool) -> View {
-        let mut previous = self.view();
-        for _ in 0..=48 {
-            self.advance(1).await;
-            let current = self.view();
-            if previous.blocked == obstruction && current.blocked != obstruction {
-                return previous;
+        let mut previous: Option<View> = None;
+        let first = self.site.tick;
+        let mut incomplete = Vec::new();
+        // Two periods allow one missed transition. Never bridge a gap or score an
+        // image the socket could not display. An action still uses the first of
+        // two adjacent, exact ticks, checked against the single-region control.
+        for offset in 0..=2 * 48 {
+            if offset > 0 {
+                self.advance(1).await;
             }
-            previous = current;
+            let tick = self.site.tick;
+            let (a, b) = tokio::join!(display::capture_at(&mut self.a, tick), display::capture_at(&mut self.b, tick));
+            assert_eq!((self.ra.world.tick(), self.rb.world.tick()), (tick, tick));
+            if !a || !b {
+                incomplete.push((tick, a, b));
+                eprintln!("S4 skipped incomplete display at tick={tick} A={a} B={b}");
+                previous = None;
+                continue;
+            }
+            let current = self.view();
+            if let Some(last) = previous {
+                assert_eq!(last.tick + 1, current.tick);
+                if last.blocked == obstruction && current.blocked != obstruction {
+                    return last;
+                }
+            }
+            previous = Some(current);
         }
-        panic!("gate never changed from {obstruction} on the public ray")
+        panic!(
+            "no complete adjacent gate transition from {obstruction} in {first}..={}, incomplete A/B={incomplete:?}",
+            self.site.tick
+        )
     }
 
     async fn arm(&mut self, view: &View, sequence: u64, request: u64) {
