@@ -35,3 +35,26 @@ for trial in control candidate; do
 done
 python3 "$route/check-walk-worker.py" bench/out/walk-worker/control bench/out/walk-worker/candidate
 ```
+
+## S5 result, 11 December 2026
+
+**Keep the worker experimental.** All eight starts and restarts in the worker cells sent one numbered command in the first packet (14 or 15 payload bytes) 3.0–18.3 ms after the trusted key event reached the page. The ordinary producer sent 2–4 commands (26–51 bytes) after 19.5–65.4 ms. Independent production improved the first submission on both transports. The simultaneous walking error remained above 10 cm in every cell. Regular sends from the browser still compete for two FIFO service slots per region tick under S5 arrival jitter.
+
+The two paired comparisons ran in the order page, worker, worker, page on one shared Linux laptop with Chromium 155 and SwiftShader at 640 × 480. Each campaign ran WebSocket first and WebTransport second. All four used source `bf2e0ef`, server SHA-256 `237c4cd05caf39a94d6f483de5c7041312b32c6173344e277f5c80e79be3e3e9` and manifest `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c`. S5 TCP handshake medians were 85.75–86.65 ms. The interruption dropped 22–26 packets on WebSocket and 78–88 on WebTransport over 2.02–2.04 seconds. In the table, slashes separate the initial start and the restart after a confirmed stationary turn. Queue depth is the p95 number of previously admitted commands ahead of the command being measured, after the first half-second of each walk. Errors compare physical feet at the timestamp of each region sample.
+
+| Pair | Producer | Transport | First packet commands | Key → first send (ms) | FIFO depth p95 | Queue → application p95 (ms) | Walking error p95 (cm) | Recovery error p95 (cm) |
+|---|---|---|---|---|---|---|---:|---:|
+| 1 | Page | WS | 4 / 2 | 65.4 / 20.9 | 5 / 3 | 68 / 36 | 13.9 | 72.0 |
+| 1 | Worker | WS | 1 / 1 | 18.3 / 3.0 | 6 / 5 | 101 / 70 | 16.2 | 67.3 |
+| 1 | Page | WT | 2 / 4 | 28.5 / 49.0 | 3 / 4 | 35 / 69 | 13.9 | 74.4 |
+| 1 | Worker | WT | 1 / 1 | 13.1 / 7.0 | 7 / 3 | 103 / 36 | 18.6 | 76.7 |
+| 2 | Page | WS | 2 / 3 | 27.2 / 31.5 | 5 / 5 | 68 / 68 | 13.9 | 64.9 |
+| 2 | Worker | WS | 1 / 1 | 14.7 / 7.2 | 5 / 3 | 72 / 36 | 13.9 | 64.9 |
+| 2 | Page | WT | 2 / 2 | 19.5 / 47.6 | 6 / 4 | 103 / 67 | 16.3 | 81.3 |
+| 2 | Worker | WT | 1 / 1 | 3.8 / 5.1 | 5 / 3 | 70 / 37 | 13.9 | 74.4 |
+
+The local traces contained 3,976 numbered commands across the measured phases. The region logs show each applied exactly once. Both producers preserved the 1.400 m/s simulated horizontal stride, a stationary turn and zero movement during the acknowledged stop. Their measured straight-line speed in elapsed time was 1.357–1.394 m/s. The 48-command drain recovered in every cell. Physical and displayed positions converged within 1 mm of the region after release.
+
+In separate 260 ms main-thread stalls the worker numbered 16–17 moving commands, advanced its actual Rapier body 35.0–37.3 cm and made 15–16 SDK submissions. In each stall the gateway received 12–14 packets containing commands newly produced during the stall. The ordinary producer numbered and sent zero. Moving the tab into the background for 668–732 ms suspended physical steps in both implementations. The check excludes the first 100 ms after the visibility event to allow delivery to the worker. Both resumed at neutral while the physical key was still held. Fresh keyboard or camera changes still depend on the page handling their DOM events.
+
+The four receipt SHA-256 prefixes in run order are `58c1b415ba5d`, `e24b0d7c323c`, `9590ce16ba54` and `8d5452233477`. Run the comparison script for each pair to recover both first packets, per-phase queue distributions, speeds, numbered-command checks and the independent gateway and visibility measurements.
