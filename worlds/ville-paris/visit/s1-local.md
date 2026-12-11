@@ -98,6 +98,21 @@ The separate Kart T2 control repeated the stock 2,400-frame `paddock` race on th
 
 Both races finish with digest `2a62476cae77818b`. Three of four captures match exactly. At frame 300, 1,904 pixels differ, with a maximum channel change of 9/255. No capture exceeds the 12-level threshold. In the repeat, 99.6% of frames exceed the T2 budget of 16.67 ms. A single pair on this shared machine cannot attribute changes in Kart timing to Grenelle or measure the cadence of its two cameras. The lightweight review directory also contains both Kart reports and `kart-comparison.json` with the four RGB comparisons.
 
+### Consecutive GPU frame completions on the mapped routes
+
+The cadence trial renders every simulation tick. It runs the bridge and roof cameras separately and the bridge with a second camera moving to the roof. Every view has its own 1,280 × 720 offscreen colour target. One warm-up round runs all three cases, followed by five rounds in rotating order. Each process renders 270 consecutive frames. Ticks 90–269 contribute 180 intervals per process and 900 per route across the five scored rounds. The reader checks final foot position, six fine pages per single view and ten in the pair. Both extracted camera poses and colour targets are checked on each paired frame.
+
+The measured interval begins immediately after waiting for the previous GPU frame to complete and ends immediately after the corresponding wait for the current frame. It includes CPU work between the two renders, GPU work and host scheduling. The separate render-to-fence interval starts at the renderer update. The first frame has no preceding completion. The results describe serial offscreen rendering on the recorded adapter. Desktop presentation cadence requires a separate measurement.
+
+```sh
+cargo build --locked --release -p osage-ville-paris --bin ville-paris
+python3 worlds/ville-paris/check-s1-camera-pacing.py --binary target/release/ville-paris \
+  --manifest "$manifest" --pages "$out/mapped-pages" --replay "$out/mapped-replay.json" \
+  --out "$out/camera-pacing"
+```
+
+The runner writes the profile's executable digest, individual frame traces, page-reader receipts and per-round percentiles. The summary gives each route's median of the five round percentiles, the worst steady interval and the number exceeding the 60 Hz budget. The source manifest, replay and page index are pinned to the local descent above.
+
 ## Reproduce
 
 Supply the local binary, stepped manifest, archived height receipt and historical page directory. The `--shots` option also requires ffmpeg and a configured display. It writes both images and decoded RGB hashes. Omitting it runs the headless replay.
