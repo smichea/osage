@@ -4,6 +4,10 @@
 //! Shared visit door, replicated by the region and committed by one writer.
 
 mod authority;
+#[cfg(target_os = "linux")]
+mod relay;
+#[cfg(target_os = "linux")]
+mod routing;
 #[cfg(test)]
 mod tests;
 
@@ -75,6 +79,9 @@ impl Outcome {
 
 #[derive(Clone, Resource)]
 pub struct DoorStore {
+    // Release the listening address before giving up the live region name.
+    #[cfg(target_os = "linux")]
+    relay: Option<relay::Relay>,
     file: JournalFile,
     member: Option<Member>,
     authority: Option<Authority>,
@@ -112,7 +119,31 @@ impl DoorStore {
             hinge: [f32; 3],
         }
         let fixture: BuiltinDoor = serde_json::from_str(include_str!("../../../ville-paris/visit/door.json"))?;
-        Ok(Self { file, member, authority: None, journal, hinge: fixture.hinge })
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            relay: None,
+            file,
+            member,
+            authority: None,
+            journal,
+            hinge: fixture.hinge,
+        })
+    }
+
+    /// Accept and forward door operations over a private, same-host region relay.
+    pub fn with_action_relay(self) -> io::Result<Self> {
+        let member =
+            self.member.as_ref().ok_or_else(|| io::Error::other("door action routing requires a shared region"))?;
+        #[cfg(target_os = "linux")]
+        {
+            let relay = relay::Relay::bind(self.file.path(), &member.name)?;
+            Ok(Self { relay: Some(relay), ..self })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = member;
+            Err(io::Error::new(io::ErrorKind::Unsupported, "door action routing requires Linux"))
+        }
     }
 
     /// Place the replicated transform at the cooked hinge from the selected visit manifest.
@@ -122,9 +153,13 @@ impl DoorStore {
     }
 
     pub(crate) fn install(&self, app: &mut App) {
-        app.insert_resource(self.clone())
-            .add_systems(Startup, spawn)
-            .add_systems(Update, handle.in_set(RegionSet::World));
+        app.insert_resource(self.clone()).add_systems(Startup, spawn);
+        #[cfg(target_os = "linux")]
+        if self.relay.is_some() {
+            app.add_systems(Update, routing::handle.in_set(RegionSet::World));
+            return;
+        }
+        app.add_systems(Update, handle.in_set(RegionSet::World));
     }
 
     fn entity(&mut self, ids: &mut EntityIds) -> io::Result<Replicated> {
@@ -251,9 +286,19 @@ impl DoorStore {
     }
 
     fn apply(&mut self, action: &WorldAction, target: u64) -> Result<proto::DoorState, (ActionStatus, &'static str)> {
+        self.apply_at(action, target, None)
+    }
+
+    fn apply_at(
+        &mut self,
+        action: &WorldAction,
+        target: u64,
+        delivery_epoch: Option<u64>,
+    ) -> Result<proto::DoorState, (ActionStatus, &'static str)> {
+        authorize(action)?;
         let request = &action.request;
-        if action.kind != SessionKind::Human || action.role != Role::Player || !action.persistent_identity {
-            return Err((ActionStatus::Rejected, "the door requires an identified player"));
+        if request.action != SET {
+            return Err((ActionStatus::Rejected, "unknown door action"));
         }
         let args = proto::DoorSet::decode(request.arguments.as_slice())
             .map_err(|_| (ActionStatus::Rejected, "invalid door arguments"))?;
@@ -269,10 +314,20 @@ impl DoorStore {
         // This guard encompasses the live owner/epoch check, deduplication, journal
         // rename and durable completion. The coordinator takes the identical lock.
         let _txn = if self.member.is_some() {
-            let guard = self.file.transaction().map_err(persistence_error)?;
+            let guard = if delivery_epoch.is_some() {
+                self.file
+                    .try_transaction()
+                    .map_err(|_| (ActionStatus::Unknown, "door authority is busy or unavailable"))?
+            } else {
+                self.file.transaction().map_err(persistence_error)?
+            };
             self.refresh_locked().map_err(persistence_error)?;
             let authority = self.authority.as_ref().expect("activated door");
-            if authority.owner != self.member.as_ref().expect("shared region").name {
+            let local = self.member.as_ref().expect("shared region");
+            if delivery_epoch.is_some_and(|epoch| epoch != authority.epoch.get() || authority.owner != local.name) {
+                return Err((ActionStatus::Unknown, "door routing changed before delivery"));
+            }
+            if authority.owner != local.name {
                 return Err((ActionStatus::Rejected, "door region is not the current owner"));
             }
             Some(guard)
@@ -341,6 +396,28 @@ impl DoorStore {
     }
 }
 
+fn authorize(action: &WorldAction) -> Result<(), (ActionStatus, &'static str)> {
+    if action.kind != SessionKind::Human || action.role != Role::Player || !action.persistent_identity {
+        return Err((ActionStatus::Rejected, "the door requires an identified player"));
+    }
+    Ok(())
+}
+
+fn action_result(request_id: u64, outcome: Result<proto::DoorState, (ActionStatus, &'static str)>) -> ActionResult {
+    let mut result = ActionResult { request_id, ..default() };
+    match outcome {
+        Ok(state) => {
+            result.status = ActionStatus::Ok.into();
+            result.result = state.encode_to_vec();
+        }
+        Err((status, reason)) => {
+            result.status = status.into();
+            result.reason = reason.into();
+        }
+    }
+    result
+}
+
 fn persistence_error(error: io::Error) -> (ActionStatus, &'static str) {
     tracing::error!(%error, "could not read or commit shared door");
     (ActionStatus::Failed, "door persistence failed")
@@ -351,9 +428,14 @@ struct Door;
 
 fn spawn(mut commands: Commands, mut store: ResMut<DoorStore>, schema: Res<Schema>, mut ids: ResMut<EntityIds>) {
     let door_type = schema.id(types::DOOR).expect("door registered");
+    let entity = store.entity(&mut ids).expect("cannot publish durable visit door");
+    #[cfg(target_os = "linux")]
+    if store.relay.is_some() {
+        commands.insert_resource(routing::RoutedDoor::start(store.clone(), entity).expect("cannot start routed door"));
+    }
     commands.spawn((
         Door,
-        store.entity(&mut ids).expect("cannot publish durable visit door"),
+        entity,
         Transform::from_translation(Vec3::from_array(store.hinge)),
         Discrete::default().with(door_type, &store.state()),
     ));
@@ -368,17 +450,7 @@ fn handle(
 ) {
     let before = (store.journal.revision, store.authority.as_ref().map(|a| a.epoch));
     for action in requests.read().filter(|action| action.request.action == SET) {
-        let mut result = ActionResult { request_id: action.request.request_id, ..default() };
-        match store.apply(action, door.0.0) {
-            Ok(state) => {
-                result.status = ActionStatus::Ok.into();
-                result.result = state.encode_to_vec();
-            }
-            Err((status, reason)) => {
-                result.status = status.into();
-                result.reason = reason.into();
-            }
-        }
+        let result = action_result(action.request.request_id, store.apply(action, door.0.0));
         replies.write(WorldActionReply { session: action.session, result });
     }
     store.refresh().expect("cannot refresh shared door");
