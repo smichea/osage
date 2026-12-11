@@ -34,7 +34,7 @@ async function start() {
     loading.abort();
     visitSession?.stop();
   },{once:true});
-  let content, doorSpec, doorLeaf, doorState, prediction, courtyardAudio;
+  let content, doorSpec, doorLeaf, doorState, doorPanel, doorAvailable, prediction, courtyardAudio;
   let graphicsLost=false, actionEnabled=false, sceneStatus='', cameraActor;
   let previous=performance.now(), accumulator=0;
   const button=document.querySelector('#door-action');
@@ -117,8 +117,13 @@ async function start() {
       thread=walkThread(signal);
     }
     visitSession = joinVisit(gateway.href, transport, token, update => {
-      if (update.doorAvailable!==undefined) button.hidden=!update.doorAvailable;
+      if (update.doorAvailable!==undefined) {
+        doorAvailable=update.doorAvailable;
+        button.hidden=!doorAvailable;
+        doorPanel?.announce(doorAvailable);
+      }
       doorState = update.state;
+      doorPanel?.observe(doorState);
       courtyardAudio?.update();
       if (doorLeaf) {
         doorLeaf.visible = Boolean(doorState);
@@ -178,8 +183,24 @@ async function start() {
       'Avancez avec les flèches ou ZQSD. Glissez pour regarder. Suivez la direction indiquée jusqu’à la cour, puis traversez le pont et revenez à la borne.';
   }
   doorSpec = door;
-  thread?.scene(path,mesh,query.get('confirmed-idle')==='1');
-  const walker=await createWalker(path,mesh);
+  let kernel, doorShape;
+  if (visitSession && (content.has('bollard') || content.has('doorAcoustics'))) {
+    const {loadBollardKernel}=await import('./bollard-motion.js');
+    kernel=await loadBollardKernel(signal);
+  }
+  if (visitSession && content.has('doorAcoustics')) {
+    const recipe=await content.json('doorAcoustics');
+    if ((doorAvailable && !kernel) || recipe.version!==1 || recipe.door_id!==door.id ||
+        recipe.door_sha256!==content.sha256('door') || recipe.source_contact_sha256!==content.sha256('contact')) {
+      throw Error('Recette de collision de la porte incompatible.');
+    }
+    doorShape={module:kernel,spec:door,available:doorAvailable};
+  }
+  thread?.scene(path,mesh,query.get('confirmed-idle')==='1',doorShape);
+  const walker=await createWalker(path,mesh,doorShape);
+  doorPanel=walker.doorPanel;
+  doorPanel?.announce(Boolean(doorAvailable));
+  doorPanel?.observe(doorState);
   signal.throwIfAborted();
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!audit,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
@@ -207,8 +228,6 @@ async function start() {
   }
   if (visitSession && content?.has('bollard')) {
     const {installBollard} = await import('./bollard-view.js');
-    const {loadBollardKernel} = await import('./bollard-motion.js');
-    const kernel = await loadBollardKernel(signal);
     const apply = await installBollard(content,walker,scene,signal,thread,kernel);
     const panel = document.querySelector('#bollard'), detach = document.querySelector('#detach-bollard');
     const label = document.querySelector('#bollard-status');

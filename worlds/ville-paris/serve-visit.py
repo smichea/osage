@@ -51,7 +51,7 @@ for prefix, directory in (("/osage-sdk/", BUILT / "packages/sdk-ts/dist"),
                           ("/protobuf/", THREE.parent / "@bufbuild/protobuf/dist/esm")):
     for module in directory.rglob("*.js"):
         FILES[prefix + module.relative_to(directory).as_posix()] = module
-for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js", "district-walkers.js", "passer-scope.js", "passer-detail.js", "courtyard-guide.js", "courtyard-audio.js", "conditions.js", "bollard-view.js", "bollard-pose.js", "bollard-motion.js", "bollard-session.js", "walk-thread.js"):
+for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js", "district-walkers.js", "passer-scope.js", "passer-detail.js", "courtyard-guide.js", "courtyard-audio.js", "door-motion.js", "conditions.js", "bollard-view.js", "bollard-pose.js", "bollard-motion.js", "bollard-session.js", "walk-thread.js"):
     FILES["/route/" + name] = ROUTE / name
 FILES["/route/walk-worker.bundle.js"] = BUILT / "bench/out/walk-worker/walk-worker.bundle.js"
 FILES["/route/check-worker.bundle.js"] = BUILT / "bench/out/walk-worker/check-worker.bundle.js"

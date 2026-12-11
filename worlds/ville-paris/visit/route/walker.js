@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import RAPIER from '@dimforge/rapier3d-compat';
 
+import {createDoorMotion} from './door-motion.js';
 import {createBollardMotion} from './bollard-motion.js';
 import {stepTime} from './prediction.js';
 export {stepTime};
@@ -10,7 +11,7 @@ const radius = .30;
 const halfSegment = .57;
 const foot = radius + halfSegment;
 
-export async function createWalker(path, mesh) {
+export async function createWalker(path, mesh, doorShape) {
   if (path.scene_sha256 !== mesh.scene_sha256) throw Error('Le trajet et les appuis proviennent de versions différentes.');
   await RAPIER.init();
   const world = new RAPIER.World({x:0, y:-9.81, z:0});
@@ -58,7 +59,18 @@ export async function createWalker(path, mesh) {
             clearance:hit ? hit.toi-foot : null};
   }
   let motion, feet;
-  function move(dx, dz) {
+  const panel=doorShape && createDoorMotion(doorShape,radius,2*foot);
+  function move(dx, dz, pose=panel?.state.pose) {
+    const before=feet;
+    const candidate=moveInScene(dx,dz);
+    if (!before || !panel) return candidate;
+    const final=panel.step(before,candidate,pose);
+    if (final===candidate) return candidate;
+    reset(final);
+    const contact=supportAt(body.translation());
+    return {...feet,...contact,grounded:contact.clearance!==null};
+  }
+  function moveInScene(dx, dz) {
     const shared = feet && motion?.step(feet,dx,dz);
     if (shared) {
       // The two dedicated colliders are the bridge road and post. Preserve collisions with
@@ -141,7 +153,7 @@ export async function createWalker(path, mesh) {
     motion=createBollardMotion(shape,road,radius);
     return motion;
   }
-  return {move, reset, movableMesh, installBollardMotion, get position(){return body.translation()}, foot, version:RAPIER.version()};
+  return {move, reset, doorPanel:panel?.state, movableMesh, installBollardMotion, get position(){return body.translation()}, foot, version:RAPIER.version()};
 }
 
 export function pointOnRoute(path, metres) {

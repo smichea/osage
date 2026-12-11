@@ -10,6 +10,27 @@ import {FootstepCadence,WalkPrediction,stepTime} from './prediction.js';
 let session, world, who, actor, grant, pose, stepSchema, poseSchema, stepId;
 let walker, prediction, confirmedIdle, enabled=false, timer, next, offsetTime;
 let bollard, bollardShape, bollardRow, placeBollard;
+let doorSchema, doorEntity;
+function observeDoor(events) {
+  const panel=walker?.doorPanel;
+  if (!panel || !world) return;
+  panel.announce(Boolean(doorSchema && world.typeId('paris.door/1')));
+  if (!panel.available) return;
+  // The scene geometry and the initial scope snapshot may arrive in either
+  // order. Read the worker's own replica before reconciling that packet's pose.
+  const ids=events ? events.filter(e=>e.kind!=='changed' || e.typeName==='paris.door/1').map(e=>e.entity) :
+    world.entities();
+  for (const id of ids) {
+    const row=world.get(id,'paris.door/1',doorSchema);
+    if (row?.id==='grenelle-door') {
+      doorEntity=id;
+      panel.observe(row);
+    } else if (id===doorEntity) {
+      doorEntity=undefined;
+      panel.observe(undefined);
+    }
+  }
+}
 function installBollard() {
   if (!walker || !bollardShape) return;
   placeBollard = bollardPlacement(walker,bollardShape);
@@ -84,6 +105,7 @@ function activate() {
 }
 function envelope(e) {
   const events=world.apply(e);
+  observeDoor(events);
   bollard?.update(events);
   if(events.some(ev=>ev.kind!=='changed' || ev.typeName===types.controller)) {
     const mine=who ? world.controlledBy(who) : undefined;
@@ -103,13 +125,15 @@ async function open({url,hello,options}) {
   const files=session.welcome.schemas.descriptors.file;
   const registry=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
   world=new World(session.welcome);
+  doorSchema=registry.getMessage('paris.v1.DoorState');
+  observeDoor();
   bollard = bollardSession(world,session,name=>registry.getMessage(name),row=>{
     bollardRow = row;
     placeBollard?.(row);
   });
   stepSchema=registry.getMessage('paris.v1.WalkSteps');poseSchema=registry.getMessage('paris.v1.WalkPose');
   stepId=world.typeId('paris.walk_steps/1');who=session.welcome.identity?.perWorldId;
-  post('welcome',{welcome:session.welcome,transport:session.transport,footstepPort:true});
+  post('welcome',{welcome:session.welcome,transport:session.transport,footstepPort:true,doorPanel:true});
   session.onMessage(envelope);
   await session.closed();
   clearTimeout(timer);bindFootsteps(undefined);post('closed');
@@ -117,7 +141,7 @@ async function open({url,hello,options}) {
 self.onmessage=async({data:{type,data}})=>{
   try {
     if(type==='open') await open(data);
-    if(type==='scene'){walker=await createWalker(data.path,data.mesh);confirmedIdle=data.confirmedIdle;installBollard();activate();}
+    if(type==='scene'){walker=await createWalker(data.path,data.mesh,data.doorShape);observeDoor();confirmedIdle=data.confirmedIdle;installBollard();activate();}
     if(type==='bollardShape'){bollardShape=data;installBollard();}
     if(type==='grant'){grant=data;activate();}
     if(type==='input') input=data;

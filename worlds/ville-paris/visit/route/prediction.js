@@ -29,6 +29,7 @@ export class WalkPrediction {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
+    this.panelHistory = walker.doorPanel && [];
     this.draining = false;
     this.confirmedIdle = confirmedIdle;
     this.idle = null;
@@ -39,13 +40,13 @@ export class WalkPrediction {
     walker.reset(pose);
   }
 
-  move(input) {
+  move(input, panelPose) {
     const {forward, right, heading} = input;
     if (!forward && !right && this.position.grounded) return;
     const amount = 1.4 * stepTime / Math.max(1, Math.hypot(forward,right));
     this.position = this.walker.move(
       (-forward*Math.sin(heading) + right*Math.cos(heading))*amount,
-      (-forward*Math.cos(heading) - right*Math.sin(heading))*amount);
+      (-forward*Math.cos(heading) - right*Math.sin(heading))*amount,panelPose);
   }
 
   step(input) {
@@ -64,13 +65,17 @@ export class WalkPrediction {
       }
     }
     this.pending.push(input);
+    // Local geometry belongs to this prediction, not the wire command. Replay
+    // an unacknowledged input against the pose used on its first simulation.
+    const panelPose=this.walker.doorPanel?.pose;
+    this.panelHistory?.push(panelPose);
     if (checkSupport) {
       const before=this.position;
-      this.position=this.walker.move(0,0);
+      this.position=this.walker.move(0,0,panelPose);
       this.idle.stable=this.position.grounded &&
         Math.hypot(this.position.x-before.x,this.position.y-before.y,this.position.z-before.z)<.001;
     } else {
-      this.move(input);
+      this.move(input,panelPose);
     }
     // At capacity, let the region consume the entire old window. A partial
     // acknowledgement frees packet space but does not resume production.
@@ -93,10 +98,11 @@ export class WalkPrediction {
     const previous = this.position;
     this.applied = pose.applied;
     this.pending.splice(0, Number(count));
+    this.panelHistory?.splice(0,Number(count));
     if (!this.pending.length) this.draining = false;
     this.walker.reset(pose);
     this.position = {...pose, support:previous.support, grounded:recheck ? false : previous.grounded};
-    for (const input of this.pending) this.move(input);
+    this.pending.forEach((input,i)=>this.move(input,this.panelHistory?.[i]));
     for (const axis of ['x','y','z']) this.offset[axis] += previous[axis] - this.position[axis];
     if (Math.hypot(this.offset.x,this.offset.y,this.offset.z) > 1) this.offset = {x:0,y:0,z:0};
   }

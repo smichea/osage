@@ -5,12 +5,17 @@ import {RefusedError,Session} from '@osage/sdk';
 // The page keeps its existing replica, journals and action handlers. The sole
 // transport belongs to the worker, which also receives every authoritative pose.
 export function walkThread(signal) {
-  let worker, scene, bollardShape, grant, input, enabled=false, latest, supportsFootsteps=false;
+  let worker, scene, bollardShape, grant, input, enabled=false, latest, supportsFootsteps=false, supportsDoorPanel=false, doorAdvertised=false;
   const post=(type,data)=>worker?.postMessage({type,data});
+  function outdatedPanel() {
+    const error=Error('Mettez à jour le module de marche pour traverser la porte.');
+    error.name='WalkWorkerError';
+    return error;
+  }
   async function open(url,hello,options) {
     const thread=new Worker('/route/walk-worker.bundle.js',{type:'module'});
     worker=thread;
-    supportsFootsteps=false;
+    supportsFootsteps=supportsDoorPanel=doorAdvertised=false;
     grant=latest=undefined;
     const joined=Promise.withResolvers(), closed=Promise.withResolvers();
     let session;
@@ -35,6 +40,9 @@ export function walkThread(signal) {
       if (worker!==thread) return;
       if(type==='welcome') {
         supportsFootsteps=data.footstepPort===true;
+        supportsDoorPanel=data.doorPanel===true;
+        doorAdvertised=Boolean(data.welcome.schemas?.types?.some(t=>t.name==='paris.door/1'));
+        if (scene?.doorShape && doorAdvertised && !supportsDoorPanel) return finish(outdatedPanel());
         session=new Session({transport:data.transport,closed:closed.promise,
           send:(bytes,volatile)=>thread.postMessage({type:'send',data:{bytes,volatile}},[bytes.buffer]),
           close:()=>thread.postMessage({type:'close'})},data.welcome);
@@ -52,7 +60,11 @@ export function walkThread(signal) {
   }
   return {open,
     bollardGeometry(shape){bollardShape=shape;post('bollardShape',shape);},
-    scene(path,mesh,confirmedIdle){scene={path,mesh,confirmedIdle};post('scene',scene);},
+    scene(path,mesh,confirmedIdle,doorShape){
+      if (doorShape && worker && doorAdvertised && !supportsDoorPanel) throw outdatedPanel();
+      scene={path,mesh,confirmedIdle,doorShape};
+      post('scene',scene);
+    },
     grant(id){if(grant!==id){grant=id;latest=undefined;post('grant',id);}},
     input(state){input=state;post('input',state);},
     get supportsFootsteps(){return supportsFootsteps;},
