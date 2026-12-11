@@ -14,6 +14,50 @@ const views = {
   court:[[132.93,1.77,142.14],[125,2.4,152]],
   courtyardWall:[[132.93,1.77,142.14],[135.1,3.6,139.2]],
 };
+// Append a test-only message handler after the shipped module. Both calls enter
+// its own createWalker and Rapier instance, without a server to correct the position.
+async function bridgeWorkerCheck(digest) {
+  const {openReplay}=await import('/route/content.js');
+  const content=await openReplay(new URL('/manifests/'+digest+'.json',location.href));
+  const route=await content.json('route'), mesh=await content.json('contact');
+  const url='/route/walk-worker.bundle.js';
+  const response=await fetch(url);
+  if(!response.ok) throw Error('Worker bundle unavailable');
+  const bytes=await response.arrayBuffer();
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+  function inspect() {
+    self.addEventListener('message',async event=>{
+      const {route,mesh}=event.data;
+      try {
+        const travel=[];
+        for(const [sign,x,y,z] of [[-1,-4.2818169593811035,-1.1380323719978331,-22.23834991455078],
+                                   [1,-6.401566028594971,-1.1404432010650634,-25.473722457885742]]){
+          const w=await createWalker(route,mesh);
+          w.reset({x,y,z});
+          const target=sign>0 ? route.route[0].xz : event.data.passy;
+          const l=Math.hypot(target[0]-x,target[1]-z),dx=(target[0]-x)/l,dz=(target[1]-z)/l;
+          let p;
+          for(let i=0;i<90;i++) {
+            p=w.move(dx*1.4/60,dz*1.4/60);
+            if(p.support!=='collider/road')throw Error('Lost road support in worker');
+          }
+          travel.push((p.x-x)*dx+(p.z-z)*dz);
+        }
+        self.postMessage({travel});
+      } catch(error) {self.postMessage({reason:String(error)});}
+    });
+  }
+  const blob=URL.createObjectURL(new Blob([bytes,'\n;('+inspect.toString()+')()'],{type:'text/javascript'}));
+  const worker=new Worker(blob,{type:'module'});
+  try {
+    const result=new Promise((resolve,reject)=>{
+      worker.onmessage=e=>e.data.reason ? reject(Error(e.data.reason)) : resolve(e.data.travel);
+      worker.onerror=e=>reject(Error(e.message));
+    });
+    worker.postMessage({type:'bridgeOracle',route,mesh,passy:(await content.json('courtyard')).passy_xz});
+    return {original_bundle_sha256:hash,travel_m:await result};
+  } finally {worker.terminate();URL.revokeObjectURL(blob);}
+}
 const tab = await openTab(debug);
 try {
   await tab.call('Page.enable');
@@ -40,7 +84,9 @@ try {
   await tab.waitFor("document.querySelector('#status')?.textContent.includes('quartier charg') && typeof captureCourt==='function'");
   const guidance=await tab.evaluate("document.querySelector('#courtyard-guidance')?.textContent");
   assert.match(guidance,/Cour de Grenelle/);
-  const receipt={manifest:digest,guidance,views:{}};
+  const bridgeWorker=await tab.evaluate('('+bridgeWorkerCheck.toString()+')('+JSON.stringify(digest)+')');
+  assert(bridgeWorker.travel_m.every(d=>d>1.8 && d<2.2), JSON.stringify(bridgeWorker));
+  const receipt={manifest:digest,guidance,bridgeWorker,views:{}};
   for (const [name,[eye,target]] of Object.entries(views)) {
     const bytes=Buffer.from(await tab.evaluate('captureCourt('+JSON.stringify(eye)+','+JSON.stringify(target)+')'),'base64');
     await writeFile(join(output,name+'.png'),bytes);
