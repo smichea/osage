@@ -4,13 +4,13 @@
 """Run the shared route oracle on impaired loopback in a disposable Linux network namespace."""
 
 import argparse
+import asyncio
 import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
-import signal
 import socket
 import statistics
 import subprocess
@@ -91,10 +91,7 @@ def managed(stack, log, *args, **kwargs):
 
     def stop():
         if proc.poll() is None:
-            if kwargs.get("start_new_session"):
-                os.killpg(proc.pid, signal.SIGTERM)
-            else:
-                proc.terminate()
+            proc.terminate()
             try:
                 proc.wait(timeout=4)
             except subprocess.TimeoutExpired:
@@ -114,22 +111,16 @@ def handshake_samples():
     return values
 
 
-def trial(args, world_state, credential, transport, cache, delegation):
+def trial(args, world_state, credential, transport, cache):
     log = args.output / f"{transport}-{cache}.log"
     before = json.loads(world_state.read_text())["revision"] if world_state.exists() else 0
     deadline = time.monotonic() + 135
     cut = None
     start_queues = qdiscs()
-    env = {**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache}
-    world = args.source / "worlds/ville-paris"
-    if delegation:
-        env["OSAGE_DELEGATION"] = delegation
-        command = [sys.executable, world / "check-shared-clients.py", DEBUGGER, SITE, GATEWAY,
-                   "--binary-dir", args.bin_dir, "--transport", transport]
-    else:
-        command = ["node", world / "visit/route/check-shared-live.mjs", DEBUGGER, SITE, GATEWAY, transport]
     with ExitStack() as stack:
-        proc = managed(stack, log, *command, env=env, start_new_session=bool(delegation))
+        proc = managed(stack, log, "node", args.source / "worlds/ville-paris/visit/route/check-shared-live.mjs",
+                       DEBUGGER, SITE, GATEWAY, transport,
+                       env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache})
         while proc.poll() is None:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{transport} timed out")
@@ -140,16 +131,11 @@ def trial(args, world_state, credential, transport, cache, delegation):
             raise RuntimeError(f"browser oracle failed; see {log}")
     if cut is None or not cut["packets_dropped"]:
         raise RuntimeError(f"{transport} did not exercise the network cut")
-    observation = json.loads(log.read_text().splitlines()[-1])
-    browser = observation["browser"] if delegation else observation
+    browser = json.loads(log.read_text().splitlines()[-1])
     if browser["transport"] != transport or int(browser["confirmed"]["revision"]) != before + 1:
         raise RuntimeError("unexpected transport or revision")
-    result = {"transport": transport, "cache": cache, "cut": cut, "oracle": browser,
-              "queues_before": start_queues, "queues_after": qdiscs()}
-    if delegation:
-        result["native"] = observation["native"]
-        result["agent"] = observation["agent"]
-    return result
+    return {"transport": transport, "cache": cache, "cut": cut, "oracle": browser,
+            "queues_before": start_queues, "queues_after": qdiscs()}
 
 
 def file_digest(path):
@@ -210,7 +196,7 @@ def measure(args):
             wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
             credential = run(args.bin_dir / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
                              capture_output=True).stdout.strip()
-            delegation = None
+            compare = None
             if args.observers:
                 report["observer_binary_sha256"] = {name: file_digest(args.bin_dir / name)
                                                     for name in ("ville-paris", "osage-agent-mcp")}
@@ -218,7 +204,12 @@ def measure(args):
                                         "--credential", credential], capture_output=True, text=True, timeout=30)
                 if grant.returncode or not grant.stdout.strip():
                     raise RuntimeError("The S5 gateway did not issue an observer delegation")
-                delegation = grant.stdout.strip()
+                sys.path.insert(0, str(args.source / "worlds/ville-paris"))
+                from visit_observers import observe
+                runner = stack.enter_context(asyncio.Runner())
+                observers = observe(args.bin_dir, GATEWAY, grant.stdout.strip())
+                compare = runner.run(observers.__aenter__())
+                stack.callback(lambda: runner.run(observers.__aexit__(None, None, None)))
             values = handshake_samples()
             report["tcp_handshake_ms"] = {"samples": values, "median": statistics.median(values)}
             for transport in ("websocket", "webtransport"):
@@ -241,7 +232,9 @@ def measure(args):
                             receipt.write_text(json.dumps(report, indent=2) + "\n")
                         continue
                     for cache in ("cold", "warm"):
-                        row = trial(args, world_state, credential, transport, cache, delegation)
+                        row = trial(args, world_state, credential, transport, cache)
+                        if compare:
+                            row.update(runner.run(compare(row["oracle"])))
                         report["runs"].append(row)
                         receipt.write_text(json.dumps(report, indent=2) + "\n")
             report["complete"] = True
