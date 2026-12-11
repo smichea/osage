@@ -15,6 +15,8 @@
 
 mod arrivals;
 mod fixed_walk;
+mod journal;
+pub mod tag;
 pub use fixed_walk::{FixedParisWalk, WalkTick};
 pub mod door;
 mod passers;

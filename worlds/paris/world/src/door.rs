@@ -5,10 +5,8 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    fs::{self, File},
-    io::{self, ErrorKind, Write},
-    path::{Path, PathBuf},
-    sync::Arc,
+    io,
+    path::PathBuf,
 };
 
 use bevy::prelude::*;
@@ -19,7 +17,7 @@ use osage_world_module_api::{
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
 
-use crate::{proto, types};
+use crate::{journal::JournalFile, proto, types};
 
 pub const SET: &str = "paris.door.set/1";
 const ID: &str = "grenelle-door";
@@ -53,31 +51,21 @@ impl Outcome {
 
 #[derive(Clone, Resource)]
 pub struct DoorStore {
-    path: PathBuf,
-    // The OS releases this lock if the server exits before completing a write.
-    _writer: Arc<File>,
+    file: JournalFile,
     journal: Journal,
     hinge: [f32; 3],
 }
 
 impl DoorStore {
     pub fn open(path: PathBuf) -> io::Result<Self> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-        let writer = File::options().create(true).truncate(false).write(true).open(sibling(&path, ".lock"))?;
-        writer.try_lock().map_err(io::Error::other)?;
-        let journal = match File::open(&path) {
-            Ok(file) => serde_json::from_reader(file)?,
-            Err(err) if err.kind() == ErrorKind::NotFound => Journal::default(),
-            Err(err) => return Err(err),
-        };
+        let file = JournalFile::open(path)?;
+        let journal = file.read()?.unwrap_or_default();
         #[derive(Deserialize)]
         struct BuiltinDoor {
             hinge: [f32; 3],
         }
         let fixture: BuiltinDoor = serde_json::from_str(include_str!("../../../ville-paris/visit/door.json"))?;
-        Ok(Self { path, _writer: Arc::new(writer), journal, hinge: fixture.hinge })
+        Ok(Self { file, journal, hinge: fixture.hinge })
     }
 
     /// Place the replicated transform at the cooked hinge from the selected visit manifest.
@@ -94,16 +82,6 @@ impl DoorStore {
 
     fn state(&self) -> proto::DoorState {
         proto::DoorState { id: ID.into(), open: self.journal.open, revision: self.journal.revision }
-    }
-
-    fn persist(&self, journal: &Journal) -> io::Result<()> {
-        let temporary = sibling(&self.path, ".pending");
-        let mut file = File::create(&temporary)?;
-        serde_json::to_writer(&mut file, journal)?;
-        file.flush()?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(temporary, &self.path)
     }
 
     fn apply(&mut self, action: &WorldAction, target: u64) -> Result<proto::DoorState, (ActionStatus, &'static str)> {
@@ -150,19 +128,13 @@ impl DoorStore {
         if records.len() > RETAINED {
             records.pop_front();
         }
-        self.persist(&next).map_err(|error| {
+        self.file.save(&next).map_err(|error| {
             tracing::error!(%error, "could not persist shared door");
             (ActionStatus::Failed, "door persistence failed")
         })?;
         self.journal = next;
         answer
     }
-}
-
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
 }
 
 #[derive(Component)]
