@@ -140,6 +140,7 @@ async fn set_door(
             id: "grenelle-door".into(),
             open: Some(open),
             expected_revision: Some(expected),
+            expected_owner_epoch: None,
             incarnation: "recovery".into(),
         };
         session

@@ -54,7 +54,7 @@ impl Outcome {
         if !self.accepted {
             return Err((ActionStatus::Rejected, "stale door revision"));
         }
-        Ok(proto::DoorState { id: ID.into(), open: self.desired, revision: self.revision })
+        Ok(proto::DoorState { id: ID.into(), open: self.desired, revision: self.revision, ..Default::default() })
     }
 }
 
@@ -120,7 +120,12 @@ impl DoorStore {
     }
 
     fn state(&self) -> proto::DoorState {
-        proto::DoorState { id: ID.into(), open: self.journal.open, revision: self.journal.revision }
+        proto::DoorState {
+            id: ID.into(),
+            open: self.journal.open,
+            revision: self.journal.revision,
+            ..Default::default()
+        }
     }
 
     fn apply(&mut self, action: &WorldAction, target: u64) -> Result<proto::DoorState, (ActionStatus, &'static str)> {

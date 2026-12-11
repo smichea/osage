@@ -54,6 +54,7 @@ fn request(target: u64, open: bool, expected: u64) -> client_message::Message {
         id: "grenelle-door".into(),
         open: Some(open),
         expected_revision: Some(expected),
+        expected_owner_epoch: None,
         incarnation: "tab-01".into(),
     };
     client_message::Message::ActionRequest(ActionRequest {
