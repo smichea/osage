@@ -4,6 +4,8 @@
 //! Player and observer SDK sessions on a populated Grenelle visit. Driven by check-replication.py.
 #[path = "support/observer_wire.rs"]
 mod observer_wire;
+#[path = "support/tick_profile.rs"]
+mod tick_profile;
 #[path = "../src/visit.rs"]
 mod visit;
 
@@ -34,6 +36,7 @@ struct TickSample {
     end: Instant,
     elapsed_us: u64,
     entities: usize,
+    cpu: tick_profile::Cpu,
 }
 
 #[derive(Clone, Default)]
@@ -52,14 +55,14 @@ impl<W: WorldModule> Plugin for Measured<W> {
         if self.world.spatial_interest().is_some() {
             self.globals.install(app, self.manifest);
         }
-        let start = Arc::new(Mutex::new(Instant::now()));
+        use osage_server::world::bevy::ecs::system::NonSendMarker;
+        let start = Arc::new(Mutex::new(tick_profile::Timer::new()));
         let before = start.clone();
         let samples = self.samples.clone();
-        app.add_systems(First, move || *before.lock().unwrap() = Instant::now());
-        app.add_systems(Last, move |population: Query<(), With<Replicated>>| {
-            let end = Instant::now();
-            let elapsed_us = end.duration_since(*start.lock().unwrap()).as_micros() as u64;
-            samples.0.lock().unwrap().push(TickSample { end, elapsed_us, entities: population.iter().count() });
+        app.add_systems(First, move |_: NonSendMarker| before.lock().unwrap().begin().expect("begin region tick"));
+        app.add_systems(Last, move |_: NonSendMarker, population: Query<(), With<Replicated>>| {
+            let (end, elapsed_us, cpu) = start.lock().unwrap().end().expect("end region tick");
+            samples.0.lock().unwrap().push(TickSample { end, elapsed_us, entities: population.iter().count(), cpu });
         });
     }
 }
@@ -80,11 +83,15 @@ impl<W: WorldModule> WorldModule for Measured<W> {
 }
 
 fn start<W: WorldModule>(world: W, samples: Samples, globals: observer_wire::Globals, manifest: [u8; 32]) {
-    std::thread::spawn(move || {
-        let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
-        osage_server::cli::run_with(Measured { world, samples, globals, manifest }, config, [])
-            .expect("gateway and region");
-    });
+    std::thread::Builder::new()
+        .name("corridor-region".into())
+        .spawn(move || {
+            tick_profile::pin_server().expect("region affinity");
+            let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
+            osage_server::cli::run_with(Measured { world, samples, globals, manifest }, config, [])
+                .expect("gateway and region");
+        })
+        .expect("region thread");
 }
 
 fn position(world: &World, entity: Option<u64>) -> Option<[f32; 2]> {
@@ -326,6 +333,9 @@ async fn main() -> Result<()> {
     for role in std::iter::repeat_n(Role::Player, players).chain([Role::Observer]) {
         peers.push((connect(role).await?, role));
     }
+    if let Some(ready) = std::env::var_os("OSAGE_CORRIDOR_AUDIT_READY") {
+        std::fs::write(ready, b"ready")?;
+    }
     let start = Instant::now() + Duration::from_secs(3);
     let route = Arc::new(route);
     let mut readers = tokio::task::JoinSet::new();
@@ -350,7 +360,7 @@ async fn main() -> Result<()> {
         let pct = |p: usize| micros[(p * micros.len()).div_ceil(100) - 1];
         let population = measured.iter().map(|tick| tick.entities).collect::<std::collections::BTreeSet<_>>();
         ensure!(population.iter().copied().eq([32 + 2 + players]), "wrong replicated population: {population:?}");
-        timing.push(json!({"phase":name,"ticks":micros.len(),"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99),
+        timing.push(json!({"phase":name,"ticks":micros.len(),"scheduler":tick_profile::summarise(&measured,phase.as_secs_f64()),"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99),
           "max_us":micros.last(),"replicated_entities":population}));
     }
     println!(

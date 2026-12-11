@@ -77,16 +77,20 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, playe
         NETWORK["netem"]()
     else:
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    affinity = None
     load_before = os.getloadavg()
+    command = [binary, manifest, route, policy, transport, str(seconds)]
+    if players != 2:
+        command.append(str(players))
+    env = dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1")
     with logfile.open("w") as log:
-        command = [binary, manifest, route, policy, transport, str(seconds)]
-        if players != 2:
-            command.append(str(players))
-        result = subprocess.run(command,
-            env=dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1"),
-            stdout=log, stderr=subprocess.STDOUT, timeout=2*seconds+120)
-    if result.returncode:
-        raise RuntimeError(f"Cell {policy}/{transport}/{profile} failed. See {logfile}")
+        if "OSAGE_CORRIDOR_CLIENT_CPUS" in env:
+            audit = runpy.run_path(str(HERE / "corridor_affinity.py"))
+            affinity = audit["run"](command, env, log, 2*seconds+120, env["OSAGE_CORRIDOR_SERVER_CPUS"], env["OSAGE_CORRIDOR_CLIENT_CPUS"])
+        else:
+            result = subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=2*seconds+120)
+            if result.returncode:
+                raise RuntimeError(f"Cell {policy}/{transport}/{profile} failed. See {logfile}")
     lines = re.sub(r"\x1b\[[0-9;]*m", "", logfile.read_text()).splitlines()
     row, = (json.loads(line.removeprefix("CORRIDOR ")) for line in lines if line.startswith("CORRIDOR "))
     outboxes = [dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", line)) for line in lines
@@ -109,7 +113,7 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, playe
                 raise ValueError(f"Public session lacks a member in {logfile}")
             if policy == "spatial" and session["role"] == "Observer" and phase["max_entities"] != 2:
                 raise ValueError(f"Unanchored observer saw a nearby walker in {logfile}")
-    return dict(row, profile=profile, outboxes=outboxes, qdiscs=NETWORK["qdiscs"](),
+    return dict(row, profile=profile, affinity=affinity, outboxes=outboxes, qdiscs=NETWORK["qdiscs"](),
                 loadavg_before=load_before, loadavg_after=os.getloadavg(), logical_cpus=len(os.sched_getaffinity(0)))
 
 
@@ -124,7 +128,17 @@ def main():
     parser.add_argument("--policy", choices=["public", "spatial", "both"], default="both")
     parser.add_argument("--transport", choices=["ws", "wt", "both"], default="both")
     parser.add_argument("--profile", choices=["local", "s5", "both"], default="both")
+    parser.add_argument("--server-cpus", help="Linux CPU list for region, Bevy and gateway")
+    parser.add_argument("--client-cpus", help="Linux CPU list for SDK load generators")
+    parser.add_argument("--profile-ticks", action="store_true", help="collect Linux thread CPU and runqueue times")
+    parser.add_argument("--repetitions", type=int, default=1)
     args = parser.parse_args()
+    if bool(args.server_cpus) != bool(args.client_cpus) or args.repetitions < 1:
+        parser.error("supply both CPU masks and at least one repetition")
+    if args.server_cpus:
+        os.environ.update(OSAGE_CORRIDOR_SERVER_CPUS=args.server_cpus, OSAGE_CORRIDOR_CLIENT_CPUS=args.client_cpus)
+    if args.profile_ticks or args.server_cpus:
+        os.environ["OSAGE_CORRIDOR_PROFILE_TICKS"] = "1"
     if args.players < 1:
         parser.error("--players must be positive")
     root = args.output.resolve()
@@ -140,17 +154,20 @@ def main():
         store(tmp, json.dumps(report, indent=2, allow_nan=False).encode())
         tmp.replace(root / "run.json")
     save_report()
-    for profile in (("local","s5") if args.profile=="both" else (args.profile,)):
-        for transport in (("ws","wt") if args.transport=="both" else (args.transport,)):
-            for policy in (("public","spatial") if args.policy=="both" else (args.policy,)):
-                name = f"{profile}-{transport}-{policy}"
-                log = root / f"{name}.log"
-                result = subprocess.run(["unshare", "--user", "--map-root-user",sys.executable,__file__,
-                    "--cell",exe,measured,route,profile,policy,transport,str(args.seconds),str(args.players),log],
-                    check=True, stdout=subprocess.PIPE, text=True)
-                report["runs"].append(json.loads(result.stdout))
-                save_report()
-                print(f"{name} measured", flush=True)
+    for repetition in range(1, args.repetitions + 1):
+        for profile in (("local","s5") if args.profile=="both" else (args.profile,)):
+            for transport in (("ws","wt") if args.transport=="both" else (args.transport,)):
+                for policy in (("public","spatial") if args.policy=="both" else (args.policy,)):
+                    name = f"{profile}-{transport}-{policy}"
+                    if args.repetitions>1:
+                        name += f"-{repetition}"
+                    log = root / f"{name}.log"
+                    result = subprocess.run(["unshare", "--user", "--map-root-user",sys.executable,__file__,
+                        "--cell",exe,measured,route,profile,policy,transport,str(args.seconds),str(args.players),log],
+                        check=True, stdout=subprocess.PIPE, text=True)
+                    report["runs"].append(dict(json.loads(result.stdout),repetition=repetition))
+                    save_report()
+                    print(f"{name} measured", flush=True)
     report["complete"] = True
     save_report()
 
