@@ -143,19 +143,19 @@ impl<T> Default for Router<T> {
 }
 
 struct Route<T> {
-    out: Box<dyn Fn(T) + Send>,
+    out: Box<dyn Fn(T) -> bool + Send>,
     joined: bool,
     snapshot_tick_floor: bool,
 }
 
 impl<T: From<Delivery>> Route<T> {
-    fn send(&self, mut message: ServerMessage) {
+    fn prepare(&self, mut message: ServerMessage) -> T {
         if !self.snapshot_tick_floor
             && let Some(osage_proto::v0::server_message::Message::EntityEnter(enter)) = &mut message.message
         {
             enter.snapshot_tick = None;
         }
-        (self.out)(Delivery::automatic(message).into());
+        Delivery::automatic(message).into()
     }
 }
 
@@ -175,12 +175,28 @@ impl<T: From<Delivery> + Send + 'static> Router<T> {
 
     /// Install a transport-specific synchronous queue. The sink must never wait for network I/O.
     pub fn open_with_sink(&mut self, session: u64, enabled: bool, sink: impl Fn(T) + Send + 'static) {
+        self.open_with_checked_sink(session, enabled, move |value| {
+            sink(value);
+            true
+        });
+    }
+
+    /// Open a route whose sink reports whether it accepted the delivery.
+    pub fn open_with_checked_sink(&mut self, session: u64, enabled: bool, sink: impl Fn(T) -> bool + Send + 'static) {
         self.routes.insert(session, Route { out: Box::new(sink), joined: false, snapshot_tick_floor: enabled });
     }
 
     /// Carries one message from the region. `Ready` is not for sessions and
     /// is ignored here.
     pub fn deliver(&mut self, message: ToGateway) {
+        self.deliver_with(message, |_, sink, value| {
+            sink(value);
+        });
+    }
+
+    /// Deliver through the normal recipient selection and capability conversion. The caller can
+    /// bracket a sink invocation without changing the message or opening a second route.
+    pub fn deliver_with(&mut self, message: ToGateway, mut send: impl FnMut(u64, &dyn Fn(T) -> bool, T)) {
         match message {
             ToGateway::Ready { .. } | ToGateway::ReadySpatial { .. } => {}
             ToGateway::Joined { session } => {
@@ -193,17 +209,17 @@ impl<T: From<Delivery> + Send + 'static> Router<T> {
             }
             ToGateway::Send { session, message } => {
                 if let Some(route) = self.routes.get(&session) {
-                    route.send(message);
+                    send(session, &route.out, route.prepare(message));
                 }
             }
             ToGateway::SendReliableState { session, state } => {
                 if let Some(route) = self.routes.get(&session) {
-                    (route.out)(Delivery::ReliableState(state).into());
+                    send(session, &route.out, Delivery::ReliableState(state).into());
                 }
             }
             ToGateway::Broadcast { message } => {
-                for route in self.routes.values().filter(|r| r.joined) {
-                    route.send(message.clone());
+                for (&session, route) in self.routes.iter().filter(|(_, r)| r.joined) {
+                    send(session, &route.out, route.prepare(message.clone()));
                 }
             }
         }

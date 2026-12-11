@@ -43,6 +43,9 @@ use crate::{
 /// unknown outcome.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 /// Component types a bridge may publish on its devices.
+#[derive(Resource)]
+struct TracedComponent(Option<u32>);
+
 const BRIDGE_TYPES: [u32; 4] = [schema::DEVICE, schema::MEASUREMENTS, schema::TRANSFORM, schema::CONTENT_REF];
 
 /// A region on its end of a link to the gateway (`osage-region-link`): it
@@ -58,6 +61,7 @@ pub fn app(
 ) -> App {
     let tick = Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
     let spatial = world.spatial_interest().map(Spatial::new);
+    let traced = std::env::var("OSAGE_TRACE_PUBLIC_COMPONENT").ok().and_then(|name| schema.id(&name));
     let schemas = schema.bundle();
     let ready = if spatial.is_some() {
         ToGateway::ReadySpatial { schemas, tick_hz }
@@ -69,6 +73,7 @@ pub fn app(
     app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(wait)))
         .insert_resource(WorldActions(world.actions()))
         .insert_resource(Inbox(link.from_gateway))
+        .insert_resource(TracedComponent(traced))
         .insert_resource(schema)
         .insert_resource(Sessions { members: HashMap::new(), gateway: link.to_gateway, spatial })
         .init_resource::<InterestAnchors>()
@@ -379,6 +384,8 @@ fn retire(sessions: Res<Sessions>, mut index: ResMut<Index>, mut removed: Remove
 
 /// Sends the discrete values that changed since clients last had them.
 fn publish_changes(
+    traced: Res<TracedComponent>,
+    tick: Res<Tick>,
     sessions: Res<Sessions>,
     mut changed: Query<(&Replicated, &Discrete, &mut DiscreteSent), Changed<Discrete>>,
     mut removed: RemovedComponents<Discrete>,
@@ -387,7 +394,18 @@ fn publish_changes(
     for (id, discrete, mut sent) in &mut changed {
         for (type_id, value) in &discrete.0 {
             if sent.0.get(type_id) != Some(value) {
-                sessions.changed(id.0, component_changed(id.0, *type_id, value.clone(), false));
+                let message = component_changed(id.0, *type_id, value.clone(), false);
+                if traced.0 == Some(*type_id)
+                    && tracing::enabled!(target:"osage_region_publication",tracing::Level::TRACE)
+                {
+                    let before_us = crate::now_us();
+                    sessions.changed(id.0, message);
+                    let after_us = crate::now_us();
+                    let digest = crate::gateway::component_digest(value);
+                    tracing::trace!(target:"osage_region_publication", entity=id.0, tick=tick.0, %digest, before_us, after_us);
+                } else {
+                    sessions.changed(id.0, message);
+                }
             }
         }
         for type_id in sent.0.keys().filter(|t| !discrete.0.contains_key(t)) {

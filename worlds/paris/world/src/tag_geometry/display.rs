@@ -179,6 +179,21 @@ pub(crate) fn publish(world: &mut World) {
             entity => {
                 let (mut discrete, reach) = object.components(&ids);
                 discrete.set(ids.display, &marker);
+                let change = match &object.shape {
+                    Shape::Walker { score, .. }
+                        if tracing::enabled!(target:"osage_score_component",tracing::Level::TRACE)
+                            && entity.is_none_or(|(entity, _)| {
+                                world
+                                    .get::<Discrete>(*entity)
+                                    .and_then(|d| d.get::<proto::TagPlayer>(ids.player))
+                                    .as_ref()
+                                    != Some(score)
+                            }) =>
+                    {
+                        Some((tag::timing::now(), score))
+                    }
+                    _ => None,
+                };
                 if let Some(&(entity, true)) = entity {
                     world.entity_mut(entity).insert((object.pose, discrete));
                 } else {
@@ -189,6 +204,9 @@ pub(crate) fn publish(world: &mut World) {
                         discrete,
                         ReplicatedVisibility { reach, audience: Audience::Everyone },
                     ));
+                }
+                if let Some((start, score)) = change {
+                    tag::timing::component(id, tick, score, "mirror", start);
                 }
             }
         }

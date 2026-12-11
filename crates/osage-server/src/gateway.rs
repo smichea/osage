@@ -61,6 +61,7 @@ pub(crate) struct Gateway {
     scoped: bool,
     schemas: SchemaBundle,
     traced_component: Option<u32>,
+    synchronous_trace: bool,
     tick_hz: u32,
     next_session: AtomicU64,
     next_delegation: AtomicU64,
@@ -107,6 +108,7 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
         router: Mutex::default(),
         scoped,
         traced_component,
+        synchronous_trace: std::env::var_os("OSAGE_SYNC_PUBLICATION_TRACE").is_some(),
         schemas,
         tick_hz,
         next_session: AtomicU64::new(1),
@@ -126,14 +128,50 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
 
 /// Carries what the region sends to the sessions, in order.
 async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGateway>) {
+    let mut dispatch = 0_u64;
     while let Some(message) = from_region.recv().await {
-        gateway.router.lock().expect("router").deliver(message);
+        let raw = match &message {
+            ToGateway::Send { message, .. } | ToGateway::Broadcast { message } => Some(message),
+            _ => None,
+        };
+        let Some((entity, kind, bytes)) = gateway.traced_component.and_then(|id| publication(raw?, id)) else {
+            gateway.router.lock().expect("router").deliver(message);
+            continue;
+        };
+        dispatch += 1;
+        let received_us = now_us();
+        let digest = component_digest(bytes);
+        let mut router = gateway.router.lock().expect("router");
+        let locked_us = now_us();
+        // Each router operation calls at most one sink per open route. A batch cannot outlive this dispatch.
+        let mut stamps = Vec::with_capacity(router.len());
+        let emit = |(session, before_us, after_us, accepted): (u64, u64, u64, bool)| {
+            tracing::trace!(target: "osage_publication", dispatch, session, entity, kind, %digest, before_us, after_us, accepted);
+        };
+        let mut count = 0;
+        router.deliver_with(message, |session, sink, value| {
+            let before_us = now_us();
+            let accepted = sink(value);
+            let stamp = (session, before_us, now_us(), accepted);
+            count += 1;
+            if gateway.synchronous_trace {
+                emit(stamp);
+            } else {
+                stamps.push(stamp);
+            }
+        });
+        let delivered_us = now_us();
+        drop(router);
+        for stamp in stamps {
+            emit(stamp);
+        }
+        tracing::trace!(target: "osage_publication_batch", dispatch, entity, kind, %digest, count,
+            received_us, locked_us, delivered_us, synchronous = gateway.synchronous_trace);
     }
 }
 
-/// Fingerprint the exact discrete bytes offered to one session, outside the timed enqueue.
-fn publication(delivery: &Delivery, id: u32) -> Option<(u64, &'static str, String)> {
-    let Delivery::Automatic(message) = delivery else { return None };
+/// A public component has the same bytes for every recipient. Hash it once before taking the route lock.
+fn publication(message: &ServerMessage, id: u32) -> Option<(u64, &'static str, &[u8])> {
     let (entity, kind, component) = match message.message.as_ref()? {
         server_message::Message::EntityEnter(e) => (e.entity, "enter", e.components.iter().find(|c| c.r#type == id)?),
         server_message::Message::ComponentChanged(c) if !c.removed => {
@@ -141,7 +179,11 @@ fn publication(delivery: &Delivery, id: u32) -> Option<(u64, &'static str, Strin
         }
         _ => return None,
     };
-    Some((entity, kind, Sha256::digest(&component.value).iter().map(|b| format!("{b:02x}")).collect()))
+    Some((entity, kind, component.value.as_slice()))
+}
+
+pub(crate) fn component_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Gateway {
@@ -205,17 +247,10 @@ impl Gateway {
         };
         // The route first: the region may answer as soon as it hears of the session.
         let route = out.clone();
-        let traced = self.traced_component;
-        self.router.lock().expect("router").open_with_sink(session, snapshot_tick_floor, move |message| {
-            if let Some((entity, kind, digest)) = traced.and_then(|id| publication(&message, id)) {
-                let before_us = now_us();
-                let accepted = route.send(message).is_ok();
-                let after_us = now_us();
-                tracing::trace!(target: "osage_publication", session, entity, kind, %digest, before_us, after_us, accepted);
-            } else {
-                let _ = route.send(message);
-            }
-        });
+        self.router
+            .lock()
+            .expect("router")
+            .open_with_checked_sink(session, snapshot_tick_floor, move |message| route.send(message).is_ok());
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");
 

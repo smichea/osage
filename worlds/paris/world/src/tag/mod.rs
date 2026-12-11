@@ -4,6 +4,7 @@
 //! Optional sporting visit with one authoritative result per numbered tag.
 mod course;
 mod store;
+pub(crate) mod timing;
 pub use course::{Gate, TagCourse};
 pub use store::TagStore;
 
@@ -289,16 +290,21 @@ fn handle(mut requests: MessageReader<WorldAction>, mut replies: MessageWriter<W
         replies.write(WorldActionReply { session: action.session, result });
     }
     if round.regional.is_some() {
-        if let Err(err) = round.store.refresh() {
+        if let Err(err) = round.store.refresh(round.tick.0) {
             if err.kind() != std::io::ErrorKind::WouldBlock {
                 tracing::error!(%err, "could not refresh regional sporting score");
             }
             return;
         }
-        for (_, _, player, mut discrete) in &mut round.players {
+        let tick = round.tick.0;
+        for (id, _, player, mut discrete) in &mut round.players {
             let score = round.store.state(&player.principal);
             if discrete.get::<crate::proto::TagPlayer>(state_type).as_ref() != Some(&score) {
+                let started = timing::start();
                 discrete.set(state_type, &score);
+                if let Some(started) = started {
+                    timing::component(id.0, tick, &score, "local", started);
+                }
             }
         }
     }

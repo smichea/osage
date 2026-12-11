@@ -197,10 +197,23 @@ impl TagStore {
 
     /// Periodic replication may use the prior fully committed state while a
     /// peer holds the transaction. The action path always rechecks under lock.
-    pub(super) fn refresh(&mut self) -> io::Result<()> {
+    pub(super) fn refresh(&mut self, tick: u64) -> io::Result<()> {
         if let Some(m) = &self.regional {
-            let _txn = self.file.try_transaction()?;
+            let start = super::timing::start();
+            let txn = self.file.try_transaction();
+            if let (Some(before_us), Err(err)) = (start, &txn) {
+                let after_us = super::timing::now();
+                tracing::trace!(target:"osage_score_read", tick, before_us, after_us, outcome=?err.kind());
+            }
+            let txn = txn?;
+            let begin = start.map(|_| super::timing::now());
             self.data = self.regional_record(m)?.score;
+            let end = begin.map(|_| super::timing::now());
+            drop(txn);
+            if let (Some(before_us), Some(read_us), Some(after_us)) = (start, begin, end) {
+                tracing::trace!(target:"osage_score_read", tick, before_us, read_us, after_us,
+                    epoch=self.data.epoch, revision=self.data.revision, outcome="ok");
+            }
         }
         Ok(())
     }
@@ -262,11 +275,13 @@ impl TagStore {
             let started = (answer.is_ok() && tracing::enabled!(target: "osage_tag_commit", tracing::Level::TRACE))
                 .then(SystemTime::now);
             self.file.save(&record)?;
-            if let Some(started) = started
-                && let Ok(committed) = SystemTime::now().duration_since(UNIX_EPOCH)
+            let committed = started.map(|_| SystemTime::now());
+            drop(_txn);
+            if let (Some(started), Some(committed)) = (started, committed)
+                && let Ok(committed) = committed.duration_since(UNIX_EPOCH)
                 && let Ok(started) = started.duration_since(UNIX_EPOCH)
             {
-                // save has synchronized file and directory. All readers still wait on our transaction.
+                // The durable timestamp was captured under the transaction, before releasing other readers.
                 tracing::trace!(target: "osage_tag_commit", region = %member.name, epoch = op.epoch, actor = op.actor,
                     sequence = op.sequence, tick, revision = record.score.revision,
                     save_begin_us = %started.as_micros(), committed_us = %committed.as_micros());

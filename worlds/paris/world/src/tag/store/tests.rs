@@ -83,7 +83,7 @@ fn simultaneous_gateways_share_cooldown_score_and_exact_outcomes() {
         b.commit(&attempt(11, 2), 15, Ok((Decision::Tagged, 20, Some("recipient")))).unwrap().map(|_| ()),
         Ok(())
     );
-    a.refresh().unwrap();
+    a.refresh(0).unwrap();
     assert_eq!(a.state("recipient").times_tagged, 2);
     assert_eq!(a.state("recipient").last_tag_revision, 2);
 }
