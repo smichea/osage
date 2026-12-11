@@ -1,0 +1,55 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# S1 local descent on the Grenelle bridge and roof
+
+The stepped Grenelle visit now runs three native Rapier capsule trajectories through one mapped GLB. The paged reader loads the full collision geometry before each first contact. The historical metre-scale Bir-Hakeim scene supplies a separate replay and rendering control. S1 still needs the surrounding district, scale workload, mapped skyline and multi-camera evidence. Gate 2 remains a maintainer decision. [S1 criteria](../../../design/07-city-scale-quality.md) · [Local replay](../check-s1-local.py)
+
+## Mapped first contacts
+
+The source is the verified visual object in manifest `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c`. X points east, Y up and Z south from longitude 2.28755943222°, latitude 48.8557191467°, local Y = 0 at 36.78 m NGF-IGN69. The rail release starts over BDTOPO water feature `SURF_EAU0000000000144775`, at the cached metro-55 sample (X/Z 37.35538, 57.05177 m). Ground there is 26.81 m NGF-IGN69. The release foot is at 626.81 m, 600 m above that local terrain sample. The roof route flies from the same release to X/Z 168.2067, 108.5693 m on building `BATIMENT0000000241922974`. The lower route enters beneath the rail from the side at the surveyed road cross-section. Its 44-tick horizontal approach was calibrated to the bridge contact. [Bridge, road and roof source records](export-block.md#bridge-cross-section-and-building-roof-checks)
+
+| Route | First contact, local X/Y/Z in metres | Tick | Collision page ready | Lead at 60 Hz | Highest recorded speed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Rail from above | 37.35538, 5.88000, 57.05177 | 818 | 759 | 59 ticks | 53.80 m/s |
+| Road from side | 37.35674, −0.75406, 57.05343 | 45 | 13 | 32 ticks | 12.77 m/s |
+| MCJP roof across the district | 168.19861, 22.46000, 108.55492 | 799 | 736 | 63 ticks | 54.83 m/s |
+
+The bridge first contacts differ horizontally by 0.00215 m and vertically by 6.63406 m. The roof first contact is 0.01650 m from its target. The fully resident native Rapier input replay passed the normal trace verifier. At 200 ms simulated request latency and 20 Mbit/s per channel, the paged Rapier result agreed within 1 cm and on the exact tick, surface and visual source owner in all three cases. After first contact the falling capsule can slide or bounce afterwards. The rail model warps an authored bridge cross-section onto the mapped footprint using IGN LiDAR surface patches. The lower road beneath track is reconstructed from adjacent road observations. The difference at this X/Z does not measure physical clearance or a surveyed railhead. The five-level roof is an exterior model fitted to the same LiDAR acquisition. The landing site helped fit it. [Native and paged contact inputs](route/build_route.py) · [Held-out height tests](export-block.md#bridge-cross-section-and-building-roof-checks)
+
+## Scene coverage and render workload
+
+| Metric | Historical procedural fixture | Mapped Grenelle GLB | Full S1 |
+| --- | ---: | ---: | ---: |
+| Placed source nodes with meshes | 2,088 | 58 | Report separately |
+| Distinct source triangles by position/index stream | 1,404 | 11,773 | ≥1,000,000 |
+| Triangles counting each used mesh once, including material variants | 4,308 | 11,773 | Report separately |
+| Source triangles after instancing | 616,476 | 11,773 | ≥30,000,000 |
+| Published visual triangles after tile clipping | 642,824 | 17,059 | Count separately from source triangles |
+| Directory tiles with geometry | 323 | 290 | 2 × 2 km of mapped district |
+
+The historical builder authored two decks at Y = 8 and 16 m, neighbourhood volumes, banks, trees and a tower. Its bounds span about 2.05 × 2.30 km in X/Z. Fresh resident and paged replays touched rail at tick 807, road at 66 and roof at 789. The paged landing files were ready 57, 53 and 57 ticks in advance. These routes read negative tile coordinates. The saved historical visibility experiment contains high, approach, street and descent frames. Withholding building 1077 changed 48,302 pixels on the open street and zero in the occluded view. This measures visibility in the authored scene. [Fixture generator](../fixtures/make_sector.py) · [Visibility oracle](../check-descent-visibility.py)
+
+The mapped block queried 73 road axes and one water polygon over approximately 360 × 411 m. Its separate building query returned 39 features and one point of interest over approximately 143 × 167 m. Intersecting source features extend beyond those query rectangles, particularly the full Seine polygon. For a 2 × 2 km square centred on the four-corner bridge footprint, 8 of 1,600 sample centres at 50 m spacing intersect the horizontal projection of a published collision triangle. The sample is a coverage indicator, not a precise surface area or a navigation test. This package has no mapped Eiffel Tower mesh. Its three approach traces load nonnegative visual tile keys. A geographic negative-coordinate route, an explicit camera cut, and two simultaneously diverging rendered cameras remain open. A conservative next integration is to extend the same page/source-ID check to a surveyed adjacent tile and then a mapped sightline to the tower once the required district sources have been approved and frozen. [Local feature inventory](reference/block.geojson) · [Bridge footprint](reference/bridge.geojson)
+
+## Visual page repair and views
+
+Six mapped building meshes were compact enough for a single visual placement but had collision triangles assigned to neighbouring tiles. The native reader rejected the old pages with `collision owner has no matching visual piece`. The cooker now fragments the visual geometry for such legacy collision owners. All six original source IDs remain present in their physical tiles. Their 3,652 source triangles produced 3,972 clipped triangles with zero duplicate faces. The audit matched 166 boundary vertices across adjacent tiles after rounding positions to 0.1 mm. Maximum relative surface-area error was 5.81 × 10⁻⁸ and maximum area-weighted centroid shift was 1.01 × 10⁻⁶ m. The entire historical GLB recooked identically before and after the repair, including all 556 files and directory SHA-256 `3fa60181499cda98151e08374c2c2acd1b03d794aa78c89c54dca330079193c2`. Synthetic positive and negative boundary crossings also pass. [Seam and owner audit](../check-page-owner-seams.py) · [Regression fixture](../test_paging_owner_seams.py)
+
+Four 1280 × 720 native views on Intel Iris Xe Vulkan compare the original GLB and all-resident paged geometry at the same pose. Respectively for the river release, rail, road and roof, 7, 2, 8 and 16 pixels differed by over 12 channel levels out of 921,600 per image. The rooftop and deck pictures show actual simplified geometry. These comparisons concern single-camera geometry publication, not frame rate or geographic skyline fidelity.
+
+## Reproduce
+
+Supply the local binary, stepped manifest, archived height receipt and historical page directory. The `--shots` option also requires ffmpeg and a configured display. It writes both images and decoded RGB hashes. Omitting it runs the headless replay.
+
+```sh
+python3 worlds/ville-paris/check-s1-local.py --binary "$binary" --manifest "$manifest" \
+  --heights "$archive/grenelle-route/heights.json" \
+  --historical-pages "$archive/ville-paris/first-frame/pages" --out "$out" --shots
+python3 worlds/ville-paris/check-page-owner-seams.py "$visual_glb" "$out/mapped-pages" "$out/seams.json"
+python3 -m unittest discover -s worlds/ville-paris -p 'test_paging*.py'
+```
+
+The frozen native binary was `980ed2366366246a74d727bf38e9f2de5bd7d71d3eea160a3d736a773d744f68`. The height receipt was `6e66edb5640014eb9567008c0ad52dd5c5a3a3b3f854f5b16d9ca9c3021daec0`. The mapped full-physics trace SHA-256 was `a0bad5bed2d2b4ad71d9a9c80ca1611e86a84c358f664e1df455d42ef29f241f`. The report records individual scene and page-directory digests, source and post-cook triangle counts, first-contact positions, page lead and image comparisons.
+
+The maintainer's main checkout also keeps the review copy under `bench/out/agent-roadmap/s1-local/`. It contains the lightweight JSON receipt, the generated replay, the seam measurements and the four-view sheet. The receipt SHA-256 is `449bf485817430693c3ac3fbf024d98c2b16f5263643560ba5308246962b1dfc`. The sheet SHA-256 is `6811b60b5216f182bc25fb93eff9d47f7fb353b56452100d21f644c256579425`. Run `sha256sum -c SHA256SUMS` in that directory to verify all four review files.
