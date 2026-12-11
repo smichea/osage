@@ -123,6 +123,20 @@ On Intel Iris Xe with Mesa 26.2.5 Vulkan, the Cargo dev build produced the follo
 
 The executable SHA-256 was `816e7c7d1cc6b6ff63db90e46c1e6f230b79adec0405f21a5e05314a6f558a60`. The stored receipt `bench/out/agent-roadmap/s1-pacing/dev-series/summary.json` has SHA-256 `46ba02632df92f940d819ca66506525067ff8be61437ea56bf45a749328c988e`. The mapped pages kept their fixed object representations throughout.
 
+The Cargo release build ran the same five scored rounds on the same adapter, replay and page index. All 2,700 steady intervals exceeded 16.67 ms. The final foot position and page counts matched dev in every round.
+
+| Route | Release p50 | Release p95 | Release p99 | Worst single interval | Range of the five release p95 values |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bridge | 32.75 ms | 44.63 ms | 58.53 ms | 82.53 ms | 32.92–59.05 ms |
+| Roof | 29.55 ms | 39.96 ms | 50.10 ms | 57.64 ms | 33.68–46.08 ms |
+| Two cameras | 40.89 ms | 52.62 ms | 57.29 ms | 95.66 ms | 47.53–61.59 ms |
+
+The paired p95 fell from 131.38 ms in dev to 52.62 ms in release, still 35.95 ms above the 60 Hz budget. Within the release run the paired render-to-fence p95 was 51.59 ms. This interval includes the renderer’s CPU work and the wait for GPU completion. Profiling that interval on an idle host is the next step.
+
+The release renderer ran at nice 0 with access to all 12 logical CPUs on an Intel Core i5-1335U. The CPU governor read `powersave`. Across the warm-up and measured rounds, 76 samples taken approximately three seconds apart recorded median host CPU utilization of 72.7% (47.0–91.1%). Build processes consumed a median 2.97 logical CPUs. Host load varied between the dev and release runs, so the observed difference includes scheduling effects.
+
+The release executable SHA-256 is `c23e73f335db06d3f32d801647adba19190a0219f14f8074ea40015883da3255`. The release receipt at `bench/out/agent-roadmap/s1-pacing/release/summary.json` has SHA-256 `3eb5e312587c8b945d3ea3372da2e20ccb14a4c557081e7277318e85183f5e1f`. From `bench/out/agent-roadmap/s1-pacing/`, run `sha256sum -c SHA256SUMS` to check both binaries, the two summaries, both replays, all 72 traces and reader receipts, and the release CPU samples.
+
 ## Reproduce
 
 Supply the local binary, stepped manifest, archived height receipt and historical page directory. The `--shots` option also requires ffmpeg and a configured display. It writes both images and decoded RGB hashes. Omitting it runs the headless replay.
