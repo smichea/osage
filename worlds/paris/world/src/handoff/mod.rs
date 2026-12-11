@@ -712,7 +712,7 @@ impl WalkerCoordinator {
         let mut paused = false;
         let mut owner = op.home.clone();
         let mut epoch = 1;
-        visit_receipts(&file, rec.history_bytes, op, |receipt| {
+        visit_receipts(file, rec.history_bytes, op, |receipt| {
             if receipt.source_epoch == 1 {
                 first_capture = receipt.key.capture_tick;
             }
