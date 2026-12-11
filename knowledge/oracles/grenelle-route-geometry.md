@@ -61,3 +61,18 @@ python3 worlds/ville-paris/check-courtyard-motion.py "$PWD" "$visit" "$out/geome
 ```
 
 On the corrected scene, the walker arrived at (132.9183, 0.1218, 142.1530) on the courtyard floor at step 5,553. It returned to (83.0424, −0.1768, 111.8361) on the quay at step 8,726. Across 203.015 m of recorded horizontal travel, all steps stayed grounded. Support rays hit road on 2,284 steps, quay on 96 and courtyard floor on 6,346. Removing the floor on a fresh replay lost ray support at step 2,477. Closing the entrance with two triangles spanning its actual jambs blocked the capsule at step 5,168 while the foot still had support. The earlier `efa73dc0…` cook produced this same failure with all its meshes present. Removing just its malformed passage lining allowed the round trip. These controls isolate the doorway obstruction from missing terrain. The test drives the page's physical movement API. Keyboard navigation, multiplayer propagation and visual inspection require their own observations. [Local runner](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-courtyard-motion.py)
+
+## Dressed version of the same courtyard
+
+The optional `--dressed` cook fits an original porte-cochère surround to the two actual jambs and arranges 42 shuttered casements over seven storeys on the inside faces of the mapped ring. Metric UVs place authored staggered stone setts on the existing floor and brick courses on the existing passage. The floor finish adds no raised edge. A subset of the windows carry terracotta flower boxes. The recipe records the painted façades and masonry as artistic choices, the IGN building ID as their placement reference and the SHA-256 of each embedded 256 × 256 PNG. The two new visual assemblies are separate glTF nodes. [Procedural finishes](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/courtyard_dressing.py)
+
+From the same extended bridge input `aa2e9830…`, two independent output directories produced dressed manifest `a71b45c2…`. Rebuilding the plain scene reproduced `ceb4c074…`. The dressed GLB is 2,580,044 bytes, an increase of 1,081,880 bytes. The entrance contributes 348 triangles and the courtyard façades 15,804. The paired checker independently extracts all 39 active collision shapes from each GLB and matches their names, vertices and indices, totalling 5,688 triangles in each. The region's height grid, walking header, door and post model have identical content hashes. The scene, collision and post metadata carry the updated content links. The closest low decorative triangle projects 0.9663 m from the authored walk centreline, leaving over 0.66 m beyond the moving capsule radius. Replaying the dressed browser capsule reached the same courtyard and quay positions on steps 5,553 and 8,726. [Paired scene check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-courtyard-dressing.py) · [Physical replay](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-courtyard-motion.py)
+
+```sh
+out=bench/out/agent-roadmap/grenelle-two-client
+bridge="$out/store/manifests/aa2e9830f694d599301ab62374fee5fe5cb85020a02230b10c0970db28ecd9a5.json"
+cook=worlds/ville-paris/visit/route/build_courtyard.py
+plain=$(python3 "$cook" "$bridge" "$out/courtyard-open")
+dressed=$(python3 "$cook" "$bridge" "$out/courtyard-dressed" --dressed)
+python3 worlds/ville-paris/check-courtyard-dressing.py "$plain" "$dressed"
+```

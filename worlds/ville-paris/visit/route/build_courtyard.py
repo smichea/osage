@@ -164,7 +164,7 @@ def surface(polygon, elevation, up=True):
     return triangles
 
 
-def add_court(scene, route, block):
+def add_court(scene, route, block, dressed=False):
     court, centre, start, direction, lateral, through, line, path = layout(block, route)
     open_walls(scene, start, centre, direction, lateral)
 
@@ -223,7 +223,7 @@ def add_court(scene, route, block):
         {plaster: make_part(shell)},
         dict(sourceId=BUILDING, authored=True),
     )
-    return dict(
+    recipe = dict(
         version=1,
         building=BUILDING,
         street=STREET,
@@ -238,9 +238,14 @@ def add_court(scene, route, block):
         authored_clear_width_m=2 * HALF_WIDTH,
         authored_headroom_m=HEADROOM,
     )
+    if dressed:
+        from courtyard_dressing import dress
+
+        recipe["dressing"] = dress(scene, BUILDING, court, through, start, direction, line, FLOOR, HEADROOM)
+    return recipe
 
 
-def cook(source, output):
+def cook(source, output, dressed=False):
     manifest = copy_visit_manifest(source, output)
     files = manifest["files"]
 
@@ -260,7 +265,7 @@ def cook(source, output):
         )
     map_bytes = (HERE.parent / "reference/block.geojson").read_bytes()
     scene = Glb(output / files["visual"]["path"])
-    recipe = add_court(scene, route, json.loads(map_bytes))
+    recipe = add_court(scene, route, json.loads(map_bytes), dressed)
     recipe.update(
         source_visual_sha256=files["visual"]["sha256"],
         map_sha256=hashlib.sha256(map_bytes).hexdigest(),
@@ -302,5 +307,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ["source", "output"]:
         parser.add_argument(field, type=Path)
+    parser.add_argument("--dressed", action="store_true", help="Add authored visual finishes to the courtyard")
     args = parser.parse_args()
-    print(cook(args.source, args.output))
+    print(cook(args.source, args.output, args.dressed))
