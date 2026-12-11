@@ -68,11 +68,11 @@ def freeze(stage, built, binary):
     return world, stage / "built", server, assets
 
 
-def trial(world, built, server, manifest, output, mode, transport, arm, assets):
+def trial(world, built, server, manifest, output, mode, transport, sender, assets):
     args = [sys.executable, world / "check-courtyard-door.py", built, server, manifest, output,
             "--collision", mode, "--s5", transport]
-    if arm == "double":
-        args += ["--walk-send", "two-packets"]
+    if sender:
+        args += ["--walk-send", sender]
     env = dict(os.environ, RUST_LOG="info,osage_input_timing=trace", OSAGE_S5_APPROACH_MS=str(APPROACH_MS))
     with output.with_suffix(".log").open("x") as log:
         subprocess.run(args, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -84,8 +84,7 @@ def trial(world, built, server, manifest, output, mode, transport, arm, assets):
         raise ValueError("incomplete trial or wrong server/manifest")
     if any(assets.get(path) != sha for path, sha in net["served_assets"].items()):
         raise ValueError("delivered application bytes differ from frozen inputs")
-    expected = "two-packets" if arm == "double" else None
-    if client["walkSend"] != {"walker": expected, "operator": None} or not raw.get("walkWrites"):
+    if client["walkSend"] != {"walker": sender, "operator": None} or not raw.get("walkWrites"):
         raise ValueError("missing walker transport writes or unexpected sender selection")
     subprocess.run([sys.executable, world / "check-door-network-trace.py", manifest, output,
                     output / "positions-and-latency.json"], check=True)
@@ -119,10 +118,24 @@ def approach_evidence(output):
                 region_applied_distinct_walker_inputs=len(sequences), observed_walker_actors=sorted(actors))
 
 
+def visits(paced):
+    if paced:
+        senders = ("two-packets", "paced-suffix")
+        for mode in ("page", "worker"):
+            for order, pair in (("ab", senders), ("ba", reversed(senders))):
+                for sender in pair:
+                    yield f"{mode}-webtransport-{order}-{sender}", mode, "webtransport", sender, order
+    else:
+        for mode, transport, arms in ORDER:
+            for arm in arms:
+                yield f"{mode}-{transport}-{arm}", mode, transport, "two-packets" if arm == "double" else None, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("built_root", "server", "manifest", "output"):
         parser.add_argument(key, type=lambda v: Path(v).resolve())
+    parser.add_argument("--paced-suffix", action="store_true", help="run two-packets and paced-suffix in AB then BA order on each WebTransport predictor")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     report_file = args.output / "paired-trials.json"
@@ -135,22 +148,40 @@ def main():
                       assets=assets, observer_sha256=digest(world / "visit/route/door-network-observer.mjs"),
                       scenario_sha256=digest(world / "visit/route/check-door-network.mjs"), trials=[])
         write(report_file, report)
-        for mode, transport, arms in ORDER:
-            for arm in arms:
-                name = f"{mode}-{transport}-{arm}"
-                output = args.output / name
-                print(name, flush=True)
-                row = dict(name=name, complete=False, approach_guard_ms=APPROACH_MS)
-                report["trials"].append(row)
+        for name, mode, transport, sender, order in visits(args.paced_suffix):
+            output = args.output / name
+            row = dict(name=name, mode=mode, transport=transport, sender=sender, order=order,
+                       complete=False, approach_guard_ms=APPROACH_MS)
+            report["trials"].append(row)
+            # Preserve the first failure before one immediately adjacent retry on
+            # the same frozen bytes. Both attempts remain in chronological order.
+            attempts = 2 if args.paced_suffix else 1
+            for attempt in range(1, attempts + 1):
+                print(name, "attempt", attempt, flush=True)
                 write(report_file, report)
+                result = dict(directory=name, attempt=attempt, approach_guard_ms=APPROACH_MS)
                 try:
-                    trial(world, built, server, args.manifest, output, mode, transport, arm, assets)
-                    row.update(complete=True, network_sha256=digest(output / "network.json"),
-                               trace_sha256=digest(output / "network-trace.json"))
-                except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-                    row["error"] = str(exc)
+                    trial(world, built, server, args.manifest, output, mode, transport, sender, assets)
+                    result["complete"] = True
+                except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+                    result.update(complete=False, error=str(exc))
                     print(f"{name} failed: {exc}", file=sys.stderr, flush=True)
-                row.update(approach_evidence(output))
+                result.update(approach_evidence(output))
+                for key, path in (("network_sha256", "network.json"), ("trace_sha256", "network-trace.json"),
+                                  ("probe_log_sha256", "network-probe.log")):
+                    if (output / path).is_file():
+                        result[key] = digest(output / path)
+                if not result["complete"] and attempt < attempts:
+                    saved = output.with_name(f"{name}-attempt-{attempt}")
+                    if output.exists():
+                        output.rename(saved)
+                    output.with_suffix(".log").rename(saved.with_suffix(".log"))
+                    result["directory"] = saved.name
+                report.setdefault("attempts", []).append(result)
+                if result["complete"] or attempt == attempts:
+                    row.update(result)
+                    write(report_file, report)
+                    break
                 write(report_file, report)
     return int(any(not cell["complete"] for cell in report["trials"]))
 

@@ -36,7 +36,7 @@ def main():
     trial.add_argument("--live-audio", action="store_true", help="capture the remote and local worklet outputs at the passage")
     parser.add_argument("--s5", choices=("websocket", "webtransport"),
                         help="impair two authenticated clients and cut only the visitor pressing against the leaf")
-    parser.add_argument("--walk-send", choices=("two-packets",), help="opt only the S5 walker into two bounded input packets")
+    parser.add_argument("--walk-send", choices=("two-packets", "paced-suffix"), help="select the S5 walker’s bounded resend policy")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
