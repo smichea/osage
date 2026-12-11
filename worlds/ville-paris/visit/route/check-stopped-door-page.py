@@ -129,6 +129,7 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
     HOST['start_browser'](stack, SimpleNamespace(output=out, browser=args.browser), tmp, transport, [
         '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'])
     page_env = {**os.environ, 'OSAGE_TAG_CREDENTIALS': json.dumps(credentials)}
+    if args.rejoin: page_env['OSAGE_DOOR_REJOIN']='1'
     if args.pixels:
         entry=read(args.manifest)['files']
         root=args.manifest.parent.parent
@@ -198,6 +199,11 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         write(out/'resumed',dict(tick=clock.tick))
         clock.drive(node,out/'page-after.json',90)
         report['page_after']=read(out/'page-after.json')
+        if args.rejoin:
+            report['rejoin_held']=read(out/'rejoin-held.json')
+            report['rejoin_after']=read(out/'rejoin-after.json')
+            assert read(door)==read(out/'door-during.json'), 'rejoin changed the durable door journal'
+            (out/'door-after.json').write_bytes(door.read_bytes())
         if args.pixels: report['pixels']=read(out/'pixels.json')
         assert node.wait(timeout=10)==0
         LOCK['snapshot'](out/'recovered',clock.journal)
@@ -217,7 +223,9 @@ def main():
     for name in ['server','issuer','manifest','sdk-root','out']:
         parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--transport',choices=['websocket','webtransport'],required=True)
-    parser.add_argument('--pixels', action='store_true', help='Walk the writer onto the bridge and prove visible pixels by paired door-leaf ablation')
+    variant=parser.add_mutually_exclusive_group()
+    variant.add_argument('--rejoin', action='store_true', help='Cut and rejoin the writer and admit a fresh visitor under the same lock')
+    variant.add_argument('--pixels', action='store_true', help='Walk the writer onto the bridge and prove visible pixels by paired door-leaf ablation')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args=parser.parse_args()
@@ -239,10 +247,10 @@ def main():
                 env={**os.environ,'OSAGE_VISIT_BUILT_ROOT':str(args.sdk_root)})
         HOST['wait_http'](SITE+'/osage-sdk/index.js',host)
         credentials=[subprocess.check_output([args.issuer,who,'A1','osage-paris','60'],text=True).strip()
-                     for who in ['browser-traveller','browser-writer']]
+                     for who in ['browser-traveller','browser-writer']+(['browser-new'] if args.rejoin else [])]
         write(args.out/'inputs.json',dict(manifest=digest(args.manifest),server=digest(args.server),
             sdk=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),hook=digest(hook),
-            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs']},
+            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs']},
             network='isolated loopback',browser=subprocess.check_output([args.browser,'--version'],text=True).strip()))
         cell(args,stack,tmp,args.out,args.transport,hook,credentials)
 

@@ -227,6 +227,8 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
                       pending = active.journal.pending;
                       confirmation = active.journal.confirmation;
                       active.writable = true;
+                      // The door snapshot can precede the manifest that authenticates this tab's journal.
+                      if (message === 'Lecture seule') message = '';
                     } catch {
                       message = 'Lecture seule · journal de cet onglet indisponible';
                     }

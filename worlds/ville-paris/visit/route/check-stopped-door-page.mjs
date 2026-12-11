@@ -8,10 +8,12 @@ import {readFile,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {openTab} from './browser-tab.mjs';
+import {trackTransport,rejoinWhileHeld,verifyReturn} from './door-rejoin.mjs';
 import {installPixelProbe,frameDoor,capturePixels,comparePixels} from './door-framebuffer.mjs';
 
 const [debug,site,regionA,regionB,transport,out]=process.argv.slice(2);
-const [ticketA,ticketB]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
+const [ticketA,ticketB,ticketNew]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
+const rejoin=process.env.OSAGE_DOOR_REJOIN==='1';
 const pixelSettings=process.env.OSAGE_DOOR_PIXELS&&JSON.parse(process.env.OSAGE_DOOR_PIXELS);
 async function save(name,value) {
   const path=join(out,name);
@@ -98,17 +100,19 @@ async function inspect() {
   if(!THREE.WebGLRenderer)throw Error('WebGL renderer unavailable');
 }
 
-async function open(gateway,credential) {
-  const tab=await openTab(debug); tabs.push(tab);
+async function open(gateway,credential,options={}) {
+  const tab=options.tab??await openTab(debug);
+  if(!options.tab)tabs.push(tab);
   await tab.call('Emulation.setDeviceMetricsOverride',{width:640,height:480,deviceScaleFactor:1,mobile:false});
   const url=new URL('/route.html',site);url.search=new URLSearchParams({world:gateway,transport,'confirmed-idle':'1'});
   await tab.call('Page.navigate',{url:url.href});
   await tab.waitFor("document.querySelector('#join-visit')?.hidden===false");
+  if(rejoin && credential===ticketB)await tab.evaluate('('+trackTransport.toString()+')('+JSON.stringify(transport)+')');
   if(pixelSettings)await tab.evaluate('('+installPixelProbe.toString()+')()');
   await tab.evaluate('('+inspect.toString()+')()');
   await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
   await tab.call('Page.bringToFront');
-  await tab.waitFor("doorTrial.frames>0 && doorTrial.sessions.length===1 && document.querySelector('#door-status').dataset.entity");
+  if(options.awaitScene!==false)await tab.waitFor("doorTrial.frames>0 && doorTrial.sessions.length===1 && document.querySelector('#door-status').dataset.entity");
   return tab;
 }
 async function snapshot(tab) {
@@ -173,28 +177,31 @@ try {
   assert(traveller.trusted.some(e=>e.event==='keydown'&&e.trusted&&e.code==='ArrowUp'));
   const movement=traveller.moving[0];assert.equal(movement.actor,actor);assert(BigInt(movement.moved)>BigInt(baseline.applied));
   const heldPixels=pixelSettings&&await capturePixels(b,out,'held');
+  const rejoined=rejoin && await rejoinWhileHeld({b,regionB,transport,ticket:ticketB,ticketNew,writer,open,snapshot,save});
   await save('page-during.json',{actor,held,writer,reader,traveller});
   await barrier('resumed');
   await a.call('Page.bringToFront');
   await a.waitFor('BigInt(doorTrial.poses['+JSON.stringify(actor)+']?.applied??0)>=BigInt('+JSON.stringify(movement.moved)+') && Math.hypot(doorTrial.poses['+JSON.stringify(actor)+'].x-('+JSON.stringify(baseline.x)+'),doorTrial.poses['+JSON.stringify(actor)+'].z-('+JSON.stringify(baseline.z)+'))>0.005');
+  const reconnection=rejoin && await verifyReturn({b,...rejoined,writer,snapshot,save});
   const after=[];
   for(const tab of tabs) {
     await tab.waitFor("document.querySelector('#door-status').dataset.revision==='1'");
     after.push(await fresh(tab));
   }
   for(let i=0;i<after.length;i++) {
-    assert.deepEqual(after[i].sessions,initial[i].sessions);
-    assert.equal(after[i].sessions[0].closed,false);assert.equal(after[i].actor,initial[i].actor);
-    assert.equal(after[i].state.entity,initial[i].state.entity);assert.equal(after[i].state.open,'true');
+    if(!rejoin || (i!==1 && i<initial.length))assert.deepEqual(after[i].sessions,initial[i].sessions);
+    assert.equal(after[i].sessions[0].closed,false);
+    if(!rejoin || (i!==1 && i<initial.length))assert.equal(after[i].actor,initial[i].actor);
+    assert.equal(after[i].state.entity,initial[0].state.entity);assert.equal(after[i].state.open,'true');
     assert(Math.abs(after[i].angle)>0.1);assert.equal(after[i].angle,after[0].angle);
     assert.equal(after[i].state.sceneBehind,'false');
   }
-  assert.equal(after[1].sent.length,1);
+  assert.equal(after[1].sent.length,rejoin?0:1);
   if(pixelSettings) {
     const openedPixels=await capturePixels(b,out,'after');
     await save('pixels.json',{framing,...comparePixels(closedPixels,heldPixels,openedPixels)});
   }
-  await save('page-after.json',{actor,baseline,movement,after,render:pixelSettings?'WebGL framebuffer, verified door-leaf ablation and composited browser screenshot.':'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
+  await save('page-after.json',{actor,baseline,movement,after,reconnection,render:pixelSettings?'WebGL framebuffer, verified door-leaf ablation and composited browser screenshot.':'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
 } finally {
   await Promise.allSettled(tabs.map(t=>t.close()));
 }

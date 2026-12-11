@@ -76,7 +76,7 @@ let who = 'browser-fixture', level = v0.AssuranceLevel.A1;
 let digest = new Uint8Array(32).fill(0x11);
 const base = 'http://localhost:8000/';
 let view, advertisedOwnerEpoch;
-let nextRefusal;
+let nextRefusal, doorFirst = false;
 
 class TestSocket extends EventTarget {
   constructor() {
@@ -102,9 +102,10 @@ class TestSocket extends EventTarget {
       this.deliver('welcome', {identity:{level,perWorldId:who}, world:{contentBaseUrl:base},
         schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'},
           {id:3,name:types.controller},{id:4,name:types.transform},{id:5,name:'paris.walk_steps/1'},{id:6,name:'paris.walk_pose/1'}]}});
-      this.deliver('entityEnter', {entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]});
-      this.deliver('entityEnter', {entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n,ownerEpoch:advertisedOwnerEpoch,
-        ownerRegion:advertisedOwnerEpoch===undefined?undefined:'A'})}]});
+      const section={entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]};
+      const leaf={entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n,ownerEpoch:advertisedOwnerEpoch,
+        ownerRegion:advertisedOwnerEpoch===undefined?undefined:'A'})}]};
+      for (const entity of doorFirst ? [leaf,section] : [section,leaf]) this.deliver('entityEnter',entity);
     });
   }
   close() { this.dispatchEvent(new Event('close')); }
@@ -175,6 +176,7 @@ try {
 } finally { visit.stop(); }
 
 // A gateway that does not select the offered encoding continues to serve the ordinary visit.
+doorFirst = true;
 const fresh = joinVisit('ws://localhost', 'websocket', 'fixture', snapshot => { view=snapshot; },undefined,{compactDisplay:true});
 try {
   assert.equal((await fresh.descriptor).digest, '22'.repeat(32));
@@ -184,7 +186,8 @@ try {
   assert.equal(view.digest, '22'.repeat(32));
   assert.equal(view.state.id, id);
   assert.equal(view.enabled, true);
-} finally { fresh.stop(); }
+  assert.equal(view.message, '');
+} finally { fresh.stop(); doorFirst = false; }
 
 nextRefusal = v0.GoodbyeReason.UNAUTHENTICATED;
 const refused = joinVisit('ws://localhost', 'websocket', 'fixture', () => {});
