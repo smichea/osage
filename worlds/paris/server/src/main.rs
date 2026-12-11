@@ -32,7 +32,7 @@ use std::{collections::HashSet, net::TcpListener, path::PathBuf, sync::Arc};
 use anyhow::Context as _;
 use osage_hologram_stream::http;
 use osage_server::{Config, world::WorldModule};
-use osage_world_paris::{FixedParisWalk, ParisWorld, TICK_HZ, Walkers, tiles, walk::Walk};
+use osage_world_paris::{FixedParisWalk, ParisWorld, TICK_HZ, Walkers, door::DoorStore, tiles, walk::Walk};
 
 fn run_visit(world: impl WorldModule, config: Config, args: Vec<String>, fixed: bool) -> anyhow::Result<()> {
     if fixed {
@@ -61,6 +61,8 @@ fn run_scoped_visit(
 
 fn main() -> anyhow::Result<()> {
     let mut door_path: Option<PathBuf> = None;
+    let mut door_region = None;
+    let mut ledger_path = None;
     let mut tag_course: Option<PathBuf> = None;
     let mut tag_store: Option<PathBuf> = None;
     let mut street: Option<PathBuf> = None;
@@ -72,12 +74,30 @@ fn main() -> anyhow::Result<()> {
     let mut absolute_deadlines = false;
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "transfer-door") {
+        let [_, path, from, to, epoch]: [String; 5] = args
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("usage: paris-server transfer-door JOURNAL FROM TO EXPECTED_EPOCH"))?;
+        let new_epoch =
+            DoorStore::transfer(path.into(), &from, &to, epoch.parse().context("invalid door owner epoch")?)?;
+        println!("{new_epoch}");
+        return Ok(());
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--visit-tag-course" => tag_course = Some(args.next().context("--visit-tag-course needs a file")?.into()),
             "--visit-tag-store" => tag_store = Some(args.next().context("--visit-tag-store needs a file")?.into()),
             "--visit-door-store" => door_path = Some(args.next().context("--visit-door-store needs a file")?.into()),
+            "--entity-id-ledger" => {
+                let value = args.next().context("--entity-id-ledger needs a path")?;
+                ledger_path = Some(PathBuf::from(value));
+            }
+            "--door-region" => {
+                anyhow::ensure!(door_region.is_none(), "duplicate --door-region");
+                door_region = Some(args.next().context("--door-region needs a logical region name")?);
+            }
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
@@ -95,6 +115,25 @@ fn main() -> anyhow::Result<()> {
         "tag requires both --visit-tag-course and --visit-tag-store"
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
+    if door_region.is_some() {
+        anyhow::ensure!(
+            visit_manifest.is_some() && door_path.is_some(),
+            "--door-region requires --visit-manifest and --visit-door-store"
+        );
+        anyhow::ensure!(
+            ledger_path.is_some() && !rest.iter().any(|s| s == "--region-at"),
+            "--door-region requires --entity-id-ledger on the local region"
+        );
+    }
+    if let Some(path) = &mut ledger_path {
+        if door_region.is_some() {
+            *path = path.canonicalize().context("locating the shared door entity ID ledger")?;
+        }
+        rest.extend([
+            "--entity-id-ledger".to_owned(),
+            path.to_str().context("invalid ledger path encoding")?.to_owned(),
+        ]);
+    }
     if let Some(path) = visit_manifest {
         anyhow::ensure!(street.is_none(), "--visit-manifest and --street select different scenes");
         let base = url::Url::parse(&content_url).context("--visit-manifest needs an absolute --content-url")?;
@@ -107,7 +146,14 @@ fn main() -> anyhow::Result<()> {
             "--content-url must be an HTTP(S) root ending in /"
         );
         let visit = visit::load(&path)?;
-        let door = door_path.map(osage_world_paris::door::DoorStore::open).transpose()?;
+        let door = door_path
+            .map(|path| match door_region {
+                Some(region) => {
+                    DoorStore::open_region(path, region, visit.digest, ledger_path.expect("checked shared ledger"))
+                }
+                None => DoorStore::open(path),
+            })
+            .transpose()?;
         let world = ParisWorld {
             door: door.map(|d| d.at_hinge(visit.hinge)),
             walk: Arc::new(visit.walk),
