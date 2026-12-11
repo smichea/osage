@@ -89,6 +89,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Advancing independent regions from a shared released tick](algorithms/shared-region-tick.md) - Admit late regions and release every subsequent simulation step.
 * [Durable region entity ID reservations](algorithms/entity-id-reservations.md) - Disjoint IDs for independent regions, including refill and restart.
 * [Transferring a fixed walker at a shared region tick](algorithms/walker-handoff.md) - Preserve the controlled actor and its accepted walk inputs across two live regions.
+* [Resolving regional walker contact](algorithms/regional-walker-contact.md) - Decide geometric entry and exit from two authoritative, contemporaneous body samples.
 * [Routing a door action from a stable player session](algorithms/door-action-routing.md) - Deliver a door action and receipt across regions while the walker stays on its home gateway.
 * [Fencing a shared door by ownership epoch](algorithms/door-ownership.md) - Durable transfer and client retries between two live regions.
 * [Spatial replication membership](algorithms/spatial-membership.md) - Selects the authorized entities each session receives after a world tick.

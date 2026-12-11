@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/paris/world
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, streaming, light]
-generated: { by: "openai-codex/gpt-6", at: "2026-12-11T06:17:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T08:51:00Z" }
 ---
 
 # Purpose
@@ -78,6 +78,8 @@ The shared door uses a [durable ownership epoch](/algorithms/door-ownership.md).
 
 - Decisions: D-134, D-135, D-136 (the client traces the 9 cubes around the walker and receives only the light coming into them), D-137 (that light taken by five probes inside the walker's cube).
 - Its client: [osage-paris-native](/modules/paris-native.md). Its light travels with [osage-hologram-stream](/modules/osage-hologram-stream.md).
+
+A visit can publish geometric contact for a configured pair of players from observations at each movement substep. Its reliable world component carries the episode, decision watermark and bounded event history. [Regional walker contact](/algorithms/regional-walker-contact.md)
 
 # Reuse
 

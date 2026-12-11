@@ -1,7 +1,9 @@
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
-# Two moving Paris walkers on one region
+# Contact between two moving Paris walkers
+
+## Single-region geometry
 
 Two admitted players start 0.64 m apart on the same floor. Both approach for seven numbered 60 Hz inputs, then retreat for five. The test observes Bevy transforms after the player and passer movement systems at each of the two substeps of a 30 Hz Paris tick. It orders the pair by replicated ID. Each player's horizontal collision radius is 0.20 m. The upright body segments overlap vertically throughout this fixture, so the horizontal distance between the centres minus 0.40 m gives their signed surface separation. A change from positive to nonpositive starts the contact episode. Velocity is the measured displacement over the preceding substep.
 
@@ -12,7 +14,7 @@ Two admitted players start 0.64 m apart on the same floor. Both approach for sev
 
 On Grenelle the first overlapping sample placed the feet at (52.458070, −0.870545, 66.06312) m and (52.818054, −0.869377, 66.06312) m. Measured velocities were (+1.400070, +0.004410, 0) m/s and (−1.400070, −0.004653, 0) m/s. Reversing input delivery order preserved all twelve samples. The lateral control produced zero contact episodes.
 
-The observed penetration measures geometric overlap. The walkers separate when their numbered commands reverse. Paris applies terrain collision, and this fixture adds no player-to-player impulse. A distributed trial can compare the pair, each substep and a single beginning and end against this trace. Authority over a shared contact and its resolution require separate tests.
+The observed penetration measures geometric overlap. The walkers separate when their numbered commands reverse. Paris applies terrain collision, and this fixture adds no player-to-player impulse. The distributed trial below uses this motion as its reference.
 
 Run the [executable oracle](../../paris/world/tests/walker_contact.rs) on the small grid with:
 
@@ -27,3 +29,30 @@ OSAGE_CONTACT_WALK_HEADER="$store/objects/2ebbc0f298201834949b576b3ca0ee118abb85
 OSAGE_CONTACT_WALK_HEIGHTS="$store/objects/b3d930c4189e4fcde4cd93441332a271177a562021bac61149366a0526afc01d.bin" \
 cargo test --locked -p osage-world-paris --test walker_contact -- --nocapture
 ```
+
+## Two-region procedure
+
+Start two local Paris servers with the same cooked manifest, entity-ID ledger and tick file. Use a different listen address and contact region name for each process. On each server, pass the following options alongside the usual gateway arguments.
+
+```sh
+--visit-manifest "$manifest" --visit-fixed-walk --region-tick-file "$clock" \
+  --entity-id-ledger "$ledger" --visit-contact-store "$contact" --visit-contact-region "$region"
+```
+
+Admit one player in each region and read their replicated actor IDs. Hold the operator clock. Choose the next unreleased tick as the first sample and register the current simulator of each actor.
+
+```sh
+paris-server contact-pair "$contact" "$actor_a" A "$actor_b" B "$first_tick"
+paris-server contact-status "$contact"
+```
+
+Release ticks using the existing [walker procedure](walker-handoff.md). Read `paris.contact/1` on the global world entity through either SDK. Its decision watermark names the last paired tick and substep. While one region lags, the public phase can read `waiting`. A recorded absence yields `unresolved`. Read the event IDs and revisions to identify durable begins and ends. The status command also reports the observation watermark for each actor.
+
+The mapped trial places ordinary SDK players 1002 and 1034 on the same approach as the local fixture. The SDK setup uses a longer clock prefix for admission and positioning. The first overlap is at **119/2** and separation is at **121/1** in both regional views and the one-region control. A 26 cm lateral offset produces zero edges. Departure just after entry preserves both revisions at one. In the transfer variant, add the same `--visit-walker-store` and the matching `--visit-walker-region` on both servers. The walkers stay in contact when B becomes the simulator of the lower-ID actor at 122/2. B closes the original episode at 123/1, with both revisions at two.
+
+```sh
+OSAGE_ID_TEST_MANIFEST="$manifest" cargo test --locked -p osage-paris-server \
+  --test visit_region_ids contact_trial -- --nocapture
+```
+
+The fixture also runs on a generated flat grid when the manifest variable is unset. It covers one operator-selected pair on a shared local filesystem. A blocker, a tag action and a score are separate S4 acceptance criteria.
