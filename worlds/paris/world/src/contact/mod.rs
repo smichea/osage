@@ -217,6 +217,8 @@ pub(crate) struct ContactEvent {
     pub revisions: [u64; 2],
     pub solver: String,
     pub solver_generation: u64,
+    #[serde(default)]
+    pub solver_epoch: u64,
     pub body_epochs: [u64; 2],
     pub generations: [u64; 2],
     #[serde(default)]
@@ -377,6 +379,7 @@ impl Pair {
                             solver: solver.into(),
                             owners: [low.owner.clone(), high.owner.clone()],
                             solver_generation: generation,
+                            solver_epoch: self.bodies[0].active_epoch,
                             body_epochs: [*ea, *eb],
                             generations: [low.generation, high.generation],
                         };
@@ -532,6 +535,7 @@ impl ContactStore {
         v["first_tick"] = json!(p.first_tick);
         v["regions"] = json!(p.bodies.each_ref().map(|b| &b.owner));
         v["solver"] = json!(&p.bodies[0].owner);
+        v["solver_epoch"] = json!(p.bodies[0].active_epoch);
         v["solver_generation"] = json!(r.members[&p.bodies[0].owner].generation);
         Ok(v)
     }

@@ -214,6 +214,10 @@ fn a_certified_new_owner_takes_the_unsolved_prefix_and_keeps_the_original_pair_r
     b.resolve(1).unwrap();
     let begin = b.view().unwrap().unwrap().events.remove(0);
     assert_eq!(begin.solver, "B");
+    assert_eq!(begin.solver_epoch, 2);
+    let mut legacy = serde_json::to_value(&begin).unwrap();
+    legacy.as_object_mut().unwrap().remove("solver_epoch");
+    assert_eq!(serde_json::from_value::<ContactEvent>(legacy).unwrap().solver_epoch, 0);
     assert_eq!(begin.owners, ["A", "B"]);
     assert_eq!(begin.body_epochs, [1, 1]);
     for ss in 1..=2 {
@@ -314,6 +318,8 @@ fn restart_after_a_transfer_preserves_the_live_previous_owners_late_samples() {
     for ss in 1..=2 {
         a.observe_at(&first, ss, [0x36; 16], [0.; 3], [0.; 3], 0.2).unwrap();
         pose(&b, 20, 1, ss, 0.6, 0.).unwrap();
+    }
+    for ss in 1..=2 {
         pose(&b, 20, 2, ss, 0.3, 0.).unwrap();
     }
     drop(b);
