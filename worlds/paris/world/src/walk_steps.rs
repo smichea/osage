@@ -350,3 +350,6 @@ mod tests {
         assert!(feet.distance(server) < 0.001 && prediction.visual_offset.length() < 0.001);
     }
 }
+
+#[cfg(test)]
+mod shadow;
