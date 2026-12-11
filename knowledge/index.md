@@ -91,6 +91,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Transferring a fixed walker at a shared region tick](algorithms/walker-handoff.md) - Preserve the controlled actor and its accepted walk inputs across two live regions.
 * [Resolving regional walker contact](algorithms/regional-walker-contact.md) - Decide geometric entry and exit from two authoritative, contemporaneous body samples.
 * [Routing a door action from a stable player session](algorithms/door-action-routing.md) - Deliver a door action and receipt across regions while the walker stays on its home gateway.
+* [Persisting the Grenelle bollard](algorithms/mutable-bollard.md) - Commit one detachment and restore its revision, geometry and stable entity ID.
 * [Fencing a shared door by ownership epoch](algorithms/door-ownership.md) - Durable transfer and client retries between two live regions.
 * [Independent component stream](algorithms/independent-component-stream.md) - Deliver selected reliable components against the correct entity admission.
 * [Reliable component suffixes](algorithms/reliable-component-suffix.md) - Reconstruct exact session-local bytes after queue purges.
