@@ -46,5 +46,25 @@ class TestBatch(unittest.TestCase):
             self.parse(self.trace(scope=2))
 
 
+class TestReaderOwnership(unittest.TestCase):
+    def test_only_strict_containment_proves_the_competing_reader(self):
+        a = [dict(tick=8, before_us=90, read_us=100, after_us=180, revision=9, outcome='ok')]
+        b = [dict(tick=k, before_us=lo, after_us=hi, outcome='WouldBlock') for k, (lo,hi) in
+             enumerate([(98,101), (110,125), (172,180), (190,201)])]
+        rows = stage['competing_reader'](a,b)
+        self.assertEqual([rows[k]['classification'] for k in range(4)],
+                         ['unattributed','A_refresh','unattributed','unattributed'])
+        self.assertEqual(rows[1]['source_revision'],9)
+
+    def test_successful_holders_cannot_overlap(self):
+        a = [dict(tick=k, before_us=lo, read_us=lo, after_us=hi, revision=1, outcome='ok')
+             for k, (lo,hi) in enumerate([(20,25),(27,48)])]
+        b = [dict(tick=5, before_us=24, read_us=25, after_us=35, revision=1, outcome='ok')]
+        with self.assertRaisesRegex(ValueError,'simultaneous ownership'):
+            stage['competing_reader'](a,b)
+        b[0]['after_us']=27
+        self.assertEqual(stage['competing_reader'](a,b),{})
+
+
 if __name__=='__main__':
     unittest.main()

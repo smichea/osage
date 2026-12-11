@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Audit a committed score's journal read, component install, region send and per-session delivery."""
 import argparse
+from bisect import bisect_right
 from collections import defaultdict
 import hashlib
 import json
@@ -61,10 +62,50 @@ def read_events(path, mode):
     return data, by_stamp, digest.hexdigest()
 
 
-def audit(cell, publication, mode):
+def competing_reader(source, target):
+    """Match a failed B lock attempt only inside a proven A critical section."""
+    if not source or not target:
+        raise ValueError('both regional reader traces are required')
+    for reads in (source, target):
+        for previous, current in zip(reads, reads[1:]):
+            if current['tick'] != previous['tick'] + 1:
+                raise ValueError('nonconsecutive regional reader ticks')
+            ordered(previous['after_us'], current['before_us'])
+        for read in reads:
+            if read['outcome'] == 'ok':
+                ordered(read['before_us'], read['read_us'], read['after_us'])
+            elif read['outcome'] == 'WouldBlock':
+                ordered(read['before_us'], read['after_us'])
+            else:
+                raise ValueError('unexpected reader result')
+    held = [r for r in source if r['outcome'] == 'ok' and r['after_us'] > r['read_us']]
+    ends = [r['after_us'] for r in held]
+    result = {}
+    for r in target:
+        begin = r['read_us'] if r['outcome'] == 'ok' else r['before_us']
+        end = r['after_us']
+        i = bisect_right(ends, begin)
+        if i == len(held) or held[i]['read_us'] > end:
+            if r['outcome'] == 'WouldBlock':
+                result[r['tick']] = dict(classification='unattributed')
+            continue
+        a = held[i]
+        if r['outcome'] == 'ok':
+            # Both samples have microsecond precision. Equal edges can belong to either interval.
+            if max(a['read_us'], begin) < min(a['after_us'], end):
+                raise ValueError('simultaneous ownership of the score transaction')
+        elif a['read_us'] < begin and end < a['after_us']:
+            result[r['tick']] = dict(classification='A_refresh', source_tick=a['tick'], source_revision=a['revision'])
+        else:
+            result[r['tick']] = dict(classification='unattributed')
+    return result
+
+
+def audit(cell, publication, mode, both_readers=False):
     data, lookup, hashes = {}, {}, {}
     for region, file in [('A', 'server.log'), ('B', 'target-server.log')]:
         data[region], lookup[region], hashes[region] = read_events(cell/file, mode)
+    lock_owners = competing_reader(data['A']['osage_score_read'], data['B']['osage_score_read']) if both_readers else None
     trial = json.loads((cell/'probe.log').read_bytes().splitlines()[-1])
     wall_deltas = defaultdict(list)
     for stamps in [r['scoreObservations'] for r in trial['rounds']] + [trial['cut']['cutScoreObservations']]:
@@ -154,12 +195,18 @@ def audit(cell, publication, mode):
                          remote_read=read, remote_component=ecs, regional=regional, delays=delays,
                          busy_read_ticks=[r['tick'] for r in blocked], possible_last=row['possible_last'], readers=row['readers'],
                          commit_to_sdk_ms=row['commit_to_sdk_ms']))
+        if lock_owners is not None:
+            rows[-1]['busy_read_owners'] = [dict(tick=r['tick'], **lock_owners[r['tick']]) for r in blocked]
     summary = {}
     for field in ('action','target'):
         regular = [r for r in rows if r['field']==field and not r['recovered']]
         parts = {}
         for key, group in [('all', regular), ('quiet', [r for r in regular if r['quiet']])]:
             v = dict(n=len(group), points_with_busy_read=sum(bool(r['busy_read_ticks']) for r in group))
+            if lock_owners is not None:
+                busy = [attempt for r in group for attempt in r['busy_read_owners']]
+                v['busy_attempts'] = len(busy)
+                v['busy_attempts_inside_A_refresh'] = sum(a['classification'] == 'A_refresh' for a in busy)
             if group:
                 v['p95_ms'] = {k: DIST([[r['delays'][k]]*2 for r in group])['p95'][0] for k in group[0]['delays']}
                 v['commit_to_B_read_by_lock_result'] = {}
@@ -178,5 +225,6 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('cell', type=Path)
     cli.add_argument('mode', choices=('deferred','sync'))
+    cli.add_argument('--both-readers', action='store_true')
     args = cli.parse_args()
-    print(json.dumps(audit(args.cell, PUBLIC['audit'](args.cell), args.mode), indent=2, allow_nan=False))
+    print(json.dumps(audit(args.cell, PUBLIC['audit'](args.cell), args.mode, args.both_readers), indent=2, allow_nan=False))

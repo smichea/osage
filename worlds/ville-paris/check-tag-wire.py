@@ -135,7 +135,7 @@ def start_clock(stack, clock, hold_file=None):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False):
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
         sides.append(('B', PEER_WS, PEER_WT))
@@ -161,7 +161,7 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
             env['OSAGE_TRACE_PUBLIC_COMPONENT'] = 'paris.tag_player/1'
         if stages:
             env['RUST_LOG'] += ',osage_publication_batch=trace,osage_region_publication=trace'
-            if region == 'B':
+            if region == 'B' or both_readers:
                 env['RUST_LOG'] += ',osage_score_read=trace,osage_score_component=trace'
             if stages == 'sync':
                 env['OSAGE_SYNC_PUBLICATION_TRACE'] = '1'
@@ -187,6 +187,7 @@ def run(args, setup_inputs=inputs):
     background = getattr(args, 'score_background_players', 0)
     rounds = getattr(args, 'score_rounds', 24)
     stages = getattr(args, 'score_stage_trace', None)
+    both_readers = getattr(args, 'score_both_readers', False)
     publication_trace = bool(getattr(args, 'score_publication_trace', False) or stages)
     score_trace = bool(getattr(args, 'score_commit_trace', False) or background or publication_trace)
     probe = HERE/'visit/route'/('check-regional-tag-view.mjs' if route_view else 'check-tag-wire.mjs')
@@ -203,7 +204,7 @@ def run(args, setup_inputs=inputs):
     report = dict(inputs=setup_inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
                   probe_sha256=digest(probe), walk_probe_sha256=digest(HERE/'visit/route/tag-wire-walk.mjs'),
                   topology='regional' if regional else 'single', route_view=route_view,
-                  score_commit_trace=score_trace, score_publication_trace=publication_trace, score_stage_trace=stages, score_background_players=background, score_rounds=rounds,
+                  score_commit_trace=score_trace, score_publication_trace=publication_trace, score_stage_trace=stages, score_both_readers=both_readers, score_background_players=background, score_rounds=rounds,
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
@@ -246,7 +247,7 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages)
+                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -323,7 +324,7 @@ def run(args, setup_inputs=inputs):
                         write(cell_dir/'score-publication.json', publication)
                         summary['score_publication_ms'] = publication['summary']
                     if stages:
-                        stages_report = runpy.run_path(str(HERE/'check-tag-stages.py'))['audit'](cell_dir, publication, stages)
+                        stages_report = runpy.run_path(str(HERE/'check-tag-stages.py'))['audit'](cell_dir, publication, stages, both_readers)
                         write(cell_dir/'score-stages.json', stages_report)
                         summary['score_stages_ms'] = stages_report['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
@@ -343,6 +344,7 @@ if __name__=='__main__':
     parser.add_argument('--regional',action='store_true',help='Place the shooter on A and the target, observer and gate on B')
     parser.add_argument('--score-commit-trace',action='store_true',
                         help='Measure the first SDK score observation from the durable regional journal commit')
+    parser.add_argument('--score-both-readers',action='store_true',help='Record both regions’ score reads to identify lock contention')
     parser.add_argument('--score-stage-trace',choices=['deferred','sync'],help='Trace regional journal, ECS, fanout and public FIFO edges; choose log emission outside or inside the router lock')
     parser.add_argument('--score-publication-trace',action='store_true',help='Include durable commit and per-session public FIFO publication timing')
     parser.add_argument('--score-rounds',type=int,default=24,help='Regional wire attempts; each six yield three target points')
@@ -361,6 +363,8 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.score_rounds < 24 or args.score_rounds % 6 or (args.score_rounds != 24 and (not args.regional or args.route_view)):
         parser.error('--score-rounds requires a multiple of six, at least 24, on the regional wire probe')
+    if args.score_both_readers and not args.score_stage_trace:
+        parser.error('--score-both-readers requires --score-stage-trace')
     if args.score_background_players < 0 or args.score_background_players % 2:
         parser.error('--score-background-players must be a nonnegative even count')
     if (args.score_commit_trace or args.score_background_players or args.score_publication_trace or args.score_stage_trace) and (not args.regional or args.route_view):
