@@ -66,6 +66,13 @@ def audit(cell, publication, mode):
     for region, file in [('A', 'server.log'), ('B', 'target-server.log')]:
         data[region], lookup[region], hashes[region] = read_events(cell/file, mode)
     trial = json.loads((cell/'probe.log').read_bytes().splitlines()[-1])
+    wall_deltas = defaultdict(list)
+    for stamps in [r['scoreObservations'] for r in trial['rounds']] + [trial['cut']['cutScoreObservations']]:
+        for peer, fields in stamps.items():
+            for stamp in fields.values():
+                if stamp:
+                    wall_deltas[peer].append(stamp['beforeApplyMs'] - stamp['startOfCallbackMs'])
+    wall_check = {p:dict(samples=len(v), min_ms=round(min(v),3), max_ms=round(max(v),3)) for p,v in wall_deltas.items()}
     initial = {}
     for a in trial['admissions']:
         if 'sessionId' in a:
@@ -163,7 +170,7 @@ def audit(cell, publication, mode):
                 v['last_reader_ms'] = DIST([[max(x[i] for x in r['commit_to_sdk_ms'].values()) for i in (0,1)] for r in group])
             parts[key] = v
         summary[field] = parts
-    return dict(mode=mode, trace_sha256=hashes, probe_sha256=publication['probe_sha256'], summary=summary, rows=rows,
+    return dict(mode=mode, browser_wall_minus_monotonic_at_callback=wall_check, trace_sha256=hashes, probe_sha256=publication['probe_sha256'], summary=summary, rows=rows,
                 dispatches={s:len(data[s]['osage_publication_batch']) for s in 'AB'})
 
 
