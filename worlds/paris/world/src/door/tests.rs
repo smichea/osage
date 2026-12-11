@@ -82,6 +82,7 @@ fn stale_epoch_is_fenced_after_an_aba_with_unchanged_revision() {
     let fixture = Fixture::new();
     let mut a = fixture.member("A");
     let id = a.entity(&mut ids(400)).unwrap().0;
+    let first = a.apply(&action(id, 1, 0, false, Some(1)), id).unwrap();
     let mut b = fixture.member("B");
     assert_eq!(b.entity(&mut ids(10)).unwrap().0, id); // earlier block, later activation
     assert_eq!(fixture.transfer("A", "B", 1).unwrap(), 2);
@@ -90,12 +91,19 @@ fn stale_epoch_is_fenced_after_an_aba_with_unchanged_revision() {
     assert_eq!(fixture.transfer("B", "A", 2).unwrap(), 3); // interrupted coordinator replay
     assert!(fixture.transfer("A", "B", 1).is_err());
     let bytes = fs::read(fixture.path()).unwrap();
-    for epoch in [Some(1), Some(2), None] {
-        assert_eq!(a.apply(&action(id, 1, 0, true, epoch), id).unwrap_err().0, ActionStatus::Rejected);
+    for epoch in [Some(1), Some(3)] {
+        assert_eq!(a.apply(&action(id, 1, 0, false, epoch), id).unwrap(), first);
     }
-    assert_eq!(b.apply(&action(id, 1, 0, true, Some(3)), id).unwrap_err().0, ActionStatus::Rejected);
+    for epoch in [Some(2), None] {
+        assert_eq!(a.apply(&action(id, 1, 0, false, epoch), id).unwrap_err().0, ActionStatus::Rejected);
+    }
+    assert_eq!(b.apply(&action(id, 1, 0, false, Some(1)), id).unwrap_err().0, ActionStatus::Rejected);
+    for epoch in [Some(1), Some(2), None] {
+        assert_eq!(a.apply(&action(id, 2, 0, true, epoch), id).unwrap_err().0, ActionStatus::Rejected);
+    }
+    assert_eq!(b.apply(&action(id, 2, 0, true, Some(3)), id).unwrap_err().0, ActionStatus::Rejected);
     assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
-    let result = a.apply(&action(id, 1, 0, true, Some(3)), id).unwrap();
+    let result = a.apply(&action(id, 2, 0, true, Some(3)), id).unwrap();
     assert_eq!(
         (result.open, result.revision, result.owner_epoch, result.owner_region.as_deref()),
         (true, 1, Some(3), Some("A"))

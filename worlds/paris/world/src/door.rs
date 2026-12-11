@@ -275,13 +275,12 @@ impl DoorStore {
             if authority.owner != self.member.as_ref().expect("shared region").name {
                 return Err((ActionStatus::Rejected, "door region is not the current owner"));
             }
-            if args.expected_owner_epoch != Some(authority.epoch.get()) {
-                return Err((ActionStatus::Rejected, "stale or missing door owner epoch"));
-            }
             Some(guard)
         } else {
             None
         };
+        let current_epoch = self.authority.as_ref().is_none_or(|a| args.expected_owner_epoch == Some(a.epoch.get()));
+        let stale_epoch = (ActionStatus::Rejected, "stale or missing door owner epoch");
         let sequence = request.request_id;
         if let Some(previous) =
             self.journal.writers.get(&action.principal).and_then(|values| values.get(&args.incarnation))
@@ -290,11 +289,22 @@ impl DoorStore {
                 if outcome.desired != desired || outcome.expected != expected {
                     return Err((ActionStatus::Rejected, "operation key reused for different arguments"));
                 }
+                // A retried command can still carry the epoch of its lost reply.
+                // Only the current owner reaches this read-only historical lookup.
+                if !current_epoch
+                    && (args.expected_owner_epoch.is_none() || args.expected_owner_epoch != outcome.owner_epoch)
+                {
+                    return Err(stale_epoch);
+                }
                 return outcome.answer();
             }
             if previous.back().is_some_and(|last| sequence <= last.sequence) {
                 return Err((ActionStatus::Rejected, "operation sequence expired"));
             }
+        }
+
+        if !current_epoch {
+            return Err(stale_epoch);
         }
 
         let mut next = self.journal.clone();
