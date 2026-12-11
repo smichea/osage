@@ -25,6 +25,7 @@
 pub mod ambient;
 pub mod contact;
 pub mod dsp;
+pub mod transmission;
 pub mod metro;
 pub mod recorded;
 pub mod reference;
