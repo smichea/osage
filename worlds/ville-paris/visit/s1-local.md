@@ -113,6 +113,16 @@ python3 worlds/ville-paris/check-s1-camera-pacing.py --binary target/release/vil
 
 The runner writes the profile's executable digest, individual frame traces, page-reader receipts and per-round percentiles. The summary gives each route's median of the five round percentiles, the worst steady interval and the number exceeding the 60 Hz budget. The source manifest, replay and page index are pinned to the local descent above.
 
+On Intel Iris Xe with Mesa 26.2.5 Vulkan, the Cargo dev build produced the following steady-state completion intervals. Other builds shared the host. Each row covers 900 intervals and exceeded 16.67 ms in all 900. The frame-time budget remains open.
+
+| Route | p50 | p95 | p99 | Worst single interval | Range of the five p95 values |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bridge | 53.74 ms | 84.89 ms | 133.04 ms | 166.72 ms | 69.98–114.19 ms |
+| Roof | 54.22 ms | 83.20 ms | 107.36 ms | 197.04 ms | 68.49–103.13 ms |
+| Two cameras | 86.59 ms | 131.38 ms | 168.37 ms | 248.34 ms | 107.03–183.81 ms |
+
+The executable SHA-256 was `816e7c7d1cc6b6ff63db90e46c1e6f230b79adec0405f21a5e05314a6f558a60`. The stored receipt `bench/out/agent-roadmap/s1-pacing/dev-series/summary.json` has SHA-256 `46ba02632df92f940d819ca66506525067ff8be61437ea56bf45a749328c988e`. The mapped pages kept their fixed object representations throughout.
+
 ## Reproduce
 
 Supply the local binary, stepped manifest, archived height receipt and historical page directory. The `--shots` option also requires ffmpeg and a configured display. It writes both images and decoded RGB hashes. Omitting it runs the headless replay.
