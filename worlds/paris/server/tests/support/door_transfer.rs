@@ -134,8 +134,9 @@ fn identity(name: &str) -> String {
     TestIssuer::insecure_dev().issue("osage-paris", name, Level::A1, Duration::from_secs(300)).unwrap()
 }
 
-fn refused(result: ActionResult) {
+fn fenced(result: ActionResult) {
     assert_eq!(result.status(), ActionStatus::Rejected, "{}", result.reason);
+    assert!(result.reason.contains("owner"), "expected authority rejection: {}", result.reason);
 }
 
 fn committed(output: &Output, epoch: u64) {
@@ -163,7 +164,7 @@ async fn ownership_transfers_fence_two_live_writers_and_old_requests_after_retur
     assert_eq!(principal(&a), principal(&b));
     assert_ne!(principal(&a), principal(&other));
 
-    refused(apply(&mut other, door_request(id, 1, 0, true, Some(1))).await);
+    fenced(apply(&mut other, door_request(id, 1, 0, true, Some(1))).await);
     let opened = accepted(apply(&mut a, door_request(id, 1, 0, true, Some(1))).await);
     assert_eq!((opened.revision, opened.open), (1, true));
     both((&mut a_reader, &mut b_reader), "A", 1, 1, true, id).await;
@@ -177,9 +178,9 @@ async fn ownership_transfers_fence_two_live_writers_and_old_requests_after_retur
         committed(&process.wait_with_output().unwrap(), 2);
     }
     both((&mut a_reader, &mut b_reader), "B", 2, 1, true, id).await;
-    refused(apply(&mut a, door_request(id, 2, 1, false, Some(2))).await);
+    fenced(apply(&mut a, door_request(id, 2, 1, false, Some(2))).await);
     let replay = accepted(apply(&mut b, door_request(id, 1, 0, true, Some(2))).await);
-    assert_eq!((replay.revision, replay.open), (opened.revision, opened.open));
+    assert_eq!(replay, opened, "retry must return the original owner, epoch and revision");
     committed(&visit.transfer("B", "A", 2).output().unwrap(), 3);
     assert!(
         !visit.transfer("A", "B", 1).output().unwrap().status.success(),
@@ -188,12 +189,12 @@ async fn ownership_transfers_fence_two_live_writers_and_old_requests_after_retur
     both((&mut a_reader, &mut b_reader), "A", 3, 1, true, id).await;
 
     // Returning to A at the same revision must still reject its old authority epoch.
-    refused(apply(&mut a, delayed).await);
+    fenced(apply(&mut a, delayed).await);
     let (owner, shadow) = tokio::join!(
         apply(&mut a, door_request(id, 3, 1, false, Some(3))),
         apply(&mut other, door_request(id, 2, 1, false, Some(3)))
     );
-    refused(shadow);
+    fenced(shadow);
     let closed = accepted(owner);
     assert_eq!((closed.revision, closed.open), (2, false));
     both((&mut a_reader, &mut b_reader), "A", 3, 2, false, id).await;
@@ -216,21 +217,21 @@ async fn owner_and_shadow_recover_on_either_side_of_the_transfer_decision() {
 
     drop(a); // Kill the source before a durable transfer, leaving B running.
     let mut shadow = writer(&b_url, &alice).await;
-    refused(apply(&mut shadow, door_request(id, 2, 1, false, Some(1))).await);
+    fenced(apply(&mut shadow, door_request(id, 2, 1, false, Some(1))).await);
     let (_a, a_url, mut a_reader) = visit.region("A").await;
     both((&mut a_reader, &mut old_b), "A", 1, 1, true, id).await;
 
     committed(&visit.transfer("A", "B", 1).output().unwrap(), 2);
     drop(b); // Kill the destination immediately after the transfer, before its first action.
     let mut old_owner = writer(&a_url, &alice).await;
-    refused(apply(&mut old_owner, door_request(id, 2, 1, false, Some(2))).await);
+    fenced(apply(&mut old_owner, door_request(id, 2, 1, false, Some(2))).await);
     let (_b, b_url, mut b_reader) = visit.region("B").await;
     both((&mut a_reader, &mut b_reader), "B", 2, 1, true, id).await;
     let mut new_owner = writer(&b_url, &alice).await;
     let closed = accepted(apply(&mut new_owner, door_request(id, 2, 1, false, Some(2))).await);
     assert_eq!((closed.revision, closed.open), (2, false));
     let retried = accepted(apply(&mut new_owner, door_request(id, 1, 0, true, Some(2))).await);
-    assert_eq!((retried.revision, retried.open), (1, true));
+    assert_eq!(retried, opened, "restart must retain the original receipt across the transfer");
     both((&mut a_reader, &mut b_reader), "B", 2, 2, false, id).await;
     println!(
         "Pre-commit source and post-commit destination crashes restored door {id}; both SDK readers agree at B@2 revision 2 and retry returns 1."
@@ -266,7 +267,7 @@ async fn alternating_static_door_transfers_match_a_single_region() {
         both((&mut a_reader, &mut b_reader), to, epoch + 1, revision, was_open, id).await;
         let edit = door_request(id, epoch, revision, !was_open, Some(epoch + 1));
         // A rejected shadow action must leave its key available to the owner.
-        refused(apply(old, edit.clone()).await);
+        fenced(apply(old, edit.clone()).await);
         let (changed, reference) =
             tokio::join!(apply(new, edit), set_door(&mut reference_writer, reference_id, epoch, revision, !was_open));
         let changed = accepted(changed);
