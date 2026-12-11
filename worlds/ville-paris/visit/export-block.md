@@ -125,6 +125,12 @@ The native observer starts with `cargo run -p osage-ville-paris -- --visit-world
 
 The MCP observer joins with a Paris delegation. For the local development issuer, generate a credential with world argument `osage-paris` and request its delegation from the same gateway. After a disconnect, the next MCP observation rejoins with the original delegation and reads a fresh replica. An unexpired delegation and a server that still trusts its issuer are required.
 
+### Daylight in the two visit clients
+
+The native visit clears its camera background to the same sRGB sky colour as the WebGL ground route. The registered comparison used manifest `4ca084934e7b653bdbdc19655453e2076e704918e31838cb47be6919f95056dd` and the original ground GLB. Resize the actual native window and WebGL drawing buffer to 800 × 450. At the first route point the native eye is (52.638062, 0.780000, 66.063118) m, looking along (0.553709, 0, 0.832710) with +Y up and a 45° vertical field of view. Render the loaded browser scene at that pose for the comparison. Its normal walking camera uses a 64° vertical field of view and a slight upward pitch.
+
+In the Iris Xe Vulkan and Chromium WebGL2 captures, 54,526 pixels in the old native frame and the web frame both showed a uniform background. Native RGB was (43, 44, 47) and web was (175, 196, 211). After setting the native clear colour, all 54,526 pixels matched the web value exactly. At 95% of comparable foreground pixels, the largest native before/after difference among the three channels was zero. The browser uses a warm directional light and a hemisphere light. The native visit uses a 13,000-lux directional light with Bevy's ambient lighting. For example, the building face at pixel (180, 180) reads (123, 115, 94) in native and (154, 140, 107) in web. The sky comparison checks the background separately from surface lighting. [Native setup](../../ville-paris/src/visit/window.rs) · [Web setup](route/client.js)
+
 ### Coordinate evidence
 
 Run the two readers against the same bundle. The JavaScript reader checks the manifest and visual hashes, loads the scene with Three.js and compares two vertices of building BATIMENT0000000316902557 with the block's recorded longitude and latitude. The Rust reader uses the native glTF library against the visual named by that manifest. Both check the three local axes against the east/north/up rotation. They check active scene nodes and include local height. The first point sits on the display ground and the second is at the building's 11.7 m extrusion height.
