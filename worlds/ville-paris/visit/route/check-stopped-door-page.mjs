@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {readFile,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {progressWhileStopped,installProgress,healthyProjection} from './unrelated-progress.mjs';
 import {dropFirstActionResult} from './door-receipt-fault.mjs';
 import {openTab} from './browser-tab.mjs';
 import {trackTransport,rejoinWhileHeld,verifyReturn} from './door-rejoin.mjs';
@@ -15,6 +16,7 @@ import {installPixelProbe,frameDoor,capturePixels,comparePixels} from './door-fr
 const [debug,site,regionA,regionB,transport,out]=process.argv.slice(2);
 const [ticketA,ticketB,ticketNew]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
 const lostReceipt=process.env.OSAGE_DOOR_REJOIN==='lost';
+const progress=process.env.OSAGE_UNRELATED_PROGRESS;
 const rejoin=lostReceipt || process.env.OSAGE_DOOR_REJOIN==='1';
 const pixelSettings=process.env.OSAGE_DOOR_PIXELS&&JSON.parse(process.env.OSAGE_DOOR_PIXELS);
 async function save(name,value) {
@@ -51,12 +53,14 @@ async function inspect() {
       schemas=createFileRegistry(files.find(f=>f.package==='paris.v1'),name=>files.find(f=>f.name===name));
       const record={session:String(this.welcome.sessionId),principal:this.welcome.identity.perWorldId,transport:this.transport,closed:false};
       p.sessions.push(record);
+      p.progress?.welcomed(this,world,schemas);
       this.closed().then(()=>{record.closed=true;});
     }
     return subscribe.call(this,packet=>{
       const m=packet.message;
       const changes=world.apply(packet);
       p.actor=String(world.controlledBy(this.welcome.identity.perWorldId)??'');
+      p.progress?.received(m,changes,p.actor,world,schemas);
       for(const e of changes) {
         if(e.kind==='left')delete p.poses[String(e.entity)];
         else if(e.kind==='entered'||e.typeName==='paris.walk_pose/1') {
@@ -79,6 +83,7 @@ async function inspect() {
   Session.prototype.sendIntent=function(last,id,type,bytes) {
     if(world?.typeId('paris.walk_steps/1')===type) {
       const packet=fromBinary(schemas.getMessage('paris.v1.WalkSteps'),bytes);
+      if(p.progress?.outgoing(id,last,packet)===false)return;
       const firstMoving=packet.steps.findIndex(s=>s.forward!==0||s.right!==0);
       if(firstMoving>=0 && p.moving.length<256)p.moving.push({actor:String(id),first:String(packet.first),last:String(last),
         moved:String(packet.first+BigInt(firstMoving))});
@@ -114,6 +119,8 @@ async function open(gateway,credential,options={}) {
   if(rejoin && credential===ticketB)await tab.evaluate('('+trackTransport.toString()+')('+JSON.stringify(transport)+')');
   if(pixelSettings)await tab.evaluate('('+installPixelProbe.toString()+')()');
   await tab.evaluate('('+inspect.toString()+')()');
+  if(progress)await tab.evaluate('('+installProgress.toString()+')('+JSON.stringify(Boolean(options.reference))+')');
+  if(progress)await tab.evaluate('doorTrial.progress.joined=performance.now()');
   await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
   await tab.call('Page.bringToFront');
   if(options.awaitScene!==false)await tab.waitFor("doorTrial.frames>0 && doorTrial.sessions.length===1 && document.querySelector('#door-status').dataset.entity");
@@ -136,7 +143,7 @@ async function click(tab) {
   for(const type of ['mousePressed','mouseReleased'])await tab.call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
 }
 const tabs=[];
-try {
+async function exercise() {
   await save('page-synchronized-required',true);
   const a=await open(regionA,ticketA),b=await open(regionB,ticketB),observer=await open(regionB,'');
   await a.waitFor('doorTrial.actor && doorTrial.poses[doorTrial.actor]');
@@ -151,6 +158,7 @@ try {
   assert.equal(initial[2].button.enabled,false);
   assert.notEqual(initial[1].sessions[0].principal,principal);
   await save('ready.json',{actor,principal,pages:initial});
+  if(progress)await healthyProjection('before',observer,actor,save,barrier);
   const settled=await barrier('settled');
   await a.waitFor('doorTrial.poses['+JSON.stringify(actor)+']?.applied==='+JSON.stringify(String(settled.confirmedApplied)));
   const closedPixels=pixelSettings&&await capturePixels(b,out,'before');
@@ -158,6 +166,7 @@ try {
   const held=await barrier('held');
   const baseline=(await snapshot(a)).poses[actor];
   assert.equal(baseline.applied,String(held.confirmedApplied));
+  if(progress)return progressWhileStopped({a,b,observer,actor,baseline,held,mode:progress,open,regionB,ticketNew,ticketA,snapshot,save,barrier});
   await a.call('Page.bringToFront');
   await a.evaluate("document.querySelector('#walk').focus()");
   const key={key:'ArrowUp',code:'ArrowUp',windowsVirtualKeyCode:38};
@@ -220,6 +229,7 @@ try {
     await save('pixels.json',{framing,...comparePixels(closedPixels,heldPixels,openedPixels)});
   }
   await save('page-after.json',{actor,baseline,movement,after,reconnection,render:pixelSettings?'WebGL framebuffer, verified door-leaf ablation and composited browser screenshot.':'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
-} finally {
+}
+try {await exercise();} finally {
   await Promise.allSettled(tabs.map(t=>t.close()));
 }

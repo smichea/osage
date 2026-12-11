@@ -12,6 +12,7 @@ import re
 import runpy
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -75,6 +76,21 @@ class Clock:
         wait(self.settled, f'both regions catching up to {self.tick}')
 
 
+def healthy_window(clock, node, out, phase):
+    # Release 60 tickets at the usual 30 Hz; do not serialize a release on the worker finishing.
+    stem='healthy-'+phase
+    write(out/(stem+'-start'),dict(tick=clock.tick))
+    clock.drive(node,out/(stem+'-armed'),60)
+    first=clock.tick
+    for _ in range(60):
+        clock.advance()
+        time.sleep(1/30)
+    wait(clock.settled,'all released healthy ticks complete')
+    write(out/(stem+'-finished'),dict(first=first,last=clock.tick))
+    wait((out/(stem+'.json')).exists,'public projection observed',15)
+    return read(out/(stem+'.json'))
+
+
 def cli(server, name, journal, *args):
     return subprocess.check_output([server, name, journal, *map(str, args)], text=True, timeout=4).strip()
 
@@ -91,13 +107,22 @@ def handoff(server, clock, ready, origin, destination, epoch):
     return result
 
 
-def confirmed(image):
+def confirmed(image, position=False):
     # WalkerCheckpoint protobuf fields 1, 2 and 9 are tick, stable actor and applied input.
     fields = subprocess.check_output(['protoc', '--decode_raw'], input=bytes(image['data'])).decode()
     values = dict(re.findall(r'^(1|2|9): (\d+)$', fields, re.M))
     assert int(values['1']) == image['tick']
-    return dict(tick=image['tick'], actor=values['2'], confirmedApplied=values.get('9', '0'),
+    result=dict(tick=image['tick'], actor=values['2'], confirmedApplied=values.get('9', '0'),
                 sha256=hashlib.sha256(bytes(image['data'])).hexdigest())
+    if position:
+        # checkpoint.transform (5), transform.translation (1), Vec3 xyz (1/2/3, IEEE 754 binary32).
+        translation=re.search(r'^5 \{\n  1 \{\n(.*?)^  \}', fields, re.M|re.S)
+        assert translation, 'missing checkpoint position'
+        words=dict(re.findall(r'^    ([123]): 0x([0-9a-fA-F]{8})$', translation[1], re.M))
+        result['pose']={axis:struct.unpack('>f',bytes.fromhex(words.get(str(i),'00000000')))[0]
+                        for i,axis in enumerate('xyz',1)}
+        result['pose']['applied']=result['confirmedApplied']
+    return result
 
 
 def cell(args, stack, tmp, out, transport, hook, credentials):
@@ -113,9 +138,14 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
             '--entity-id-ledger', ledger, '--region-tick-file', clock.path,
             '--visit-walker-region', name, '--visit-walker-store', clock.journal, '--door-region', name,
             '--visit-door-store', door, '--visit-route-door-actions',
+            *(['--visit-walker-independent-peer'] if name=='B' and args.unrelated_progress=='candidate' else []),
             '--listen', f'127.0.0.1:{ws}', '--webtransport', f'127.0.0.1:{wt}',
             env={**os.environ, 'LD_PRELOAD': str(hook), 'OSAGE_STOP_WALKER_LOCK_DIR': str(out)})
         HOST['wait_http'](f'http://127.0.0.1:{ws}/.well-known/osage/webtransport', processes[name])
+    if args.unrelated_progress:
+        HOST['managed'](stack, out/'region-reference.log', args.server, '--visit-manifest', args.manifest,
+            '--content-url', SITE+'/', '--trust-dev-issuer', '--visit-fixed-walk', '--visit-door-store', out/'reference-door.json',
+            '--region-tick-file', clock.path, '--listen','127.0.0.1:7882','--webtransport','127.0.0.1:7883')
     pids = {name: process.pid for name, process in processes.items()}
     pidfds = {key: os.pidfd_open(pid) for key, pid in pids.items()}
     def resume_and_close():
@@ -130,6 +160,7 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'])
     page_env = {**os.environ, 'OSAGE_TAG_CREDENTIALS': json.dumps(credentials)}
     if args.rejoin or args.lost_receipt: page_env['OSAGE_DOOR_REJOIN']='lost' if args.lost_receipt else '1'
+    if args.unrelated_progress: page_env['OSAGE_UNRELATED_PROGRESS']=args.unrelated_progress
     if args.pixels:
         entry=read(args.manifest)['files']
         root=args.manifest.parent.parent
@@ -148,6 +179,8 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         report['ready'] = ready
         assert ready['principal'] == 'browser-traveller'
         report['handoffs'] = [handoff(args.server, clock, ready, *leg) for leg in [('A','B',1), ('B','A',2)]]
+        if args.unrelated_progress:
+            report['healthy_before']=healthy_window(clock,node,out,'before')
         current = read(clock.journal)['operation']
         frozen = confirmed(current['confirmed'])
         assert frozen['actor'] == str(ready['actor'])
@@ -167,7 +200,8 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         held = time.monotonic()
         fd, key, _ = LOCK['holder_evidence'](pids['A'], sidecar, sidecar.stat().st_ino)
         signal.pidfd_send_signal(pidfds['B'], signal.SIGCONT)
-        wait(lambda: any(l['waiter'] and l['pid'] == pids['B'] for l in LOCK['proc_locks'](key)),
+        if args.unrelated_progress!='candidate':
+            wait(lambda: any(l['waiter'] and l['pid'] == pids['B'] for l in LOCK['proc_locks'](key)),
              'live B waiting on the same walker flock')
         assert json.loads(cli(args.server, 'walker-transfer-status', clock.journal, '--try')) == {'transaction':'busy'}
         snap = LOCK['snapshot'](out/'stopped',clock.journal)
@@ -189,29 +223,56 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
             assert len(outcomes)==1 and outcomes[0]['sequence']==int(loss['request']['id']) and outcomes[0]['accepted']
             (out/'door-before-disconnect.json').write_bytes(saved)
             write(out/'loss-verified',dict(revision=1))
-        wait(lambda: (out/'page-during.json').exists() or node.poll() is not None, 'response and page while A held', 90)
+        if args.unrelated_progress:
+            report['held_clock_start']=clock.tick
+            deadline=time.monotonic()+40
+            while not (out/'page-during.json').exists() and node.poll() is None and time.monotonic()<deadline:
+                clock.advance()
+                time.sleep(1/30)
+            report['held_clock_end']=clock.tick
+        else:
+            wait(lambda: (out/'page-during.json').exists() or node.poll() is not None, 'response and page while A held', 90)
         observation = read(out/'page-during.json')
         assert LOCK['state'](pids['A']) == 'T' and LOCK['state'](pids['B']) != 'T'
         end_fd,end_key,end_locks=LOCK['holder_evidence'](pids['A'],sidecar,sidecar.stat().st_ino)
-        assert (fd,key)==(end_fd,end_key) and any(l['waiter'] and l['pid']==pids['B'] for l in end_locks)
+        assert (fd,key)==(end_fd,end_key)
+        if args.unrelated_progress!='candidate':
+            assert any(l['waiter'] and l['pid']==pids['B'] for l in end_locks)
+        assert json.loads(cli(args.server,'walker-transfer-status',clock.journal,'--try'))=={'transaction':'busy'}
         assert LOCK['snapshot'](out/'before-resume', clock.journal) == snap
         (out/'door-during.json').write_bytes(door.read_bytes())
         durable = read(out/'door-during.json')['door']
-        assert durable['open'] and durable['revision']==1
-        writer = durable['writers']['browser-writer']
-        assert len(writer)==1
-        rows = next(iter(writer.values()))
-        assert len(rows)==1
-        mutation=rows[0]
-        assert (mutation['accepted'], mutation['expected'], mutation['desired'], mutation['revision'],
-                mutation['owner_region'], mutation['owner_epoch']) == (True,0,True,1,'B',1)
-        report['door_mutation'] = mutation
+        if not args.unrelated_progress:
+            assert durable['open'] and durable['revision']==1
+            writer = durable['writers']['browser-writer']
+            assert len(writer)==1
+            rows = next(iter(writer.values()))
+            assert len(rows)==1
+            mutation=rows[0]
+            assert (mutation['accepted'], mutation['expected'], mutation['desired'], mutation['revision'],
+                    mutation['owner_region'], mutation['owner_epoch']) == (True,0,True,1,'B',1)
+            report['door_mutation'] = mutation
         report.update(checkpoint_sha256=snap, during=observation, final_locks=end_locks,
                       hold_at_least_ms=round(1000*(time.monotonic()-held),3))
         signal.pidfd_send_signal(pidfds['A'],signal.SIGCONT)
         write(out/'resumed',dict(tick=clock.tick))
+        if args.unrelated_progress:
+            report['healthy_after']=healthy_window(clock,node,out,'after')
         clock.drive(node,out/'page-after.json',90)
         report['page_after']=read(out/'page-after.json')
+        if args.unrelated_progress:
+            page=report['page_after']
+            visitor=page['newcomer']
+            join=visitor['joined']
+            report['progress_ms']={
+                'arrival_phase':'held' if observation.get('newMotion') else 'after_resume',
+                'join_to_welcome':visitor['welcome']-join,
+                'join_to_first_entity':visitor['firstEnter']-join,
+                'join_to_own_pose':visitor['firstOwn']-join,
+                'join_to_first_numbered_displacement':page['newMotion']['pose']['at']-join,
+                'new_input_to_displacement':page['newMotion']['confirmedAfterMs'],
+                'resident_input_to_displacement':page['residentMotion']['confirmedAfterMs'],
+            }
         if args.rejoin or args.lost_receipt:
             report['rejoin_held']=read(out/'rejoin-held.json')
             report['rejoin_after']=read(out/'rejoin-after.json')
@@ -227,11 +288,18 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         assert node.wait(timeout=10)==0
         LOCK['snapshot'](out/'recovered',clock.journal)
         after = read(clock.journal)['operation']
-        restored = confirmed(after['confirmed'])
+        restored = confirmed(after['confirmed'], position=bool(args.unrelated_progress))
+        if args.unrelated_progress:
+            assert restored['pose']==report['page_after']['settled'], 'public settled pose differs from durable checkpoint'
         assert (after['actor'], after['home_session'], after['home_generation'], after['source_epoch']) == (
             current['actor'], current['home_session'], current['home_generation'], 2)
         assert int(restored['confirmedApplied']) > int(frozen['confirmedApplied'])
         assert json.loads(cli(args.server, 'walker-owner-at',clock.journal, frozen['actor'], restored['tick']))['owner']=='A'
+        if args.unrelated_progress:
+            report['after']=restored
+            report['course_finished']=True
+            report['matches_settled_projection']=report['page_after']['projected']==restored['pose']
+            assert report['matches_settled_projection'], 'B observer did not recover the durable traveller pose'
         report.update(after=restored, complete=True)
     finally:
         write(out/'receipt.json',report)
@@ -243,6 +311,7 @@ def main():
         parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--transport',choices=['websocket','webtransport'],required=True)
     variant=parser.add_mutually_exclusive_group()
+    variant.add_argument('--unrelated-progress', choices=['control','candidate'], help='Compare public admission and numbered B movement while A holds the walker transaction')
     variant.add_argument('--lost-receipt', action='store_true', help='Drop the committed OK before SDK delivery and confirm exact explicit retry after rejoin')
     variant.add_argument('--rejoin', action='store_true', help='Cut and rejoin the writer and admit a fresh visitor under the same lock')
     variant.add_argument('--pixels', action='store_true', help='Walk the writer onto the bridge and prove visible pixels by paired door-leaf ablation')
@@ -267,10 +336,10 @@ def main():
                 env={**os.environ,'OSAGE_VISIT_BUILT_ROOT':str(args.sdk_root)})
         HOST['wait_http'](SITE+'/osage-sdk/index.js',host)
         credentials=[subprocess.check_output([args.issuer,who,'A1','osage-paris','60'],text=True).strip()
-                     for who in ['browser-traveller','browser-writer']+(['browser-new'] if args.rejoin or args.lost_receipt else [])]
+                     for who in ['browser-traveller','browser-writer']+(['browser-new'] if args.rejoin or args.lost_receipt or args.unrelated_progress else [])]
         write(args.out/'inputs.json',dict(manifest=digest(args.manifest),server=digest(args.server),
             sdk=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),hook=digest(hook),
-            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs','door-receipt-fault.mjs']},
+            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs','door-receipt-fault.mjs','unrelated-progress.mjs']},
             network='isolated loopback',browser=subprocess.check_output([args.browser,'--version'],text=True).strip()))
         cell(args,stack,tmp,args.out,args.transport,hook,credentials)
 
