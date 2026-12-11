@@ -21,6 +21,26 @@ async function tcpRetransmits() {
   return Number(rows[1][index]);
 }
 
+function socketInfo(from, to) {
+  const raw = execFileSync('ss', ['-Htni', 'sport', '=', ':' + from, 'and', 'dport', '=', ':' + to],
+                           {encoding: 'utf8'});
+  assert.equal(raw.trim().split('\n').length, 2, 'one established TCP socket and its statistics');
+  const rtt = raw.match(/\brtt:([\d.]+)\//);
+  assert.ok(rtt, 'Linux smoothed RTT for the connected socket');
+  const counters = {};
+  for (const key of ['bytes_sent', 'bytes_received', 'bytes_retrans', 'segs_out', 'segs_in',
+                     'data_segs_out', 'data_segs_in']) {
+    const field = raw.match(new RegExp('\\b' + key + ':(\\d+)'));
+    if (key !== 'bytes_retrans') assert.ok(field, 'missing socket counter ' + key);
+    counters[key] = field ? Number(field[1]) : 0;
+  }
+  return {srttMs: Number(rtt[1]), counters};
+}
+
+function socketWindow(actorPort, wsPort) {
+  return {elapsedMs: performance.now(), client: socketInfo(actorPort, wsPort), server: socketInfo(wsPort, actorPort)};
+}
+
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
 async function openClients(gateway, transport, credentials) {
   const {components, connect, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
@@ -61,6 +81,7 @@ async function openClients(gateway, transport, credentials) {
       id: session.welcome.identity?.perWorldId,
       results: new Map(),
       replyCounts: new Map(),
+      mismatchedReplies: new Set(),
       pings: new Map(),
       samples: new Map()
     };
@@ -74,6 +95,9 @@ async function openClients(gateway, transport, credentials) {
       if (m.case === 'actionResult') {
         const a = m.value;
         const decoded = a.status === v0.ActionStatus.OK ? fromBinary(schemas.result, a.result) : null;
+        const previous = peer.results.get(a.requestId);
+        if (previous && (previous.status !== a.status || previous.reason !== a.reason ||
+                         !equal(previous.bytes, a.result))) peer.mismatchedReplies.add(a.requestId);
         peer.replyCounts.set(a.requestId, (peer.replyCounts.get(a.requestId) ?? 0) + 1);
         peer.results.set(a.requestId, {
           at,
@@ -233,6 +257,7 @@ async function openClients(gateway, transport, credentials) {
     const first = await answer(op, submitted);
     if (copy) {
       await timeout(() => peers.a.replyCounts.get(submitted.id) === 2, 'two replies for the identical envelope');
+      if (peers.a.mismatchedReplies.has(submitted.id)) throw Error('Identical envelope had divergent replies');
       const again = await answer(op, copy);
       if (!equal(first.bytes, again.bytes) || first.reason !== again.reason) throw Error('Duplicate differs');
     }
@@ -317,6 +342,7 @@ try {
   assert.ok(subjects.a && subjects.b && subjects.a !== subjects.b && subjects.o === null);
   const walk = await tab.evaluate('tag.walkTo(' + JSON.stringify(route.goal) + ')');
   const rounds = [];
+  const windowStart = actorPort && socketWindow(actorPort, wsPort);
   for (let i = 0; i < 24; i++) {
     const mode = i % 6 === 5 ? 'miss' : 'aim', desired = mode === 'miss' ? 0 : i % 2 === 0 ? 1 : 2;
     const before = actorPort && await tcpRetransmits();
@@ -325,11 +351,7 @@ try {
     ].join(',') + ')');
     if (actorPort) {
       round.namespaceTcpRetransmits = await tcpRetransmits() - before;
-      const raw = execFileSync('ss', ['-Htni', 'sport', '=', ':' + actorPort, 'and', 'dport', '=', ':' + wsPort],
-                               {encoding: 'utf8'});
-      const m = raw.match(/\brtt:([\d.]+)\//);
-      assert.ok(m, 'Linux smoothed RTT for the connected actor socket');
-      round.socketSrttMs = Number(m[1]);
+      round.socketSrttMs = socketInfo(actorPort, wsPort).srttMs;
     }
     if (round.status !== 1) throw Error('Unexpected refusal ' + JSON.stringify(round));
     assert.equal(round.decision, round.expected);
@@ -338,6 +360,7 @@ try {
     rounds.push(round);
     await sleep(125);
   }
+  const windowEnd = actorPort && socketWindow(actorPort, wsPort);
   const stale = await tab.evaluate('tag.play(\'expired\',0)');
   assert.notEqual(stale.status, 1);
   assert.match(stale.reason, /expired/);
@@ -393,6 +416,7 @@ try {
   console.log(JSON.stringify({
     transport,
     subjects,
+    tcpWindow: windowStart && {start: windowStart, end: windowEnd},
     walk,
     rounds,
     stale,
