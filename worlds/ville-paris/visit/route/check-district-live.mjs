@@ -3,14 +3,16 @@
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {installGpuProfile} from './sport-viewport-profile.mjs';
 import {openTab} from './browser-tab.mjs';
 const [debug,site,gateway,digest,expected,output]=process.argv.slice(2);
-const count=Number(expected);
+const count=Number(expected), profile=process.env.OSAGE_DISTRICT_FRAME_PROFILE==='1';
 const tab=await openTab(debug),{evaluate,waitFor,call}=tab;
 // Observe the application's own renderer and skinned draws without enabling the audit route.
-async function watch() {
+async function watch(profile) {
   window.__THREE_DEVTOOLS__=new EventTarget();
   const state=window.quayMonitor={last:null,rows:[]};
+  if(profile)window.renderWindow=state;
   const seen=new WeakSet();
   window.__THREE_DEVTOOLS__.addEventListener('observe',({detail:r})=>{
     if(!r.isWebGLRenderer)return;
@@ -19,6 +21,7 @@ async function watch() {
     state.device=info&&gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
     r.render=function(scene,camera){
       const at=performance.timeOrigin+performance.now(), ids=new Set(),pop={};
+      const draws=state.draws={};
       state.drawn=ids;
       for(const root of scene.children.filter(n=>n.name.startsWith('district-passer/'))){
         const id=root.name.split('/')[1];
@@ -29,16 +32,34 @@ async function watch() {
           if(seen.has(n))return;
           seen.add(n);
           const orig=n.onAfterRender;
-          n.onAfterRender=function(...args){state.drawn.add(id);return orig.apply(this,args);};
+          n.onAfterRender=function(...args){
+            state.drawn.add(id);
+            if(profile){
+              const index=this.geometry.index;
+              const length=index?index.count:this.geometry.attributes.position.count;
+              state.draws[id]=(state.draws[id]??0)+Math.min(length,this.geometry.drawRange.count)/3;
+            }
+            return orig.apply(this,args);
+          };
         });
         const bone=root.getObjectByName('calf_l');
         pop[id]={skinned,feet:root.position.toArray(),leg:bone?.quaternion.toArray()};
       }
+      const start=performance.now();
       const v=original.call(this,scene,camera);
+      const submitMs=performance.now()-start;
       const row={at,pop,seen:[...ids],width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
         calls:r.info.render.calls,triangles:r.info.render.triangles,eye:camera.position.toArray()};
+      if(profile)Object.assign(row,{submitMs,draws,direction:camera.quaternion.toArray()});
       state.last=row;
-      if(state.recording)state.rows.push(row);
+      if(state.recording){
+        state.rows.push(row);
+        if(state.done && state.rows.length===40){
+          state.recording=false;
+          window.gpuProfile.active=false;
+          state.done(true);
+        }
+      }
       return v;
     };
   });
@@ -49,20 +70,33 @@ try {
  url.search=new URLSearchParams({transport:'websocket',world:gateway});
  await call('Page.navigate',{url:url.href});
  await waitFor("document.querySelector('#join-visit')?.hidden===false");
- await evaluate('('+watch.toString()+')()');
+ await evaluate('('+watch.toString()+')('+JSON.stringify(profile)+')');
+ if(profile)await evaluate('('+installGpuProfile.toString()+')()');
  const point=await evaluate("(()=>{const r=document.querySelector('#join-visit button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
  for(const [type,button,clickCount] of [['mousePressed','left',1],['mouseReleased','left',1]])await call('Input.dispatchMouseEvent',{type,button,clickCount,...point});
  await waitFor("document.querySelector('#status').textContent.includes('quartier chargés')");
  await evaluate("document.querySelector('#walk').style.cssText='position:fixed;inset:0;width:1280px;height:720px;max-width:none;z-index:1000';true");
  await waitFor(`quayMonitor.last?.width===1280 && quayMonitor.last?.height===720 && Object.keys(quayMonitor.last.pop).length===${count} && document.elementFromPoint(640,360)===document.querySelector('#walk')`);
  await evaluate('new Promise(done=>setTimeout(done,1100))');
- await evaluate('quayMonitor.recording=true;true');
- await evaluate('new Promise(done=>setTimeout(done,8000))');
+ if(profile){
+   await evaluate('new Promise(done=>{quayMonitor.done=done;quayMonitor.recording=true;gpuProfile.active=true})');
+ } else {
+   await evaluate('quayMonitor.recording=true;true');
+   await evaluate('new Promise(done=>setTimeout(done,8000))');
+ }
  const raw=await evaluate('(()=>{quayMonitor.recording=false;return {rows:quayMonitor.rows,device:quayMonitor.device,audit:Boolean(window.routeAudit),url:location.href,requests:performance.getEntriesByType("resource").map(e=>new URL(e.name).pathname)}})()');
  assert(!raw.audit && /SwiftShader/.test(raw.device));
  assert(raw.requests.includes('/manifests/'+digest+'.json'));
  const frames=raw.rows, first=frames[0].pop,last=frames.at(-1).pop;
  assert(frames.length>=2 && frames.every(r=>r.width===1280&&r.height===720&&Object.keys(r.pop).length===count));
+ if(profile){
+   raw.gpu=await evaluate('gpuProfile.finish()');
+   assert.equal(frames.length,40);
+   if(raw.gpu.supported){
+     assert.equal(raw.gpu.issued+raw.gpu.conflicts,frames.length);
+     assert.equal(raw.gpu.samples.length+raw.gpu.disjoint+raw.gpu.unresolved,raw.gpu.issued);
+   }
+ }
  const moved=Object.keys(first).filter(id=>Math.hypot(...first[id].feet.map((v,i)=>v-last[id].feet[i]))>.05);
  const animated=Object.keys(first).filter(id=>first[id].leg?.some((q,i)=>Math.abs(q-last[id].leg[i])>0.0001));
  const drawn=[...new Set(frames.flatMap(r=>r.seen))];

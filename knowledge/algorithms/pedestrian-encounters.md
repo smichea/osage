@@ -121,3 +121,21 @@ The cook projects both surfaces at 100 pixels per metre in four azimuths. Each p
 python3 worlds/ville-paris/bundle_district_walkers.py --lod "$QUAY_MANIFEST" assets "$STORE"
 node worlds/ville-paris/visit/route/check-passer-detail.mjs "$LOD_MANIFEST"
 ```
+
+
+### The live 32-pedestrian comparison on Grenelle
+
+Four ordinary page visits used the same client, 720p camera, real SDK cohort and Paris server. Each visit completed 40 timed draws on SwiftShader, with one timer query per draw. The full catalogue and the catalogue with reduced indices alternated in full / reduced / reduced / full order. Each draw submitted all 32 actors. Their triangle count fell from 533,869 to 194,015 (63.7%). The scene kept 199 draw calls. Every actor moved in every trial. [Frame capture](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/check-district-live.mjs) · [Independent replay](https://github.com/smichea/osage/blob/main/worlds/ville-paris/compare-district-lod.py)
+
+| Catalogue | Scene triangles per frame | Frame interval p95 (ms) | SwiftShader query p95 (ms) | Resolved queries |
+|---|---:|---:|---:|---:|
+| Full 1 | 545,680 | 1,447.8 | 1,438.7 | 38/40 |
+| Reduced 1 | 205,826 | 763.4 | 648.9 | 40/40 |
+| Reduced 2 | 205,826 | 718.5 | 634.9 | 40/40 |
+| Full 2 | 545,680 | 2,283.0 | 2,263.8 | 38/40 |
+
+The two late queries in each full run were still outstanding at the two-second deadline. Percentiles use the resolved samples. These results on a shared software renderer leave the reference laptop's frame budget open.
+
+A separate render replay kept the camera, pose, lights and district occluders fixed while it drew the live reduced cohort twice with its two sets of indices. A third draw with that cohort hidden identified the foreground. Across four image pairs the foreground intersection over union was 98.7–99.0%, and the mean absolute colour difference was 3.75–4.56 on the 0–255 scale across the foreground union. There was one extra silhouette pixel without a full-model neighbour within one pixel on either axis. The four pairs covered two phases at the bridge entrance, a narrowed field of view in the switching band, and a 15 m advance on the mapped road. During a field-of-view round trip the sampled actor kept the same ID, location, root and leg bone. At estimated errors of 0.75, 1.25, 1.75, 1.25 and 0.75 pixels it selected reduced, reduced, full, full and reduced. [Pose-matched images](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/check-district-lod-pixels.mjs)
+
+Run `python3 worlds/ville-paris/check-district-lod.py MANIFEST BUILT_ROOT OUTPUT` in the four-cell order above, then `python3 worlds/ville-paris/compare-district-lod.py ROOT`. For the pixel replay use `--mode pixels` with the reduced catalogue. The raw campaign is in `bench/out/agent-roadmap/district-lod-comparison`. The SHA-256 of `frames.json` is `c3b37554a01ace8b0a68771b25cc7e86ed79c6638a3e617eca1a28730745bf8d`. The digest of `images-final/page.json` is `5849e9ba616e2a6ae295efef5e04e90aa7dd0b573ac65979135a6be7543b71c1`.
