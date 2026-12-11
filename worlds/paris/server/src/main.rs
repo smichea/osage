@@ -26,20 +26,33 @@
 //! world's `paris.world/1`.
 
 mod visit;
+mod walker_handoff;
 
 use std::{collections::HashSet, net::TcpListener, path::PathBuf, sync::Arc};
 
 use anyhow::Context as _;
 use osage_hologram_stream::http;
 use osage_server::{Config, world::WorldModule};
-use osage_world_paris::{FixedParisWalk, ParisWorld, TICK_HZ, Walkers, door::DoorStore, tiles, walk::Walk};
+use osage_world_paris::{
+    FixedParisWalk, ParisWorld, TICK_HZ, Walkers, door::DoorStore, handoff::WalkerCoordinator, tiles, walk::Walk,
+};
 
-fn run_visit(world: impl WorldModule, config: Config, args: Vec<String>, fixed: bool) -> anyhow::Result<()> {
+fn run_visit(
+    world: impl WorldModule,
+    config: Config,
+    args: Vec<String>,
+    fixed: bool,
+    handoff: Option<WalkerCoordinator>,
+) -> anyhow::Result<()> {
     if fixed {
         for option in args.windows(2).filter(|pair| pair[0] == "--tick") {
             anyhow::ensure!(option[1].parse::<u32>()? == TICK_HZ, "--visit-fixed-walk requires a 30 Hz region");
         }
-        osage_server::cli::run_with(FixedParisWalk(world), config, args)
+        let fixed_world = FixedParisWalk(world);
+        if let Some(coordinator) = handoff {
+            return osage_server::cli::run_with(coordinator.wrap(fixed_world), config, args);
+        }
+        osage_server::cli::run_with(fixed_world, config, args)
     } else {
         osage_server::cli::run_with(world, config, args)
     }
@@ -51,11 +64,12 @@ fn run_scoped_visit(
     args: Vec<String>,
     fixed: bool,
     spatial: bool,
+    handoff: Option<WalkerCoordinator>,
 ) -> anyhow::Result<()> {
     if spatial {
-        run_visit(osage_world_paris::SpatialParis(world), config, args, fixed)
+        run_visit(osage_world_paris::SpatialParis(world), config, args, fixed, handoff)
     } else {
-        run_visit(world, config, args, fixed)
+        run_visit(world, config, args, fixed, handoff)
     }
 }
 
@@ -63,6 +77,9 @@ fn main() -> anyhow::Result<()> {
     let mut door_path: Option<PathBuf> = None;
     let mut door_region = None;
     let mut route_door_actions = false;
+    let mut walker_region = None;
+    let mut walker_store: Option<PathBuf> = None;
+    let mut tick_file = None;
     let mut ledger_path = None;
     let mut tag_course: Option<PathBuf> = None;
     let mut tag_store: Option<PathBuf> = None;
@@ -76,6 +93,12 @@ fn main() -> anyhow::Result<()> {
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|command| {
+        matches!(command.as_str(), "transfer-walker" | "commit-walker" | "walker-transfer-status")
+    }) {
+        let command = args.next().expect("peeked walker command");
+        return walker_handoff::administer(&command, &args.collect::<Vec<_>>());
+    }
     if args.peek().is_some_and(|command| command == "transfer-door") {
         let [_, path, from, to, epoch]: [String; 5] = args
             .collect::<Vec<_>>()
@@ -94,6 +117,20 @@ fn main() -> anyhow::Result<()> {
             "--entity-id-ledger" => {
                 let value = args.next().context("--entity-id-ledger needs a path")?;
                 ledger_path = Some(PathBuf::from(value));
+            }
+            "--visit-walker-region" => {
+                anyhow::ensure!(walker_region.is_none(), "duplicate --visit-walker-region");
+                walker_region = Some(args.next().context("--visit-walker-region needs a logical region name")?);
+            }
+            "--visit-walker-store" => {
+                anyhow::ensure!(walker_store.is_none(), "duplicate --visit-walker-store");
+                walker_store = Some(args.next().context("--visit-walker-store needs a journal path")?.into());
+            }
+            "--region-tick-file" => {
+                anyhow::ensure!(tick_file.is_none(), "duplicate --region-tick-file");
+                let value = args.next().context("--region-tick-file needs a path")?;
+                tick_file = Some(PathBuf::from(&value));
+                rest.extend([arg, value]);
             }
             "--door-region" => {
                 anyhow::ensure!(door_region.is_none(), "duplicate --door-region");
@@ -118,6 +155,20 @@ fn main() -> anyhow::Result<()> {
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
     anyhow::ensure!(!route_door_actions || door_region.is_some(), "--visit-route-door-actions requires --door-region");
+    anyhow::ensure!(
+        walker_region.is_some() == walker_store.is_some(),
+        "walker handoff requires both --visit-walker-region and --visit-walker-store"
+    );
+    if walker_store.is_some() {
+        anyhow::ensure!(
+            fixed_walk && visit_manifest.is_some(),
+            "walker handoff requires --visit-fixed-walk and --visit-manifest"
+        );
+        anyhow::ensure!(
+            ledger_path.is_some() && tick_file.is_some() && !rest.iter().any(|arg| arg == "--region-at"),
+            "walker handoff requires --region-tick-file and --entity-id-ledger on the local region"
+        );
+    }
     if door_region.is_some() {
         anyhow::ensure!(
             visit_manifest.is_some() && door_path.is_some(),
@@ -149,6 +200,16 @@ fn main() -> anyhow::Result<()> {
             "--content-url must be an HTTP(S) root ending in /"
         );
         let visit = visit::load(&path)?;
+        let handoff = match (walker_store, walker_region) {
+            (Some(store), Some(region)) => Some(WalkerCoordinator::open(
+                store,
+                region,
+                visit.digest,
+                ledger_path.clone().expect("checked walker ledger"),
+                tick_file.expect("checked walker clock"),
+            )?),
+            _ => None,
+        };
         let door = door_path
             .map(|path| match door_region {
                 Some(region) => {
@@ -193,9 +254,10 @@ fn main() -> anyhow::Result<()> {
                 rest,
                 fixed_walk,
                 spatial_interest,
+                handoff,
             );
         }
-        return run_scoped_visit(world, config, rest, fixed_walk, spatial_interest);
+        return run_scoped_visit(world, config, rest, fixed_walk, spatial_interest, handoff);
     }
     anyhow::ensure!(!fixed_walk, "--visit-fixed-walk requires --visit-manifest");
     anyhow::ensure!(!spatial_interest, "--visit-spatial-interest requires --visit-manifest");

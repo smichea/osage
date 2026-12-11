@@ -1,0 +1,259 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! One original player socket, an independently started destination and a single-region SDK control.
+use super::{Region, SERVER, fixture, visit};
+use osage_credentials::{Level, TestIssuer};
+use osage_sdk::{
+    Session, World, components, connect_websocket, hello, intent, types as core,
+    v0::{ActionRequest, ActionStatus, Role, Tier, client_message, server_message},
+    with_identity,
+};
+use osage_world_paris::{proto, types};
+use std::{
+    fs,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::time::{sleep, timeout};
+
+struct Trial {
+    _directory: tempfile::TempDir,
+    manifest: PathBuf,
+    ledger: PathBuf,
+    control_ledger: PathBuf,
+    record: PathBuf,
+    clock: PathBuf,
+    tick: u64,
+}
+
+impl Trial {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let manifest = std::env::var_os("OSAGE_ID_TEST_MANIFEST").map(PathBuf::from).unwrap_or_else(|| fixture(root));
+        let ledger = root.join("world.ids");
+        let control_ledger = root.join("control.ids");
+        for path in [&ledger, &control_ledger] {
+            osage_server::entity_ids::initialize(path, "osage-paris", 1000, 32.try_into().unwrap()).unwrap();
+        }
+        let record = root.join("walker.json");
+        let clock = root.join("tick");
+        fs::write(&clock, b"100\n").unwrap();
+        Self { _directory: directory, manifest, ledger, control_ledger, clock, record, tick: 100 }
+    }
+
+    async fn start(&self, name: Option<&str>, principal: &str) -> (Region, Peer) {
+        let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let mut cmd = visit(&self.manifest);
+        cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
+            .arg(&self.clock)
+            .arg("--entity-id-ledger")
+            .arg(if name.is_some() { &self.ledger } else { &self.control_ledger })
+            .args(["--listen", &address.to_string()]);
+        if let Some(region) = name {
+            cmd.args(["--visit-walker-region", region, "--visit-walker-store"]).arg(&self.record);
+        }
+        let mut process = Region(cmd.stdout(Stdio::null()).spawn().unwrap());
+        let credential =
+            TestIssuer::insecure_dev().issue("osage-paris", principal, Level::A1, Duration::from_secs(300)).unwrap();
+        let greeting = with_identity(hello("walker-handoff", "1", Role::Player, Tier::T1Minimal), &credential);
+        let session = timeout(Duration::from_secs(15), async {
+            loop {
+                assert!(process.0.try_wait().unwrap().is_none(), "Paris region {name:?} exited before SDK join");
+                if let Ok(session) = connect_websocket(&format!("ws://{address}"), greeting.clone()).await {
+                    break session;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("gateway accepts the SDK while the shared tick is paused");
+        let identity = session.welcome().identity.as_ref().unwrap().per_world_id.clone();
+        let world = World::new(session.welcome());
+        let mut peer = Peer { session, world, identity };
+        peer.ingress_barrier().await;
+        (process, peer)
+    }
+
+    fn release(&mut self) {
+        self.tick += 1;
+        let staged = self.clock.with_extension("next");
+        fs::write(&staged, self.tick.to_string()).unwrap();
+        fs::rename(staged, &self.clock).unwrap();
+    }
+
+    fn admin(&self, command: &str, args: &[&str]) -> std::process::Output {
+        Command::new(SERVER).arg(command).arg(&self.record).args(args).output().unwrap()
+    }
+
+    fn run(&self, command: &str, args: &[&str]) -> String {
+        let output = self.admin(command, args);
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn status(&self) -> serde_json::Value {
+        serde_json::from_str(&self.run("walker-transfer-status", &[])).unwrap()
+    }
+}
+
+struct Peer {
+    session: Session,
+    world: World,
+    identity: String,
+}
+
+impl Peer {
+    // The gateway processes this A1 refusal after forwarding all earlier messages on the same socket.
+    // This lets the operator release a tick without depending on sleep or network timing.
+    async fn ingress_barrier(&mut self) {
+        const ID: u64 = 90_001;
+        self.session
+            .send(client_message::Message::ActionRequest(ActionRequest {
+                request_id: ID,
+                action: osage_sdk::DELEGATE_AGENT.into(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(8), async {
+            loop {
+                let packet = self.session.next_message().await.unwrap().unwrap();
+                self.world.apply(&packet);
+                if let Some(server_message::Message::ActionResult(r)) = packet.message {
+                    assert_eq!((r.request_id, r.status()), (ID, ActionStatus::Rejected));
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("gateway forwarded preceding inputs while world clock was held");
+    }
+
+    async fn at(&mut self, tick: u64) {
+        timeout(Duration::from_secs(8), async {
+            while self.world.tick() < tick {
+                let packet = self.session.next_message().await.unwrap().unwrap();
+                self.world.apply(&packet);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{} is at {}, waiting for {tick}", self.identity, self.world.tick()));
+        assert_eq!(self.world.tick(), tick, "region skipped the observed tick");
+    }
+
+    async fn steps(&mut self, id: u64, first: u64, inputs: &[proto::Stroll]) {
+        let key = self.world.types().id(types::WALK_STEPS).unwrap();
+        let batch = proto::WalkSteps { first, steps: inputs.to_vec() };
+        self.session.send(intent(first + inputs.len() as u64 - 1, id, key, &batch)).await.unwrap();
+        self.ingress_barrier().await;
+    }
+
+    fn actor(&self, who: &str) -> u64 {
+        let ids: Vec<_> = self
+            .world
+            .entities()
+            .filter(|&id| {
+                self.world.get::<components::Controller>(id, core::CONTROLLER).is_some_and(|c| c.per_world_id == who)
+            })
+            .collect();
+        assert_eq!(ids.len(), 1, "one replica of {who}: {ids:?}");
+        ids[0]
+    }
+
+    fn pose(&self, id: u64) -> (proto::WalkPose, components::Transform) {
+        (self.world.get(id, types::WALK_POSE).unwrap(), self.world.get(id, core::TRANSFORM).unwrap())
+    }
+
+    fn check_manifest(&self, path: &Path) {
+        use sha2::{Digest, Sha256};
+        let ids: Vec<_> =
+            self.world.entities().filter_map(|id| self.world.get::<proto::World>(id, types::WORLD)).collect();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0].manifest_sha256.as_slice(), Sha256::digest(fs::read(path).unwrap()).as_slice());
+    }
+}
+
+#[tokio::test]
+async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
+    let mut site = Trial::new();
+    let ((_a, mut a), (_reference, mut reference)) =
+        tokio::join!(site.start(Some("A"), "traveller"), site.start(None, "traveller"));
+    site.release();
+    tokio::join!(a.at(site.tick), reference.at(site.tick));
+    a.check_manifest(&site.manifest);
+    reference.check_manifest(&site.manifest);
+    let who = a.identity.clone();
+    let actor = a.actor(&who);
+    assert_eq!(reference.actor(&who), actor);
+    let right = proto::Stroll { right: 1., ..Default::default() };
+    let turn = proto::Stroll { forward: 1., heading: 0.75, ..Default::default() };
+    let stop = proto::Stroll::default();
+    let inputs = [right, right, right, right, right, right, stop, stop, turn, turn, turn, turn];
+    tokio::join!(a.steps(actor, 1, &inputs), reference.steps(actor, 1, &inputs));
+    for expected in [2, 4] {
+        site.release();
+        tokio::join!(a.at(site.tick), reference.at(site.tick));
+        assert_eq!(a.pose(actor), reference.pose(actor));
+        assert_eq!(a.pose(actor).0.applied, expected);
+    }
+    let (_b, mut b) = site.start(Some("B"), "resident").await;
+    assert_eq!(a.session.welcome().session_id, b.session.welcome().session_id, "exercise coincident local session IDs");
+    let capture = site.tick + 1;
+    site.run("transfer-walker", &["A", "B", &actor.to_string(), &who, &capture.to_string()]);
+    assert!(
+        !site.admin("commit-walker", &[&(capture + 2).to_string()]).status.success(),
+        "destination has not prepared"
+    );
+    site.release();
+    tokio::join!(a.at(site.tick), b.at(site.tick), reference.at(site.tick));
+    b.check_manifest(&site.manifest);
+    let resident = b.actor(&b.identity);
+    assert_ne!(resident, actor);
+    assert_eq!(a.pose(actor), reference.pose(actor));
+    assert_eq!(a.pose(actor).0.applied, 6);
+    b.steps(resident, 1, &[turn; 20]).await;
+    site.release();
+    tokio::join!(a.at(site.tick), b.at(site.tick), reference.at(site.tick));
+    assert_eq!(a.pose(actor), reference.pose(actor));
+    assert_eq!(a.pose(actor).0.applied, 8, "A must still execute its last two steps");
+    let current = site.status();
+    assert_eq!(current["ack_tick"].as_u64(), Some(site.tick), "{current}");
+    assert_eq!(b.pose(resident).0.applied, 2);
+    let first = site.tick + 1;
+    assert_eq!(site.run("commit-walker", &[&first.to_string()]), "2");
+    let overlap = [stop, stop, right, right, turn, turn];
+    tokio::join!(a.steps(actor, 11, &overlap), reference.steps(actor, 13, &overlap[2..]));
+    for expected in [10, 12, 14, 16, 18, 20] {
+        if expected == 12 {
+            // A local player on B shares the traveller's numeric session ID, but cannot move the imported actor.
+            tokio::join!(a.steps(actor, 11, &overlap), b.steps(actor, 17, &[stop; 4]));
+        }
+        if expected == 16 {
+            tokio::join!(a.steps(actor, 17, &[right; 4]), reference.steps(actor, 17, &[right; 4]));
+        }
+        site.release();
+        tokio::join!(a.at(site.tick), b.at(site.tick), reference.at(site.tick));
+        assert_eq!(a.actor(&who), actor);
+        assert_eq!(b.actor(&who), actor);
+        let control = reference.pose(actor);
+        assert_eq!(control.0.applied, expected, "control input at {}", site.tick);
+        assert_eq!(a.pose(actor), control, "home socket at {}", site.tick);
+        assert_eq!(b.pose(actor), control, "new owner at {}", site.tick);
+        assert_eq!(b.actor(&b.identity), resident);
+        assert_eq!(b.pose(resident).0.applied, 2 * (site.tick - capture));
+    }
+    let status = site.status();
+    assert_eq!(status["epoch"].as_u64(), Some(2));
+    assert_eq!(status["confirmed_tick"].as_u64(), Some(site.tick), "{status}");
+    println!(
+        "Walker {actor}, original gateway session {}, captured at {capture}, final A tick {}, first B tick {first}. Both SDK views matched the single-region pose through tick {} / input 20. B resident {resident} continued to input {}.",
+        a.session.welcome().session_id,
+        first - 1,
+        site.tick,
+        b.pose(resident).0.applied
+    );
+}

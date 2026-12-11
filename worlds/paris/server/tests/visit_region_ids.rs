@@ -296,3 +296,6 @@ async fn killed_paris_restores_its_door_and_replays_the_original_target() {
 
 #[path = "support/door_transfer.rs"]
 mod door_transfer;
+
+#[path = "support/walker_handoff.rs"]
+mod walker_handoff;
