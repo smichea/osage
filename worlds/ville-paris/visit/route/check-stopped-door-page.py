@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 EXPERIMENTS = ROOT / 'worlds/paris/server/tests/experiments'
 LOCK = runpy.run_path(str(EXPERIMENTS / 'check-stopped-walker-lock.py'))
+REENTRY = runpy.run_path(str(HERE / 'reentry_clock.py'))
 HOST = runpy.run_path(str(HERE / 'check-s5.py'))
 SITE = HOST['SITE']
 REGIONS = {'B': (7880, 7881), 'A': (7878, 7879)}
@@ -51,12 +52,15 @@ class Clock:
     def __init__(self, directory):
         self.path = directory / 'tick'
         self.journal = directory / 'walker.json'
+        self.releases = []
         self.tick = 100
         write(self.path, self.tick)
 
     def advance(self):
+        before=time.monotonic_ns()
         self.tick += 1
         write(self.path, self.tick)
+        self.releases.append({'tick':self.tick,'before_ns':before,'after_ns':time.monotonic_ns()})
 
     def settled(self):
         record = read(self.journal)
@@ -88,6 +92,40 @@ def healthy_window(clock, node, out, phase):
     wait(clock.settled,'all released healthy ticks complete')
     write(out/(stem+'-finished'),dict(first=first,last=clock.tick))
     wait((out/(stem+'.json')).exists,'public projection observed',15)
+    return read(out/(stem+'.json'))
+
+
+def paced_after(clock, node, out, sampler, report):
+    # Keep the clock moving while the page verifies its inputs and the peer recovers.
+    stem='healthy-after'
+    write(out/(stem+'-start'),dict(tick=clock.tick))
+    timeout=time.monotonic()+60
+    armed_at=None
+    report['diagnostic_pause']=None
+    while not (armed_at and sampler.latest.get('present')):
+        if node.poll() is not None or time.monotonic()>timeout:
+            raise RuntimeError('page or actor failed to return during the paced recovery')
+        if armed_at is None and (out/(stem+'-armed')).exists():
+            armed_at=time.monotonic()
+        if armed_at and time.monotonic()-armed_at>8 and report['diagnostic_pause'] is None:
+            paused={'tick':clock.tick,'before_ns':time.monotonic_ns()}
+            wait(clock.settled,'explicit diagnostic clock hold for outstanding walker ticks',30)
+            paused['after_ns']=time.monotonic_ns()
+            report['diagnostic_pause']=paused
+        clock.advance()
+        time.sleep(1/30)
+    first=clock.tick
+    for _ in range(60):
+        clock.advance()
+        time.sleep(1/30)
+    write(out/(stem+'-finished'),dict(first=first,last=clock.tick))
+    # The observer records its window before the controller may freeze for the final durable comparison.
+    while not (out/'page-after.json').exists():
+        if node.poll() is not None or time.monotonic()>timeout:
+            raise RuntimeError('page failed to finish the post-recovery window')
+        clock.advance()
+        time.sleep(1/30)
+    wait(clock.settled,'durable state at the last released tick',30)
     return read(out/(stem+'.json'))
 
 
@@ -160,6 +198,7 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'])
     page_env = {**os.environ, 'OSAGE_TAG_CREDENTIALS': json.dumps(credentials)}
     if args.rejoin or args.lost_receipt: page_env['OSAGE_DOOR_REJOIN']='lost' if args.lost_receipt else '1'
+    if args.prepare_arrival: page_env['OSAGE_PREPARE_ARRIVAL']='1'
     if args.unrelated_progress: page_env['OSAGE_UNRELATED_PROGRESS']=args.unrelated_progress
     if args.pixels:
         entry=read(args.manifest)['files']
@@ -169,9 +208,15 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         # The station near the end of the straight bridge leg looks at the front of the leaf.
         station=next(row['xz'] for row in route if row['xz'][1]>door_target[2]+15)
         page_env['OSAGE_DOOR_PIXELS']=json.dumps(dict(station=station,target=door_target))
+    sampler=REENTRY['ObserverSampling'](out) if args.reentry_clock else None
+    if sampler:
+        page_env['OSAGE_REENTRY_FD']=str(sampler.child.fileno())
     node = HOST['managed'](stack, out/'page.log', 'node', HERE/'check-stopped-door-page.mjs',
             HOST['DEBUGGER'], SITE, 'ws://127.0.0.1:7878', 'ws://127.0.0.1:7880', transport, out,
-            env=page_env)
+            env=page_env,pass_fds=(sampler.child.fileno(),) if sampler else ())
+    if sampler:
+        sampler.start()
+        stack.callback(sampler.finish)
     report = dict(complete=False, transport=transport, pids=pids)
     try:
         clock.drive(node, out/'ready.json', 220 if args.pixels else 100)
@@ -226,8 +271,12 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         if args.unrelated_progress:
             report['held_clock_start']=clock.tick
             deadline=time.monotonic()+40
-            while not (out/'page-during.json').exists() and node.poll() is None and time.monotonic()<deadline:
-                clock.advance()
+            goal=clock.tick+args.held_ticks if args.held_ticks is not None else None
+            while (not (out/'page-during.json').exists() or goal is not None and clock.tick<goal):
+                if node.poll() is not None or time.monotonic()>=deadline:
+                    raise RuntimeError('page did not complete independent motion at the requested held depth')
+                if goal is None or clock.tick<goal:
+                    clock.advance()
                 time.sleep(1/30)
             report['held_clock_end']=clock.tick
         else:
@@ -254,11 +303,16 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
             report['door_mutation'] = mutation
         report.update(checkpoint_sha256=snap, during=observation, final_locks=end_locks,
                       hold_at_least_ms=round(1000*(time.monotonic()-held),3))
+        release={'before_ns':time.monotonic_ns()}
         signal.pidfd_send_signal(pidfds['A'],signal.SIGCONT)
-        write(out/'resumed',dict(tick=clock.tick))
-        if args.unrelated_progress:
-            report['healthy_after']=healthy_window(clock,node,out,'after')
-        clock.drive(node,out/'page-after.json',90)
+        release.update(after_ns=time.monotonic_ns(),pid=pids['A'],tick=clock.tick)
+        write(out/'resumed',release)
+        if args.reentry_clock=='paced':
+            report['healthy_after']=paced_after(clock,node,out,sampler,report)
+        else:
+            if args.unrelated_progress:
+                report['healthy_after']=healthy_window(clock,node,out,'after')
+            clock.drive(node,out/'page-after.json',90)
         report['page_after']=read(out/'page-after.json')
         if args.unrelated_progress:
             page=report['page_after']
@@ -286,6 +340,12 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
             (out/'door-after.json').write_bytes(final_door)
         if args.pixels: report['pixels']=read(out/'pixels.json')
         assert node.wait(timeout=10)==0
+        if sampler:
+            sampler.thread.join(3)
+            assert not sampler.thread.is_alive() and not sampler.error
+            rows=[json.loads(line) for line in sampler.path.read_text().splitlines()]
+            report['reentry']=REENTRY['summarize'](rows,release,ready['actor'])
+            write(out/'reentry.json',report['reentry'])
         LOCK['snapshot'](out/'recovered',clock.journal)
         after = read(clock.journal)['operation']
         restored = confirmed(after['confirmed'], position=bool(args.unrelated_progress))
@@ -302,6 +362,8 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
             assert report['matches_settled_projection'], 'B observer did not recover the durable traveller pose'
         report.update(after=restored, complete=True)
     finally:
+        if sampler:
+            write(out/'released-ticks.json',clock.releases)
         write(out/'receipt.json',report)
 
 
@@ -315,9 +377,18 @@ def main():
     variant.add_argument('--lost-receipt', action='store_true', help='Drop the committed OK before SDK delivery and confirm exact explicit retry after rejoin')
     variant.add_argument('--rejoin', action='store_true', help='Cut and rejoin the writer and admit a fresh visitor under the same lock')
     variant.add_argument('--pixels', action='store_true', help='Walk the writer onto the bridge and prove visible pixels by paired door-leaf ablation')
+    parser.add_argument('--reentry-clock',choices=['paced','settle'],help='Bound SIGCONT to SDK re-entry with continuous samples. paced keeps releasing ticks during recovery; settle uses the original barriers.')
+    parser.add_argument('--prepare-arrival',action='store_true',help='Prepare a fresh visit form before SIGSTOP; submit it and open the actual session under the lock')
+    parser.add_argument('--held-ticks',type=int,help='Exact additional clock tickets while A is stopped, for depth-matched re-entry comparisons')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.prepare_arrival and not args.reentry_clock:
+        parser.error('--prepare-arrival requires --reentry-clock')
+    if args.held_ticks is not None and (not args.reentry_clock or args.held_ticks<=0):
+        parser.error('--held-ticks needs --reentry-clock and a positive ticket count')
+    if args.reentry_clock and args.unrelated_progress!='candidate':
+        parser.error('--reentry-clock requires --unrelated-progress candidate')
     if not args.inside:
         subprocess.run(['unshare','--user','--map-root-user','--net',sys.executable,__file__,
                         *sys.argv[1:],'--inside'], check=True)
@@ -339,7 +410,7 @@ def main():
                      for who in ['browser-traveller','browser-writer']+(['browser-new'] if args.rejoin or args.lost_receipt or args.unrelated_progress else [])]
         write(args.out/'inputs.json',dict(manifest=digest(args.manifest),server=digest(args.server),
             sdk=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),hook=digest(hook),
-            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs','door-receipt-fault.mjs','unrelated-progress.mjs']},
+            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs','door-receipt-fault.mjs','unrelated-progress.mjs','reentry-clock.mjs','reentry_clock.py']},
             network='isolated loopback',browser=subprocess.check_output([args.browser,'--version'],text=True).strip()))
         cell(args,stack,tmp,args.out,args.transport,hook,credentials)
 

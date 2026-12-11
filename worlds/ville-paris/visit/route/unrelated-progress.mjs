@@ -8,14 +8,19 @@ export async function installProgress(reference) {
   const {create,toBinary}=await import('@bufbuild/protobuf');
   const p=doorTrial;
   let session,registry,world,replaying=false;
-  p.progress={joined:0,welcome:null,firstEnter:null,firstOwn:null,poses:[],inputs:{},sentAt:{},watch:null,watchChanges:[],membership:[],
+  p.progress={joined:0,welcome:null,firstEnter:null,firstOwn:null,poses:[],inputs:{},sentAt:{},watch:null,watchChanges:[],membership:[],timeline:[],
+    currentTick(){return String(world.tick);},
     present(){return this.watch!==null && [...world.entities()].includes(BigInt(this.watch));},
     welcomed(s,w,r){session=s;world=w;registry=r;this.welcome=performance.now();},
     received(m,changes,actor,w,r) {
       if(m.case==='entityEnter')this.firstEnter??=performance.now();
       if(this.watch && changes.some(e=>String(e.entity)===this.watch)) {
-        for(const e of changes)if(String(e.entity)===this.watch && (e.kind==='left'||e.kind==='entered'))
-          this.membership.push({at:performance.now(),kind:e.kind});
+        for(const e of changes)if(String(e.entity)===this.watch && (e.kind==='left'||e.kind==='entered')) {
+          const event={at:performance.now(),kind:e.kind};
+          this.membership.push(event);
+          this.timeline.push({...event,sequence:this.timeline.length+1,lastDatagramTick:String(w.tick),
+            snapshotTick:m.case==='entityEnter' && m.value.snapshotTick!==undefined?String(m.value.snapshotTick):null});
+        }
         const v=w.get(BigInt(this.watch),'paris.walk_pose/1',r.getMessage('paris.v1.WalkPose'));
         const pose=v?{applied:String(v.applied),x:v.x,y:v.y,z:v.z}:null;
         if(JSON.stringify(this.watchChanges.at(-1)?.pose)!==JSON.stringify(pose))
@@ -98,13 +103,13 @@ async function applied(tab,input,before) {
   return {input,before,pose,sentAt,confirmedAfterMs:pose.at-sentAt};
 }
 
-export async function progressWhileStopped({a,b,observer,actor,baseline,held,mode,open,regionB,ticketNew,ticketA,snapshot,save,barrier}) {
+export async function progressWhileStopped({a,b,observer,actor,baseline,held,mode,open,prepared,submitVisit,regionB,ticketNew,ticketA,snapshot,save,barrier}) {
   for(const tab of [a,b,observer])await tab.evaluate('doorTrial.progress.watch='+JSON.stringify(actor));
   const old=await observed(b);
   const residentStart=old.seen[old.actor];
   const contestedInput=await move(a);
   const residentInput=await move(b);
-  const newcomer=await open(regionB,ticketNew,{awaitScene:false});
+  const newcomer=prepared?await submitVisit(prepared,ticketNew,false):await open(regionB,ticketNew,{awaitScene:false});
   await newcomer.waitFor('doorTrial.progress.welcome!==null');
   const newAtWelcome=await observed(newcomer);
   let newInput,newStart,newMotion,residentMotion;

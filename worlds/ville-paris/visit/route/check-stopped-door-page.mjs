@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {readFile,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {sampleMembership,stopSampling} from './reentry-clock.mjs';
 import {progressWhileStopped,installProgress,healthyProjection} from './unrelated-progress.mjs';
 import {dropFirstActionResult} from './door-receipt-fault.mjs';
 import {openTab} from './browser-tab.mjs';
@@ -120,10 +121,14 @@ async function open(gateway,credential,options={}) {
   if(pixelSettings)await tab.evaluate('('+installPixelProbe.toString()+')()');
   await tab.evaluate('('+inspect.toString()+')()');
   if(progress)await tab.evaluate('('+installProgress.toString()+')('+JSON.stringify(Boolean(options.reference))+')');
+  if(options.prepareOnly)return tab;
+  return submitVisit(tab,credential,options.awaitScene!==false);
+}
+async function submitVisit(tab,credential,awaitScene) {
   if(progress)await tab.evaluate('doorTrial.progress.joined=performance.now()');
   await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
   await tab.call('Page.bringToFront');
-  if(options.awaitScene!==false)await tab.waitFor("doorTrial.frames>0 && doorTrial.sessions.length===1 && document.querySelector('#door-status').dataset.entity");
+  if(awaitScene)await tab.waitFor("doorTrial.frames>0 && doorTrial.sessions.length===1 && document.querySelector('#door-status').dataset.entity");
   return tab;
 }
 async function snapshot(tab) {
@@ -143,10 +148,13 @@ async function click(tab) {
   for(const type of ['mousePressed','mouseReleased'])await tab.call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
 }
 const tabs=[];
+let finishing=false;
 async function exercise() {
   await save('page-synchronized-required',true);
   const a=await open(regionA,ticketA),b=await open(regionB,ticketB),observer=await open(regionB,'');
   await a.waitFor('doorTrial.actor && doorTrial.poses[doorTrial.actor]');
+  if(process.env.OSAGE_REENTRY_FD)sampleMembership(Number(process.env.OSAGE_REENTRY_FD),observer)
+    .catch(error=>{if(!finishing)throw error;});
   const framing=pixelSettings&&await frameDoor(b,pixelSettings,out);
   const initial=await Promise.all(tabs.map(snapshot));
   const actor=initial[0].actor,principal=initial[0].sessions[0].principal;
@@ -159,6 +167,13 @@ async function exercise() {
   assert.notEqual(initial[1].sessions[0].principal,principal);
   await save('ready.json',{actor,principal,pages:initial});
   if(progress)await healthyProjection('before',observer,actor,save,barrier);
+  const prepared=process.env.OSAGE_PREPARE_ARRIVAL && await open(regionB,ticketNew,{prepareOnly:true});
+  if(prepared) {
+    const before=await snapshot(prepared);
+    assert.equal(before.sessions.length,0);
+    assert.equal(before.actor,undefined);
+    await save('prepared-arrival.json',{sessions:0,joined:false});
+  }
   const settled=await barrier('settled');
   await a.waitFor('doorTrial.poses['+JSON.stringify(actor)+']?.applied==='+JSON.stringify(String(settled.confirmedApplied)));
   const closedPixels=pixelSettings&&await capturePixels(b,out,'before');
@@ -166,7 +181,7 @@ async function exercise() {
   const held=await barrier('held');
   const baseline=(await snapshot(a)).poses[actor];
   assert.equal(baseline.applied,String(held.confirmedApplied));
-  if(progress)return progressWhileStopped({a,b,observer,actor,baseline,held,mode:progress,open,regionB,ticketNew,ticketA,snapshot,save,barrier});
+  if(progress)return progressWhileStopped({a,b,observer,actor,baseline,held,mode:progress,open,prepared,submitVisit,regionB,ticketNew,ticketA,snapshot,save,barrier});
   await a.call('Page.bringToFront');
   await a.evaluate("document.querySelector('#walk').focus()");
   const key={key:'ArrowUp',code:'ArrowUp',windowsVirtualKeyCode:38};
@@ -231,5 +246,6 @@ async function exercise() {
   await save('page-after.json',{actor,baseline,movement,after,reconnection,render:pixelSettings?'WebGL framebuffer, verified door-leaf ablation and composited browser screenshot.':'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
 }
 try {await exercise();} finally {
+  finishing=true;stopSampling();
   await Promise.allSettled(tabs.map(t=>t.close()));
 }

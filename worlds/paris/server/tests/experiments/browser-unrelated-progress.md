@@ -59,3 +59,5 @@ Recreate the trace reduction on the diagnostic run or either repaired run. It ch
 ```sh
 python3 worlds/paris/server/tests/experiments/check-peer-projection.py "$output/healthy-websocket-1"
 ```
+
+The [continuous re-entry clock trial](walker-reentry-clock.md) measures the complete stream of membership changes and bounds the first return against the SIGCONT syscall on one monotonic clock.
