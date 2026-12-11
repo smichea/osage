@@ -187,6 +187,7 @@ def run(args):
     args.output.mkdir(parents=True,exist_ok=True)
     expected=fixture(args)
     expected['renderer']=args.renderer
+    expected['graphics']=args.graphics
     if args.pages is not None:
         expected['pages']=visual_catalogue(args.pages,expected['objects']['visual']['sha256'])
         del expected['objects']['visual']
@@ -208,9 +209,12 @@ def run(args):
                 proc=NET['managed'](stack,args.output/(role+'.log'),sys.executable,script,'--port',
                                     str(port),'--state-file',tmp/(role+'.json'),*flags)
                 NET['wait_http'](f'http://127.0.0.1:{port}/descent.html',proc)
-            flags = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader',
-                     '--enable-features=Vulkan'] if args.renderer in ('webgpu','webgpu-direct') else []
-            chrome=NET['start_browser'](stack,args,tmp,'descent',extra_args=flags)
+            software = args.graphics == 'swiftshader'
+            flags = []
+            if args.renderer in ('webgpu','webgpu-direct') and software:
+                flags = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader',
+                         '--use-vulkan=swiftshader', '--enable-features=Vulkan']
+            chrome=NET['start_browser'](stack,args,tmp,'descent',extra_args=flags,software=software)
             with (args.output/'probe.log').open('w') as log:
                 rc=subprocess.run(['node',HERE/'check-web-descent.mjs',NET['DEBUGGER'],site,
                     assets+'/manifests/'+args.manifest.name,evidence,args.output],stdout=log,stderr=subprocess.STDOUT,
@@ -275,6 +279,8 @@ if __name__=='__main__':
     parser.add_argument('--pages',type=Path,help='Content-addressed visual page index')
     parser.add_argument('--resident',type=Path,help='Resident receipt and PNG directory (default: sibling browser/)')
     parser.add_argument('--native-pages',type=Path,help='Prefix of native -rail/-road/-roof.json headless page receipts')
+    parser.add_argument('--graphics',choices=['swiftshader','hardware'],default='swiftshader',
+                        help='Use the software control or require a hardware adapter from the local Chromium installation')
     parser.add_argument('--device-loss',action='store_true',help='Destroy the live WebGPU device on rail and roof and verify WebGL2 recovery')
     parser.add_argument('--direct-reference',type=Path,help='Require identical pixels to a complete webgpu-direct control')
     parser.add_argument('--browser',default=shutil.which('chromium'))

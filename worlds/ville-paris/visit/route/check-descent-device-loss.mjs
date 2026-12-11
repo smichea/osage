@@ -6,7 +6,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {openTab} from './browser-tab.mjs';
-import {capture} from './check-descent-scene.mjs';
+import {capture,checkAdapter} from './check-descent-scene.mjs';
 
 const [debug,site,manifest,references,out] = process.argv.slice(2);
 const fixture=JSON.parse(await readFile(references));
@@ -33,7 +33,7 @@ function observe() {
   GPUAdapter.prototype.requestDevice=async function(...args) {
     const device=await request.apply(this,args);
     trial.devices++;
-    trial.adapter=this.info.architecture;
+    trial.adapter={architecture:this.info.architecture,vendor:this.info.vendor,fallback:this.info.isFallbackAdapter};
     window.destroyReplayDevice=()=>{trial.cut=trial.steps; device.destroy();};
     device.lost.then(info=>{trial.reason=info.reason;});
     device.addEventListener('uncapturederror',e=>trial.errors.push(e.error.message));
@@ -89,14 +89,14 @@ async function run(route,cut) {
   assert.equal(trial.devices,cut?1:0);
   if (cut) {
     assert.equal(trial.reason,'destroyed');
-    assert.equal(trial.adapter,'swiftshader');
+    checkAdapter(fixture.graphics,trial.adapter);
   }
   assert.deepEqual(trial.errors,[]);
   assert.equal(result.firstContact.tick,expected.tick);
   assert.equal(result.firstContact.surface,'collider/'+expected.support);
   assert(Math.hypot(...result.firstContact.point.map((v,i)=>v-expected.point[i]))<=.01);
   const screenshot=await capture(tab,out,route+'-device-'+mode);
-  assert(screenshot.renderer?.includes('SwiftShader'),screenshot.renderer);
+  checkAdapter(fixture.graphics,screenshot.renderer);
   return {result,trial,screenshot};
 }
 

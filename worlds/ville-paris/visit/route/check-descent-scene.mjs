@@ -5,6 +5,20 @@ import {createHash} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
+// Reject silent software fallback during an explicitly requested hardware trial.
+export function checkAdapter(graphics, adapter) {
+  const software=graphics!=='hardware';
+  if (typeof adapter==='string') {
+    assert(adapter.length>0, 'Missing WebGL2 renderer name');
+    assert.equal(/swiftshader|llvmpipe|softpipe|software|microsoft basic render/i.test(adapter),software,adapter);
+    if (software) assert.match(adapter,/swiftshader/i);
+  } else {
+    assert(adapter, 'Missing WebGPU adapter information');
+    assert.equal(adapter.fallback,software,JSON.stringify(adapter));
+    if (software) assert.equal(adapter.architecture,'swiftshader');
+  }
+}
+
 // Observe Three's actual scene graph just before rendering. A fine group must
 // replace precisely its indexed parent children on every captured draw.
 export function observeReplacements(tiles) {

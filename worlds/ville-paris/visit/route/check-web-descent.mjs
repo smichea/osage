@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {observeReplacements, capture} from './check-descent-scene.mjs';
+import {observeReplacements, capture, checkAdapter} from './check-descent-scene.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {openTab} from './browser-tab.mjs';
 
@@ -169,6 +169,7 @@ try {
     assert(result.frameIntervals>0 && Number.isFinite(result.frameP95Ms) && result.frameP95Ms>0);
     const gpu = ['webgpu','webgpu-direct'].includes(fixture.renderer);
     assert.equal(result.backend,gpu?'webgpu':'webgl2');
+    checkAdapter(fixture.graphics,photo.renderer);
     if (!gpu) assert(Number.isInteger(result.triangles) && result.triangles>0);
     if (fixture.renderer==='webgpu-fallback') assert(await tab.evaluate("document.body.innerText.includes('WebGPU indisponible')"));
     const camera = {eye:separation(result.eye,expected.eye),aim:separation(result.aim,expected.aim)};
@@ -178,7 +179,6 @@ try {
     routes[id] = {result,expected,point_error_m:error,camera_error_m:camera,screenshot:photo};
     if (gpu) {
       const draws=await tab.evaluate('window.gpuDraws');
-      assert.equal(draws.adapter?.architecture,'swiftshader');
       assert.deepEqual(draws.errors,[]);
       assert(draws.direct>0);
       const previous=Object.values(routes).at(-2)?.gpuDraws?.indirect ?? 0;

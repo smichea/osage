@@ -104,11 +104,12 @@ def managed(stack, log, *args, **kwargs):
     return proc
 
 
-def start_browser(stack, args, tmp, profile, extra_args=()):
+def start_browser(stack, args, tmp, profile, extra_args=(), *, software=True):
+    driver = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] if software else ['--enable-gpu']
     chrome = managed(stack, args.output / f"chrome-{profile}.log", args.browser,
                      "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
                      "--disable-background-networking", "--no-first-run",
-                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                     *driver,
                      "--window-size=640,480", f"--remote-debugging-port={DEBUG}",
                      "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / profile}",
                      *extra_args, "about:blank")
