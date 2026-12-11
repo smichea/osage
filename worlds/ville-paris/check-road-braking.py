@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import runpy
 
 
 def require(test, message):
@@ -45,13 +46,56 @@ def triangle_error(p, vertices):
     return min(errors)
 
 
-def verify(case, manifest, expected):
+def deck_travel(states, initial, stop, course, frame):
+    here = Path(__file__).resolve().parent
+    junction = runpy.run_path(str(here / "check-junction.py"))
+    raw = (here / "visit/reference/deck-road.geojson").read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == "12b2d3b71b236e6ec2ac7a2ddab7479c72eaf1eeccb97d0d5a4ead6c09f9fbaa",
+            "unknown source for vehicle direction")
+    source, = json.loads(raw)["features"]
+    attrs = source["properties"]
+    feature_id = attrs["cleabs"]
+    road, = (f for f in json.loads(junction["REFERENCE"].read_bytes())["features"] if f["id"] == feature_id)
+    line = road["geometry"]["coordinates"]
+    require(line == [p[:2] for p in source["geometry"]["coordinates"]], "retained road axis order differs")
+    require(attrs["sens_de_circulation"] == "Sens inverse" and attrs["acces_vehicule_leger"] == "Libre",
+            "no reverse direction for light vehicles")
+    end, origin = [junction["project"](p, frame) for p in line]
+    length = math.dist(end, origin)
+    direction = [v / length for v in minus(end, origin)]
+    right = [-direction[1], direction[0]]
+    require(math.dist(course["forward_xz"], direction) < 1e-6, "authored heading opposes the source direction")
+    require(math.dist(states[0]["center_m"][::2], course["spawn_xz"]) < 0.01, "trajectory starts away from spawn")
+    require(dot(initial["velocity_m_s"][::2], direction) > 14.9, "braking starts against traffic")
+    wheel_stations, wheel_offsets, stations = [], [], []
+    for s in states:
+        x, y, z, w = s["rotation_xyzw"]
+        require(dot([2 * (x*z + w*y), 1 - 2 * (x*x + y*y)], direction) > 0.99,
+                "chassis turned away from traffic")
+        stations.append(dot(minus(s["center_m"][::2], origin), direction))
+        for point in s["wheel_points_m"]:
+            offset = minus(point[::2], origin)
+            wheel_stations.append(dot(offset, direction))
+            wheel_offsets.append(abs(dot(offset, right)))
+    require(min(wheel_stations) >= 0 and max(wheel_stations) <= length, "wheel left the documented segment")
+    for section in (stations[initial["tick"]:stop+1], stations[stop+120:]):
+        require(section[-1] - section[0] > 1 and all(b >= a - 1e-5 for a, b in zip(section, section[1:])),
+                "motion reversed in the braking or restart window")
+    return {"feature": feature_id, "axis_length_m": length,
+            "wheel_station_range_from_traffic_start_m": [min(wheel_stations), max(wheel_stations)],
+            "max_wheel_offset_from_axis_m": max(wheel_offsets),
+            "braking_along_traffic_m": stations[stop] - stations[initial["tick"]],
+            "restart_along_traffic_m": stations[-1] - stations[stop+120]}
+
+
+def verify(case, manifest, expected, deck_traffic=False):
     raw = manifest.read_bytes()
     require(
         hashlib.sha256(raw).hexdigest() == case["manifest_sha256"] == manifest.stem,
         "manifest mismatch",
     )
-    files = json.loads(raw)["files"]
+    published = json.loads(raw)
+    files = published["files"]
 
     def object_data(role):
         f = files[role]
@@ -162,7 +206,7 @@ def verify(case, manifest, expected):
                 max_error, triangle_error(point, [points[i] for i in faces[idx]])
             )
     require(max_error < 0.001, "wheel point differs from reported road triangle")
-    return {
+    measurement = {
         "surface": expected,
         "path_xz_m": meters,
         "braking_ticks": stop - initial["tick"],
@@ -171,16 +215,20 @@ def verify(case, manifest, expected):
         "max_wheel_to_triangle_m": max_error,
         "contact_sha256": files["contact"]["sha256"],
     }
+    if deck_traffic:
+        measurement["traffic"] = deck_travel(states, initial, stop, course, published["frame"])
+    return measurement
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("receipt", "dry_manifest", "wet_manifest"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--deck-traffic", action="store_true", help="also verify wheel travel against the IGN deck direction")
     a = parser.parse_args()
     d = json.loads(a.receipt.read_bytes())
-    dry = verify(d["dry"], a.dry_manifest, "dry-asphalt")
-    wet = verify(d["wet"], a.wet_manifest, "wet-asphalt")
+    dry = verify(d["dry"], a.dry_manifest, "dry-asphalt", a.deck_traffic)
+    wet = verify(d["wet"], a.wet_manifest, "wet-asphalt", a.deck_traffic)
     require(
         d["fresh_admissions_identical"]
         and dry["contact_sha256"] == wet["contact_sha256"]

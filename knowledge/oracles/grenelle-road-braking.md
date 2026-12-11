@@ -20,7 +20,7 @@ generated: { by: "OpenAI/Codex", at: "2026-12-11T00:00:00Z" }
 
 # Inputs
 
-Use the Grenelle bridge contact and route of the hash-addressed S4 visit. The vehicle admission takes its initial position five metres along the first published segment and points local +Z along that segment. The convex hull is 4.10 × 1.76 × 0.64 m with clipped corners and a mass of 1,250 kg. This is an authored pilot chassis. The dry and wet coefficients, 0.85 and 0.48, are declared V1 calibrations. The receipt measures Osage's simulated stopping distances on this source mesh. [Source manifest cook](https://github.com/smichea/osage/blob/main/worlds/ville-paris/bundle-road-vehicle.py) · [Solver](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/road_vehicle.rs)
+Use the Grenelle bridge contact and route of the hash-addressed S4 visit. The vehicle admission takes its initial position five metres along the first published segment and points local +Z in the light-vehicle direction of the verified IGN road axis. The historical walking-route heading can be reproduced with `--walking-replay`. The convex hull is 4.10 × 1.76 × 0.64 m with clipped corners and a mass of 1,250 kg. This is an authored pilot chassis. The dry and wet coefficients, 0.85 and 0.48, are declared V1 calibrations. The receipt measures Osage's simulated stopping distances on this source mesh. [Source manifest cook](https://github.com/smichea/osage/blob/main/worlds/ville-paris/bundle-road-vehicle.py) · [Solver](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/road_vehicle.rs)
 
 # Computation
 
@@ -33,7 +33,7 @@ python3 worlds/ville-paris/bundle-road-vehicle.py "$GRENELLE_MANIFEST" "$STORE" 
 python3 worlds/ville-paris/bundle-road-vehicle.py "$GRENELLE_MANIFEST" "$STORE" --surface wet-asphalt
 cargo build --offline -p osage-paris-server --example road_braking
 target/debug/examples/road_braking "$DRY_MANIFEST" "$WET_MANIFEST" > braking.json
-python3 worlds/ville-paris/check-road-braking.py braking.json "$DRY_MANIFEST" "$WET_MANIFEST"
+python3 worlds/ville-paris/check-road-braking.py braking.json "$DRY_MANIFEST" "$WET_MANIFEST" --deck-traffic
 ```
 
 The independent attester re-reads the source geometry by hash and measures the distance from every reported wheel hit to the finite triangle of the reported index. It also re-integrates horizontal travel from successive chassis positions, checks four contacts throughout and finds the first parked sample again. This scenario covers one vehicle on the mapped bridge roadway. Junction lanes, tyre spin, a kerb traversal, interaction with the pedestrian rig and district traffic remain outside this replay. [Q13 acceptance](https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md)
@@ -41,7 +41,7 @@ The independent attester re-reads the source geometry by hash and measures the d
 
 # Measurements
 
-Both runs used the S4 bridge visit `27dcb01d` and contact object `b0f777d0`. The dry admission was `6d07299f` and the wet one `5b7bcb4d`. Horizontal stopping distances below were integrated independently from the chassis positions. Times are counts of completed 60 Hz steps.
+The historical walking-direction runs used the S4 bridge visit `27dcb01d` and contact object `b0f777d0`. The dry admission was `6d07299f` and the wet one `5b7bcb4d`. Horizontal stopping distances below were integrated independently from the chassis positions. Times are counts of completed 60 Hz steps.
 
 | Prototype tyre calibration | Braking distance / time | Peak absolute pitch / roll | Wheel load range | Two-second drift after first stopped sample | Distance in 1.5 s after brake release |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -49,6 +49,17 @@ Both runs used the S4 bridge visit `27dcb01d` and contact object `b0f777d0`. The
 | Wet asphalt, 0.48 | 23.498 m / 3.217 s | 1.026° / 0.009° | 2,080–4,047 N | 5.8 mm | 2.256 m |
 
 The two fresh admissions per surface gave byte-identical JSON traces on this host. At the end of initial settlement the chassis speed was below 0.001 m/s. All 2,020 dry and 2,336 wet wheel hits lay on their reported road triangles to within 0.001 mm. Removing a wheel slot, shortening the stationary interval, suppressing the powered restart, giving a wheel a nonfinite coordinate or displacing a hit by one metre each caused the attester to fail. [Receipt mutation checks](https://github.com/smichea/osage/blob/main/worlds/ville-paris/test_road_braking.py)
+
+## Travel in the documented traffic direction
+
+At the same spawn on the same S4 road, the positive axis of the chassis now points towards the first vertex of IGN feature `TRONROUT0000002005284711`. The original response lists light-vehicle access as `Libre` and travel as `Sens inverse`. The independent check matches its ordered coordinates to the tracked block, then projects the actual chassis motion and all four wheel contacts onto that axis at every step. The dry and wet admissions were `1faf9306` and `5dd249a2`. Each trajectory repeated identically from a fresh admission. [IGN source](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/reference/deck-road.geojson)
+
+| Surface | Stop from 15 m/s | Braking steps at 60 Hz | Restart in 1.5 s | Wheel points on the road |
+| --- | ---: | ---: | ---: | ---: |
+| Dry | 13.570 m | 115 | 2.409 m | 2,024 |
+| Wet | 24.159 m | 198 | 2.422 m | 2,356 |
+
+All wheel stations lay between 25.52 and 54.62 m from the traffic start of the 106.02 m segment. The largest lateral offset from the axis was 0.763 m, rounded up. Every wheel point matched its reported road triangle within one micrometre. The vehicle follows the axis of the surveyed road feature. Locating an individual lane or a junction exit needs additional geometry. Local evidence is in `bench/out/agent-roadmap/grenelle-deck-traffic/`.
 
 ## Where a kerb can be tested
 

@@ -5,12 +5,27 @@
 import json
 import runpy
 import sys
+import unittest
 from copy import deepcopy
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
 verify = runpy.run_path(str(Path(__file__).with_name("check-road-braking.py")))[
     "verify"
 ]
+
+
+class DeckDeparture(unittest.TestCase):
+    def test_normal_heading_and_wrong_deck(self):
+        traffic = runpy.run_path(str(HERE / "bundle-road-vehicle.py"))["traffic_forward"]
+        frame = dict(horizontal="WGS84-local-tangent", units="m", axes=["east", "up", "south"],
+                     longitude_deg=2.28755943222, latitude_deg=48.8557191467)
+        heading = traffic(frame, [55.4066041163, 70.2266697336])
+        self.assertAlmostEqual(heading[0], -0.5537087160)
+        self.assertAlmostEqual(heading[1], -0.8327104285)
+        for wrong in ([55.4066041163, 71.2266697336], [94.6579233371, 126.4341412340], [float("nan"), 0]):
+            with self.subTest(spawn=wrong), self.assertRaises(ValueError):
+                traffic(frame, wrong)
 
 
 def main():
