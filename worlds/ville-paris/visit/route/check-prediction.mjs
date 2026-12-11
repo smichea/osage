@@ -238,13 +238,14 @@ try {
     await key('keyDown');
     await pause(350);
     const block=await tab.evaluate("(()=>{const start=performance.now();while(performance.now()-start<260){}return [start,performance.now()]})()");
-    await key('keyUp');
+    // Keep the physical key down while hiding. Blur must clear the held stride.
     const front=await openTab(debug);
     try {
       await front.call('Page.bringToFront');
       await pause(600);
     } finally {await front.close();await tab.call('Page.bringToFront');}
     await pause(400);
+    await key('keyUp');
     const extra=await tab.evaluate('walkSamples.slice().sort((a,b)=>a.t-b.t)');
     const between=(s,a,b)=>s.t>a && s.t<b;
     const active=extra.filter(s=>between(s,...block));
@@ -255,13 +256,16 @@ try {
     independence={block,numbered:physical.length,sends:active.filter(s=>s.kind==='send').length,
       firstNumber:physical[0]?.n,lastNumber:physical.at(-1)?.n,
       travelled:physical.length>1 ? distance(physical[0].p,physical.at(-1).p) : 0,
-      hiddenDuration:visible && visible.t-hidden.t,hiddenSteps};
+      hiddenDuration:visible && visible.t-hidden.t,hiddenSteps,
+      resumedNeutral:visible && extra.some(s=>s.kind==='physical' && s.t>visible.t+50 && !s.forward),
+      staleHeldAfterResume:visible && extra.filter(s=>s.kind==='physical' && s.t>visible.t+50 && s.forward).length};
 
   }
   const timeOrigin=await tab.evaluate("performance.timeOrigin");
   await writeFile(out,JSON.stringify({timeOrigin,beforeCut,restored,released,starts,independence,samples}));
   if(independence) {
-    assert(independence.hiddenDuration>300 && independence.hiddenSteps===0,JSON.stringify(independence));
+    assert(independence.hiddenDuration>300 && independence.hiddenSteps===0 && independence.resumedNeutral &&
+           independence.staleHeldAfterResume===0,JSON.stringify(independence));
     if(options.includes('--worker')) assert(independence.numbered>=6 && independence.sends>=6 && independence.travelled>.10,JSON.stringify(independence));
     else assert(independence.numbered===0 && independence.sends===0,JSON.stringify(independence));
   }
