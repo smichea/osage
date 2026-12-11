@@ -431,6 +431,22 @@ impl Footsteps {
         }
     }
 
+    /// Land one foot on a presentation event. Render with zero drive speed to hear
+    /// only that heel, its delayed sole, and their decay, independently of the audio clock.
+    pub fn single_strike(seed: u32, right: bool, speed: f32) -> Self {
+        let mut voice = Self::new(seed, &Params::default());
+        voice.side = usize::from(right);
+        voice.phase = voice.next;
+        let drive = Drive { speed, ..Drive::default() };
+        voice.strike_heel(&drive, voice.pace(speed));
+        voice
+    }
+
+    /// Whether any part of an explicitly triggered footfall is still due.
+    pub fn sounding(&self) -> bool {
+        self.roll.is_some() || self.heel.awake() || self.sole.awake()
+    }
+
     /// Steps a second at `speed`.
     fn pace(&self, speed: f32) -> f32 {
         let speed = speed.abs();

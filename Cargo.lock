@@ -5539,6 +5539,7 @@ name = "osage-sound-web"
 version = "0.1.0"
 dependencies = [
  "osage-sound",
+ "osage-sound-voices",
 ]
 
 [[package]]

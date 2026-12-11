@@ -28,6 +28,9 @@
 //!   samples of the left ear, then 128 of the right;
 //! - `sound_rate()`, `sound_block()`: 48 000 and 128.
 
+mod footsteps;
+pub use footsteps::{footsteps_onset, footsteps_render, footsteps_reset, footsteps_strike};
+
 use std::cell::RefCell;
 
 use osage_sound::{
