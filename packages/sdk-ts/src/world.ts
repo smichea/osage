@@ -24,12 +24,18 @@ export type WorldEvent =
   | { kind: "left"; entity: bigint }
   | { kind: "changed"; entity: bigint; typeName: string };
 
+interface ReplicaEntity {
+  components: Map<string, Uint8Array>;
+  /** Newest datagram applied to each component. */
+  ticks: Map<number, bigint>;
+  /** The reliable full snapshot includes the state through this tick. */
+  snapshotTick?: bigint;
+}
+
 /** The client's view of the world: entities in scope and their encoded component values, by type name. */
 export class World {
   private readonly typesById = new Map<number, ComponentType>();
-  private readonly entityMap = new Map<bigint, Map<string, Uint8Array>>();
-  /** Tick of the last state applied to each entity and type: datagrams may arrive out of order. */
-  private readonly ticks = new Map<string, bigint>();
+  private readonly entityMap = new Map<bigint, ReplicaEntity>();
   /** Latest server tick seen in a `StateDatagram`. */
   tick = 0n;
 
@@ -57,7 +63,7 @@ export class World {
 
   /** Decodes component `typeName` (e.g. `osage.transform/1`) of `entity` with `schema`. */
   get<Desc extends DescMessage>(entity: bigint, typeName: string, schema: Desc): MessageShape<Desc> | undefined {
-    const bytes = this.entityMap.get(entity)?.get(typeName);
+    const bytes = this.entityMap.get(entity)?.components.get(typeName);
     return bytes === undefined ? undefined : fromBinary(schema, bytes);
   }
 
@@ -67,17 +73,31 @@ export class World {
     const m = message.message;
     switch (m.case) {
       case "entityEnter": {
+        const { entity, snapshotTick } = m.value;
+        const previous = this.entityMap.get(entity);
+        if (snapshotTick !== undefined && previous?.snapshotTick !== undefined && snapshotTick < previous.snapshotTick) break;
         const components = new Map<string, Uint8Array>();
         for (const c of m.value.components) {
           const type = this.typesById.get(c.type);
           if (type) components.set(type.name, c.value);
         }
-        this.entityMap.set(m.value.entity, components);
-        events.push({ kind: "entered", entity: m.value.entity });
+        // A newer datagram can arrive before the reliable refresh. Preserve its component,
+        // including any newer value whose type is missing from the snapshot.
+        if (previous && snapshotTick !== undefined) {
+          for (const [typeId, tick] of previous.ticks) {
+            if (tick <= snapshotTick) continue;
+            const name = this.typesById.get(typeId)?.name;
+            if (name === undefined) continue;
+            const bytes = previous.components.get(name);
+            if (bytes === undefined) components.delete(name);
+            else components.set(name, bytes);
+          }
+        }
+        this.entityMap.set(entity, { components, ticks: previous?.ticks ?? new Map(), snapshotTick });
+        events.push({ kind: "entered", entity });
         break;
       }
       case "entityLeave":
-        for (const key of this.ticks.keys()) if (key.startsWith(`${m.value.entity}:`)) this.ticks.delete(key);
         if (this.entityMap.delete(m.value.entity)) events.push({ kind: "left", entity: m.value.entity });
         break;
       case "componentChanged":
@@ -86,11 +106,11 @@ export class World {
       case "state":
         if (m.value.tick > this.tick) this.tick = m.value.tick;
         for (const v of m.value.values) {
-          if (!v.component || !this.entityMap.has(v.entity)) continue;
-          // An older value never replaces a newer one.
-          const key = `${v.entity}:${v.component.type}`;
-          if ((this.ticks.get(key) ?? 0n) > m.value.tick) continue;
-          this.ticks.set(key, m.value.tick);
+          const replica = this.entityMap.get(v.entity);
+          if (!replica || !v.component || !this.typesById.has(v.component.type)) continue;
+          if (replica.snapshotTick !== undefined && m.value.tick <= replica.snapshotTick) continue;
+          if ((replica.ticks.get(v.component.type) ?? 0n) > m.value.tick) continue;
+          replica.ticks.set(v.component.type, m.value.tick);
           this.set(v.entity, v.component.type, v.component.value, false, events);
         }
         break;
@@ -100,7 +120,7 @@ export class World {
 
   private set(entity: bigint, typeId: number, value: Uint8Array, removed: boolean, events: WorldEvent[]): void {
     const type = this.typesById.get(typeId);
-    const components = this.entityMap.get(entity);
+    const components = this.entityMap.get(entity)?.components;
     if (!type || !components) return;
     if (removed) components.delete(type.name);
     else components.set(type.name, value);
