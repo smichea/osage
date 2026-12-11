@@ -25,6 +25,11 @@ async function readJson(name, signal) {
 async function start() {
   const loading = new AbortController();
   const {signal} = loading;
+  // History can restore this same document after pagehide has stopped its
+  // session, walk timer and audio contexts. Start a fresh visit on restoration.
+  window.addEventListener('pageshow',event=>{
+    if (event.persisted && signal.aborted) location.reload();
+  });
   window.addEventListener('pagehide',()=>{
     loading.abort();
     visitSession?.stop();

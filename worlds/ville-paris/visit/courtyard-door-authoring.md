@@ -56,3 +56,18 @@ Run the geometry and audio-control checks against the cooked manifest with Node.
 node worlds/ville-paris/visit/route/check-courtyard-audio.mjs \
   "$store/manifests/2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432.json"
 ```
+
+## Returning with the browser's Back button
+
+Leaving the route closes the visit socket and both active audio contexts. When Back restores a document from the browser's memory cache, the route detects the completed cleanup and reloads the join form. The user can rejoin with the same identity and enable either voice again. A normal fresh document starts directly at the form.
+
+The following check uses ordinary HTTP headers, SwiftShader, a software audio sink, an ephemeral regional journal and an isolated loopback network. It performs a real history traversal before admission and another with the public WebSocket and both audio contexts running. It records the browser's cache decision for each document. It also dispatches the persisted lifecycle events on an active visit to cover browsers that exclude WebSocket documents from this cache.
+
+```sh
+built=../osage
+bench="$built/bench/out/agent-roadmap"
+python3 worlds/ville-paris/check-visit-history.py "$built" \
+  "$bench/grenelle-bollard-browser-scope/paris-server-shared" \
+  "$bench/grenelle-door-acoustics/store/manifests/2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432.json" \
+  "$bench/grenelle-live-door-audio/history-repeat"
+```
