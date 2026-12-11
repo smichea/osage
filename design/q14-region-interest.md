@@ -342,3 +342,24 @@ To reproduce, build `paris-server` and the `corridor_replication` example in rel
 OSAGE_CORRIDOR_PROFILE_TICKS=1 OSAGE_CORRIDOR_FIXED_WALK=1 OSAGE_CORRIDOR_SERVER_CPUS=4-7 \
   taskset -c 4-7 target/release/examples/corridor_replication "$seeded_manifest" "$player_route" spatial ws 8 2
 ```
+
+### Reassigning elapsed stationary substeps
+
+An offline replay used both reversed region-clock pairs above, with the same eight browser and gateway traces, all admission times and the actual order of all substeps. A FIFO replay reproduced the observed applied sequence after every substep across 9,043 numbered inputs. The alternative assigned at most one empty slot from the immediately preceding tick to an admitted, neutral, unchanged-heading input. Every intervening step must have held the same player stationary. Applying another input invalidates the donor. The ordinary current substep could then process one command. The study assumes the hold is physically idempotent, an optimistic bound on eligibility. These runs used forward walking and an explicit stationary turn. Original admission and browser traces are held fixed, so results predict server application times only.
+
+| Trial | Link | Empty substeps during cut | Eligible neutral donors | Inputs applied earlier, entire session | Greatest application gain (ms) |
+|---|---|---:|---:|---:|---:|
+| relative-1 | WS | 111 | 1 | 8 | 32.95 |
+| relative-1 | WT | 112 | 0 | 0 | 0.00 |
+| absolute-1 | WS | 120 | 1 | 9 | 35.89 |
+| absolute-1 | WT | 119 | 0 | 0 | 0.00 |
+| absolute-2 | WS | 117 | 0 | 0 | 0.00 |
+| absolute-2 | WT | 118 | 1 | 6 | 33.26 |
+| relative-2 | WS | 119 | 0 | 0 | 0.00 |
+| relative-2 | WT | 118 | 2 | 15 | 35.98 |
+
+The five eligible donors represent 83.3 ms of simulated time across eight sessions. Three came from initial rest, one from the stationary turn interval and one from final rest. They were 12.4–44.2 ms old in wall time when reused. Each neutral had already been issued locally 20.7–47.3 ms before its donor, and none had reached the gateway at the donor instant. In the cut there were 111–120 empty slots per session (1,850–2,000 ms of simulated time), but none could pay for an eligible neutral. In 180 other opportunities the next input actually moved the player; in eight it changed heading. Only four of the 180 moving inputs had even reached the gateway when the donor held the player stationary. Backdating any such move changes the pose available to observers and potentially to passer avoidance.
+
+All 6,445 interior walking inputs and all 1,101 fresh walking inputs after numbering resumed had **zero application-time gain**. The full history's last numbered command during the outage had zero gain in every session. The original final acknowledgement arrived 318–801 ms after release and final capsule error was below 1 μm in every session. Candidate application of the final number advanced by at most 0.095 ms. The traces support closing this neutral-only candidate without a live trial. They cannot predict a fresh feedback loop under a policy which actually changes moving input times.
+
+Run `python3 worlds/ville-paris/visit/route/check-elapsed-walk.py OUTPUT` against each of the four region-clock trial directories. It validates the raw trace hashes and reports each potential donor, its origin, wall-clock age, timing relative to input issuance and gateway dispatch, plus per-phase application deltas.
