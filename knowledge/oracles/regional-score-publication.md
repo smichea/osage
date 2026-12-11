@@ -12,7 +12,7 @@ executor:
   receipt: [trace_sha256, transport, summary, rows, rejected_enqueues]
 attester:
   resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-tag-wire.py
-generated: { by: "codex/gpt-6", at: "2026-12-11T12:51:25Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-11T15:45:52Z" }
 ---
 
 # Computation
@@ -89,3 +89,9 @@ Run `python3 worlds/ville-paris/check-score-pair-stages.py ROOT` on the four alt
 For each byte, track its first Quinn construction and first authenticated Chromium STREAM event. Count a later construction as certainly before first receipt only when it precedes that byte’s timestamp by more than the 3 ms clock allowance. Within the allowance its order is unresolved. A repeated interval may overlap just part of a score or a byte already received. The earliest and latest compatible constructions bound the residence time of each byte that completed the target. With repeated bytes, the absence of sender packet numbers leaves the identity of the received copy open.
 
 The prefix opens on the last first-received STREAM event for any byte through the target’s end. Keep NetLog file order even for two authenticated packets in the same millisecond. A single frame that completes the target and its prefix yields zero additional wait. Distinct event times on the same NetLog clock have a 1 ms interval allowance. The replay checks this against the original score receipt. For each timing interval it reports the slowest and fastest ranks compatible with all samples’ bounds. The rank check uses the full per-run population, including the 45 hits outside an observed top three. [Partial ranges, clock edges and rank tests](https://github.com/smichea/osage/blob/main/worlds/ville-paris/test_score_pair_stages.py) · [Measured cells](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#where-the-targets-192-score-pairs-spent-time)
+
+### Quinn scheduling between accepted write and first score frame
+
+Add `--score-quinn-sender-trace` to the regional independent-stream WebTransport score cell to enable Quinn's packet spans and connection-level TRACE events on gateway B. The runner writes `webtransport/score-quinn-sender.json`. Reproduce it offline with `python3 worlds/ville-paris/check-score-quinn-sender.py CELL/webtransport --require-sender`. Omit the final flag to inspect existing STREAM-only captures. Historical packet numbers and scheduler signals unavailable at B are represented by nulls. [Sender audit](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-score-quinn-sender.py)
+
+The audit follows the original target socket, packet-number space and score byte offsets. It checks every target byte first authenticated by Chromium against the enclosing packet number and STREAM range at Quinn. An ACK covering a target packet can be lost, repeated or carried in a later client packet. The audit reports the first browser ACK sent and the first ACK received at B independently, excluding gaps and matching the latter's client packet number at both ends. Within each write-return to first-construction interval it counts other STREAM frames, pacing and congestion block events, flow-control signals and ACKs on that connection. For ACKs it lists the data-bearing packets acknowledged for the first time in the sender log and their STREAM/DATAGRAM payload types. The signs come from the pinned Quinn transport; the STREAM timestamp marks construction before UDP transmission. [Packet and ACK tests](https://github.com/smichea/osage/blob/main/worlds/ville-paris/test_score_quinn_sender.py) · [Grenelle results and limits](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/quinn-score-sender.md)

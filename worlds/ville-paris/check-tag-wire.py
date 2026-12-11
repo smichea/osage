@@ -135,7 +135,7 @@ def start_clock(stack, clock, hold_file=None):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False, stream_trace=False, pair_writes=False, tick_group=False):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False, stream_trace=False, pair_writes=False, tick_group=False, quinn_sender=False):
     pids = {}
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
@@ -159,6 +159,9 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
         env = dict(os.environ)
         if trace:
             env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
+        if quinn_sender and region == 'B':
+            # Quinn's packet-builder spans identify the connection, packet space and PN.
+            env['RUST_LOG'] += ',quinn_proto::connection=trace'
         if stream_trace:
             env['RUST_LOG'] += ',osage_stream_write=trace'
             env['OSAGE_TRACE_PUBLIC_COMPONENT'] = 'paris.tag_player/1'
@@ -252,6 +255,8 @@ def run(args, setup_inputs=inputs):
         report['score_browser_audit_sha256'] = digest(HERE/'check-score-browser.py')
         report['stream_audit_sha256'] = digest(HERE/'check-score-stream.py')
         report['sdk_framing_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/framing.js')
+    if getattr(args,'score_quinn_sender_trace',False):
+        report['quinn_sender_trace_on']='B'
     if getattr(args,'score_tick_group',False):
         report['score_tick_group_on']='B'
     if target_boundary or boundary_handoff:
@@ -293,7 +298,7 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    pids = start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers,stream_trace or (score_channel and trace), getattr(args, 'score_pair_writes', False),getattr(args, 'score_tick_group', False))
+                    pids = start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers,stream_trace or (score_channel and trace), getattr(args, 'score_pair_writes', False),getattr(args, 'score_tick_group', False), getattr(args, 'score_quinn_sender_trace', False))
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -395,6 +400,10 @@ def run(args, setup_inputs=inputs):
                         channel = runpy.run_path(str(HERE/'check-score-channel.py'))['audit'](cell_dir,score_channel)
                         write(cell_dir/'score-channel.json', channel)
                         summary['score_channel'] = channel['summary']
+                        if getattr(args, 'score_quinn_sender_trace', False):
+                            sender = runpy.run_path(str(HERE/'check-score-quinn-sender.py'))['audit'](cell_dir, require_sender=True)
+                            write(cell_dir/'score-quinn-sender.json', sender)
+                            summary['quinn_sender'] = sender['summary']
                     if publication_trace:
                         publication = runpy.run_path(str(HERE/'check-tag-publication.py'))['audit'](cell_dir,unconfirmed)
                         write(cell_dir/('score-publication'+suffix+'.json'), publication)
@@ -448,6 +457,7 @@ if __name__=='__main__':
     parser.add_argument('--score-stream-trace',action='store_true',help='Bind exact reliable score frames to the writer, Quinn and Chromium')
     parser.add_argument('--score-both-readers',action='store_true',help='Record both regions’ score reads to identify lock contention')
     parser.add_argument('--score-stage-trace',choices=['deferred','sync'],help='Trace regional journal, ECS, fanout and public FIFO edges; choose log emission outside or inside the router lock')
+    parser.add_argument('--score-quinn-sender-trace',action='store_true',help='Record Quinn packet spans and transport decisions on region B for the independent score replay')
     parser.add_argument('--score-tick-group',action='store_true',help='Offer complete same-tick sporting pairs from region B')
     parser.add_argument('--score-publication-trace',action='store_true',help='Include durable commit and per-session public FIFO publication timing')
     parser.add_argument('--score-rounds',type=int,default=24,help='Regional wire attempts; each six yield three target points')
@@ -472,6 +482,8 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.score_rounds < 24 or args.score_rounds % 6 or (args.score_rounds != 24 and (not args.regional or args.route_view)):
         parser.error('--score-rounds requires a multiple of six, at least 24, on the regional wire probe')
+    if args.score_quinn_sender_trace and (not args.regional or args.score_channel != 'independent' or args.transports != ['webtransport']):
+        parser.error('--score-quinn-sender-trace needs a regional independent WebTransport score cell')
     if args.score_pair_writes and args.score_tick_group:
         parser.error('choose a single score grouping mode')
     if (args.score_pair_writes or args.score_tick_group) and (args.score_channel != 'independent' or args.transports != ['webtransport']):
