@@ -503,6 +503,11 @@ async fn remote_tag_rewinds_the_gate_and_scores_the_same_100m_walk_as_one_region
     };
     check_import(&t, 1, a.revision);
     let clear_again = t.next_view(false).await;
+    let initial_tick = t.site.tick;
+    let mut late = Peer::connect(&mut t.b_process, t.b_address, Role::Observer, "late-spectator").await;
+    // Joining is processed at the next released tick. Hold the established reader on its initial frame.
+    let ids = [t.actors[0], target, display::gate_id(&t.b)];
+    let initial = display::snapshot(&t.b, &ids, initial_tick);
     let (next_hit, next_reference, offset) = t.shoot_past_moving_target(&clear_again, -lateral, 4, 205).await;
     let (next, control) = (decoded(&next_hit), decoded(&next_reference));
     assert_eq!((next.decision(), next.target), (Decision::Tagged, target));
@@ -512,6 +517,14 @@ async fn remote_tag_rewinds_the_gate_and_scores_the_same_100m_walk_as_one_region
     assert_eq!(next.commit_tick, clear_again.tick + 4);
     t.advance(1).await;
     check_import(&t, 2, next.revision);
+    display::check_late_snapshot(&mut late, &initial, initial_tick).await;
+    late.at(t.site.tick).await;
+    assert_eq!(score(&late, target), score(&t.b, target));
+    assert_eq!(late.pose(target), t.rb.pose(t.reference_actors[1]));
+    eprintln!(
+        "S4 late reader entered with the scored transferred target {target} at {initial_tick}, then observed revision {}",
+        next.revision
+    );
     let (old_hit, old_reference) = t.shoot(&clear, 1, 206).await;
     assert_eq!(old_hit.status(), ActionStatus::Ok);
     assert_eq!(old_hit.result, hit.result);

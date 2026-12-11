@@ -51,6 +51,54 @@ pub(super) async fn capture_at(peer: &mut Peer, tick: u64) -> bool {
     marker(peer).unwrap().complete
 }
 
+type Snapshot = std::collections::HashMap<u64, (proto::TagDisplay, Option<proto::TagPlayer>)>;
+
+pub(super) fn snapshot(peer: &Peer, ids: &[u64], tick: u64) -> Snapshot {
+    let scene = peer
+        .world
+        .entities()
+        .find(|&id| peer.world.get::<proto::World>(id, types::WORLD).is_some())
+        .expect("sporting scene");
+    ids.iter()
+        .copied()
+        .chain([scene])
+        .map(|id| {
+            let marker = peer.world.get::<proto::TagDisplay>(id, DISPLAY).unwrap();
+            assert!(marker.complete && marker.tick == tick);
+            (id, (marker, peer.world.get(id, tag::PLAYER)))
+        })
+        .collect()
+}
+
+/// The first publication to a late spectator on the target's home gateway
+/// includes the last complete frame and its scores before any newer delta.
+pub(super) async fn check_late_snapshot(reader: &mut Peer, expected: &Snapshot, tick: u64) {
+    use osage_sdk::v0::server_message;
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    timeout(Duration::from_secs(5), async {
+        while seen.len() < expected.len() {
+            let message = reader.session.next_message().await.unwrap().unwrap();
+            reader.world.apply(&message);
+            match message.message {
+                Some(server_message::Message::EntityEnter(enter)) if expected.contains_key(&enter.entity) => {
+                    assert!(seen.insert(enter.entity), "duplicate entity in the late snapshot");
+                    assert_eq!(enter.snapshot_tick, Some(tick));
+                    let (marker, score) = expected[&enter.entity];
+                    assert_eq!(reader.world.get::<proto::TagDisplay>(enter.entity, DISPLAY), Some(marker));
+                    assert_eq!(reader.world.get::<proto::TagPlayer>(enter.entity, tag::PLAYER), score);
+                }
+                Some(server_message::Message::ComponentChanged(change)) if expected.contains_key(&change.entity) => {
+                    panic!("sporting delta arrived before the initial snapshot was complete");
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("late reader receives the existing scored scene");
+}
+
 #[tokio::test]
 async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
     let mut t = TagTrial::configured(true).await;
