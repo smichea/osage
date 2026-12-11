@@ -17,6 +17,33 @@ The source is the verified visual object in manifest `c255457cb0728d08563b6dcaf6
 
 The bridge first contacts differ horizontally by 0.00215 m and vertically by 6.63406 m. The roof first contact is 0.01650 m from its target. The fully resident native Rapier input replay passed the normal trace verifier. At 200 ms simulated request latency and 20 Mbit/s per channel, the paged Rapier result agreed within 1 cm and on the exact tick, surface and visual source owner in all three cases. After first contact the falling capsule can slide or bounce afterwards. The rail model warps an authored bridge cross-section onto the mapped footprint using IGN LiDAR surface patches. The lower road beneath track is reconstructed from adjacent road observations. The difference at this X/Z does not measure physical clearance or a surveyed railhead. The five-level roof is an exterior model fitted to the same LiDAR acquisition. The landing site helped fit it. [Native and paged contact inputs](route/build_route.py) · [Held-out height tests](export-block.md#bridge-cross-section-and-building-roof-checks)
 
+## Hosted browser descent
+
+Cook the native replay alongside the same mapped visit and build the Ville-Paris capsule for the browser. The replay is an optional role in the immutable manifest. Visits without that role retain their existing content identity.
+
+```sh
+cargo build --locked --release --target wasm32-unknown-unknown -p osage-grenelle-descent
+manifest=$(python3 worlds/ville-paris/visit_bundle.py "$route_dir" "$store" --descent-replay "$native_replay")
+python3 worlds/ville-paris/serve-visit.py --port 8765 --content-dir "$store"
+```
+
+Open `/route.html?manifest=/manifests/<digest>.json` and choose the descent link. Select the rail, road or roof to replay it. The native Rapier implementation advances locally in WebAssembly. The three.js WebGL2 viewer draws the recorded camera path and capsule over the full verified GLB. For the two-origin check, supply the native dynamics report produced alongside its CSV and the mapped S1 summary from this benchmark.
+
+```sh
+python3 worlds/ville-paris/visit/route/check-web-descent.py \
+  "$manifest" "$native_dir/dynamics.json" "$s1_dir/s1-local.json" "$out"
+```
+
+A fresh Chromium 155 profile fetched four immutable resources from the content origin: the manifest, replay, collision mesh and GLB. The page and Wasm came from the application origin. There was no gateway connection. The three runs finished at ticks 900, 140 and 900 with the native final camera keys. The maximum difference between the observed contact and the stored native witness was 1.85 micrometres, including decimal rounding of the reference.
+
+| Route | First tick, native and browser | Browser-to-reference contact distance | WebGL2 frame interval p95 on SwiftShader | Intervals |
+|---|---:|---:|---:|---:|
+| Rail from above | 818 | 1.02 µm | 183.3 ms | 143 |
+| Road from the side | 45 | 0.49 µm | 283.3 ms | 18 |
+| Roof | 799 | 1.84 µm | 200.1 ms | 128 |
+
+The harness fixed the drawing buffer to 1280 × 720 at DPR 1. All three final frames were distinct. The software renderer exceeded the 33.3 ms browser target on every route at p95. Qualification on the T1 hardware, WebGPU and the district-scale S1 workload remains open. The local receipt is `bench/out/agent-roadmap/q17-web-descent/browser/receipt.json`, SHA-256 `62fad3d16be07a5d813dd289d9d375847f8c3000de4086df66746b716b7e1468`. It records executable and content digests, first contacts, screenshots and requests. [Browser physics and limitations](../../../knowledge/modules/grenelle-descent.md)
+
 ## Scene coverage and render workload
 
 | Metric | Historical procedural fixture | Mapped Grenelle GLB | Full S1 |

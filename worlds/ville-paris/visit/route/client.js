@@ -95,6 +95,11 @@ async function start() {
     const {openReplay} = await import('./content.js');
     content = await openReplay(new URL(query.get('manifest'),location.href), signal);
   }
+  if (content?.has('descent')) {
+    const link = document.querySelector('#descent-link');
+    link.querySelector('a').href = '/descent.html?' + new URLSearchParams({manifest:content.url.href});
+    link.hidden = false;
+  }
   const [path,mesh,door] = await Promise.all(content
     ? [content.json('route'),content.json('contact'),content.json('door')]
     : [readJson('route-path.json',signal),readJson('contact.json',signal)]);

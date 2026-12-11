@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Descente à Bir-Hakeim · Osage</title>
+<link rel="stylesheet" href="/visit.css">
+<style>canvas{display:block;width:100%;aspect-ratio:16/9;background:#afc4d3}form{display:flex;align-items:center;gap:1em;flex-wrap:wrap;margin:1em 0}</style>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+</head><body><header><strong>Osage</strong><span>Ville-Paris</span></header>
+<main><h1>Descente à Bir-Hakeim</h1>
+<canvas aria-label="Trajectoire de la capsule au-dessus du quartier"></canvas>
+<form><label>Trajectoire <select id="route" disabled></select></label>
+<button disabled>Rejouer</button></form>
+<p id="status" role="status">Chargement de la visite…</p></main>
+<script type="module" src="/route/descent.js"></script></body></html>

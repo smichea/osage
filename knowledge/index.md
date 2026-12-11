@@ -32,6 +32,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [osage-cubes](modules/osage-cubes.md) - Nested cubes of 81, 27, 9 and 3 m around a viewer — its own 3 m cube in 3D, every other a hologram, each level centred on the cube the viewer is in — and which views of those holograms it needs before long.
 * [osage-world-paris](modules/paris-world.md) - The Paris world — a walk on foot in Amazon Lumberyard's Bistro — its walk grid and walkers, the tiles of light coming into each walker's block, and the server that sends them as each walker's place and speed ask.
 * [osage-paris-native](modules/paris-native.md) - The native client of the Paris world — a walk on foot in Bistro, seen from the walker's eyes — drawing the 9 cubes of 3 m around the walker and, beyond them, the light coming into its block, streamed and decoded as it walks.
+* [Grenelle browser descent](modules/grenelle-descent.md) - Replay the native fixed-step capsule in a browser against the published city contact mesh.
 * [Ville-Paris](modules/ville-paris.md) - An independent city experiment with a portable scene, fixed-tick descents and measured landings on both levels of Pont de Bir-Hakeim.
 * [osage-humans](modules/osage-humans.md) - People from rigged models of the asset manifest, dressed by the joints that move each part of the body, animated from a library on the same skeleton.
 * [osage-props](modules/osage-props.md) - Models of the asset manifest placed many times, drawn in batches, each set seen up to its own distance.

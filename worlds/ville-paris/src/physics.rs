@@ -8,7 +8,7 @@ use crate::replay::{Body, Grid, Replay, Route, Search};
 use crate::scene::Sector;
 use anyhow::{Result, ensure};
 use bevy::prelude::{Quat, Transform, Vec3};
-use osage_dynamics::{Capsule, Engine, Part, Pose, Settings, Simulation};
+use osage_dynamics::{Engine, Part, Pose, Settings, Simulation};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, Write as IoWrite};
@@ -23,7 +23,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub const CAPSULE: Capsule = Capsule { radius: 0.28, half_segment: 0.60, mass: 75.0, friction: 0.5 };
+pub use osage_grenelle_descent::CAPSULE;
 const CENTER_HEIGHT: f32 = CAPSULE.half_segment + CAPSULE.radius;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

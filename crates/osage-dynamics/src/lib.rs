@@ -207,6 +207,16 @@ enum Solver {
     Jolt(Box<jolt::World>),
 }
 
+impl Solver {
+    fn as_rapier_mut(&mut self) -> Option<&mut rapier::World> {
+        match self {
+            Self::Rapier(world) => Some(world.as_mut()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Jolt(_) => None,
+        }
+    }
+}
+
 impl Simulation {
     pub fn new(
         engine: Engine,
@@ -575,22 +585,22 @@ impl Simulation {
                 Solver::Jolt(world) => world.move_lift(target, dt)?,
             }
         }
-        if let Solver::Rapier(world) = &mut self.solver
+        if let Some(world) = self.solver.as_rapier_mut()
             && let Some(at) = world.supported_impact_time(self.settings, dt)
         {
             self.advance(at, substep, false, &mut offset, output)?;
             // Both partners and the joint constraints are now in the impact island.
             // Use the same iteration budget to relax its post-impact velocities.
-            let Solver::Rapier(world) = &mut self.solver else { unreachable!() };
+            let world = self.solver.as_rapier_mut().expect("Rapier supported impact");
             let parameters = &mut world.sim.integration_parameters;
             let ordinary = parameters.num_internal_stabilization_iterations;
             parameters.num_internal_stabilization_iterations = ordinary.max(parameters.num_solver_iterations);
             let result = self.advance(dt - at, substep, false, &mut offset, output);
-            let Solver::Rapier(world) = &mut self.solver else { unreachable!() };
+            let world = self.solver.as_rapier_mut().expect("Rapier supported impact");
             world.sim.integration_parameters.num_internal_stabilization_iterations = ordinary;
             return result;
         }
-        if let Solver::Rapier(world) = &mut self.solver {
+        if let Some(world) = self.solver.as_rapier_mut() {
             let slices = world.compression_substeps(dt);
             if slices > 1 {
                 for _ in 0..slices {
