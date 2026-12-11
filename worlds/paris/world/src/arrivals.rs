@@ -57,11 +57,10 @@ pub(super) fn admit(
     mut commands: Commands,
     mut entity_ids: ResMut<EntityIds>,
     ids: Res<Ids>,
-    grid: Res<Grid>,
+    (grid, visit): (Res<Grid>, Option<Res<crate::door::DoorStore>>),
     (mut joined, mut left): (MessageReader<Joined>, MessageReader<Left>),
     people: Query<(&Transform, Option<&BodyGrid>), People>,
     mut entrance: Local<Entrance>,
-    visit: Option<Res<crate::door::DoorStore>>,
 ) {
     entrance.waiting.extend(
         joined.read().filter(|j| j.role == Role::Player || (j.kind == SessionKind::Agent && visit.is_none())).cloned(),
