@@ -525,4 +525,22 @@ mod tests {
         assert!(to_alice.is_closed() || to_alice.try_recv().is_err(), "alice's route is closed");
         assert_eq!(router.len(), 1);
     }
+    #[test]
+    fn observing_a_broadcast_preserves_recipients_content_and_sink_results() {
+        let mut router = Router::<ServerMessage>::default();
+        for (session, accepted) in [(3, true), (5, false)] {
+            router.open_with_checked_sink(session, true, move |value| {
+                assert_eq!(value, server("score"));
+                accepted
+            });
+            router.deliver(ToGateway::Joined { session });
+        }
+        router.open_with_checked_sink(8, true, |_| panic!("unjoined session got the broadcast"));
+        let mut observed = Vec::new();
+        router.deliver_with(ToGateway::Broadcast { message: server("score") }, |session, sink, value| {
+            observed.push((session, sink(value)));
+        });
+        observed.sort_unstable();
+        assert_eq!(observed, [(3, true), (5, false)]);
+    }
 }

@@ -42,10 +42,10 @@ use crate::{
 /// A relayed device command without an answer after this long has an
 /// unknown outcome.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-/// Component types a bridge may publish on its devices.
 #[derive(Resource)]
 struct TracedComponent(Option<u32>);
 
+/// Component types a bridge may publish on its devices.
 const BRIDGE_TYPES: [u32; 4] = [schema::DEVICE, schema::MEASUREMENTS, schema::TRANSFORM, schema::CONTENT_REF];
 
 /// A region on its end of a link to the gateway (`osage-region-link`): it
