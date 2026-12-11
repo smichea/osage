@@ -23,7 +23,7 @@ function observeUI(actor){
 function sample(){
   return {atUnixMs:performance.timeOrigin+performance.now(),session:scopeProbe.sessions.at(-1),actor:scopeProbe.actor,
     principal:scopeProbe.identity,pose:scopeProbe.pose,revision:doorRead.states.at(-1)?.revision,
-    transport:doorRead.transport,pressed:doorNetwork.pressed,visible:document.visibilityState,
+    walkSend:new URL(location.href).searchParams.get('walk-send'),transport:doorRead.transport,pressed:doorNetwork.pressed,visible:document.visibilityState,
     drawnAngle:doorRead.mesh?.angle_deg,remotePose:doorRead.networkRemote.at(-1)};
 }
 async function waitFile(path,timeout=10000){
@@ -45,10 +45,13 @@ export function checkHeldKeys(record){
     assert(click && keys[0].atUnixMs<click.atUnixMs && click.atUnixMs<keys[1].atUnixMs);
   }
 }
-export async function exerciseDoorNetwork({walker,operator,walk,observer,door,geometry,out,state,mode,transport,region,manifest}){
+export async function exerciseDoorNetwork({walker,operator,walk,observer,door,geometry,out,state,mode,transport,region,manifest,walkSend}){
   const actor=await walker.evaluate('scopeProbe.actor');
+  const walk_steps_type=await walker.evaluate('doorRead.walkStepsType');
+  assert(Number.isInteger(walk_steps_type)&&walk_steps_type>0);
   for(const tab of [walker,operator])await tab.evaluate('('+observeUI.toString()+')('+JSON.stringify(actor)+')');
   const [w,o]=await Promise.all([walker,operator].map(t=>t.evaluate('('+sample.toString()+')()')));
+  assert.equal(w.walkSend,walkSend);assert.equal(o.walkSend,null);
   assert.notEqual(w.session,o.session);assert.notEqual(w.principal,o.principal);
   assert.equal(w.transport,transport);assert.equal(o.transport,transport);
   const authority=(await state(walker,0)).states[0];
@@ -61,8 +64,8 @@ export async function exerciseDoorNetwork({walker,operator,walk,observer,door,ge
   };
   const fromDoor=(u,n)=>[hinge[0]+along[0]*u+normal[0]*n,hinge[2]+along[1]*u+normal[1]*n];
   const snapshot=t=>t.evaluate('('+sample.toString()+')()');
-  const r={manifest,mode,transport,actor,entity:authority.entity,revision:0,owner:region,epoch:authority.epoch,
-    transports:{walker:w.transport,operator:o.transport},principals:{walker:w.principal,operator:o.principal},
+  const r={manifest,mode,transport,actor,walk_steps_type,entity:authority.entity,revision:0,owner:region,epoch:authority.epoch,
+    walkSend:{walker:w.walkSend,operator:o.walkSend},transports:{walker:w.transport,operator:o.transport},principals:{walker:w.principal,operator:o.principal},
     sessions:{walker:w.session,operator:o.session},hinge,alongXZ:along,normalXZ:normal,width,thickness,clearance,
     markers:[],clicks:[],presses:[]};
   const save=()=>output(join(out,'network-progress.json'),r);

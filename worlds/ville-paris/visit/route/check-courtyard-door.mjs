@@ -43,6 +43,7 @@ async function observe(){
   };
   World.prototype.apply=function(packet){
     const result=apply.call(this,packet);
+    p.walkStepsType??=this.typeId('paris.walk_steps/1');
     for(const e of result){
       if(!registry || (e.kind!=='entered'&&e.typeName!=='paris.door/1'))continue;
       const s=this.get(e.entity,'paris.door/1',registry.getMessage('paris.v1.DoorState'));
@@ -90,6 +91,7 @@ const live=process.env.OSAGE_LIVE_DOOR_AUDIO?(await import('./live-door-audio.mj
 const networkMode=process.env.OSAGE_DOOR_NETWORK;
 const network=networkMode?(await import('./door-network-observer.mjs')).createNetworkObserver(networkMode):undefined;
 const transport=networkMode?process.env.OSAGE_DOOR_TRANSPORT:'websocket';
+const walkSend=networkMode?process.env.OSAGE_WALK_SEND:undefined;
 const contactMode=process.env.OSAGE_DOOR_COLLISION;
 const contact=contactMode&&!networkMode?(await import('./door-contact-observer.mjs')).doorContactObserver(contactMode):undefined;
 const tabs=[];
@@ -115,7 +117,7 @@ async function visit(){
   if(live)await live.install(writer);
   if(contact)await contact.start(writer);
   if(network)await network.start(writer);
-  await enter(writer,creds[0],(networkMode??contactMode)==='worker',site,gateway,undefined,observe,transport);
+  await enter(writer,creds[0],(networkMode??contactMode)==='worker',site,gateway,undefined,observe,transport,walkSend);
   await writer.evaluate('('+installPixelProbe.toString()+')()');
   await writer.waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
   const marks=[];
@@ -130,7 +132,7 @@ async function visit(){
   if(network){
     const {exerciseDoorNetwork}=await import('./check-door-network.mjs');
     await exerciseDoorNetwork({walker:writer,operator:reader,walk,observer:network,door,geometry,out,
-      state,mode:networkMode,transport,region,manifest:digest});
+      state,mode:networkMode,transport,region,manifest:digest,walkSend:walkSend||null});
     return;
   }
   async function toggle(revision) {

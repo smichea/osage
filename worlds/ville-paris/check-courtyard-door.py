@@ -36,11 +36,14 @@ def main():
     trial.add_argument("--live-audio", action="store_true", help="capture the remote and local worklet outputs at the passage")
     parser.add_argument("--s5", choices=("websocket", "webtransport"),
                         help="impair two authenticated clients and cut only the visitor pressing against the leaf")
+    parser.add_argument("--walk-send", choices=("two-packets",), help="opt only the S5 walker into two bounded input packets")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.s5 and not args.collision:
         parser.error("--s5 requires --collision page or worker")
+    if args.walk_send and not args.s5:
+        parser.error("--walk-send requires an S5 collision trial")
     if not args.inside:
         subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, __file__, *sys.argv[1:], "--inside"], check=True)
         return
@@ -111,6 +114,7 @@ def main():
                                "--visit-bollard-store", tmp/"bollard.json", "--webtransport", f"{bind}:{S5['WT']}" if network else "off",
                                "--listen", f"{bind}:{S5['WS']}", env=region_env)
         if network:
+            network.report["walker_send_query"] = args.walk_send
             network.ready(stack, region)
         principals = ["courtyard-walker","courtyard-operator"] if network else ["courtyard-writer","courtyard-reader"]
         creds = [subprocess.check_output([args.built_root/"target/debug/osage-dev-credential",p,"A1","osage-paris","60"],
@@ -125,7 +129,7 @@ def main():
         probe_args = [S5["DEBUGGER"], S5["SITE"], walker_gateway, args.manifest, args.output, region_name]
         if network:
             env.update(OSAGE_DOOR_NETWORK=args.collision, OSAGE_DOOR_TRANSPORT=args.s5,
-                       OSAGE_OPERATOR_GATEWAY=network.gateway("operator"))
+                       OSAGE_OPERATOR_GATEWAY=network.gateway("operator"), OSAGE_WALK_SEND=args.walk_send or "")
             network.run(stack, probe, probe_args, env, journal)
         else:
             subprocess.run(["node", probe, *probe_args], timeout=360, check=True, env=env)
