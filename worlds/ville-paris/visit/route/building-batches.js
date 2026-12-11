@@ -3,8 +3,6 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
-const cellMetres = 64;
-
 function eligible(node) {
   const {geometry, material, userData} = node;
   if (!node.isMesh || node.isSkinnedMesh || node.isInstancedMesh || node.isBatchedMesh ||
@@ -25,7 +23,7 @@ function eligible(node) {
 
 // Keep each source in the scene for identity lookup and raycasts. Only sibling
 // meshes sharing the same opaque material and drawing flags can share a draw.
-export function batchBuildings(gltf, signal) {
+export function batchBuildings(gltf, signal, cellMetres = 64) {
   if (signal.aborted || gltf.animations?.length) return;
   const root = gltf.scene, buckets = new Map(), batches = [];
   const centre = new THREE.Vector3(), identity = new THREE.Matrix4();

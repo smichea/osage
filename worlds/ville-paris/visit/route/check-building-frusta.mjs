@@ -9,8 +9,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {batchBuildings} from './building-batches.js';
 import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
 
-const [manifestPath, pairedPath, output] = process.argv.slice(2);
-assert(output, 'Usage: node check-building-frusta.mjs MANIFEST PAIRED_BUILDING_BATCHES_JSON OUTPUT_JSON');
+const [manifestPath, pairedPath, output, sweepOutput] = process.argv.slice(2);
+assert(output, 'Usage: node check-building-frusta.mjs MANIFEST PAIRED_BUILDING_BATCHES_JSON OUTPUT_JSON [CELL_SWEEP_JSON]');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifestBytes = await readFile(manifestPath), pairedBytes = await readFile(pairedPath);
 const digest = hash(manifestBytes), paired = JSON.parse(pairedBytes);
@@ -63,7 +63,7 @@ function triangles(mesh) {
 const costs = new Map([...originals, ...batches].map(m => [m, triangles(m)]));
 const camera = new THREE.PerspectiveCamera(64, 1280 / 720, .1, 900);
 const projection = new THREE.Matrix4(), frustum = new THREE.Frustum();
-function compare() {
+function compare(meshes = batched) {
   camera.updateMatrixWorld();
   projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   frustum.setFromProjectionMatrix(projection, THREE.WebGLCoordinateSystem, camera.reversedDepth);
@@ -72,7 +72,7 @@ function compare() {
     const drawn = meshes.filter(survives);
     return {meshes: drawn, calls: drawn.length, triangles: drawn.reduce((n, m) => n + costs.get(m), 0)};
   };
-  return {before: draw(originals), after: draw(batched)};
+  return {before: draw(originals), after: draw(meshes)};
 }
 
 const controls = {};
@@ -149,4 +149,11 @@ await writeFile(output, JSON.stringify({manifest: digest, pairedReceiptSha256: h
   threeRevision: THREE.REVISION, steps: samples.length, eyeHeight: 1.65, pitch: .03, headings,
   camera: {width: 1280, height: 720, fov: camera.fov, near: camera.near, far: camera.far},
   counts: ['originalCalls','batchedCalls','originalTriangles','batchedTriangles'], controls, statistics, samples}) + '\n');
+if (sweepOutput) {
+  const {compareBuildingCells} = await import('./building-cell-sweep.mjs');
+  const cells = compareBuildingCells({gltf, originals, sourceNodes, costs, triangles, camera, compare, samples, headings, views: candidate.views});
+  await writeFile(sweepOutput, JSON.stringify({manifest: digest, walkHash, threeRevision: THREE.REVISION,
+    pairedReceiptSha256: hash(pairedBytes), profileSha256: hash(await readFile(output)),
+    rows: samples.length, headings, cells}, null, 2) + '\n');
+}
 console.log(JSON.stringify({steps: samples.length, controls, statistics}, null, 2));

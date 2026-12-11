@@ -179,3 +179,16 @@ Run `node worlds/ville-paris/visit/route/check-building-frusta.mjs MANIFEST PAIR
 | Left | 292 / 708 / 708 | −1 / 2 / 6 | 2,777 | 780 |
 
 At 88.8525 m, the forward frustum accepted three individual buildings totaling 428 triangles. The batched scene submitted one singleton and two batches, totaling 1,136 triangles and including eight extra source buildings. Across all four headings, 1,250 of the 13,596 poses admitted a batch even though all individual buildings fell outside the frustum. Two independent replays produced the same `route-frusta.json` (SHA-256 `a8e1e23d133696571aabb5a8bf4ac8fb18cb6bff627a449222fc77fbb920c9d2`) in `bench/out/agent-roadmap/district-building-batches/`. The results support keeping the 64 m option experimental while comparing smaller cells or finer batch culling at the worst forward and lateral poses.
+
+#### Choosing a cell size for the next browser trial
+
+Pass a fourth output path to the frustum replay to compare 16, 32, 48 and 64 m using the same merger, cell origin, GLB and every camera pose above. The live page uses 64 m when batching is requested. Each heading has 3,399 equally weighted samples. Call means below are for the 31 individual building primitives and their replacements. Triangle percentiles use the per-pose difference from individually culled meshes, pooled across all four headings.
+
+| Cell size | Mean calls forward / right / backward / left | Total calls across 13,596 poses | Poses with one extra call | Extra triangles p95 / worst | Largest group sphere radius / its largest member radius |
+|---|---|---:|---:|---:|---:|
+| 16 m (all singletons) | 20.63 / 12.69 / 3.06 / 3.74 | 136,355 | 0 | 0 / 0 | — |
+| 32 m | 12.83 / 8.00 / 2.08 / 3.10 | 88,377 | 287 | 240 / 308 | 1.35 |
+| 48 m | 8.68 / 5.70 / 1.83 / 2.17 | 62,490 | 287 | 312 / 532 | 1.65 |
+| 64 m | 6.98 / 4.90 / 1.80 / 2.17 | 53,872 | 1,913 | 432 / 708 | 1.81 |
+
+All four lie on the trade-off between total calls and worst triangle increase. The 48 m candidate retains 89.6% of the 64 m draw savings over ungrouped meshes. Like 32 m, it adds a call on 156 rightward and 131 backward poses, with none forward or leftward. Across the four sizes the largest call penalty on one pose was one. The 48 m worst triangle increase occurs looking backward after 81.235 m (step 2,954): 708 → 1,240 triangles and 9 → 6 calls. This is a useful third pose for a real 48 m browser trial alongside the original entrance and façade views. The two observed 64 m pixel pairs remain the sole WebGL anchors. All four size comparisons above are geometry predictions. The replay reproduces the complete 64 m control byte-for-byte and saves individual group radii, per-heading percentiles and the first worst pose in `cell-sweep.json` (SHA-256 `b43d81b16c7359cd31527a08d14e7c26d565cf14ba85f85d4989f54f811909ae`). [Cell-size comparison](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/building-cell-sweep.mjs)
