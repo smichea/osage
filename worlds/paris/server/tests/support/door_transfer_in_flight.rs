@@ -13,7 +13,7 @@ use osage_sdk::v0::client_message;
 use prost::Message;
 use tokio::time::{sleep, timeout};
 
-use super::{Visit, accepted, apply, both, committed, door_request, identity, refused, writer};
+use super::{Visit, accepted, apply, both, committed, door_request, fenced, identity, writer};
 use crate::{Region, reply};
 
 struct Stopped(u32);
@@ -134,7 +134,7 @@ async fn already_sent_sdk_packet_is_fenced_when_source_resumes() {
     }
     committed(&command.wait_with_output().unwrap(), 2);
     drop(paused);
-    refused(reply(&mut sender, 1).await);
+    fenced(reply(&mut sender, 1).await);
     both((&mut a_reader, &mut b_reader), "B", 2, 0, false, id).await;
     let committed = accepted(apply(&mut dest, door_request(id, 1, 0, true, Some(2))).await);
     assert_eq!((committed.open, committed.revision), (true, 1));
