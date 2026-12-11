@@ -160,7 +160,7 @@ async fn a_departed_historical_target_cannot_credit_a_new_avatar_of_the_same_pla
     let [actor, target] = t.actors;
     let reference_actor = t.reference_actors[0];
     let shot = attempt(&t, 1);
-    let reference_shot = proto::TagAttempt { epoch: score(&t.ra, reference_actor).epoch, ..shot.clone() };
+    let reference_shot = proto::TagAttempt { epoch: score(&t.ra, reference_actor).epoch, ..shot };
     let original_identity = t.b.identity.clone();
     tokio::join!(leave(&mut t.b), leave(&mut t.rb));
     t.site.release();
