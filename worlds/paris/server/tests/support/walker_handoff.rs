@@ -312,6 +312,9 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
     assert_eq!(b.actor(&b.identity), resident, "a numerically identical local session survives departure");
 }
 
+#[path = "walker_return_crash.rs"]
+mod return_crash;
+
 #[path = "walker_recovery_trial.rs"]
 mod recovery_trial;
 
