@@ -25,11 +25,11 @@ All allocating regions share one ledger on storage providing exclusive file lock
 
 # Method
 
-Take an exclusive lock on the ledger. Validate its version, world name, positive block size and complete reservation records. Read the highest reserved ID H. Append the upper bound of the next block, capped at the unsigned 64-bit maximum, and synchronize the file before releasing the lock or issuing its first ID H+1. Local allocation then increments within that block. Refill on exhaustion. The initializer creates the file exclusively and synchronizes its parent directory as well. The combined server and the standalone TCP region use the same allocator before announcing readiness.
+Take an exclusive lock on the ledger. Validate its version, world name, positive block size and complete reservation records. The first refreshed allocator appends a random 128-bit ledger namespace under the same lock. Old numeric reservations remain readable, and later refills verify the namespace. Read the highest reserved ID H. Append the upper bound of the next block, capped at the unsigned 64-bit maximum, and synchronize the file before releasing the lock or issuing its first ID H+1. Local allocation then increments within that block. Refill on exhaustion. The initializer creates the file exclusively and synchronizes its parent directory as well. The combined server and the standalone TCP region use the same allocator before announcing readiness.
 
 # Invariants
 
-Allocated IDs stay positive and increase within each allocator. Concurrent regions can issue values in different chronological order. Their intervals stay disjoint. A killed process can waste IDs. An already replicated object retains its ID for its lifetime. Restoring the same logical object after a crash requires its persisted ID and object state. Authority epochs, object recovery and region routing are separate Q16 work.
+Allocated IDs stay positive and increase within each allocator. Concurrent regions can issue values in different chronological order. Their intervals stay disjoint. A killed process can waste IDs. An already replicated object retains its ID for its lifetime. The allocator exposes its ledger namespace and the ceiling before its initial block to a recovering world. The Paris door journal verifies both and its canonical path before publishing its previous ID and state. Object authority epochs, routing and online transfer remain separate Q16 work.
 
 # Cost
 

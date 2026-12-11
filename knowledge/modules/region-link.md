@@ -37,7 +37,7 @@ For an old peer that requires ordered state, the region can address a `SendRelia
 
 # Invariants
 
-- **Each direction is one ordered stream.** A public region starts with `Ready`. A scoped region starts with `ReadySpatial`, a distinct message that requires a gateway capable of addressed reliable state. An older gateway rejects that handshake before admitting sessions.
+- **Each direction is one ordered stream.** The region sends its handshake after the world’s startup systems finish, so a failed durable-object recovery cannot admit a session. A public region starts with `Ready`. A scoped region starts with `ReadySpatial`, a distinct message that requires a gateway capable of addressed reliable state. An older gateway rejects that handshake before admitting sessions.
 - **A broadcast reaches the sessions joined when it was sent.** The region sends `Joined` before anything addressed to the session. The router counts a session among the broadcast's receivers only from `Joined` to `Left`. So a session that joins late is told about each entity once, by its snapshot, and never by a broadcast from before it joined.
 - **A route closes when the region lets the session go.** Messages for a session that has left are dropped.
 - **What is not a message is refused.** Decoding an empty message, garbage or an unknown session kind is an error, not a default. Over a connection, such a frame, or one larger than 64 MiB, ends the link rather than being skipped.

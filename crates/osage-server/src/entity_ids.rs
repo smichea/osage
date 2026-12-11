@@ -3,7 +3,7 @@
 
 //! Durable, append-only entity ID reservations on one shared, lockable file.
 //! The header fixes the world, historical ceiling and normal block size.
-//! A complete subsequent line records the inclusive upper bound of one lease.
+//! Complete subsequent lines record the ledger identity and inclusive lease bounds.
 
 use std::{
     fs::{File, OpenOptions},
@@ -46,10 +46,19 @@ pub fn allocator(path: PathBuf, world: String) -> io::Result<EntityIds> {
     // Make the ledger name durable even if a region races initial creation.
     let path = path.canonicalize()?;
     sync_parent(&path)?;
-    EntityIds::with_reservations(move || reserve(&path, &world))
+    let (namespace, first) = reserve(&path, &world, None)?;
+    let mut first = Some(first);
+    EntityIds::with_durable_reservations(namespace, move || match first.take() {
+        Some(block) => Ok(block),
+        None => reserve(&path, &world, Some(namespace)).map(|(_, block)| block),
+    })
 }
 
-fn reserve(path: &Path, world: &str) -> io::Result<RangeInclusive<u64>> {
+fn reserve(
+    path: &Path,
+    world: &str,
+    expected_namespace: Option<[u8; 16]>,
+) -> io::Result<([u8; 16], RangeInclusive<u64>)> {
     let mut file = OpenOptions::new().read(true).append(true).open(path)?;
     file.lock()?;
     let mut reader = BufReader::new(&file);
@@ -60,10 +69,17 @@ fn reserve(path: &Path, world: &str) -> io::Result<RangeInclusive<u64>> {
     if version != FORMAT || ledger_world != world {
         return Err(invalid("entity ID ledger format or world mismatch"));
     }
+    let mut namespace = None;
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             break;
+        }
+        if let Some(record) = line.strip_suffix('\n').and_then(|entry| entry.strip_prefix("namespace ")) {
+            if namespace.replace(serde_json::from_str::<[u8; 16]>(record)?).is_some() {
+                return Err(invalid("duplicate entity ID ledger namespace"));
+            }
+            continue;
         }
         let end = line.strip_suffix('\n').and_then(|s| s.parse::<u64>().ok());
         let expected = through.saturating_add(span.get());
@@ -74,7 +90,21 @@ fn reserve(path: &Path, world: &str) -> io::Result<RangeInclusive<u64>> {
     }
     let first = through.checked_add(1).ok_or_else(|| io::Error::other("world entity ID space exhausted"))?;
     let end = through.saturating_add(span.get());
+    if expected_namespace.is_some() && namespace != expected_namespace {
+        return Err(invalid("entity ID ledger namespace changed"));
+    }
+    // A ledger written by the original allocator contains only numeric leases.
+    // Append its identity under the same exclusive lock, without rewriting any prior lease.
+    let namespace = match namespace {
+        Some(id) => id,
+        None => {
+            let mut id = [0; 16];
+            getrandom::fill(&mut id).map_err(io::Error::other)?;
+            writeln!(file, "namespace {}", serde_json::to_string(&id)?)?;
+            id
+        }
+    };
     writeln!(file, "{end}")?;
     file.sync_all()?;
-    Ok(first..=end)
+    Ok((namespace, first..=end))
 }

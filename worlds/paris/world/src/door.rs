@@ -25,10 +25,19 @@ const RETAINED: usize = 64;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<DoorIdentity>,
     open: bool,
     revision: u64,
     // Sequences increase within each authenticated writer's incarnation.
     writers: BTreeMap<String, BTreeMap<String, VecDeque<Outcome>>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct DoorIdentity {
+    namespace: [u8; 16],
+    store: PathBuf,
+    entity: std::num::NonZeroU64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -78,6 +87,36 @@ impl DoorStore {
         app.insert_resource(self.clone())
             .add_systems(Startup, spawn)
             .add_systems(Update, handle.in_set(RegionSet::World));
+    }
+
+    fn entity(&mut self, ids: &mut EntityIds) -> io::Result<Replicated> {
+        match (ids.recovery_namespace(), &self.journal.identity) {
+            (None, None) => ids.try_next_id(),
+            (Some((namespace, prior)), Some(saved)) => {
+                if saved.namespace != namespace
+                    || saved.store != self.file.canonical_path()?
+                    || saved.entity.get() > prior
+                {
+                    return Err(io::Error::other(
+                        "door journal does not belong to this entity ID ledger, range or store",
+                    ));
+                }
+                Ok(Replicated(saved.entity.get()))
+            }
+            (None, Some(_)) => Err(io::Error::other("door journal requires its original entity ID ledger")),
+            (Some((namespace, _)), None) => {
+                let entity = ids.try_next_id()?;
+                let mut next = self.journal.clone();
+                next.identity = Some(DoorIdentity {
+                    namespace,
+                    store: self.file.canonical_path()?,
+                    entity: entity.0.try_into().expect("entity allocator issues positive IDs"),
+                });
+                self.file.save(&next)?;
+                self.journal = next;
+                Ok(entity)
+            }
+        }
     }
 
     fn state(&self) -> proto::DoorState {
@@ -140,11 +179,11 @@ impl DoorStore {
 #[derive(Component)]
 struct Door;
 
-fn spawn(mut commands: Commands, store: Res<DoorStore>, schema: Res<Schema>, mut ids: ResMut<EntityIds>) {
+fn spawn(mut commands: Commands, mut store: ResMut<DoorStore>, schema: Res<Schema>, mut ids: ResMut<EntityIds>) {
     let door_type = schema.id(types::DOOR).expect("door registered");
     commands.spawn((
         Door,
-        ids.next_id(),
+        store.entity(&mut ids).expect("cannot publish durable visit door"),
         Transform::from_translation(Vec3::from_array(store.hinge)),
         Discrete::default().with(door_type, &store.state()),
     ));

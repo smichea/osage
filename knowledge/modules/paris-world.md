@@ -51,7 +51,7 @@ The optional [tag geometry plugin](/algorithms/paris-tag-history.md) records aut
 
 # Interfaces
 
-A Paris visit can reserve numeric entity IDs from the same ledger as a second visit. Its normal or spatial/fixed region uses the shared server allocator for the world descriptor, shared door and controlled walkers. The two processes retain their own door journals. [Operator procedure and SDK check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/region-ids.md)
+A Paris visit can reserve numeric entity IDs from the same ledger as a second visit. Its normal or spatial/fixed region uses the shared server allocator for the world descriptor, shared door and controlled walkers. Each visit retains its own door journal. With a durable allocator, the first start binds that journal to its canonical path, ledger namespace and replicated ID before publication. A replacement process using the same journal and ledger restores the original door ID, revision and operation results. The other entities draw fresh IDs. A previous journal without a binding keeps its historical state when its first durable ID is assigned. [Operator procedure and SDK check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/region-ids.md)
 
 `ParisWorld { walk, walkers, light_port, horizon, manifest_sha256, door }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.
 
