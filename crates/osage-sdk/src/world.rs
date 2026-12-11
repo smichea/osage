@@ -51,12 +51,15 @@ pub struct World {
     types: TypeTable,
     entities: BTreeMap<u64, Replica>,
     projected_source: u32,
+    coalesced_transform_type: Option<u32>,
     tick: u64,
 }
 
 #[derive(Clone, Debug, Default)]
 struct Replica {
     values: HashMap<String, Vec<u8>>,
+    // Source of the last accepted timed Transform, only for opted-in replicas.
+    last_transform_projected: Option<bool>,
     // A complete reliable snapshot supersedes every component through this tick.
     snapshot_tick: Option<u64>,
     // Datagrams after the snapshot can arrive in a different order per component.
@@ -70,6 +73,16 @@ impl World {
             projected_source: welcome.projected_transform_source,
             ..Self::default()
         }
+    }
+
+    /// Suppress the second generic Transform change when the negotiated mirror
+    /// and its State copy have the same entity, tick and complete encoded value.
+    /// Source changes and ordinary same-channel events retain their semantics.
+    pub fn with_coalesced_mirror_transforms(mut self) -> Self {
+        if self.projected_source != 0 {
+            self.coalesced_transform_type = self.types.id(types::TRANSFORM);
+        }
+        self
     }
 
     pub fn types(&self) -> &TypeTable {
@@ -139,6 +152,7 @@ impl World {
                         }
                     }
                 }
+                replica.last_transform_projected = None;
                 replica.snapshot_tick = enter.snapshot_tick;
                 replica.values = components;
                 events.push(WorldEvent::Entered(enter.entity));
@@ -150,6 +164,11 @@ impl World {
             }
             Some(server_message::Message::ComponentChanged(changed)) => {
                 if let Some(component) = &changed.component {
+                    if self.coalesced_transform_type == Some(component.r#type)
+                        && let Some(replica) = self.entities.get_mut(&changed.entity)
+                    {
+                        replica.last_transform_projected = None;
+                    }
                     self.set(changed.entity, component.r#type, &component.value, changed.removed, &mut events);
                     if changed.projects_transform
                         && !changed.removed
@@ -158,7 +177,7 @@ impl World {
                         && let Some((tick, pose)) = osage_proto::projection::decode(&component.value)
                         && let Some(ty) = self.types.id(types::TRANSFORM)
                     {
-                        self.apply_state_value(changed.entity, ty, &pose.encode_to_vec(), tick, &mut events);
+                        self.apply_state_value(changed.entity, ty, &pose.encode_to_vec(), tick, true, &mut events);
                     }
                 }
             }
@@ -166,7 +185,14 @@ impl World {
                 self.tick = self.tick.max(state.tick);
                 for value in &state.values {
                     let Some(component) = &value.component else { continue };
-                    self.apply_state_value(value.entity, component.r#type, &component.value, state.tick, &mut events);
+                    self.apply_state_value(
+                        value.entity,
+                        component.r#type,
+                        &component.value,
+                        state.tick,
+                        false,
+                        &mut events,
+                    );
                 }
             }
             _ => {}
@@ -174,7 +200,15 @@ impl World {
         events
     }
 
-    fn apply_state_value(&mut self, entity: u64, ty: u32, value: &[u8], tick: u64, events: &mut Vec<WorldEvent>) {
+    fn apply_state_value(
+        &mut self,
+        entity: u64,
+        ty: u32,
+        value: &[u8],
+        tick: u64,
+        projected: bool,
+        events: &mut Vec<WorldEvent>,
+    ) {
         let Some(replica) = self.entities.get_mut(&entity) else {
             return;
         };
@@ -183,6 +217,15 @@ impl World {
         }
         let last = replica.ticks.entry(ty).or_default();
         if tick >= *last {
+            if self.coalesced_transform_type == Some(ty) {
+                let previous = replica.last_transform_projected.replace(projected);
+                if tick == *last
+                    && previous == Some(!projected)
+                    && replica.values.get(types::TRANSFORM).is_some_and(|previous| previous == value)
+                {
+                    return;
+                }
+            }
             *last = tick;
             self.set(entity, ty, value, false, events);
         }
@@ -284,6 +327,83 @@ mod tests {
             world.apply(&change(pose(7, 70.)));
             assert_eq!(x(&world), 7.);
         }
+    }
+
+    #[test]
+    fn only_an_opted_in_cross_lane_copy_with_identical_full_bytes_is_silent() {
+        use osage_proto::{
+            components::TimedTransform,
+            math::Quat,
+            v0::{ComponentChanged, EntityLeave},
+        };
+        let wrap = |m| ServerMessage { message: Some(m) };
+        let enter = || wrap(server_message::Message::EntityEnter(EntityEnter { entity: 7, ..Default::default() }));
+        let mut pose = Transform {
+            translation: Some(Vec3 { x: 2., ..Default::default() }),
+            rotation: Some(Quat { w: 1., ..Default::default() }),
+            scale: Some(Vec3 { x: 1., y: 1., z: 1. }),
+        };
+        let source = |tick, pose: &Transform| {
+            wrap(server_message::Message::ComponentChanged(ComponentChanged {
+                entity: 7,
+                component: Some(Component {
+                    r#type: 8,
+                    value: TimedTransform { tick, complete: true, pose: Some(*pose) }.encode_to_vec(),
+                }),
+                projects_transform: true,
+                ..Default::default()
+            }))
+        };
+        let state = |tick, pose: &Transform| {
+            wrap(server_message::Message::State(StateDatagram {
+                tick,
+                values: vec![EntityComponent {
+                    entity: 7,
+                    component: Some(Component { r#type: 1, value: pose.encode_to_vec() }),
+                }],
+                ..Default::default()
+            }))
+        };
+        let welcome = Welcome {
+            projected_transform_source: 8,
+            schemas: Some(SchemaBundle {
+                types: [(1, types::TRANSFORM), (8, "display/1")]
+                    .into_iter()
+                    .map(|(id, name)| ComponentType { id, name: name.into(), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut world = World::new(&welcome).with_coalesced_mirror_transforms();
+        let mut legacy = World::new(&welcome);
+        let transform = WorldEvent::Changed { entity: 7, type_name: types::TRANSFORM.into() };
+        let display = WorldEvent::Changed { entity: 7, type_name: "display/1".into() };
+        for w in [&mut world, &mut legacy] {
+            w.apply(&enter());
+            w.apply(&state(0, &pose));
+        }
+        assert_eq!(world.apply(&source(0, &pose)), std::slice::from_ref(&display));
+        assert_eq!(legacy.apply(&source(0, &pose)), [display.clone(), transform.clone()]);
+        assert_eq!(world.apply(&source(1, &pose)), [display.clone(), transform.clone()]);
+        assert_eq!(world.apply(&state(1, &pose)), []);
+        assert_eq!(world.apply(&state(1, &pose)), std::slice::from_ref(&transform));
+        pose.rotation.as_mut().unwrap().w = -1.;
+        assert_eq!(world.apply(&source(1, &pose)), [display.clone(), transform.clone()]);
+        pose.scale.as_mut().unwrap().x = 2.;
+        assert_eq!(world.apply(&state(1, &pose)), std::slice::from_ref(&transform));
+        let change = wrap(server_message::Message::ComponentChanged(ComponentChanged {
+            entity: 7,
+            component: Some(Component { r#type: 1, value: pose.encode_to_vec() }),
+            ..Default::default()
+        }));
+        world.apply(&change);
+        assert_eq!(world.apply(&source(1, &pose)), [display.clone(), transform.clone()]);
+        world.apply(&enter());
+        assert_eq!(world.apply(&state(1, &pose)), std::slice::from_ref(&transform));
+        world.apply(&wrap(server_message::Message::EntityLeave(EntityLeave { entity: 7, ..Default::default() })));
+        world.apply(&enter());
+        assert_eq!(world.apply(&source(0, &pose)), [display, transform]);
     }
 
     #[test]

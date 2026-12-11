@@ -30,6 +30,7 @@ interface ReplicaEntity {
   ticks: Map<number, bigint>;
   /** The reliable full snapshot includes the state through this tick. */
   snapshotTick?: bigint;
+  lastTransformProjected?: boolean;
 }
 
 /** The client's view of the world: entities in scope and their encoded component values, by type name. */
@@ -42,7 +43,11 @@ export class World {
   private readonly projectedSource: number;
   private readonly transformType?: number;
 
-  constructor(welcome: Welcome) {
+  private readonly coalesceMirrorTransforms: boolean;
+
+  /** Optionally suppress a byte-identical same-tick copy across the two negotiated mirror lanes. */
+  constructor(welcome: Welcome, options: { coalesceMirrorTransforms?: boolean } = {}) {
+    this.coalesceMirrorTransforms = !!options.coalesceMirrorTransforms && welcome.projectedTransformSource !== 0;
     this.projectedSource = welcome.projectedTransformSource;
     this.transformType = welcome.schemas?.types.find(t => t.name === types.transform)?.id;
     for (const type of welcome.schemas?.types ?? []) this.typesById.set(type.id, type);
@@ -111,6 +116,10 @@ export class World {
       case "componentChanged": {
         const { component, entity, removed, projectsTransform } = m.value;
         if (!component) break;
+        if (this.coalesceMirrorTransforms && component.type === this.transformType) {
+          const replica = this.entityMap.get(entity);
+          if (replica) replica.lastTransformProjected = undefined;
+        }
         this.set(entity, component.type, component.value, removed, events);
         if (
           projectsTransform && !removed && this.projectedSource !== 0 &&
@@ -130,7 +139,7 @@ export class World {
           const values = [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w, scale.x, scale.y, scale.z];
           if (values.every(Number.isFinite)) {
             const bytes = toBinary(TransformSchema, { ...pose, scale });
-            this.applyStateValue(entity, this.transformType, bytes, sample.tick, events);
+            this.applyStateValue(entity, this.transformType, bytes, sample.tick, true, events);
           }
         }
         break;
@@ -138,17 +147,25 @@ export class World {
       case "state":
         if (m.value.tick > this.tick) this.tick = m.value.tick;
         for (const v of m.value.values) {
-          if (v.component) this.applyStateValue(v.entity, v.component.type, v.component.value, m.value.tick, events);
+          if (v.component) this.applyStateValue(v.entity, v.component.type, v.component.value, m.value.tick, false, events);
         }
         break;
     }
     return events;
   }
 
-  private applyStateValue(entity: bigint, type: number, value: Uint8Array, tick: bigint, events: WorldEvent[]): void {
+  private applyStateValue(entity: bigint, type: number, value: Uint8Array, tick: bigint, projected: boolean, events: WorldEvent[]): void {
     const replica = this.entityMap.get(entity);
     if (!replica || !this.typesById.has(type) || (replica.snapshotTick !== undefined && tick <= replica.snapshotTick) ||
         (replica.ticks.get(type) ?? 0n) > tick) return;
+    if (this.coalesceMirrorTransforms && type === this.transformType) {
+      const previousLane = replica.lastTransformProjected;
+      replica.lastTransformProjected = projected;
+      if (previousLane === !projected && replica.ticks.get(type) === tick) {
+        const previous = replica.components.get(types.transform);
+        if (previous?.length === value.length && previous.every((byte, i) => byte === value[i])) return;
+      }
+    }
     replica.ticks.set(type, tick);
     this.set(entity, type, value, false, events);
   }

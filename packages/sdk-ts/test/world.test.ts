@@ -78,6 +78,40 @@ describe("World", () => {
     }
   });
 
+  it("coalesces only opted-in matching full transforms across lanes", () => {
+    const selected = create(WelcomeSchema, {projectedTransformSource: 8,
+      schemas: {types: [...welcome.schemas!.types, {id: 8, name: "display/1"}]}});
+    const entity = 7n;
+    const pose = create(TransformSchema, {translation: {x: 1}, rotation: {w: 1}, scale: {x: 1,y: 1,z: 1}});
+    const state = (tick: bigint) => create(ServerMessageSchema, {message: {case: "state", value: {tick, values: [
+      {entity, component: {type: 1, value: toBinary(TransformSchema, pose)}},
+    ]}}});
+    const display = (tick: bigint) => create(ServerMessageSchema, {message: {case: "componentChanged", value: {
+      entity, projectsTransform: true, component: {type: 8, value: toBinary(TimedTransformSchema,
+        create(TimedTransformSchema, {tick, complete: true, pose}))},
+    }}});
+    const enter = create(ServerMessageSchema, {message: {case: "entityEnter", value: {entity}}});
+    const world = new World(selected, {coalesceMirrorTransforms: true}), legacy = new World(selected);
+    for (const w of [world,legacy]) { w.apply(enter); w.apply(state(0n)); }
+    expect(world.apply(display(0n))).toEqual([{kind: "changed", entity, typeName: "display/1"}]);
+    expect(legacy.apply(display(0n))).toHaveLength(2);
+    expect(world.apply(display(1n))).toHaveLength(2);
+    expect(world.apply(state(1n))).toHaveLength(0);
+    expect(world.apply(state(1n))).toHaveLength(1);
+    pose.rotation!.w = -1;
+    expect(world.apply(display(1n))).toHaveLength(2);
+    pose.scale!.x = 2;
+    expect(world.apply(state(1n))).toHaveLength(1);
+    world.apply(create(ServerMessageSchema, {message: {case: "componentChanged",
+      value: {entity, component: {type: 1, value: toBinary(TransformSchema, pose)}}}}));
+    expect(world.apply(display(1n))).toHaveLength(2);
+    world.apply(enter);
+    expect(world.apply(state(1n))).toHaveLength(1);
+    world.apply(create(ServerMessageSchema, {message: {case: "entityLeave", value: {entity}}}));
+    world.apply(enter);
+    expect(world.apply(display(0n))).toHaveLength(2);
+  });
+
   it("ignores component types it was not told about", () => {
     const world = new World(welcome);
     world.apply(

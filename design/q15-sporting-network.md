@@ -668,3 +668,20 @@ python3 worlds/ville-paris/check-mirror-rescue-s5.py --manifest "$MANIFEST" --ou
   --baseline "$OUT/stock" --server "$OUT/candidate" --readers "$OUT/readers"
 python3 worlds/ville-paris/audit-mirror-rescue-s5.py --campaign "$OUT"
 ```
+
+#### Opt-in coalescing of generic mirror callbacks
+
+A client that subscribes to generic motion can opt into one callback for the second delivery of an identical Transform across the reliable projection and State lanes. Use `World::new(&welcome).with_coalesced_mirror_transforms()` in Rust or `new World(welcome, {coalesceMirrorTransforms: true})` in TypeScript. This local choice requires negotiated projection. It compares the entire encoded Transform, including rotation and scale, at the same entity and tick. A newer stationary tick, an equal-tick correction with different bytes, the reliable sporting component, an ordinary untimed write and a same-lane repeat still take their normal paths. A refreshed snapshot or a fresh admission clears the pairing. Existing constructors keep the original callback contract. Both modes advance the State clock and apply other components in the same envelope. [Rust implementation and regressions](../crates/osage-sdk/src/world.rs) · [TypeScript implementation](../packages/sdk-ts/src/world.ts)
+
+Across the eight rescue observer timelines the option reduced generic callbacks from 1,339 to 895 (444 fewer, 33.2%). It retained all 895 distinct applied ticks. It removed zero callbacks on the eight ordinary projected observers or the eight player sockets. The four target revisions on each of the 24 sockets and all 2,880 measured sporting frame ticks matched. Both replicas produced the same event sequence for other components, including 14,260 non-Transform events on tick-bearing measured messages. The page's actual sporting consumer produced the same selectable tick, generation, geometry and player state at each recorded delivery. A separate presentation check using the existing walker animation code, with the sample's own tick supplied on both lanes, kept the same position, velocity baseline and stride speed at every delivery. These checks run on decoded data without a GPU or network session. They do not measure browser frame times or native rendering.
+
+The second equal notification followed the first by a median of 2.46 ms, p95 of 40.00 ms and maximum of 87.78 ms. Consumers that deliberately count packet arrivals or renew an animation deadline on every callback can therefore observe a difference and should retain the ordinary contract or use a packet-level clock. The option changes neither received bytes nor the time the first usable pose becomes available.
+
+The S5 JSONL records the actual delivery order, tick, XYZ, scores, input sequences and generic `Changed` results. It omits some protobuf fields. The replay sets a common identity orientation and unit scale on both lanes, seeds the measured membership/roles and reconstructs game and acknowledgement fields from the observations. As a separate byte-level control, 12,304 full marked poses and their same-socket pre-filter Transform bytes from the earlier Grenelle corpus passed in **both** arrival orders. SDK tests exercise differing rotations/scales at the same XYZ, normal same-lane duplicates, snapshots and re-admission. The receipt records each S5 JSONL hash and the descriptor digest. [Offline consumer replay](../worlds/ville-paris/check-mirror-notifications.mjs)
+
+From the root, build the TypeScript SDK and pass the Paris descriptor set containing `paris.v1.TagDisplay`. For the recorded run, `OUT` is `bench/out/agent-roadmap/grenelle-mirror-rescue-wt` and `WITNESS` is `bench/out/agent-roadmap/grenelle-projected-mirrors/witness/all`.
+
+```sh
+npm run build --workspace @osage/sdk
+node worlds/ville-paris/check-mirror-notifications.mjs "$OUT" "$WITNESS" "$PARIS_DESCRIPTOR" "$OUT/notifications.json"
+```
