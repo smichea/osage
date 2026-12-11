@@ -104,15 +104,16 @@ def managed(stack, log, *args, **kwargs):
     return proc
 
 
-def start_browser(stack, args, tmp, profile):
+def start_browser(stack, args, tmp, profile, extra_args=()):
     chrome = managed(stack, args.output / f"chrome-{profile}.log", args.browser,
                      "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
                      "--disable-background-networking", "--no-first-run",
                      "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
                      "--window-size=640,480", f"--remote-debugging-port={DEBUG}",
                      "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / profile}",
-                     "about:blank")
+                     *extra_args, "about:blank")
     wait_http(DEBUGGER + "/json/version", chrome)
+    return chrome
 
 
 def handshake_samples():
