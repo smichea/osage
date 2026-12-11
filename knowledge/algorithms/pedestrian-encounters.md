@@ -69,3 +69,23 @@ The closest-approach calculation applies to any two constant-velocity discs. A d
 
 [^orca]: [Optimal Reciprocal Collision Avoidance](https://gamma-web.iacs.umd.edu/ORCA/), University of North Carolina.
 [^crowd]: [DetourCrowd class reference](https://recastnav.com/classdtCrowd.html), Recast Navigation.
+
+## Which Grenelle actors reach a reader?
+
+The district preflight runs a public, observer-only WebSocket SDK session against a fixed-walk Paris region built from each hash-verified visit. It reconstructs the earlier quay cohort from its source manifest, route endpoints and S3 receipt. For every admitted passer it records the public ID, appearance seed, content reference and displacement between applied transform samples. A reliable time-sync echo closes a three-second sample. An unknown public entity, missing patrol, repeated appearance seed or stationary passer fails this fixture. The archived crossing receipt supplies the separate, longer traversal result. [Preflight](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-district-population.py) · [Live SDK reader](https://github.com/smichea/osage/blob/main/worlds/paris/server/examples/district_population.rs)
+
+| Visit (SHA-256 prefix) | Declared patrols | Moving public passers | Other public entities | Vehicle / animal actors |
+| --- | ---: | ---: | --- | ---: |
+| S4 bridge, `27dcb01d` | 0 | 0 | world, door | 0 / 0 |
+| Bridge-to-quay control, `2e338cb7` from `c255457c` | 32 | 32 | world, door | 0 / 0 |
+
+The quay receipt records 32 crossings on its supported control route. The mapped junction admitted zero. All 32 replicated walkers carry `osage:builtin/avatar` and distinct `paris.walker/1.look` seeds. The Paris native client uses that seed to select an `osage_humans::Human` and applies remote poses. The two installed Quaternius body files each contain three meshes and one skin. Their animation library contains 43 clips including walk and jog. The preflight verifies these glTFs, their referenced buffers and images against the two CC0 source archives in the asset manifest. The sporting page currently draws its displayed players with capsule geometry. Rendering those 32 autonomous walkers with their actual assets in that viewport remains to be measured. [Native walker binding](https://github.com/smichea/osage/blob/main/worlds/paris/native/src/net.rs) · [Sporting page](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/tag-view.js)
+
+The moving bonnet and articulated quadruped fixtures exercise contact physics separately. Neither supplies a model, district route or replicated actor for these visits. The S3 target still requires 128 pedestrian, 32 vehicle and 12 animal actors, with 32 pedestrians and eight vehicles passing the mapped junction. [S3 scene](https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md) · [Bonnet fixture](https://github.com/smichea/osage/blob/main/worlds/ville-paris/fixtures/bonnet.json) · [Quadruped fixture](https://github.com/smichea/osage/blob/main/tools/object-convert/fixtures/make_quadruped.py)
+
+```sh
+cargo build --offline -p osage-paris-server --example district_population
+python3 worlds/ville-paris/check-district-population.py \
+  target/debug/examples/district_population "$SPORT_MANIFEST" "$CONTROL_SOURCE_MANIFEST" \
+  "$JUNCTION_RECEIPT" assets > district-population.json
+```
