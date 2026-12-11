@@ -7,13 +7,15 @@ import assert from 'node:assert/strict';
 import {readFile,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {dropFirstActionResult} from './door-receipt-fault.mjs';
 import {openTab} from './browser-tab.mjs';
 import {trackTransport,rejoinWhileHeld,verifyReturn} from './door-rejoin.mjs';
 import {installPixelProbe,frameDoor,capturePixels,comparePixels} from './door-framebuffer.mjs';
 
 const [debug,site,regionA,regionB,transport,out]=process.argv.slice(2);
 const [ticketA,ticketB,ticketNew]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
-const rejoin=process.env.OSAGE_DOOR_REJOIN==='1';
+const lostReceipt=process.env.OSAGE_DOOR_REJOIN==='lost';
+const rejoin=lostReceipt || process.env.OSAGE_DOOR_REJOIN==='1';
 const pixelSettings=process.env.OSAGE_DOOR_PIXELS&&JSON.parse(process.env.OSAGE_DOOR_PIXELS);
 async function save(name,value) {
   const path=join(out,name);
@@ -31,10 +33,15 @@ async function barrier(name) {
 }
 
 async function inspect() {
-  const {Session,World}=await import('@osage/sdk');
-  const {createFileRegistry,fromBinary}=await import('@bufbuild/protobuf');
+  const {Session,World,v0}=await import('@osage/sdk');
+  const {create,createFileRegistry,fromBinary,toBinary}=await import('@bufbuild/protobuf');
   const THREE=await import('three');
-  const p=window.doorTrial={sessions:[],poses:{},moving:[],sent:[],answers:[],trusted:[],frames:0};
+  const p=window.doorTrial={sessions:[],poses:{},moving:[],sent:[],answers:[],discarded:[],trusted:[],frames:0};
+  p.receipt=row=>{
+    const state=row.status===1 && fromBinary(schemas.getMessage('paris.v1.DoorState'),row.result);
+    return {id:String(row.requestId),status:row.status,reason:row.reason,revision:state&&String(state.revision),
+      open:state&&state.open,bytes:Array.from(toBinary(v0.ActionResultSchema,row))};
+  };
   const subscribe=Session.prototype.onMessage, send=Session.prototype.send, sendIntent=Session.prototype.sendIntent;
   let active,schemas,world;
   Session.prototype.onMessage=function(receiver) {
@@ -57,18 +64,15 @@ async function inspect() {
           if(pose)p.poses[String(e.entity)]={applied:String(pose.applied),x:pose.x,y:pose.y,z:pose.z};
         }
       }
-      if(m.case==='actionResult') {
-        const state=m.value.status===1 && fromBinary(schemas.getMessage('paris.v1.DoorState'),m.value.result);
-        p.answers.push({id:String(m.value.requestId),status:m.value.status,reason:m.value.reason,revision:state&&String(state.revision),open:state&&state.open});
-      }
+      if(m.case==='actionResult')p.answers.push(p.receipt(m.value));
       return receiver(packet);
     });
   };
   Session.prototype.send=function(m) {
     if(m.case==='actionRequest') {
       const args=fromBinary(schemas.getMessage('paris.v1.DoorSet'),m.value.arguments);
-      p.sent.push({id:String(m.value.requestId),target:String(m.value.target),action:m.value.action,
-        open:args.open,expectedRevision:String(args.expectedRevision),expectedOwnerEpoch:String(args.expectedOwnerEpoch)});
+      p.sent.push({id:String(m.value.requestId),target:String(m.value.target),action:m.value.action,incarnation:args.incarnation,
+        bytes:Array.from(toBinary(v0.ActionRequestSchema,create(v0.ActionRequestSchema,m.value))),open:args.open,expectedRevision:String(args.expectedRevision),expectedOwnerEpoch:String(args.expectedOwnerEpoch)});
     }
     return send.apply(this,arguments);
   };
@@ -118,7 +122,7 @@ async function open(gateway,credential,options={}) {
 async function snapshot(tab) {
   return tab.evaluate(`(()=>{const detail=document.querySelector('#door-status'),button=document.querySelector('#door-action'),p=doorTrial;
     return {state:{...detail.dataset},text:detail.textContent,button:{enabled:!button.disabled,label:button.textContent},
-      angle:p.angle,frames:p.frames,actor:p.actor,poses:p.poses,sessions:p.sessions,sent:p.sent,answers:p.answers,moving:p.moving,trusted:p.trusted};})()`);
+      angle:p.angle,frames:p.frames,actor:p.actor,poses:p.poses,sessions:p.sessions,sent:p.sent,answers:p.answers,discarded:p.discarded,moving:p.moving,trusted:p.trusted};})()`);
 }
 async function fresh(tab) {
   await tab.call('Page.bringToFront');
@@ -161,28 +165,42 @@ try {
     await a.call('Input.dispatchKeyEvent',{type:'keyDown',...key});
     await a.waitFor('doorTrial.moving.length>0');
   } finally {await a.call('Input.dispatchKeyEvent',{type:'keyUp',...key});}
+  if(lostReceipt)await b.evaluate(`(async()=>{
+    const {Session}=await import('@osage/sdk');
+    (${dropFirstActionResult.toString()})(Session,r=>r.status===1 && String(r.requestId)===doorTrial.sent[0]?.id,
+      (_session,r)=>doorTrial.discarded.push(doorTrial.receipt(r)));
+  })()`);
   await click(b);
-  await b.waitFor('doorTrial.answers.length>0');
+  await b.waitFor(lostReceipt?'doorTrial.discarded.length===1':'doorTrial.answers.length>0');
   const writer=await fresh(b), reader=await fresh(observer), traveller=await snapshot(a);
   await save('page-during-evidence.json',{held,baseline,writer,reader,traveller});
   assert.equal(writer.sent.length,1);assert.equal(writer.sent[0].action,'paris.door.set/1');
   assert.equal(writer.sent[0].target,writer.state.entity);assert.equal(writer.sent[0].expectedRevision,'0');
-  assert.equal(writer.answers.length,1);assert.equal(writer.answers[0].id,writer.sent[0].id);
-  assert.equal(writer.answers[0].status,1);assert.equal(writer.answers[0].revision,'1');assert.equal(writer.answers[0].open,true);
-  assert.equal(writer.state.receiptRevision,'1');assert.equal(writer.state.pending,'false');assert.equal(writer.state.sceneBehind,'true');
-  assert.equal(writer.button.enabled,true);assert.equal(writer.button.label,'Fermer la porte');
+  const observed=lostReceipt?writer.discarded:writer.answers;
+  assert.equal(observed.length,1);assert.equal(observed[0].id,writer.sent[0].id);
+  assert.equal(observed[0].status,1);assert.equal(observed[0].revision,'1');assert.equal(observed[0].open,true);
+  if(lostReceipt) {
+    assert.equal(writer.answers.length,0);
+    assert.equal(writer.state.receiptRevision,'');assert.equal(writer.state.pending,'true');
+    assert.equal(writer.button.enabled,false);
+    await save('page-lost.json',{request:writer.sent[0],discarded:observed[0],state:writer.state});
+    await barrier('loss-verified');
+  } else {
+    assert.equal(writer.state.receiptRevision,'1');assert.equal(writer.state.pending,'false');assert.equal(writer.state.sceneBehind,'true');
+    assert.equal(writer.button.enabled,true);assert.equal(writer.button.label,'Fermer la porte');
+  }
   assert(writer.trusted.some(e=>e.event==='click'&&e.trusted));assert.equal(reader.state.receiptRevision,'');
   for(const s of [writer,reader]){assert.equal(s.state.revision,'0');assert.equal(s.state.open,'false');assert.equal(s.angle,0);}
   assert.deepEqual(traveller.poses[actor],baseline);
   assert(traveller.trusted.some(e=>e.event==='keydown'&&e.trusted&&e.code==='ArrowUp'));
   const movement=traveller.moving[0];assert.equal(movement.actor,actor);assert(BigInt(movement.moved)>BigInt(baseline.applied));
   const heldPixels=pixelSettings&&await capturePixels(b,out,'held');
-  const rejoined=rejoin && await rejoinWhileHeld({b,regionB,transport,ticket:ticketB,ticketNew,writer,open,snapshot,save});
+  const rejoined=rejoin && await rejoinWhileHeld({b,regionB,transport,ticket:ticketB,ticketNew,writer,open,snapshot,save,lostReceipt});
   await save('page-during.json',{actor,held,writer,reader,traveller});
   await barrier('resumed');
   await a.call('Page.bringToFront');
   await a.waitFor('BigInt(doorTrial.poses['+JSON.stringify(actor)+']?.applied??0)>=BigInt('+JSON.stringify(movement.moved)+') && Math.hypot(doorTrial.poses['+JSON.stringify(actor)+'].x-('+JSON.stringify(baseline.x)+'),doorTrial.poses['+JSON.stringify(actor)+'].z-('+JSON.stringify(baseline.z)+'))>0.005');
-  const reconnection=rejoin && await verifyReturn({b,...rejoined,writer,snapshot,save});
+  const reconnection=rejoin && await verifyReturn({b,...rejoined,writer,snapshot,save,lostReceipt,click});
   const after=[];
   for(const tab of tabs) {
     await tab.waitFor("document.querySelector('#door-status').dataset.revision==='1'");
@@ -196,7 +214,7 @@ try {
     assert(Math.abs(after[i].angle)>0.1);assert.equal(after[i].angle,after[0].angle);
     assert.equal(after[i].state.sceneBehind,'false');
   }
-  assert.equal(after[1].sent.length,rejoin?0:1);
+  assert.equal(after[1].sent.length,rejoin&&!lostReceipt?0:1);
   if(pixelSettings) {
     const openedPixels=await capturePixels(b,out,'after');
     await save('pixels.json',{framing,...comparePixels(closedPixels,heldPixels,openedPixels)});

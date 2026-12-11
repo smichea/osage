@@ -21,16 +21,23 @@ function journal(gateway,principal,manifest) {
 }
 
 export async function rejoinWhileHeld(options) {
-  const {b,regionB,transport,ticket,ticketNew,writer,open,snapshot,save}=options;
+  const {b,regionB,transport,ticket,ticketNew,writer,open,snapshot,save,lostReceipt}=options;
   const fields=[new URL(regionB).href,writer.sessions[0].principal,writer.state.manifest];
   const stored=()=>b.evaluate('('+journal.toString()+')(...'+JSON.stringify(fields)+')');
   const original=await stored();
-  assert.equal(original.pending,null);
-  const request=writer.sent[0],result=writer.answers[0];
+  const request=writer.sent[0],result=lostReceipt?writer.discarded[0]:writer.answers[0];
   assert.equal(original.sequence,request.id);
-  assert.equal(original.confirmation.entity,request.target);
-  assert.equal(original.confirmation.revision,result.revision);
-  assert.equal(original.confirmation.open,result.open);
+  if(lostReceipt) {
+    assert.equal(original.confirmation??null,null);
+    assert.equal(original.incarnation,request.incarnation);
+    assert.deepEqual(original.pending,{entity:request.target,open:true,expectedRevision:request.expectedRevision,
+      expectedOwnerEpoch:request.expectedOwnerEpoch});
+  } else {
+    assert.equal(original.pending,null);
+    assert.equal(original.confirmation.entity,request.target);
+    assert.equal(original.confirmation.revision,result.revision);
+    assert.equal(original.confirmation.open,result.open);
+  }
   const start=performance.now();
   await b.evaluate('doorConnection.close()');
   await b.waitFor('doorTrial.sessions[0].closed');
@@ -55,6 +62,7 @@ export async function rejoinWhileHeld(options) {
     if(!image.state.entity)assert(!image.button.enabled,'no action before the initial scene');
   }
   for(const [image,principal] of [[returning,'browser-writer'],[firstVisit,'browser-new']]) {
+    if(lostReceipt)assert.equal(image.sessions.length,1,'return and new admission receive Welcome during the lock');
     assert(image.sessions.length<=1);
     if(image.sessions.length) {
       assert.equal(image.sessions[0].principal,principal);
@@ -68,7 +76,7 @@ export async function rejoinWhileHeld(options) {
   return {newcomer,original,stored,during};
 }
 
-export async function verifyReturn({b,newcomer,original,stored,during,writer,snapshot,save}) {
+export async function verifyReturn({b,newcomer,original,stored,during,writer,snapshot,save,lostReceipt,click}) {
   const views=[];
   for(const tab of [b,newcomer]) {
     await tab.waitFor("doorTrial.frames>0 && document.querySelector('#door-status').dataset.revision==='1'");
@@ -87,18 +95,38 @@ export async function verifyReturn({b,newcomer,original,stored,during,writer,sna
     assert.equal(view.state.open,'true');
     assert.equal(view.state.revision,'1');
     assert.equal(view.state.sceneBehind,'false');
-    assert.equal(view.state.pending,'false');
+    assert.equal(view.state.pending,lostReceipt && principal==='browser-writer'?'true':'false');
     assert(view.button.enabled && !view.text.includes('Lecture seule'),'an admitted writer is writable after its scene arrives');
   }
   assert.notEqual(fresh.sessions[0].session,returned.sessions[0].session);
-  assert.equal(returned.state.receiptRevision,original.confirmation.revision);
-  assert.equal(returned.state.receiptOpen,String(original.confirmation.open));
-  assert(returned.text.includes('Reçu · révision 1'));
   assert.equal(fresh.state.receiptRevision,'');
   assert(!fresh.text.includes('Reçu'));
   assert.deepEqual(await stored(),original);
-  const outcome={returned,fresh,oldSession:during.old.session,soleSubmittedRequest:writer.sent[0],
-    originalWireReceipt:writer.answers[0],restoredReceipt:original.confirmation};
+  let recovered=returned;
+  if(lostReceipt) {
+    assert.equal(returned.state.receiptRevision,'');
+    assert.match(returned.button.label,/Vérifier/);
+    await save('before-replay.json',{returned,pending:original.pending});
+    await click(b);
+    await b.waitFor("doorTrial.answers.length===1 && document.querySelector('#door-status').dataset.pending==='false'");
+    recovered=await snapshot(b);
+    assert.equal(recovered.sent.length,1);
+    assert.deepEqual(recovered.sent[0],writer.sent[0]);
+    assert.deepEqual(recovered.answers,[writer.discarded[0]]);
+    assert(recovered.trusted.some(e=>e.event==='click' && e.trusted));
+  }
+  const finalJournal=await stored();
+  assert.equal(finalJournal.sequence,original.sequence);
+  assert.equal(finalJournal.incarnation,original.incarnation);
+  assert.equal(finalJournal.pending,null);
+  assert.equal(finalJournal.confirmation.entity,writer.sent[0].target);
+  assert.equal(recovered.state.receiptRevision,finalJournal.confirmation.revision);
+  assert.equal(recovered.state.receiptOpen,String(finalJournal.confirmation.open));
+  assert(recovered.text.includes('Reçu · révision 1'));
+  if(!lostReceipt)assert.deepEqual(finalJournal,original);
+  const outcome={returned:recovered,fresh,oldSession:during.old.session,originalRequest:writer.sent[0],
+    originalWireReceipt:(lostReceipt?writer.discarded:writer.answers)[0],restoredReceipt:finalJournal.confirmation};
+  if(!lostReceipt)outcome.soleSubmittedRequest=writer.sent[0];
   await save('rejoin-after.json',outcome);
   return outcome;
 }

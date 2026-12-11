@@ -129,7 +129,7 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
     HOST['start_browser'](stack, SimpleNamespace(output=out, browser=args.browser), tmp, transport, [
         '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'])
     page_env = {**os.environ, 'OSAGE_TAG_CREDENTIALS': json.dumps(credentials)}
-    if args.rejoin: page_env['OSAGE_DOOR_REJOIN']='1'
+    if args.rejoin or args.lost_receipt: page_env['OSAGE_DOOR_REJOIN']='lost' if args.lost_receipt else '1'
     if args.pixels:
         entry=read(args.manifest)['files']
         root=args.manifest.parent.parent
@@ -176,6 +176,19 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         report.update(fd=fd, kernel_inode=key, fdinfo=LOCK['read_proc'](pids['A'], 'fdinfo/'+fd),
                       initial_locks=LOCK['proc_locks'](key), frozen=baseline)
         write(out/'held',baseline)
+        if args.lost_receipt:
+            wait(lambda: (out/'page-lost.json').exists() or node.poll() is not None, 'first OK discarded', 45)
+            loss=read(out/'page-lost.json')
+            saved=door.read_bytes()
+            stat=door.stat()
+            saved_identity=(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns)
+            report['door_file_before_disconnect']=saved_identity
+            record=json.loads(saved)['door']
+            assert record['revision']==1 and record['open']
+            outcomes=record['writers']['browser-writer'][loss['request']['incarnation']]
+            assert len(outcomes)==1 and outcomes[0]['sequence']==int(loss['request']['id']) and outcomes[0]['accepted']
+            (out/'door-before-disconnect.json').write_bytes(saved)
+            write(out/'loss-verified',dict(revision=1))
         wait(lambda: (out/'page-during.json').exists() or node.poll() is not None, 'response and page while A held', 90)
         observation = read(out/'page-during.json')
         assert LOCK['state'](pids['A']) == 'T' and LOCK['state'](pids['B']) != 'T'
@@ -199,11 +212,17 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         write(out/'resumed',dict(tick=clock.tick))
         clock.drive(node,out/'page-after.json',90)
         report['page_after']=read(out/'page-after.json')
-        if args.rejoin:
+        if args.rejoin or args.lost_receipt:
             report['rejoin_held']=read(out/'rejoin-held.json')
             report['rejoin_after']=read(out/'rejoin-after.json')
-            assert read(door)==read(out/'door-during.json'), 'rejoin changed the durable door journal'
-            (out/'door-after.json').write_bytes(door.read_bytes())
+            final_door=door.read_bytes()
+            assert final_door==(out/'door-during.json').read_bytes(), 'rejoin changed the durable door journal'
+            if args.lost_receipt:
+                assert final_door==(out/'door-before-disconnect.json').read_bytes(), 'retry mutated the committed operation'
+                stat=door.stat()
+                report['door_file_after_replay']=(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns)
+                assert report['door_file_after_replay']==saved_identity, 'door file rewritten even though contents match'
+            (out/'door-after.json').write_bytes(final_door)
         if args.pixels: report['pixels']=read(out/'pixels.json')
         assert node.wait(timeout=10)==0
         LOCK['snapshot'](out/'recovered',clock.journal)
@@ -224,6 +243,7 @@ def main():
         parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--transport',choices=['websocket','webtransport'],required=True)
     variant=parser.add_mutually_exclusive_group()
+    variant.add_argument('--lost-receipt', action='store_true', help='Drop the committed OK before SDK delivery and confirm exact explicit retry after rejoin')
     variant.add_argument('--rejoin', action='store_true', help='Cut and rejoin the writer and admit a fresh visitor under the same lock')
     variant.add_argument('--pixels', action='store_true', help='Walk the writer onto the bridge and prove visible pixels by paired door-leaf ablation')
     parser.add_argument('--browser',default=shutil.which('chromium'))
@@ -247,10 +267,10 @@ def main():
                 env={**os.environ,'OSAGE_VISIT_BUILT_ROOT':str(args.sdk_root)})
         HOST['wait_http'](SITE+'/osage-sdk/index.js',host)
         credentials=[subprocess.check_output([args.issuer,who,'A1','osage-paris','60'],text=True).strip()
-                     for who in ['browser-traveller','browser-writer']+(['browser-new'] if args.rejoin else [])]
+                     for who in ['browser-traveller','browser-writer']+(['browser-new'] if args.rejoin or args.lost_receipt else [])]
         write(args.out/'inputs.json',dict(manifest=digest(args.manifest),server=digest(args.server),
             sdk=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),hook=digest(hook),
-            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs']},
+            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs','door-rejoin.mjs','door-receipt-fault.mjs']},
             network='isolated loopback',browser=subprocess.check_output([args.browser,'--version'],text=True).strip()))
         cell(args,stack,tmp,args.out,args.transport,hook,credentials)
 

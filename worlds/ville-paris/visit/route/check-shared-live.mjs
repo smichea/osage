@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {summarizeWalk, assertSupportedWalk} from './walk-trace.mjs';
 import {openTab} from './browser-tab.mjs';
+import {dropFirstActionResult} from './door-receipt-fault.mjs';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -28,7 +29,6 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     async function instrument(dropReceipt) {
       await evaluate(`(async () => {
       const {Session} = await import('@osage/sdk');
-      const deliver = Session.prototype.deliver;
       window.receiptAudit = {dropped:0, sends:0};
       const send = Session.prototype.send;
       Session.prototype.send = function(msg) {
@@ -38,14 +38,10 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
         }
         return send.call(this,msg);
       };
-      Session.prototype.deliver = function(envelope) {
-        if (${dropReceipt} && envelope.message.case === 'actionResult' && !window.receiptAudit.dropped) {
-          window.receiptAudit.dropped++;
-          this.close();
-          return;
-        }
-        return deliver.call(this,envelope);
-      };
+      if (${dropReceipt}) (${dropFirstActionResult.toString()})(Session, () => true, session => {
+        window.receiptAudit.dropped++;
+        session.close();
+      });
       })()`);
     }
     await instrument(true);

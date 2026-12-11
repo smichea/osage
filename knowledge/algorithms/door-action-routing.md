@@ -10,7 +10,7 @@ sources:
   - id: q16
     title: Q16 — Two regions with a single writer per object
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T14:13:24Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T14:23:12Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -56,6 +56,8 @@ Two players on A reuse a request number while B owns the door. Distinct replies 
 Three Chromium visit pages also exercise the writer's receipt ahead of its replicated hinge during a real suspension of the walker lock holder. Both transports check the rendered hinge, the unchanged confirmed walker pose and the same socket's fresh movement after recovery. A player who walks onto the Grenelle bridge can see the delay directly. The door-leaf mask in its composed Chromium view remains closed through the acknowledgement. The WebSocket and WebTransport framebuffer masks change on 141 and 140 silhouette pixels respectively after replication resumes, against the same ablated background. [Browser stopped-owner trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-stopped-door.md)
 
 In the same-tab rejoin trial, a returning writer and a newly admitted player on B both receive a new Welcome while the walker is blocked. Their first door snapshots wait for the world tick. The returning tab restores its saved receipt after validating the principal, manifest and entity. All four public views converge on revision 1 with exactly one durable write. [Rejoin evidence](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-stopped-door.md#a-new-session-before-the-scene-catches-up)
+
+If the writer loses the OK after the durable commit, its original pending action survives a fresh document in the same tab. On Grenelle, a trusted click after scene recovery replayed the same 84-byte request and returned the original 30-byte result over both WebSocket and WebTransport. The on-disk journal retained one mutation and the same file identity through replay. [Lost-OK evidence](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-stopped-door.md#losing-a-committed-ok-before-application-delivery)
 
 # Reuse
 
