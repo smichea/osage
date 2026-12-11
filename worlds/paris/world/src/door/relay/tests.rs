@@ -64,6 +64,7 @@ fn independent_connections_carry_each_gateway_identity_and_return_to_its_origina
     let origin = Relay::bind(&journal, "west").unwrap();
     let owner = Relay::bind(&journal, "east").unwrap();
     assert!(Relay::bind(&journal, "east").is_err());
+    let other_world = Relay::bind(&folder.0.join("other-door"), "east").unwrap();
 
     // One incomplete prefix stays in its own connection while the other requests finish.
     let mut stalled = StdStream::connect(address(&origin.0.directory, &journal, "east").unwrap()).unwrap();
@@ -88,12 +89,17 @@ fn independent_connections_carry_each_gateway_identity_and_return_to_its_origina
             ..Default::default()
         });
     }
+    let mut sessions = Vec::new();
     for _ in 0..2 {
         let response = await_value(|| origin.completed());
+        sessions.push(response.session);
         assert_eq!(response.result.request_id, 9);
         assert_eq!(response.result.status(), ActionStatus::Rejected);
         assert_eq!(response.result.reason, format!("authenticated-{}", response.session));
     }
+    sessions.sort();
+    assert_eq!(sessions, [17, 18]);
+    assert!(other_world.incoming().is_none());
     drop(stalled);
     drop(owner);
     let _replacement = Relay::bind(&journal, "east").unwrap();
@@ -118,6 +124,22 @@ fn oversized_requests_and_undrained_replies_bound_the_origin_queue() {
     }
     relay.forward("offline", BINDING, &action(100)).unwrap();
     assert_eq!(await_value(|| relay.completed()).session, 100);
+}
+
+#[test]
+fn the_origin_expires_a_request_while_the_owner_still_holds_its_reply() {
+    let folder = Folder::new();
+    let journal = folder.0.join("door");
+    let origin = Relay::bind(&journal, "west").unwrap();
+    let owner = Relay::bind(&journal, "east").unwrap();
+    origin.forward("east", BINDING, &action(17)).unwrap();
+    let pending = await_value(|| owner.incoming());
+    let (expired, _slot) = origin.0.completed.recv_timeout(DEADLINE + Duration::from_secs(3)).unwrap();
+    assert_eq!(expired.session, 17);
+    assert_eq!(expired.result.request_id, 9);
+    assert_eq!(expired.result.status(), ActionStatus::Unknown);
+    pending.reply.send(ActionResult { request_id: 9, status: ActionStatus::Ok.into(), ..Default::default() });
+    assert!(origin.completed().is_none());
 }
 
 #[test]
