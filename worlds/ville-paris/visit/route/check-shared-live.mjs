@@ -9,7 +9,7 @@ import {openTab} from './browser-tab.mjs';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-const [debug, site, gateway, selected] = process.argv.slice(2);
+const [debug, site, gateway, selected, contentOrigin = site] = process.argv.slice(2);
 const credential = process.env.OSAGE_VISIT_CREDENTIAL;
 if (!credential || !debug || !site || !gateway) throw Error('Supply CDP_BASE, VISIT_BASE, GATEWAY and OSAGE_VISIT_CREDENTIAL.');
 for (const transport of selected ? [selected] : ['websocket','webtransport']) {
@@ -55,7 +55,11 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     await waitFor("window.routeAudit && !document.querySelector('#door-action').disabled");
     await evaluate('routeAudit.ready()');
     const joinMs = Math.round(performance.now()-start);
-    const assetBytes = await evaluate("performance.getEntriesByType('resource').filter(e=>/\\/(manifests|objects)\\//.test(e.name)).reduce((n,e)=>n+e.transferSize,0)");
+    const assets = await evaluate(`performance.getEntriesByType('resource')
+      .filter(e=>['manifests','objects'].includes(new URL(e.name).pathname.split('/').at(-2)))
+      .map(e=>({origin:new URL(e.name).origin, bytes:e.transferSize}))`);
+    assert(assets.length > 0 && assets.every(e => e.origin === new URL(contentOrigin).origin));
+    const assetBytes = assets.reduce((sum, entry) => sum + entry.bytes, 0);
     const info = () => evaluate("({...document.querySelector('#door-status').dataset,status:document.querySelector('#door-status').textContent})");
     const before = await info();
     assert.equal(before.object,'grenelle-door');
@@ -97,7 +101,26 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
       const {data} = await call('Page.captureScreenshot', {format:'png'});
       await writeFile(join(process.env.OSAGE_VISIT_CAPTURE_DIR,transport+'-confirmed.png'), Buffer.from(data,'base64'));
     }
-    console.log(JSON.stringify({transport,cache,reloaded,joinMs,assetBytes,before,after,confirmed,routeResult,walk}));
+    let deniedReads;
+    if (cache === 'warm' && new URL(contentOrigin).origin !== new URL(site).origin) {
+      const unreadable = url => `fetch(${JSON.stringify(url)}, {credentials:'omit'}).then(()=>false,e=>e.name === 'TypeError')`;
+      const alternate = new URL('/door.json',site);
+      alternate.hostname = 'localhost';
+      const other = await openTab(debug);
+      try {
+        await other.call('Page.navigate',{url:alternate.href});
+        await other.waitFor('location.href === '+JSON.stringify(alternate.href));
+        assert(await other.evaluate("fetch('/door.json').then(r=>r.ok)"));
+        deniedReads = {
+          state:await evaluate(unreadable(contentOrigin+'/state')),
+          manifestFromOtherOrigin:await other.evaluate(unreadable(contentOrigin+'/manifests/'+confirmed.manifest+'.json')),
+        };
+        assert(deniedReads.state && deniedReads.manifestFromOtherOrigin);
+      } finally {
+        await other.close();
+      }
+    }
+    console.log(JSON.stringify({transport,cache,reloaded,joinMs,assetBytes,assetOrigin:assets[0].origin,assetRequests:assets.length,deniedReads,before,after,confirmed,routeResult,walk}));
   } finally {
     await close();
   }

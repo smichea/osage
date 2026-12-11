@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 import visit_bundle
@@ -175,8 +175,19 @@ class VisitBundle(unittest.TestCase):
                     with urlopen(base + path.relative_to(output).as_posix()) as response:
                         manifest = json.load(response)
                         self.assertIn("immutable", response.headers["Cache-Control"])
+                        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
+                    reader = "https://visit.example.org"
+                    server.content_reader_origin = reader
+                    with urlopen(Request(base + path.relative_to(output).as_posix(),
+                                         headers={"Origin": "https://elsewhere.example.org"})) as response:
+                        self.assertEqual(response.headers["Access-Control-Allow-Origin"], reader)
+                        self.assertEqual(response.headers["Timing-Allow-Origin"], reader)
+                    with urlopen(Request(base + "door.json", headers={"Origin": reader})) as response:
+                        self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
                     for role, entry in manifest["files"].items():
                         with self.subTest(role=role), urlopen(base + entry["path"]) as response:
+                            self.assertEqual(response.headers["Access-Control-Allow-Origin"], reader)
+                            self.assertIsNone(response.headers.get("Access-Control-Allow-Credentials"))
                             body = response.read()
                             self.assertEqual(len(body), entry["bytes"])
                             self.assertEqual(hashlib.sha256(body).hexdigest(), entry["sha256"])

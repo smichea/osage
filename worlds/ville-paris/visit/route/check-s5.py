@@ -21,11 +21,11 @@ from contextlib import ExitStack
 from urllib.request import urlopen
 
 
-WEB, WS, WT, DEBUG = 8765, 7878, 7879, 9222
+WEB, ASSETS, WS, WT, DEBUG = 8765, 8766, 7878, 7879, 9222
 SITE = f"http://127.0.0.1:{WEB}"
 DEBUGGER = f"http://127.0.0.1:{DEBUG}"
 GATEWAY = f"ws://127.0.0.1:{WS}"
-SERVICES = [("tcp", WEB, 2), ("tcp", WS, 3), ("udp", WT, 4)]
+SERVICES = [("tcp", (WEB, ASSETS), 2), ("tcp", (WS,), 3), ("udp", (WT,), 4)]
 
 
 def run(*args, **kwargs):
@@ -36,18 +36,19 @@ def netem():
     run("ip", "link", "set", "lo", "up")
     run("tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio",
         "bands", "4", "priomap", *(["0"] * 16))
-    for protocol, port, band in SERVICES:
+    for protocol, ports, band in SERVICES:
         settings = []
-        if port == WEB:
+        if WEB in ports:
             settings = ["rate", "20mbit"]
-        if port == WT:
+        if WT in ports:
             settings = ["loss", "random", "2%"]
         run("tc", "qdisc", "add", "dev", "lo", "parent", f"1:{band}", "handle",
             f"{band}0:", "netem", "delay", "40ms", "10ms", *settings, "seed", "42")
-        for direction in ("src_port", "dst_port"):
-            run("tc", "filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip",
-                "pref", str(band + 10), "flower", "ip_proto", protocol, direction, str(port),
-                "classid", f"1:{band}")
+        for port in ports:
+            for direction in ("src_port", "dst_port"):
+                run("tc", "filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip",
+                    "pref", str(band + 10), "flower", "ip_proto", protocol, direction, str(port),
+                    "classid", f"1:{band}")
 
 
 def qdiscs():
@@ -57,9 +58,10 @@ def qdiscs():
 def blackout():
     # Input hook runs after loopback netem so it drops in-flight delayed replies as well.
     filters = ["table inet visit_cut {", "chain cut {", "type filter hook input priority 0; policy accept;"]
-    for protocol, port, _ in SERVICES:
-        for direction in ("sport", "dport"):
-            filters.append(f"{protocol} {direction} {port} counter drop")
+    for protocol, ports, _ in SERVICES:
+        for port in ports:
+            for direction in ("sport", "dport"):
+                filters.append(f"{protocol} {direction} {port} counter drop")
     run("nft", "-f", "-", input="\n".join([*filters, "}", "}"]))
     started = time.monotonic()
     time.sleep(2)
@@ -111,7 +113,7 @@ def handshake_samples():
     return values
 
 
-def trial(args, world_state, credential, transport, cache):
+def trial(args, world_state, credential, transport, cache, content_site):
     log = args.output / f"{transport}-{cache}.log"
     before = json.loads(world_state.read_text())["revision"] if world_state.exists() else 0
     deadline = time.monotonic() + 135
@@ -119,7 +121,7 @@ def trial(args, world_state, credential, transport, cache):
     start_queues = qdiscs()
     with ExitStack() as stack:
         proc = managed(stack, log, "node", args.source / "worlds/ville-paris/visit/route/check-shared-live.mjs",
-                       DEBUGGER, SITE, GATEWAY, transport,
+                       DEBUGGER, SITE, GATEWAY, transport, content_site,
                        env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache})
         while proc.poll() is None:
             if time.monotonic() > deadline:
@@ -194,8 +196,10 @@ def measure(args):
     report["server_binary_sha256"] = file_digest(args.bin_dir / "paris-server")
     report["source_has_local_changes"] = bool(run(
         "git", "-C", args.source, "status", "--porcelain", capture_output=True).stdout)
+    content_site = f"http://127.0.0.1:{ASSETS}" if args.split_content_origin else SITE
     report["scope"] = {
         "route": "cooked Grenelle ground route",
+        "page_origin": SITE, "content_origin": content_site,
         "region_interest": "spatial" if args.spatial_interest else "public",
         "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
         "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
@@ -212,15 +216,21 @@ def measure(args):
                 if args.replace_with.stem == digest:
                     raise ValueError("The replacement must have a distinct content revision")
                 content_dir = revision_store(tmp / "public", (args.manifest, args.replace_with))
-            site_proc = managed(stack, args.output / "site.log", sys.executable,
-                                args.source / "worlds/ville-paris/serve-visit.py",
-                                "--port", str(WEB), "--content-dir", content_dir,
+            http_host = args.source / "worlds/ville-paris/serve-visit.py"
+            site_content = [] if args.split_content_origin else ["--content-dir", content_dir]
+            site_proc = managed(stack, args.output / "site.log", sys.executable, http_host,
+                                "--port", str(WEB), *site_content,
                                 "--state-file", tmp / "http.json")
             wait_http(SITE + "/route.html", site_proc)
+            if args.split_content_origin:
+                assets = managed(stack, args.output / "assets.log", sys.executable, http_host,
+                                 "--port", str(ASSETS), "--content-dir", content_dir,
+                                 "--allow-content-origin", SITE, "--state-file", tmp / "assets-state.json")
+                wait_http(f"{content_site}/manifests/{digest}.json", assets)
             def start_region(manifest, log):
                 server = managed(stack, log, args.bin_dir / "paris-server",
                                  *(["--visit-spatial-interest"] if args.spatial_interest else []),
-                                 "--visit-manifest", manifest, "--content-url", SITE+"/",
+                                 "--visit-manifest", manifest, "--content-url", content_site+"/",
                                  "--visit-door-store", world_state, "--trust-dev-issuer",
                                  "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
                 wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
@@ -262,7 +272,8 @@ def measure(args):
                         marker = tmp / f"{transport}-pending"
                         test_log = args.output / f"{transport}-revision.log"
                         proc = managed(browser_stack, test_log, "node", args.source / "worlds/ville-paris/visit/route/check-revision.mjs",
-                                       DEBUGGER, SITE, GATEWAY, transport, current.stem, replacement.stem, old_visual, marker,
+                                       DEBUGGER, SITE, GATEWAY, transport, current.stem, replacement.stem,
+                                       f"{content_site}/{old_visual}", marker,
                                        env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential})
                         limit = time.monotonic() + 60
                         while not marker.exists():
@@ -294,13 +305,13 @@ def measure(args):
                         entry = json.loads(args.manifest.read_text())["files"]["contact"]
                         for fault in ("delay", "corrupt"):
                             probe = Path(__file__).with_name("check-s5-content.mjs")
-                            result = run("node", probe, DEBUGGER, SITE, GATEWAY, transport, entry["path"],
+                            result = run("node", probe, DEBUGGER, SITE, GATEWAY, transport, f"{content_site}/{entry['path']}",
                                          fault, capture_output=True, timeout=80)
                             report["runs"].append(json.loads(result.stdout))
                             receipt.write_text(json.dumps(report, indent=2) + "\n")
                         continue
                     for cache in ("cold", "warm"):
-                        row = trial(args, world_state, credential, transport, cache)
+                        row = trial(args, world_state, credential, transport, cache, content_site)
                         if row["oracle"]["confirmed"]["manifest"] != digest:
                             raise RuntimeError(f"{transport} {cache} loaded a different manifest")
                         if report["runs"]:
@@ -328,6 +339,7 @@ if __name__ == "__main__":
         parser.add_argument("--"+name, required=True, type=lambda path: Path(path).resolve())
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
+    parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
     mode.add_argument("--replace-with", type=lambda p: Path(p).resolve(), metavar="MANIFEST",

@@ -4,6 +4,7 @@
 """Serve the Bir-Hakeim visit and its shared door on the loopback interface."""
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -48,6 +49,19 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=ut
         ".bin": "application/octet-stream", ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
 
 
+def content_reader_origin(value):
+    if not re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]+)?", value):
+        raise argparse.ArgumentTypeError("Supply one HTTP(S) origin, for example https://visit.example.org")
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    host = f"[{ipaddress.IPv6Address(url.hostname)}]" if ":" in url.hostname else url.hostname
+    suffix = "" if port is None or port == (443 if url.scheme == "https" else 80) else f":{port}"
+    return f"{url.scheme}://{host.lower()}{suffix}"
+
+
 class Door:
     def __init__(self, path):
         self.path = path
@@ -77,11 +91,14 @@ class Door:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send_bytes(self, data, mime, cache_control="no-store"):
+    def send_bytes(self, data, mime, cache_control="no-store", reader_origin=None):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache_control)
+        if reader_origin:
+            self.send_header("Access-Control-Allow-Origin", reader_origin)
+            self.send_header("Timing-Allow-Origin", reader_origin)
         self.end_headers()
         self.wfile.write(data)
 
@@ -94,7 +111,8 @@ class Handler(BaseHTTPRequestHandler):
         if root is not None and re.fullmatch(r"/(?:manifests/[0-9a-f]{64}\.json|objects/[0-9a-f]{64}\.(?:json|glb|bin))", path):
             file = root / path[1:]
             if file.is_file():
-                self.send_bytes(file.read_bytes(), MIME[file.suffix], "public, max-age=31536000, immutable")
+                self.send_bytes(file.read_bytes(), MIME[file.suffix], "public, max-age=31536000, immutable",
+                                getattr(self.server, "content_reader_origin", None))
             else:
                 self.send_error(404)
             return
@@ -137,6 +155,8 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--port", type=int, default=8765)
     args.add_argument("--content-dir", type=Path, help="Serve a bundle made by visit_bundle.py")
+    args.add_argument("--allow-content-origin", type=content_reader_origin, metavar="ORIGIN",
+                      help="Allow this visit page origin to read and time immutable content")
     args.add_argument("--route-dir", type=Path, help="Use a different cooked pedestrian route")
     args.add_argument("--state-file", type=Path,
                       default=WORLD.parents[1] / "bench/out/bir-hakeim-visit/door.json")
@@ -146,6 +166,7 @@ if __name__ == "__main__":
             FILES["/route/data/" + name] = options.route_dir / name
     with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
         server.content_dir = options.content_dir
+        server.content_reader_origin = options.allow_content_origin
         server.door = Door(options.state_file)
         print(f"Bir-Hakeim visit at http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()
