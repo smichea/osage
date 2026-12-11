@@ -228,8 +228,11 @@ def measure(args):
         report["tag_probe_sha256"] = file_digest(Path(__file__).with_name("check-tag-live.mjs"))
     if args.prediction or args.prediction_baseline:
         route = args.source / "worlds/ville-paris/visit/route"
+        report["scope"]["walk_worker"] = args.walk_worker
+        if args.walk_worker:
+            report["worker_bundle_sha256"] = file_digest(args.source / "bench/out/walk-worker/check-worker.bundle.js")
         report["route_sources_sha256"] = {
-            name: file_digest(route / name) for name in ("client.js", "walker.js", "shared.js", "prediction.js")
+            name: file_digest(route / name) for name in ("client.js", "walker.js", "shared.js", "prediction.js", "walk-thread.js", "walk-worker.js", "check-worker-entry.js")
             if (route / name).is_file()}
         report["walking_probe_sha256"] = file_digest(Path(__file__).with_name("check-prediction.mjs"))
         report["scope"]["walking"] = "trusted key events on the ordinary route; server and browser clocks on one host"
@@ -327,6 +330,8 @@ def measure(args):
                         proc = managed(browser_stack, log, "node", Path(__file__).with_name("check-prediction.mjs"),
                                        DEBUGGER, SITE, GATEWAY, transport, digest, marker, samples,
                                        "baseline" if args.prediction_baseline else walking,
+                                       *(["--worker"] if args.walk_worker else []),
+                                       *(["--worker-checks"] if args.worker_checks or args.walk_worker else []),
                                        *(["--start-stop"] if args.walk_start_stop else []),
                                        *(["--confirmed-idle"] if args.confirmed_idle else []),
                                        *(["--deadline-clock"] if args.deadline_clock else []),
@@ -426,6 +431,8 @@ if __name__ == "__main__":
     parser.add_argument("--absolute-region-deadlines", action="store_true",
                         help="Use the experimental absolute region clock with fixed walking")
     parser.add_argument("--deadline-clock", action="store_true", help="try a phase-corrected 60 Hz input timer")
+    parser.add_argument("--walk-worker", action="store_true", help="Exercise the worker-owned session and capsule on the shared route")
+    parser.add_argument("--worker-checks", action="store_true", help="Add the stall and visibility control to the ordinary producer")
     parser.add_argument("--long-walk", action="store_true", help="measure two eight-second walks before the cut")
     parser.add_argument("--walk-start-stop", action="store_true", help="exercise an intermediate stop and restart in the live prediction trial")
     parser.add_argument("--confirmed-idle", action="store_true", help="try suppression of stable acknowledged neutral inputs in the browser")
@@ -453,7 +460,7 @@ if __name__ == "__main__":
             parser.error("--deadline-clock needs the experimental browser source (commit 16cd4f3) in --source")
     if args.long_walk and not args.walk_start_stop:
         parser.error("--long-walk requires --walk-start-stop")
-    if (args.deadline_clock or args.sustained_recovery or args.walk_start_stop or args.confirmed_idle) and not args.prediction:
+    if (args.walk_worker or args.worker_checks or args.deadline_clock or args.sustained_recovery or args.walk_start_stop or args.confirmed_idle) and not args.prediction:
         parser.error("the walk timing options require --prediction")
     if args.absolute_region_deadlines and not args.fixed_walk:
         parser.error("--absolute-region-deadlines requires --fixed-walk")

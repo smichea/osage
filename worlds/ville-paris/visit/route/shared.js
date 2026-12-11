@@ -35,7 +35,7 @@ function writerJournal(gateway, identity, digest) {
   };
 }
 
-export function joinVisit(gateway, transport, credential, report) {
+export function joinVisit(gateway, transport, credential, report, openSession=connect) {
   const initial = Promise.withResolvers();
   let active, state, target, pending, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
@@ -101,7 +101,7 @@ export function joinVisit(gateway, transport, credential, report) {
     while (!stopped) {
       let session, unsubscribe;
       try {
-        session = await connect(gateway, greeting, {transport});
+        session = await openSession(gateway, greeting, {transport});
         duplicateDeadline = undefined;
         if (stopped) break;
         const {welcome} = session;
@@ -225,7 +225,7 @@ export function joinVisit(gateway, transport, credential, report) {
           duplicateDeadline ??= performance.now() + 30000;
           if (performance.now() >= duplicateDeadline) { fail(error); break; }
           message = 'La passerelle attend la fermeture de la session précédente…';
-        } else if (session || error instanceof RefusedError) { fail(error); break; }
+        } else if (session || error instanceof RefusedError || error.name==='WalkWorkerError') { fail(error); break; }
         else message = 'Connexion interrompue. Nouvelle tentative…';
       } finally {
         unsubscribe?.();
