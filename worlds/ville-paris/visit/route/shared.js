@@ -111,11 +111,13 @@ export function joinVisit(gateway, transport, credential, report) {
   }
   async function run() {
     let greeting = hello('grenelle-web', '0.1', v0.Role.PLAYER, v0.Tier.T1_MINIMAL);
+    let duplicateDeadline;
     if (credential) greeting = withIdentity(greeting, credential);
     while (!stopped) {
       let session, unsubscribe;
       try {
         session = await connect(gateway, greeting, {transport});
+        duplicateDeadline = undefined;
         if (stopped) break;
         const {welcome} = session;
         const descriptors = welcome.schemas?.descriptors;
@@ -202,15 +204,20 @@ export function joinVisit(gateway, transport, credential, report) {
           } catch (error) {fail(error); session.close();}
         });
         await session.closed();
-      } catch (error) {
-        if (session || error instanceof RefusedError) { fail(error); break; }
         message = 'Connexion interrompue. Nouvelle tentative…';
+      } catch (error) {
+        if (!session && error instanceof RefusedError && error.reason === v0.GoodbyeReason.DUPLICATE_SESSION) {
+          // A lost QUIC connection can outlive the client at the gateway.
+          duplicateDeadline ??= performance.now() + 30000;
+          if (performance.now() >= duplicateDeadline) { fail(error); break; }
+          message = 'La passerelle attend la fermeture de la session précédente…';
+        } else if (session || error instanceof RefusedError) { fail(error); break; }
+        else message = 'Connexion interrompue. Nouvelle tentative…';
       } finally {
         unsubscribe?.();
         if (stopped && session) { try {session.close();} catch {} }
         active = state = target = sessionDigest = undefined;
         sent = false;
-        if (!stopped) message = 'Connexion interrompue. Nouvelle tentative…';
         view();
       }
       if (!stopped) await new Promise(r => setTimeout(r, 1000));
