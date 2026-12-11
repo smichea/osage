@@ -235,9 +235,10 @@ fn reference_state(log: &str, session: u64, first: u64, file: &std::path::Path) 
             continue;
         }
         let hex = field("frame=");
-        let framed = hex
-            .as_bytes()
-            .chunks_exact(2)
+        let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let framed = pairs
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(hex.len(), framed.len() * 2);
