@@ -27,11 +27,11 @@ Each end of a link is a pair of channels. The region reads what came in once a t
 
 The server's command line runs them apart: `--region-only ADDR` runs a region that waits for its gateway, and `--region-at ADDR` runs a gateway linked to it.
 
-The gateway keeps a `Router`. It opens a session's route before telling the region the session joined. Then it delivers the region's messages in order: one session's messages to that session's connection, a broadcast to every session the region has taken in. The world-test harness uses the same router, so tests and the server deliver alike.
+The gateway keeps a `Router`. It opens a session's route before telling the region the session joined. Then it delivers the region's messages in order: one session's messages to that session's connection, a broadcast to every session the region has taken in. The route also retains the snapshot-tick capability from the session's Hello. A region can send a single tick-stamped EntityEnter broadcast. The router sends the floor on opted-in connections and removes it on legacy connections, on addressed sends as well as broadcasts. The world-test harness opens a legacy route by default.
 
 # Interfaces
 
-`ToRegion` (`Join`, `Leave`, `Client`), `ToGateway` (`Ready`, `Joined`, `Left`, `Send`, `Broadcast`), `Member`, `SessionKind`, `in_process`, `GatewayEnd`, `RegionEnd`, `Router` (`open`, `deliver`), `network::region_end`, `network::gateway_end`.
+`ToRegion` (`Join`, `Leave`, `Client`), `ToGateway` (`Ready`, `Joined`, `Left`, `Send`, `Broadcast`), `Member`, `SessionKind`, `in_process`, `GatewayEnd`, `RegionEnd`, `Router` (`open`, `open_with_snapshot_tick_floor`, `deliver`), `network::region_end`, `network::gateway_end`.
 
 # Invariants
 

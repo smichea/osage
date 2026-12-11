@@ -48,6 +48,7 @@ pub fn hello(implementation: &str, version: &str, role: Role, tier: Tier) -> Hel
         capabilities: Some(Capabilities {
             tier: tier.into(),
             max_datagram_size: 0,
+            snapshot_tick_floor: true,
             content_kinds: vec!["builtin".to_owned()],
         }),
         credentials: Some(Credentials { credential: Some(credentials::Credential::Anonymous(Anonymous {})) }),

@@ -47,11 +47,17 @@ pub enum WorldEvent {
 #[derive(Clone, Debug, Default)]
 pub struct World {
     types: TypeTable,
-    entities: BTreeMap<u64, HashMap<String, Vec<u8>>>,
+    entities: BTreeMap<u64, Replica>,
     tick: u64,
-    /// Tick of the last state applied to each (entity, type): datagrams may
-    /// arrive out of order, and an older value never replaces a newer one.
-    ticks: HashMap<(u64, u32), u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Replica {
+    values: HashMap<String, Vec<u8>>,
+    // A complete reliable snapshot supersedes every component through this tick.
+    snapshot_tick: Option<u64>,
+    // Datagrams after the snapshot can arrive in a different order per component.
+    ticks: HashMap<u32, u64>,
 }
 
 impl World {
@@ -77,13 +83,13 @@ impl World {
         self.entities
             .get(&entity)
             .into_iter()
-            .flat_map(|c| c.iter().map(|(name, value)| (name.as_str(), value.as_slice())))
+            .flat_map(|c| c.values.iter().map(|(name, value)| (name.as_str(), value.as_slice())))
     }
 
     /// Decodes the value of component `type_name` (e.g. `osage.transform/1`)
     /// on `entity`, if present and well-formed.
     pub fn get<M: prost::Message + Default>(&self, entity: u64, type_name: &str) -> Option<M> {
-        let bytes = self.entities.get(&entity)?.get(type_name)?;
+        let bytes = self.entities.get(&entity)?.values.get(type_name)?;
         M::decode(bytes.as_slice()).ok()
     }
 
@@ -102,16 +108,35 @@ impl World {
         let mut events = Vec::new();
         match &message.message {
             Some(server_message::Message::EntityEnter(enter)) => {
-                let components = enter
+                let replica = self.entities.entry(enter.entity).or_default();
+                if enter.snapshot_tick.zip(replica.snapshot_tick).is_some_and(|(next, previous)| next < previous) {
+                    return events;
+                }
+                let mut components: HashMap<_, _> = enter
                     .components
                     .iter()
                     .filter_map(|c| Some((self.types.get(c.r#type)?.name.clone(), c.value.clone())))
                     .collect();
-                self.entities.insert(enter.entity, components);
+                if let Some(floor) = enter.snapshot_tick {
+                    for (type_id, tick) in &replica.ticks {
+                        if *tick <= floor {
+                            continue;
+                        }
+                        // A newer datagram may already have arrived; its component
+                        // may also have been removed on the reliable stream since.
+                        if let Some(ty) = self.types.get(*type_id) {
+                            match replica.values.remove(&ty.name) {
+                                Some(value) => components.insert(ty.name.clone(), value),
+                                None => components.remove(&ty.name),
+                            };
+                        }
+                    }
+                }
+                replica.snapshot_tick = enter.snapshot_tick;
+                replica.values = components;
                 events.push(WorldEvent::Entered(enter.entity));
             }
             Some(server_message::Message::EntityLeave(leave)) => {
-                self.ticks.retain(|(entity, _), _| *entity != leave.entity);
                 if self.entities.remove(&leave.entity).is_some() {
                     events.push(WorldEvent::Left(leave.entity));
                 }
@@ -125,10 +150,13 @@ impl World {
                 self.tick = self.tick.max(state.tick);
                 for value in &state.values {
                     let Some(component) = &value.component else { continue };
-                    if !self.entities.contains_key(&value.entity) {
+                    let Some(replica) = self.entities.get_mut(&value.entity) else { continue };
+                    if self.types.get(component.r#type).is_none()
+                        || replica.snapshot_tick.is_some_and(|floor| state.tick <= floor)
+                    {
                         continue;
                     }
-                    let last = self.ticks.entry((value.entity, component.r#type)).or_default();
+                    let last = replica.ticks.entry(component.r#type).or_default();
                     if state.tick >= *last {
                         *last = state.tick;
                         self.set(value.entity, component.r#type, &component.value, false, &mut events);
@@ -145,9 +173,9 @@ impl World {
             return;
         };
         if removed {
-            components.remove(&component_type.name);
+            components.values.remove(&component_type.name);
         } else {
-            components.insert(component_type.name.clone(), value.to_vec());
+            components.values.insert(component_type.name.clone(), value.to_vec());
         }
         events.push(WorldEvent::Changed { entity, type_name: component_type.name.clone() });
     }
@@ -158,7 +186,7 @@ mod tests {
     use osage_proto::{
         components::Transform,
         math::Vec3,
-        v0::{Component, EntityComponent, EntityEnter, SchemaBundle, StateDatagram},
+        v0::{Component, EntityComponent, EntityEnter, EntityLeave, SchemaBundle, StateDatagram},
     };
     use prost::Message as _;
 
@@ -179,6 +207,106 @@ mod tests {
         }
     }
 
+    fn floor_world() -> World {
+        let types = ["component.a", "component.b"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| ComponentType {
+                id: index as u32 + 1,
+                name: name.into(),
+                volatile: true,
+                ..Default::default()
+            })
+            .collect();
+        World::new(&Welcome { schemas: Some(SchemaBundle { types, ..Default::default() }), ..Default::default() })
+    }
+
+    fn snapshot(floor: Option<u64>, value: u8) -> ServerMessage {
+        ServerMessage {
+            message: Some(server_message::Message::EntityEnter(EntityEnter {
+                entity: 7,
+                components: vec![Component { r#type: 1, value: vec![value] }],
+                snapshot_tick: floor,
+            })),
+        }
+    }
+
+    fn delta(tick: u64, type_id: u32, byte: u8) -> ServerMessage {
+        let value = EntityComponent { entity: 7, component: Some(Component { r#type: type_id, value: vec![byte] }) };
+        ServerMessage {
+            message: Some(server_message::Message::State(StateDatagram {
+                tick,
+                values: vec![value],
+                ..Default::default()
+            })),
+        }
+    }
+
+    fn value(world: &World, name: &str) -> Option<u8> {
+        world.components(7).find_map(|(key, bytes)| (key == name).then(|| bytes[0]))
+    }
+
+    #[test]
+    fn stale_datagrams_cannot_cross_a_snapshot_on_reentry() {
+        let mut world = floor_world();
+        world.apply(&snapshot(Some(8), 8));
+        assert!(world.apply(&delta(8, 1, 99)).is_empty());
+        world.apply(&delta(10, 1, 10));
+        assert_eq!(value(&world, "component.a"), Some(10));
+        world.apply(&ServerMessage {
+            message: Some(server_message::Message::EntityLeave(EntityLeave { entity: 7, reason: 1 })),
+        });
+        assert!(world.apply(&delta(11, 1, 11)).is_empty());
+        world.apply(&snapshot(Some(20), 20));
+        assert!(world.apply(&delta(12, 1, 12)).is_empty());
+        assert!(world.apply(&delta(20, 2, 20)).is_empty());
+        assert_eq!(value(&world, "component.b"), None);
+        assert_eq!(value(&world, "component.a"), Some(20));
+        world.apply(&delta(21, 2, 21));
+        assert_eq!(value(&world, "component.b"), Some(21));
+        assert_eq!(world.tick(), 21);
+    }
+
+    #[test]
+    fn snapshot_refresh_retains_only_later_datagram_values() {
+        let mut world = floor_world();
+        world.apply(&snapshot(Some(20), 20));
+        world.apply(&delta(23, 1, 23));
+        world.apply(&delta(24, 2, 24));
+        world.apply(&snapshot(Some(22), 22));
+        assert_eq!(value(&world, "component.a"), Some(23));
+        assert_eq!(value(&world, "component.b"), Some(24));
+        assert!(world.apply(&snapshot(Some(21), 21)).is_empty());
+        world.apply(&snapshot(Some(23), 230));
+        assert_eq!(value(&world, "component.a"), Some(230));
+        assert_eq!(value(&world, "component.b"), Some(24));
+        world.apply(&snapshot(Some(24), 240));
+        assert_eq!(value(&world, "component.b"), None);
+        world.apply(&delta(26, 1, 26));
+        world.apply(&ServerMessage {
+            message: Some(server_message::Message::ComponentChanged(osage_proto::v0::ComponentChanged {
+                entity: 7,
+                component: Some(Component { r#type: 1, value: Vec::new() }),
+                removed: true,
+            })),
+        });
+        world.apply(&snapshot(Some(25), 250));
+        assert_eq!(value(&world, "component.a"), None);
+    }
+
+    #[test]
+    fn tick_zero_and_an_absent_floor_are_distinct_on_the_wire() {
+        for (floor, expected) in [(None, 99), (Some(0), 0)] {
+            let mut world = floor_world();
+            let encoded = snapshot(floor, 0).encode_to_vec();
+            world.apply(&ServerMessage::decode(encoded.as_slice()).unwrap());
+            world.apply(&delta(0, 1, 99));
+            assert_eq!(value(&world, "component.a"), Some(expected));
+            world.apply(&delta(1, 1, 1));
+            assert_eq!(value(&world, "component.a"), Some(1));
+        }
+    }
+
     #[test]
     fn a_late_datagram_never_replaces_a_newer_value() {
         let transform =
@@ -191,7 +319,11 @@ mod tests {
         for entity in [1, 2] {
             let components = vec![Component { r#type: 1, value: at(0.0) }];
             world.apply(&ServerMessage {
-                message: Some(server_message::Message::EntityEnter(EntityEnter { entity, components })),
+                message: Some(server_message::Message::EntityEnter(EntityEnter {
+                    entity,
+                    components,
+                    snapshot_tick: None,
+                })),
             });
         }
         let x =
