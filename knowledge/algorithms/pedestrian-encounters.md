@@ -204,3 +204,12 @@ The `--mode building-batches` browser oracle joins the ordinary page separately 
 | Backward at 81.235 m | 157 / 154 / 153 | 9 / 6 / 5 | 541,004 / 541,536 / 541,476 | 708 / 1,240 / 1,180 | 32 |
 
 All three 1,280 × 720 triplets matched pixel-for-pixel on SwiftShader. At this particular rear pose 48 m submitted 60 more triangles and one more draw than 64 m. Each page retained all 39 authored building IDs and reproduced the same 3,399 supported walking steps and 14 sweeps against `BATIMENT0000000241922884`, ending 0.3024 m from the wall. The per-object accounting and PNGs are under `bench/out/agent-roadmap/district-building-48/browser/`; `building-batches.json` hashes to `87e6237b30eb8e3c54f485b5e2600353a3be611fe070af2c425400515b1fdf2b`. These counts characterize submissions on the tested views. Timing on the reference hardware remains open.
+
+A second trial chose its two camera poses from the offline route before launching its single Chromium visit. Pass an extra `SELECTED_POSES_JSON` after the two output paths to `check-building-frusta.mjs`, then pass that file to `check-district-lod.py … --mode building-batches --building-poses SELECTED_POSES_JSON`. The first selection takes the earliest step where every individual mesh and 48 m group fails the frustum test but a single 64 m group survives. The second maximises extra triangles at 48 m over 64 m among poses where 48 m also takes more draws. Both poses use the browser walker's replayed eye, checked against the preregistration. Each render counter below matched the prediction in `district-building-48/preselected.json` (SHA-256 `37e6383f0e8902a36e94520b6cac1ccf3aa2438756ddf92de40ada012f9a717f`).
+
+| Camera | Building calls, individual / 48 m / 64 m | Building triangles | All calls | All triangles | Submitted pedestrian IDs |
+|---|---:|---:|---:|---:|---:|
+| Rightward, step 1 (0.0275 m) | 0 / 0 / 1 | 0 / 0 / 144 | 11 / 11 / 12 | 6,366 / 6,366 / 6,510 | 0 |
+| Backward, step 2,709 (74.4975 m) | 13 / 7 / 5 | 1,180 / 1,292 / 1,180 | 112 / 106 / 104 | 362,462 / 362,574 / 362,462 | 22 |
+
+The additional 64 m submission on the rightward view was the batch rooted at `BATIMENT0000000241922875`, also containing `BATIMENT0000000241922956` and `BATIMENT0000000241923032`. On the backward view 48 m cost two extra draws and 112 extra triangles relative to 64 m. Both 720p image triplets were identical. Full per-object measurements and six PNGs accompany `district-building-48/crossovers/selected-webgl.json` (SHA-256 `f5b8277b268e9d1aa5289f452bf78cfaa00340a83e7827299ee264f6f5c362bc`).

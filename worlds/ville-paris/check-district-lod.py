@@ -24,6 +24,8 @@ def main():
         parser.add_argument(name, type=lambda value: Path(value).resolve())
     parser.add_argument("--source", type=Path, default=HERE.parents[1], help="Checkout serving the ordinary page")
     parser.add_argument("--mode", choices=["frames", "pixels", "draws", "building-batches"], default="frames")
+    parser.add_argument("--building-poses", type=Path,
+                        help="Use a preregistered building frustum selection for a single 48 m admission")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--gpu", choices=["software","system"], default="software",
                         help="Run frame profiles on the requested backend and reject a fallback")
@@ -31,6 +33,8 @@ def main():
     args = parser.parse_args()
     if args.mode in ("pixels","building-batches") and args.gpu!="software":
         parser.error("the paired pixel oracle uses its reference SwiftShader backend")
+    if args.building_poses and args.mode != "building-batches":
+        parser.error("--building-poses requires --mode building-batches")
     if not args.inside:
         subprocess.run(["unshare","--user","--map-root-user",sys.executable,__file__,*sys.argv[1:],"--inside"],check=True)
         return
@@ -52,14 +56,16 @@ def main():
         probe = "check-district-live.mjs" if args.mode!="pixels" else "check-district-lod-pixels.mjs"
         if args.mode=="building-batches":
             probe="check-building-batch-view.mjs"
+        selected = [args.building_poses.resolve()] if args.building_poses else []
         with (out/"page.json").open("w") as capture:
-            subprocess.run(["node",HERE/"visit/route"/probe,NET["DEBUGGER"],site,gateway,manifest.stem,"32",out],
+            subprocess.run(["node",HERE/"visit/route"/probe,NET["DEBUGGER"],site,gateway,manifest.stem,"32",out,*selected],
                            stdout=capture,env=dict(env,OSAGE_DISTRICT_FRAME_PROFILE="1",OSAGE_DISTRICT_GPU=args.gpu,
                                                    OSAGE_DISTRICT_DRAW_CENSUS="1" if args.mode=="draws" else "0"),check=True,timeout=220)
         if server.poll() is not None:
             raise RuntimeError("region exited during capture")
     inputs = [args.built_root/"target/debug/paris-server", args.built_root/"packages/sdk-ts/dist/session.js",
               HERE/"visit/route"/probe, HERE/"visit/route/sport-viewport-profile.mjs"]
+    inputs.extend(selected)
     inputs.extend(route/"visit/route"/name for name in ("client.js","shared.js","district-walkers.js","passer-scope.js"))
     if args.mode in ("draws","building-batches"):
         inputs.append(HERE/"visit/route/district-draw-census.mjs")

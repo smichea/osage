@@ -25,7 +25,7 @@ function summary(rows) {
 
 // All variants reuse the same feet and orientation sequence and the production
 // merger. Resetting the scene between sizes restores the original visibility.
-export function compareBuildingCells({gltf, originals, sourceNodes, costs, triangles, camera, compare, samples, headings, views}) {
+export function compareBuildingCells({gltf, originals, sourceNodes, costs, triangles, camera, compare, samples, headings, views, observeRows}) {
   const cells = {};
   for (const size of [16, 32, 48, 64]) {
     const abort = new AbortController();
@@ -70,6 +70,7 @@ export function compareBuildingCells({gltf, originals, sourceNodes, costs, trian
         if (size === 64) assert.deepEqual(row, control);
         rows.push(row);
       }
+      observeRows?.(size, direction, rows);
       const stats = summary(rows);
       const firstWorst = rows.findIndex(([, , original, batched]) => batched-original === stats.extraTrianglesMax);
       const pose = samples[firstWorst];

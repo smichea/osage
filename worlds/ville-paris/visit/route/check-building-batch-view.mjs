@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import assert from 'node:assert/strict';
-import {writeFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {openTab} from './browser-tab.mjs';
 import {observeDistrictDraws} from './district-draw-census.mjs';
-const [debug,site,gateway,digest,expected,output]=process.argv.slice(2);
+const [debug,site,gateway,digest,expected,output,selectedPath]=process.argv.slice(2);
 
 function watch(observe){
   performance.setResourceTimingBufferSize(2048);
@@ -22,7 +23,7 @@ function watch(observe){
   });
 }
 
-async function compare(digest,cell,entry){
+async function compare(digest,cell,entry,selected){
   const batchMode=Boolean(cell);
   const THREE=await import('three');
   const {createWalker,pointOnRoute,speed,stepTime}=await import('/route/walker.js');
@@ -171,9 +172,20 @@ async function compare(digest,cell,entry){
     return {changed,maxDelta};
   }
   // Synchronous draws within each comparison prohibit simulation or animation advances.
+  function preregisteredViews(){
+    const scheduled=Object.entries(selected);
+    return scheduled.map(([name,pose])=>{
+      const sampled=routeFeet[pose.step-1];
+      const cam=camera.clone();
+      cam.position.set(sampled[0],sampled[1]+1.65,sampled[2]);
+      if(cam.position.distanceTo(new THREE.Vector3(...pose.eye))>1e-6)throw Error('preregistered eye was not on the replayed walk');
+      cam.rotation.set(pose.pitch,pose.yaw,0,'YXZ');
+      return [name,cam];
+    });
+  }
   summary.views={};
   try{
-    for(const [name,cam] of [['entrance',entrance],['occluded-street',street],['rear-2954',rear]]){
+    for(const [name,cam] of selected?preregisteredViews(): [['entrance',entrance],['occluded-street',street],['rear-2954',rear]]){
       const before=draw(cam,0),after=draw(cam,cell);
       const view={w,h,eye:cam.position.toArray(),orientation:cam.quaternion.toArray(),fov:cam.fov,
         ...difference(before.rgba,after.rgba),before:before.totals,after:after.totals,beforePng:before.png,afterPng:after.png};
@@ -193,7 +205,7 @@ async function compare(digest,cell,entry){
   return summary;
 }
 
-async function capture(cell,entry=null){
+async function capture(cell,entry=null,selected=null){
   const tab=await openTab(debug);
   try{
     await tab.call('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
@@ -206,48 +218,73 @@ async function capture(cell,entry=null){
     await tab.waitFor("document.querySelector('#status').textContent.includes('quartier chargés')");
     await tab.evaluate("document.querySelector('#walk').style.cssText='position:fixed;inset:0;width:1280px;height:720px;max-width:none;z-index:1000';true");
     await tab.waitFor(`buildingProbe.r.domElement.width===1280 && buildingProbe.r.domElement.height===720 && buildingProbe.scene.children.filter(n=>n.name.startsWith('district-passer/')&&n.getObjectByProperty('isSkinnedMesh',true)).length===${Number(expected)}`);
-    return await tab.evaluate('('+compare.toString()+')('+JSON.stringify(digest)+','+cell+','+JSON.stringify(entry)+')');
+    return await tab.evaluate('('+compare.toString()+')('+JSON.stringify(digest)+','+cell+','+JSON.stringify(entry)+','+JSON.stringify(selected)+')');
   }finally{await tab.close();}
 }
-const reference=await capture(0),candidate=await capture(64);
-const {eye,orientation}=candidate.views.entrance;
-const comparison48=await capture(48,{eye,orientation});
-assert.deepEqual(comparison48.alternate64,candidate.batches);
-assert.equal(candidate.batches.length,8);
-assert.equal(comparison48.batches.length,10);
-assert.equal(new Set(reference.authoredBuildings.map(b=>b[1])).size,reference.authoredBuildings.length);
-for(const visit of [candidate,comparison48]){
-  assert.equal(visit.walk.sha256,reference.walk.sha256);
-  assert.deepEqual(visit.originalIds,reference.originalIds);
-  assert.deepEqual(visit.authoredBuildings,reference.authoredBuildings);
+async function saveImages(visit,name,view){
+  for(const stage of visit.cell===48?['before','after','alternate64']:['before','after']){
+    const key=stage+'Png',png=Buffer.from(view[key].split(',')[1],'base64');delete view[key];
+    assert.equal(png.readUInt32BE(16),1280);assert.equal(png.readUInt32BE(20),720);
+    const prefix=visit.cell===48?'48m-':'';
+    await writeFile(join(output,prefix+name+'-'+stage+'.png'),png);
+    assert.deepEqual(new Set(view.before.actors),new Set(view[stage].actors));
+  }
+}
+
+if(selectedPath){
+  const bytes=await readFile(selectedPath),selection=JSON.parse(bytes);
+  assert.equal(selection.manifest,digest);
+  assert.deepEqual(new Set(Object.keys(selection.selections)),new Set(['empty48','costly48']));
+  const visit=await capture(48,null,selection.selections);
   assert.match(visit.device,/SwiftShader/i);
+  assert.equal(visit.walk.sha256,selection.walkHash);
   for(const [name,view] of Object.entries(visit.views)){
-    for(const stage of visit.cell===48?['before','after','alternate64']:['before','after']){
-      const key=stage+'Png',png=Buffer.from(view[key].split(',')[1],'base64');delete view[key];
-      assert.equal(png.readUInt32BE(16),1280);assert.equal(png.readUInt32BE(20),720);
-      const prefix=visit.cell===48?'48m-':'';
-      await writeFile(join(output,prefix+name+'-'+stage+'.png'),png);
-      assert.deepEqual(new Set(view.before.actors),new Set(view[stage].actors));
-    }
-    if(visit.cell===48){
-      const actual64=candidate.views[name];
-      assert.deepEqual(view.eye,actual64.eye);
-      assert.deepEqual(view.orientation,actual64.orientation);
-      assert.deepEqual([...view.alternate64.submitted].sort(),[...actual64.after.submitted].sort());
-      assert.equal(view.alternate64.buildingTriangles,actual64.after.buildingTriangles);
+    await saveImages(visit,name,view);
+    assert.deepEqual([view.before,view.after,view.alternate64].map(x=>[x.buildingCalls,x.buildingTriangles]),
+                     selection.selections[name].counts);
+    assert.equal(view.changed,0);
+    assert.equal(view.alternate64.changed,0);
+  }
+  const receipt={digest,selectionSha256:createHash('sha256').update(bytes).digest('hex'),selection,visit};
+  await writeFile(join(output,'selected-webgl.json'),JSON.stringify(receipt,null,2)+'\n');
+  console.log(JSON.stringify({selectionSha256:receipt.selectionSha256,views:visit.views},null,2));
+}else{await checkThreeAdmissions();}
+
+async function checkThreeAdmissions(){
+  const reference=await capture(0),candidate=await capture(64);
+  const {eye,orientation}=candidate.views.entrance;
+  const comparison48=await capture(48,{eye,orientation});
+  assert.deepEqual(comparison48.alternate64,candidate.batches);
+  assert.equal(candidate.batches.length,8);
+  assert.equal(comparison48.batches.length,10);
+  assert.equal(new Set(reference.authoredBuildings.map(b=>b[1])).size,reference.authoredBuildings.length);
+  for(const visit of [candidate,comparison48]){
+    assert.equal(visit.walk.sha256,reference.walk.sha256);
+    assert.deepEqual(visit.originalIds,reference.originalIds);
+    assert.deepEqual(visit.authoredBuildings,reference.authoredBuildings);
+    assert.match(visit.device,/SwiftShader/i);
+    for(const [name,view] of Object.entries(visit.views)){
+      await saveImages(visit,name,view);
+      if(visit.cell===48){
+        const actual64=candidate.views[name];
+        assert.deepEqual(view.eye,actual64.eye);
+        assert.deepEqual(view.orientation,actual64.orientation);
+        assert.deepEqual([...view.alternate64.submitted].sort(),[...actual64.after.submitted].sort());
+        assert.equal(view.alternate64.buildingTriangles,actual64.after.buildingTriangles);
+      }
     }
   }
-}
-await writeFile(join(output,'building-batches.json'),JSON.stringify({digest,reference,candidate,comparison48},null,2)+'\n');
-for(const visit of [candidate,comparison48]){
-  assert.equal(visit.views.entrance.before.actors.length,Number(expected));
-  for(const view of Object.values(visit.views)){
-    assert.equal(view.changed,0,'paired pixels changed at '+view.eye);
-    if(view.alternate64)assert.equal(view.alternate64.changed,0,'64 m reference changed at '+view.eye);
-    assert(view.before.buildingCalls>view.after.buildingCalls,'no reduction in building calls at '+view.eye);
+  await writeFile(join(output,'building-batches.json'),JSON.stringify({digest,reference,candidate,comparison48},null,2)+'\n');
+  for(const visit of [candidate,comparison48]){
+    assert.equal(visit.views.entrance.before.actors.length,Number(expected));
+    for(const view of Object.values(visit.views)){
+      assert.equal(view.changed,0,'paired pixels changed at '+view.eye);
+      if(view.alternate64)assert.equal(view.alternate64.changed,0,'64 m reference changed at '+view.eye);
+      assert(view.before.buildingCalls>view.after.buildingCalls,'no reduction in building calls at '+view.eye);
+    }
   }
+  const rear= comparison48.views['rear-2954'];
+  assert.deepEqual([rear.before,rear.after,rear.alternate64].map(v=>[v.buildingCalls,v.buildingTriangles]),
+                  [[9,708],[6,1240],[5,1180]]);
+  console.log(JSON.stringify({digest,walk:reference.walk.sha256,views:comparison48.views},null,2));
 }
-const rear= comparison48.views['rear-2954'];
-assert.deepEqual([rear.before,rear.after,rear.alternate64].map(v=>[v.buildingCalls,v.buildingTriangles]),
-                [[9,708],[6,1240],[5,1180]]);
-console.log(JSON.stringify({digest,walk:reference.walk.sha256,views:comparison48.views},null,2));

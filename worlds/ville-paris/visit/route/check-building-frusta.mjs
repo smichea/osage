@@ -9,8 +9,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {batchBuildings} from './building-batches.js';
 import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
 
-const [manifestPath, pairedPath, output, sweepOutput] = process.argv.slice(2);
-assert(output, 'Usage: node check-building-frusta.mjs MANIFEST PAIRED_BUILDING_BATCHES_JSON OUTPUT_JSON [CELL_SWEEP_JSON]');
+const [manifestPath, pairedPath, output, sweepOutput, selectionsPath] = process.argv.slice(2);
+assert(output, 'Usage: node check-building-frusta.mjs MANIFEST PAIRED_BUILDING_BATCHES_JSON OUTPUT_JSON [CELL_SWEEP_JSON [SELECTED_POSES_JSON]]');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifestBytes = await readFile(manifestPath), pairedBytes = await readFile(pairedPath);
 const digest = hash(manifestBytes), paired = JSON.parse(pairedBytes);
@@ -151,9 +151,32 @@ await writeFile(output, JSON.stringify({manifest: digest, pairedReceiptSha256: h
   counts: ['originalCalls','batchedCalls','originalTriangles','batchedTriangles'], controls, statistics, samples}) + '\n');
 if (sweepOutput) {
   const {compareBuildingCells} = await import('./building-cell-sweep.mjs');
-  const cells = compareBuildingCells({gltf, originals, sourceNodes, costs, triangles, camera, compare, samples, headings, views: candidate.views});
+  const rowsByCell = {48: {}, 64: {}};
+  function observeRows(size, direction, rows) {
+    if (size in rowsByCell) rowsByCell[size][direction] = rows;
+  }
+  const cells = compareBuildingCells({gltf, originals, sourceNodes, costs, triangles, camera, compare, samples, headings, views: candidate.views, observeRows: selectionsPath && observeRows});
   await writeFile(sweepOutput, JSON.stringify({manifest: digest, walkHash, threeRevision: THREE.REVISION,
     pairedReceiptSha256: hash(pairedBytes), profileSha256: hash(await readFile(output)),
     rows: samples.length, headings, cells}, null, 2) + '\n');
+  if (selectionsPath) {
+    const selections = {};
+    // Prefer the first no-individual/no-48/one-64 pose on the trajectory. For the
+    // opposite case, maximize 48 m's excess triangles among poses costing more draws.
+    for (const [i, pose] of samples.entries()) {
+      for (const [direction, offset] of Object.entries(headings)) {
+        const small = rowsByCell[48][direction][i], large = rowsByCell[64][direction][i];
+        const counts = [[small[0], small[2]], [small[1], small[3]], [large[1], large[3]]];
+        const entry = {step: pose.step, metres: pose.metres, direction, eye: pose.eye, yaw: pose.heading+offset,
+          pitch: .03, counts};
+        if (!selections.empty48 && small[0] === 0 && small[1] === 0 && large[1] === 1) selections.empty48 = entry;
+        const excess = small[3]-large[3];
+        if (small[1]>large[1] && excess>0 && excess>(selections.costly48?.excess ?? 0)) selections.costly48 = {...entry, excess};
+      }
+    }
+    assert(selections.empty48 && selections.costly48);
+    await writeFile(selectionsPath, JSON.stringify({manifest: digest, walkHash,
+      sweepSha256: hash(await readFile(sweepOutput)), selections}, null, 2)+'\n');
+  }
 }
 console.log(JSON.stringify({steps: samples.length, controls, statistics}, null, 2));
