@@ -323,14 +323,16 @@ async function start() {
     return new GLTFLoader().parseAsync(bytes,'/route/data/');
   }
   const load=loadVisual().then(async gltf=>{
-    const batching=query.get('building-batches')==='spatial' && await import('./building-batches.js');
+    const setting=query.get('building-batches');
+    const batchMetres=setting==='48' ? 48 : (setting==='spatial' || setting==='64' ? 64 : 0);
+    const batching=batchMetres && await import('./building-batches.js');
     signal.throwIfAborted();
     scene.remove(preview);
     preview.children.forEach(child=>child.geometry.dispose());
     previewMaterials.forEach(material=>material.dispose());
     scene.add(gltf.scene);
     conditions.visual(gltf.scene);
-    if(batching)batching.batchBuildings(gltf,signal);
+    if(batching)batching.batchBuildings(gltf,signal,batchMetres);
     visual=true;
     showSceneStatus('Façade et quartier chargés.');
     draw();
