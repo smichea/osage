@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>osage — gaze bench</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3; font: 15px/1.5 system-ui, sans-serif; }
+      main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+      h1 { font-size: 1.5rem; margin: 0 0 0.5rem; }
+      h2 { font-size: 1.1rem; margin: 2rem 0 0.5rem; }
+      p, li { color: #c9d1d9; }
+      label { display: block; margin: 0.75rem 0 0.25rem; }
+      input[type="number"], input[type="text"], select { background: #161b22; color: inherit; border: 1px solid #30363d; border-radius: 6px; padding: 0.4rem 0.6rem; font: inherit; }
+      input[type="text"] { width: 100%; box-sizing: border-box; }
+      input[type="range"] { width: 100%; }
+      button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 0.55rem 1.1rem; font: inherit; cursor: pointer; margin: 1rem 0.5rem 0 0; }
+      button.quiet { background: #21262d; border: 1px solid #30363d; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      section[hidden] { display: none; }
+      #card { height: 5.4rem; background: #1f6feb55; border: 2px solid #58a6ff; border-radius: 8px; margin: 1rem 0; }
+      video { width: 20rem; max-width: 100%; border-radius: 8px; transform: scaleX(-1); background: #000; display: block; margin: 0.75rem 0; }
+      pre { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 1rem; overflow-x: auto; font: 12.5px/1.45 ui-monospace, monospace; }
+      .note { color: #8b949e; font-size: 0.9em; }
+      .error { color: #ff7b72; }
+      #stage { position: fixed; inset: 0; background: #0d1117; cursor: none; }
+      #stage canvas { display: block; width: 100%; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="intro">
+        <h1>osage — gaze bench</h1>
+        <p>
+          This page measures how well osage can tell where you look, or where you point your head, with an ordinary webcam. You will look at dots for about two minutes:
+          a calibration, a first validation, six slow movements of the head that the page asks for one at a time, a second validation.
+        </p>
+        <h2>What happens to the camera's pictures</h2>
+        <ul>
+          <li>They stay in this page, on this machine. Nothing is sent anywhere: the page talks to no server but the one it was loaded from, and only to fetch its own files.</li>
+          <li>The page keeps the place of 24 points of your face, ten numbers about your eyes and the turn of your head for each picture — never the picture, unless you tick the box below that keeps two small squares of it around your eyes.</li>
+          <li>At the end you may save that log and the report as files. They leave the page only if you save them.</li>
+        </ul>
+        <h2>About this session</h2>
+        <label for="mode">Point at the dots with</label>
+        <select id="mode">
+          <option value="gaze">my eyes — keep the head as it comes</option>
+          <option value="head">my head — aim the nose at each dot (a baseline to compare the eyes with)</option>
+        </select>
+        <label for="moves">Between the two validations</label>
+        <select id="moves">
+          <option value="asked">move my head as the page asks — tells how the reading of the eyes holds when the head moves (two minutes in all)</option>
+          <option value="none">nothing — the eyes only, the second validation follows the first (one minute)</option>
+        </select>
+        <label for="camera">Camera</label>
+        <select id="camera"></select>
+        <label for="size">Size of its picture — the larger, the more pixels on the iris; the camera gives the nearest it has</label>
+        <select id="size"></select>
+        <label><input id="keepEyes" type="checkbox" /> Keep small pictures of my eyes in the session log — two squares around the irises for each frame, for working on the fit of the iris. Off, the log holds coordinates only.</label>
+        <label for="delegate">Read the face on</label>
+        <select id="delegate">
+          <option value="CPU">the processor</option>
+          <option value="GPU">the graphics card — faster where it works</option>
+        </select>
+        <label for="glasses">Glasses</label>
+        <select id="glasses">
+          <option value="">not said</option>
+          <option value="no">no</option>
+          <option value="yes">yes</option>
+        </select>
+        <label for="distance">Distance from your eyes to the screen, in centimetres (an arm's length is about 60)</label>
+        <input id="distance" type="number" min="20" max="200" value="60" />
+        <label for="notes">Notes (light, camera, anything worth knowing — nothing that names you)</label>
+        <input id="notes" type="text" maxlength="200" />
+        <div><button id="toCard">Next</button></div>
+      </section>
+
+      <section id="size" hidden>
+        <h1>How large is this screen?</h1>
+        <p>Hold a bank card, or any card of that size (85.6 mm wide), against the screen and move the slider until the rectangle is exactly as wide as the card.</p>
+        <div id="card"></div>
+        <input id="cardWidth" type="range" min="150" max="900" value="324" />
+        <p class="note" id="cardNote"></p>
+        <button id="cardDone">It matches</button>
+        <button id="cardSkip" class="quiet">Skip: assume 96 pixels to the inch</button>
+      </section>
+
+      <section id="check" hidden>
+        <h1>Camera</h1>
+        <p id="checkText">Starting…</p>
+        <div id="previewHolder"></div>
+        <p class="note">Sit as you would to play. Once you start, the page fills the screen; keep looking at each dot until it leaves. Press Escape to stop.</p>
+        <button id="begin" disabled>Start</button>
+      </section>
+
+      <section id="done" hidden>
+        <h1>Report</h1>
+        <p class="note" id="doneNote"></p>
+        <pre id="report"></pre>
+        <button id="saveLog">Save the session log</button>
+        <button id="saveReport" class="quiet">Save the report</button>
+        <button id="again" class="quiet">Run again</button>
+        <p class="note">A session done with the camera and the eyes is kept in this browser as your calibration: <a href="view.html" style="color: #58a6ff">follow your eyes with it</a>.</p>
+        <p class="note">
+          The log holds face coordinates: it is yours, and personal. To measure it again later: <code>npm run analyse -w @osage/gaze -- session.json</code>
+        </p>
+      </section>
+
+      <p class="error" id="error"></p>
+    </main>
+    <div id="stage" hidden><canvas></canvas></div>
+    <script type="module" src="/src/bench/main.ts"></script>
+  </body>
+</html>

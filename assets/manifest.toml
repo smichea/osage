@@ -16214,3 +16214,18 @@ licence = "CC0-1.0"
 author = "Rob Tuytel, Rico Cilliers (Poly Haven)"
 source = "https://polyhaven.com/a/fir_tree_01"
 used_by = "worlds/kart/native: the woods' holograms (D-133); model data"
+
+# MediaPipe face landmarker — Google, Apache-2.0: the model cards of its three
+# networks each say "Licensed under: Apache License, Version 2.0" (BlazeFace
+# short range, 2021-06-09; FaceMesh V2, 2022-09-15; Blendshape V2, 2022-11-11).
+# The bundle is the one the task's documentation links. It is the only learnt
+# part of the gaze bench (D-257): no weights trained on a gaze dataset enter here.
+
+[[asset]]
+path = "assets/mediapipe/face_landmarker.task"
+url = "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/resolve/main/face_landmarker.task"
+sha256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+licence = "Apache-2.0"
+author = "Google (MediaPipe): V. Bazarevsky; G. Yan, I. Grishchenko; A. Zanfir, E. G. Bazavan"
+source = "https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker"
+used_by = "packages/gaze: the face landmarks of the gaze bench (D-257)"

@@ -25,7 +25,7 @@ SPDX-License-Identifier = "Community-Spec-1.0"
 
 # JavaScript workspace and package configuration
 [[annotations]]
-path = ["package.json", "package-lock.json", "packages/client-three/package.json", "packages/client-three/tsconfig.json"]
+path = ["package.json", "package-lock.json", "packages/client-three/package.json", "packages/client-three/tsconfig.json", "packages/gaze/package.json", "packages/gaze/tsconfig.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "The osage contributors"
 SPDX-License-Identifier = "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions"

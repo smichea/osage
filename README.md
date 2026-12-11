@@ -103,6 +103,7 @@ To **open** a function to the world, the owner says so explicitly: `--open-led t
 |---|---|
 | `crates/osage-server`, `osage-region-link` | The replication gateway and the region server, and the contract between them |
 | `crates/osage-client`, `osage-sdk`, `packages/sdk-ts`, `packages/client-three` | Native client (Bevy), Rust and TypeScript SDKs, browser client (three.js) |
+| `packages/gaze` | Where a player looks, from an ordinary webcam: baselines with no gaze-trained weights, a closed-form calibration, and the bench that measures them ([research 14](research/14-gaze-tracking.md)) |
 | `crates/osage-world-module-api` | What a world's rules see of their region: worlds are modules, apart from the engine |
 | `crates/osage-credentials`, `osage-agent`, `osage-bridge` | Identities and delegations; AI agents through MCP; real devices mirrored into a world |
 | `crates/osage-render` | Rendering, one plugin per technique, configured per fidelity tier T1–T4 (sky, shadows, ambient occlusion, ray-traced light and its denoiser, post-processing, resolution, frame pacing) |
