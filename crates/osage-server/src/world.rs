@@ -72,6 +72,7 @@ impl Harness {
             persistent_identity,
             snapshot_tick_floor: false,
             tick_group_component: None,
+            projected_transform_source: 0,
             controller,
             owner: String::new(),
         };

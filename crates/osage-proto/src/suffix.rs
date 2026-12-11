@@ -121,6 +121,7 @@ impl Bases {
                 entity: d.entity,
                 component: Some(Component { r#type: d.r#type, value }),
                 removed: false,
+                projects_transform: false,
             }));
         }
         if !self.types.is_empty() {
@@ -147,6 +148,7 @@ mod tests {
             entity: 8,
             component: Some(component(value)),
             removed: false,
+            projects_transform: false,
         }))
     }
 
@@ -163,6 +165,7 @@ mod tests {
             entity: 8,
             component: Some(component(b"")),
             removed: true,
+            projects_transform: false,
         }));
         let leave = message(Message::EntityLeave(EntityLeave { entity: 8, ..Default::default() }));
         let oversized = vec![0; MAX_VALUE + 1];

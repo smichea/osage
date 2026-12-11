@@ -51,11 +51,13 @@ async fn exercise() {
     let listen = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("ws://{}", listen.local_addr().unwrap());
     let config = Config {
+        projected_transform_source: Some("example.score"),
         webtransport: Some(WebTransportConfig { address: "127.0.0.1:0".parse().unwrap(), certificate: None }),
         ..Default::default()
     };
     let schemas = SchemaBundle {
         types: vec![
+            ComponentType { id: 1, name: osage_sdk::types::TRANSFORM.into(), volatile: true, ..Default::default() },
             ComponentType { id: 7, name: "example.score".into(), ..Default::default() },
             ComponentType { id: 8, name: "example.position".into(), volatile: true, ..Default::default() },
         ],
@@ -69,13 +71,15 @@ async fn exercise() {
     assert!(legacy.welcome().independent_components.is_empty());
     joined(&region);
 
-    let mut offered = plain;
+    let mut offered = plain.clone();
     let caps = offered.capabilities.as_mut().unwrap();
     caps.independent_components = vec!["example.score".into(), "example.position".into(), "absent".into()];
     caps.suffix_components = vec!["example.score".into()];
+    caps.projected_transform_source = "example.score".into();
     let ws = connect_websocket(&url, offered.clone()).await.unwrap();
     assert!(ws.welcome().independent_components.is_empty());
     assert_eq!(ws.welcome().suffix_components, [7]);
+    assert_eq!(ws.welcome().projected_transform_source, 0);
     joined(&region);
 
     let cfg = ClientConfig::builder()
@@ -89,7 +93,61 @@ async fn exercise() {
     let Some(Message::Welcome(w)) = read::<ServerMessage>(&mut main).await.message else { panic!("expected Welcome") };
     assert_eq!(w.independent_components, [7]);
     assert!(w.suffix_components.is_empty());
+    assert_eq!(w.projected_transform_source, 0);
     assert_eq!(w.session_id, joined(&region));
+    // A third reader on the same gateway receives a reliable projection and a
+    // separate QUIC datagram. The absolute and independent readers retain their lanes.
+    let mut projection_hello = plain;
+    projection_hello.capabilities.as_mut().unwrap().projected_transform_source = "example.score".into();
+    let mut projected = connect_webtransport(&endpoint, projection_hello).await.unwrap();
+    let session = joined(&region);
+    assert_eq!(projected.welcome().projected_transform_source, 7);
+    let mut world = osage_sdk::World::new(projected.welcome());
+    let pose = osage_proto::components::Transform {
+        translation: Some(osage_proto::math::Vec3 { x: 3., ..Default::default() }),
+        rotation: Some(osage_proto::math::Quat { w: 1., ..Default::default() }),
+        scale: Some(osage_proto::math::Vec3 { x: 1., y: 1., z: 1. }),
+    };
+    let send = |message| {
+        region.to_gateway.send(ToGateway::Send { session, message: ServerMessage { message: Some(message) } }).unwrap()
+    };
+    send(Message::EntityEnter(EntityEnter { entity: 9, snapshot_tick: Some(12), ..Default::default() }));
+    world.apply(&projected.next_message().await.unwrap().unwrap());
+    let sample = osage_proto::components::TimedTransform { tick: 13, complete: true, pose: Some(pose) };
+    send(Message::ComponentChanged(ComponentChanged {
+        entity: 9,
+        component: Some(Component { r#type: 7, value: sample.encode_to_vec() }),
+        projects_transform: true,
+        removed: false,
+    }));
+    send(Message::State(v0::StateDatagram {
+        tick: 13,
+        values: vec![v0::EntityComponent {
+            entity: 9,
+            component: Some(Component { r#type: 1, value: pose.encode_to_vec() }),
+        }],
+        ..Default::default()
+    }));
+    let mut marked = false;
+    let mut clock = false;
+    for _ in 0..2 {
+        let msg = projected.next_message().await.unwrap().unwrap();
+        world.apply(&msg);
+        match msg.message.unwrap() {
+            Message::ComponentChanged(changed) => {
+                assert!(changed.projects_transform);
+                marked = true;
+            }
+            Message::State(state) => {
+                assert_eq!(state.tick, 13);
+                assert!(state.values.is_empty());
+                clock = true;
+            }
+            other => panic!("unexpected delivery {other:?}"),
+        }
+    }
+    assert!(marked && clock);
+    assert_eq!(world.get::<osage_proto::components::Transform>(9, osage_sdk::types::TRANSFORM), Some(pose));
     let snapshot = |value| {
         Message::EntityEnter(EntityEnter {
             entity: 33,
@@ -102,6 +160,7 @@ async fn exercise() {
             entity: 33,
             component: Some(Component { r#type: 7, value: vec![value] }),
             removed: false,
+            projects_transform: false,
         })
     };
     let leave = Message::EntityLeave(EntityLeave { entity: 33, reason: 1 });

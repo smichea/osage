@@ -459,6 +459,7 @@ mod regional_frames {
         let promoted = cp.install(a.world_mut(), 22, "bob", WalkerRole::Proxy).unwrap();
         assert_eq!(rendered, promoted);
         assert!(a.world().get::<display::DisplayOnly>(promoted).is_none());
+        assert!(a.world().get::<osage_world_module_api::MirrorTransformSource>(promoted).is_none());
         assert!(a.world().get::<Striding>(promoted).is_some());
         assert_eq!(a.world_mut().query::<&Replicated>().iter(a.world()).filter(|id| id.0 == 22).count(), 1);
         b.world_mut().get_mut::<Transform>(authoritative_gate).unwrap().scale = Vec3::ONE;

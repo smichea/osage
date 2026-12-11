@@ -14,6 +14,7 @@ pub mod demo;
 pub mod entity_ids;
 mod gateway;
 mod identity;
+mod mirror_projection;
 mod outbox;
 mod region;
 mod shared_tick;
@@ -77,6 +78,8 @@ pub struct Config {
     pub independent_pairing: Option<IndependentPairing>,
     /// Use complete same-tick pairs from the region, without writer lookahead.
     pub independent_tick_group: Option<IndependentPairing>,
+    /// Reliable source eligible for negotiated, same-tick mirror Transform projection.
+    pub projected_transform_source: Option<&'static str>,
     /// Where the world's immutable content is served from (Q17). `""`: not hosted.
     pub content_base_url: String,
     /// The world's geodetic frame (Q17, OGC GeoPose-compatible), announced
@@ -110,6 +113,7 @@ impl Default for Config {
             websocket_nodelay: false,
             independent_pairing: None,
             independent_tick_group: None,
+            projected_transform_source: None,
             content_base_url: String::new(),
             earth_frame: None,
         }

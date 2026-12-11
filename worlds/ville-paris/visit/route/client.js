@@ -154,7 +154,7 @@ async function start() {
       details.dataset.entity = update.entity?.toString() ?? '';
       details.dataset.open = doorState?.open.toString() ?? '';
       details.dataset.manifest = update.digest ?? '';
-    },thread?.open,{compactDisplay:query.get('tag-display')==='suffix'});
+    },thread?.open,{compactDisplay:query.get('tag-display')==='suffix',projectedDisplay:query.get('tag-display')==='projected'});
     button.onclick = visitSession.submit;
     document.querySelector('#reload-visit').onclick = () => location.reload();
     const {base, digest} = await visitSession.descriptor;

@@ -268,6 +268,11 @@ fn split_state(state: &StateDatagram, max: usize) -> (Vec<Vec<u8>>, Vec<EntityCo
         |s: &StateDatagram| 1 + prost::encoding::encoded_len_varint(s.encoded_len() as u64) + s.encoded_len();
     let encode = |s: StateDatagram| ServerMessage { message: Some(server_message::Message::State(s)) }.encode_to_vec();
     let empty = StateDatagram { values: Vec::new(), ..state.clone() };
+    // Projection may supply the last selected value on the game stream.
+    // This datagram still advances the recipient's ordinary world clock.
+    if state.values.is_empty() {
+        return (vec![encode(empty)], Vec::new());
+    }
     let (mut datagrams, mut too_large, mut part) = (Vec::new(), Vec::new(), empty.clone());
     for value in &state.values {
         part.values.push(value.clone());

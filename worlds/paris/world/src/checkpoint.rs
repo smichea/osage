@@ -228,7 +228,7 @@ impl WalkerCheckpoint {
                 world.query_filtered::<(Entity, &Replicated), With<crate::tag_geometry::display::DisplayOnly>>();
             let display = replicas.iter(world).find(|(_, id)| id.0 == self.actor).map(|(e, _)| e);
             if let Some(e) = display {
-                world.entity_mut(e).remove::<crate::tag_geometry::display::DisplayOnly>().insert(discrete);
+                world.entity_mut(e).remove::<(crate::tag_geometry::display::DisplayOnly, osage_world_module_api::MirrorTransformSource)>().insert(discrete);
                 e
             } else {
                 world.spawn((Replicated(self.actor), discrete)).id()

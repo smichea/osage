@@ -95,6 +95,11 @@ pub enum RegionSet {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Replicated(pub u64);
 
+/// The world's selected reliable source for a presentation-only mirror's Transform.
+/// Publication verifies its current tick and exact pose; local controlled bodies are excluded.
+#[derive(Component)]
+pub struct MirrorTransformSource(pub u32);
+
 /// Issues positive world entity IDs. By default a single region starts at one.
 #[derive(Resource)]
 pub struct EntityIds {

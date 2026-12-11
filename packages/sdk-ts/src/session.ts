@@ -293,6 +293,13 @@ async function open(makeLink: (deliver: Deliver) => Promise<Link>, helloMessage:
     // A datagram may overtake the Welcome on the stream; its state is of no use yet.
     if (first.case === "state") return;
     if (first.case === "welcome") {
+      const projected = first.value.projectedTransformSource;
+      if (projected && (!helloMessage.capabilities?.snapshotTickFloor ||
+          !first.value.schemas?.types.some(t => t.id === projected && !t.volatile && t.name === helloMessage.capabilities?.projectedTransformSource) ||
+          first.value.suffixComponents.includes(projected) || first.value.independentComponents.includes(projected))) {
+        link.close();
+        return settle.reject(new Error("unrequested transform projection"));
+      }
       const wanted = new Set(helloMessage.capabilities?.suffixComponents);
       const allowed = first.value.schemas?.types.filter(t => !t.volatile && wanted.has(t.name)).map(t => t.id) ?? [];
       if (first.value.suffixComponents.some(id => !allowed.includes(id))) {

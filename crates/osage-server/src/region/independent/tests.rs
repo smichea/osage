@@ -30,6 +30,7 @@ fn join(session: u64) -> ToRegion {
             persistent_identity: true,
             snapshot_tick_floor: true,
             tick_group_component: None,
+            projected_transform_source: 0,
             owner: String::new(),
             controller: Controller { per_world_id: format!("player-{session}"), ..Default::default() },
         },

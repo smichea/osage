@@ -184,6 +184,7 @@ struct Queue {
     next: u64,
     slots: BTreeMap<u64, Slot>,
     latest: BTreeMap<ComponentKey, u64>,
+    clock_only: Option<u64>,
     volatile: BTreeSet<u64>,
     controls: HashMap<u64, BTreeSet<u64>>,
     bytes: usize,
@@ -202,6 +203,7 @@ impl Queue {
             next: 0,
             slots: Default::default(),
             latest: Default::default(),
+            clock_only: None,
             volatile: Default::default(),
             controls: Default::default(),
             bytes: 0,
@@ -219,7 +221,11 @@ impl Queue {
         self.bytes -= slot.charge;
         self.max_age_ms = self.max_age_ms.max(slot.queued_at.elapsed().as_millis());
         if let Some(s) = state(&slot.delivery) {
-            self.latest.remove(&component(&s.values[0]).unwrap());
+            if let Some(key) = s.values.first().and_then(component) {
+                self.latest.remove(&key);
+            } else {
+                self.clock_only = None;
+            }
             self.volatile.remove(&id);
         }
         if let Some(entity) = reliable_entity(&slot.delivery)
@@ -238,7 +244,11 @@ impl Queue {
         let id = self.next;
         self.next += 1;
         if let Some(s) = state(&delivery) {
-            self.latest.insert(component(&s.values[0]).unwrap(), id);
+            if let Some(key) = s.values.first().and_then(component) {
+                self.latest.insert(key, id);
+            } else {
+                self.clock_only = Some(id);
+            }
             self.volatile.insert(id);
         }
         if let Some(entity) = reliable_entity(&delivery) {
@@ -261,6 +271,21 @@ impl Queue {
     }
 
     fn offer_state(&mut self, s: StateDatagram, reliable: bool) {
+        // A marked reliable pose may supply the last selected value. Preserve
+        // the original datagram clock without creating an unbounded idle queue.
+        if s.values.is_empty() {
+            if let Some(id) = self.clock_only {
+                self.remove(id);
+                self.coalesced += 1;
+            }
+            let bytes = s.encoded_len() + 8;
+            if self.bytes.saturating_add(ENTRY_CHARGE + bytes) <= self.limit {
+                self.insert(deliver_state(s, reliable), bytes);
+            } else {
+                self.dropped += 1;
+            }
+            return;
+        }
         for value in s.values {
             let Some(key) = component(&value) else {
                 continue;
@@ -395,6 +420,7 @@ mod tests {
                     entity,
                     component: Some(Component { r#type: 9, value: vec![1] }),
                     removed: false,
+                    projects_transform: false,
                 });
                 q.push(Delivery::TickPart { part, message: Box::new(ServerMessage { message: Some(m) }) });
             }
@@ -448,6 +474,7 @@ mod tests {
             entity: 7,
             component: Some(Component { r#type: 2, value: vec![8] }),
             removed: false,
+            projects_transform: false,
         }));
         let leave = control(Message::EntityLeave(EntityLeave { entity: 7, reason: 3 }));
         for message in [enter, changed, leave.clone()] {
@@ -476,7 +503,12 @@ mod tests {
             Message::EntityEnter(EntityEnter { entity: 7, components: vec![component(v)], snapshot_tick: Some(9) })
         };
         let change = |v: &[u8]| {
-            Message::ComponentChanged(ComponentChanged { entity: 7, component: Some(component(v)), removed: false })
+            Message::ComponentChanged(ComponentChanged {
+                entity: 7,
+                component: Some(component(v)),
+                removed: false,
+                projects_transform: false,
+            })
         };
         let leave = Message::EntityLeave(EntityLeave { entity: 7, reason: 1 });
         let welcome = Message::Welcome(osage_proto::v0::Welcome { suffix_components: vec![2], ..Default::default() });
@@ -492,6 +524,17 @@ mod tests {
         assert_eq!(next(rx.recv().await.unwrap()), snapshot(b"new-reference"));
         let Message::ComponentSuffix(d) = next(rx.recv().await.unwrap()) else { panic!("expected compact change") };
         assert_eq!((d.prefix, d.suffix_bytes), (b"end".to_vec(), 10));
+    }
+
+    #[test]
+    fn projection_only_clocks_do_not_accumulate_in_a_scoped_outbox() {
+        let mut q = Queue::new(1024);
+        for tick in 11..=30 {
+            q.push(deliver_state(sample(tick, &[]), false));
+        }
+        assert_eq!(q.pop(), Some(deliver_state(sample(30, &[]), false)));
+        assert_eq!(q.coalesced, 19);
+        assert!(q.pop().is_none());
     }
 
     #[test]

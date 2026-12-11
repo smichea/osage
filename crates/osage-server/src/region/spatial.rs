@@ -311,6 +311,7 @@ mod tests {
                     persistent_identity: false,
                     snapshot_tick_floor: true,
                     tick_group_component: component,
+                    projected_transform_source: 0,
                     controller: Default::default(),
                     owner: String::new(),
                 },
@@ -365,6 +366,7 @@ mod tests {
             persistent_identity: false,
             snapshot_tick_floor: true,
             tick_group_component: None,
+            projected_transform_source: 0,
             controller: Default::default(),
             owner: String::new(),
         };

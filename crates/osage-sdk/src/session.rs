@@ -51,6 +51,7 @@ pub fn hello(implementation: &str, version: &str, role: Role, tier: Tier) -> Hel
             snapshot_tick_floor: true,
             suffix_components: Vec::new(),
             independent_components: Vec::new(),
+            projected_transform_source: String::new(),
             content_kinds: vec!["builtin".to_owned()],
         }),
         credentials: Some(Credentials { credential: Some(credentials::Credential::Anonymous(Anonymous {})) }),
@@ -311,6 +312,22 @@ async fn handshake(mut sender: SessionSender, mut receiver: SessionReceiver, hel
                     welcome.independent_components.is_empty(),
                     "this SDK does not read independent component streams"
                 );
+                if welcome.projected_transform_source != 0 {
+                    let id = welcome.projected_transform_source;
+                    let valid = offered.as_ref().is_some_and(|c| {
+                        c.snapshot_tick_floor
+                            && welcome.schemas.as_ref().is_some_and(|schema| {
+                                schema
+                                    .types
+                                    .iter()
+                                    .any(|t| t.id == id && !t.volatile && t.name == c.projected_transform_source)
+                            })
+                    });
+                    anyhow::ensure!(
+                        valid && !welcome.suffix_components.contains(&id),
+                        "unrequested transform projection"
+                    );
+                }
                 if !welcome.suffix_components.is_empty() {
                     let schema = welcome.schemas.as_ref().context("suffix negotiation without a schema")?;
                     let valid = osage_proto::suffix::negotiated(offered.as_ref(), schema);

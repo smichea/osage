@@ -194,16 +194,22 @@ pub(crate) fn publish(world: &mut World) {
                     }
                     _ => None,
                 };
-                if let Some(&(entity, true)) = entity {
-                    world.entity_mut(entity).insert((object.pose, discrete));
+                let projecting = matches!(object.shape, Shape::Walker { .. });
+                let mirror = if let Some(&(entity, true)) = entity {
+                    world.entity_mut(entity).insert((object.pose, discrete)).id()
                 } else {
-                    world.spawn((
-                        Replicated(id),
-                        DisplayOnly,
-                        object.pose,
-                        discrete,
-                        ReplicatedVisibility { reach, audience: Audience::Everyone },
-                    ));
+                    world
+                        .spawn((
+                            Replicated(id),
+                            DisplayOnly,
+                            object.pose,
+                            discrete,
+                            ReplicatedVisibility { reach, audience: Audience::Everyone },
+                        ))
+                        .id()
+                };
+                if projecting && !world.entity(mirror).contains::<osage_world_module_api::MirrorTransformSource>() {
+                    world.entity_mut(mirror).insert(osage_world_module_api::MirrorTransformSource(ids.display));
                 }
                 if let Some((start, score)) = change {
                     tag::timing::component(id, tick, score, "mirror", start);

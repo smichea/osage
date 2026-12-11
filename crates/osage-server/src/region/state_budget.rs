@@ -73,15 +73,15 @@ struct Frame {
 }
 
 pub(super) fn publish(
+    prepared: &mut PreparedState,
     sessions: &mut Sessions,
     replicated: &Query<Moving>,
     index: &Index,
     anchors: &InterestAnchors,
-    tick: u64,
-    hz: u64,
+    (tick, hz): (u64, u64),
     bytes_per_second: u32,
 ) {
-    let Sessions { spatial: Some(scope), gateway, members } = sessions else { return };
+    let Sessions { spatial: Some(scope), members, .. } = sessions else { return };
     let refresh = tick.is_multiple_of(hz);
     let mut dirty: HashMap<u64, Vec<u32>> = HashMap::new();
     for (id, transform, volatile) in replicated {
@@ -112,7 +112,7 @@ pub(super) fn publish(
         } else {
             ToGateway::SendReliableState { session, state }
         };
-        let _ = gateway.send(message);
+        prepared.push(members, message);
     }
 }
 

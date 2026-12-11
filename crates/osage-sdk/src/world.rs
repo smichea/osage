@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use prost::Message as _;
+
 use osage_proto::{
     components, types,
     v0::{ComponentType, ServerMessage, Welcome, server_message},
@@ -48,6 +50,7 @@ pub enum WorldEvent {
 pub struct World {
     types: TypeTable,
     entities: BTreeMap<u64, Replica>,
+    projected_source: u32,
     tick: u64,
 }
 
@@ -62,7 +65,11 @@ struct Replica {
 
 impl World {
     pub fn new(welcome: &Welcome) -> Self {
-        Self { types: TypeTable::from_welcome(welcome), ..Self::default() }
+        Self {
+            types: TypeTable::from_welcome(welcome),
+            projected_source: welcome.projected_transform_source,
+            ..Self::default()
+        }
     }
 
     pub fn types(&self) -> &TypeTable {
@@ -144,28 +151,41 @@ impl World {
             Some(server_message::Message::ComponentChanged(changed)) => {
                 if let Some(component) = &changed.component {
                     self.set(changed.entity, component.r#type, &component.value, changed.removed, &mut events);
+                    if changed.projects_transform
+                        && !changed.removed
+                        && self.projected_source != 0
+                        && component.r#type == self.projected_source
+                        && let Some((tick, pose)) = osage_proto::projection::decode(&component.value)
+                        && let Some(ty) = self.types.id(types::TRANSFORM)
+                    {
+                        self.apply_state_value(changed.entity, ty, &pose.encode_to_vec(), tick, &mut events);
+                    }
                 }
             }
             Some(server_message::Message::State(state)) => {
                 self.tick = self.tick.max(state.tick);
                 for value in &state.values {
                     let Some(component) = &value.component else { continue };
-                    let Some(replica) = self.entities.get_mut(&value.entity) else { continue };
-                    if self.types.get(component.r#type).is_none()
-                        || replica.snapshot_tick.is_some_and(|floor| state.tick <= floor)
-                    {
-                        continue;
-                    }
-                    let last = replica.ticks.entry(component.r#type).or_default();
-                    if state.tick >= *last {
-                        *last = state.tick;
-                        self.set(value.entity, component.r#type, &component.value, false, &mut events);
-                    }
+                    self.apply_state_value(value.entity, component.r#type, &component.value, state.tick, &mut events);
                 }
             }
             _ => {}
         }
         events
+    }
+
+    fn apply_state_value(&mut self, entity: u64, ty: u32, value: &[u8], tick: u64, events: &mut Vec<WorldEvent>) {
+        let Some(replica) = self.entities.get_mut(&entity) else {
+            return;
+        };
+        if self.types.get(ty).is_none() || replica.snapshot_tick.is_some_and(|floor| tick <= floor) {
+            return;
+        }
+        let last = replica.ticks.entry(ty).or_default();
+        if tick >= *last {
+            *last = tick;
+            self.set(entity, ty, value, false, events);
+        }
     }
 
     fn set(&mut self, entity: u64, type_id: u32, value: &[u8], removed: bool, events: &mut Vec<WorldEvent>) {
@@ -188,7 +208,6 @@ mod tests {
         math::Vec3,
         v0::{Component, EntityComponent, EntityEnter, SchemaBundle, StateDatagram},
     };
-    use prost::Message as _;
 
     use super::*;
 
@@ -204,6 +223,66 @@ mod tests {
                 values: vec![value],
                 ..Default::default()
             })),
+        }
+    }
+
+    #[test]
+    fn certified_samples_survive_datagram_loss_and_obey_transform_and_snapshot_floors() {
+        use osage_proto::{components::TimedTransform, math::Quat, v0::ComponentChanged};
+        let ty = |id, name: &str| ComponentType { id, name: name.into(), ..Default::default() };
+        let schema = SchemaBundle { types: vec![ty(1, types::TRANSFORM), ty(8, "display/1")], ..Default::default() };
+        let wrap = |m| ServerMessage { message: Some(m) };
+        let enter = |tick, x| {
+            wrap(server_message::Message::EntityEnter(EntityEnter {
+                entity: 7,
+                components: vec![Component { r#type: 1, value: at(x) }],
+                snapshot_tick: Some(tick),
+            }))
+        };
+        let change = |value| {
+            wrap(server_message::Message::ComponentChanged(ComponentChanged {
+                entity: 7,
+                component: Some(Component { r#type: 8, value }),
+                removed: false,
+                projects_transform: true,
+            }))
+        };
+        let pose = |tick, x| {
+            TimedTransform {
+                tick,
+                complete: true,
+                pose: Some(Transform {
+                    translation: Some(Vec3 { x, y: 1., z: 2. }),
+                    rotation: Some(Quat { w: 1., ..Default::default() }),
+                    scale: None,
+                }),
+            }
+            .encode_to_vec()
+        };
+        let x = |world: &World| world.get::<Transform>(7, types::TRANSFORM).unwrap().translation.unwrap().x;
+        for projected_source in [0, 8] {
+            let mut world = World::new(&Welcome {
+                schemas: Some(schema.clone()),
+                projected_transform_source: projected_source,
+                ..Default::default()
+            });
+            world.apply(&enter(1, 1.));
+            world.apply(&change(pose(3, 3.))); // the ordinary datagram for tick 3 is lost
+            assert_eq!(x(&world), if projected_source == 0 { 1. } else { 3. });
+            world.apply(&state(5, 7, 5.));
+            world.apply(&change(pose(4, 4.)));
+            world.apply(&change(vec![0xff]));
+            world.apply(&change(TimedTransform { tick: 6, complete: true, pose: None }.encode_to_vec()));
+            assert_eq!(x(&world), 5.);
+            world.apply(&wrap(server_message::Message::EntityLeave(osage_proto::v0::EntityLeave {
+                entity: 7,
+                ..Default::default()
+            })));
+            world.apply(&change(pose(6, 6.)));
+            assert_eq!(world.entities().count(), 0);
+            world.apply(&enter(7, 7.));
+            world.apply(&change(pose(7, 70.)));
+            assert_eq!(x(&world), 7.);
         }
     }
 

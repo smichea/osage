@@ -308,6 +308,10 @@ impl Gateway {
         let identity = admission.identity().clone();
 
         let welcome = self.welcome(session, &identity, hello.capabilities.as_ref(), transport);
+        let projection = match &welcome.message {
+            Some(server_message::Message::Welcome(w)) => w.projected_transform_source,
+            _ => unreachable!(),
+        };
         let tick_group_component = self.config.independent_tick_group.and_then(|_| {
             let Some(server_message::Message::Welcome(w)) = &welcome.message else { return None };
             let (id, _, _) = self.independent_pairing()?;
@@ -317,6 +321,7 @@ impl Gateway {
         let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
             tick_group_component,
+            projected_transform_source: projection,
             snapshot_tick_floor,
             kind: identity.kind,
             role: hello.role(),
@@ -331,9 +336,12 @@ impl Gateway {
             if let Some(progress) = progress {
                 routes.writers.insert(session, progress);
             }
-            routes
-                .router
-                .open_with_checked_sink(session, snapshot_tick_floor, move |message| route.send(message).is_ok());
+            let projection = std::cell::RefCell::new(crate::mirror_projection::Route::new(projection));
+            routes.router.open_with_checked_sink(session, snapshot_tick_floor, move |mut message| {
+                crate::mirror_projection::trace_selection(session, &message);
+                projection.borrow_mut().prepare(&mut message);
+                route.send(message).is_ok()
+            });
         }
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");
@@ -438,6 +446,26 @@ impl Gateway {
             .collect();
         let mut suffix_components = osage_proto::suffix::negotiated(caps, &self.schemas);
         suffix_components.retain(|id| !independent_components.contains(id));
+        let projected_transform_source = self
+            .config
+            .projected_transform_source
+            .and_then(|source| {
+                let caps = caps?;
+                if !caps.snapshot_tick_floor || caps.projected_transform_source != source {
+                    return None;
+                }
+                self.schemas
+                    .types
+                    .iter()
+                    .find(|t| {
+                        !t.volatile
+                            && t.name == source
+                            && !independent_components.contains(&t.id)
+                            && !suffix_components.contains(&t.id)
+                    })
+                    .map(|t| t.id)
+            })
+            .unwrap_or(0);
         let world = WorldDescriptor {
             name: self.config.world_name.clone(),
             tick_rate_hz: self.tick_hz,
@@ -462,6 +490,7 @@ impl Gateway {
                 world: Some(world),
                 suffix_components,
                 independent_components,
+                projected_transform_source,
                 schemas: Some(self.schemas.clone()),
             })),
         }

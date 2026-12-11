@@ -50,6 +50,7 @@ pub struct Member {
     pub snapshot_tick_floor: bool,
     /// Sole negotiated independent component which may receive a regional tick group.
     pub tick_group_component: Option<u32>,
+    pub projected_transform_source: u32,
     pub controller: Controller,
     /// For a bridge: the per-world identifier of the devices' owner.
     pub owner: String,
@@ -266,6 +267,7 @@ impl ToRegion {
                 persistent_identity: member.persistent_identity,
                 snapshot_tick_floor: member.snapshot_tick_floor,
                 tick_group_component: member.tick_group_component,
+                projected_transform_source: member.projected_transform_source,
             }),
             Self::Leave { session } => Kind::Leave(session),
             Self::Client { session, message } => {
@@ -293,6 +295,7 @@ impl ToRegion {
                     persistent_identity: join.persistent_identity,
                     snapshot_tick_floor: join.snapshot_tick_floor,
                     tick_group_component: join.tick_group_component,
+                    projected_transform_source: join.projected_transform_source,
                 },
             },
             Kind::Leave(session) => Self::Leave { session },
@@ -398,6 +401,8 @@ mod wire {
         pub snapshot_tick_floor: bool,
         #[prost(uint32, optional, tag = "8")]
         pub tick_group_component: Option<u32>,
+        #[prost(uint32, tag = "9")]
+        pub projected_transform_source: u32,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -487,6 +492,7 @@ mod tests {
             persistent_identity: true,
             snapshot_tick_floor: true,
             tick_group_component: Some(42),
+            projected_transform_source: 61,
             controller,
             owner: "owner-1".to_owned(),
         }

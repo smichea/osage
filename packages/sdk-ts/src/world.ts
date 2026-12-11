@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-import { type DescMessage, type MessageShape, fromBinary } from "@bufbuild/protobuf";
-import { ControllerSchema } from "./gen/osage/components/v1/components_pb.js";
+import { type DescMessage, type MessageShape, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { ControllerSchema, TimedTransformSchema, TransformSchema } from "./gen/osage/components/v1/components_pb.js";
 import type { ComponentType, ServerMessage, Welcome } from "./gen/osage/v0/protocol_pb.js";
 
 /** Names of the core component types. */
@@ -39,7 +39,12 @@ export class World {
   /** Latest server tick seen in a `StateDatagram`. */
   tick = 0n;
 
+  private readonly projectedSource: number;
+  private readonly transformType?: number;
+
   constructor(welcome: Welcome) {
+    this.projectedSource = welcome.projectedTransformSource;
+    this.transformType = welcome.schemas?.types.find(t => t.name === types.transform)?.id;
     for (const type of welcome.schemas?.types ?? []) this.typesById.set(type.id, type);
   }
 
@@ -103,22 +108,49 @@ export class World {
       case "entityLeave":
         if (this.entityMap.delete(m.value.entity)) events.push({ kind: "left", entity: m.value.entity });
         break;
-      case "componentChanged":
-        if (m.value.component) this.set(m.value.entity, m.value.component.type, m.value.component.value, m.value.removed, events);
+      case "componentChanged": {
+        const { component, entity, removed, projectsTransform } = m.value;
+        if (!component) break;
+        this.set(entity, component.type, component.value, removed, events);
+        if (
+          projectsTransform && !removed && this.projectedSource !== 0 &&
+          component.type === this.projectedSource && this.transformType !== undefined
+        ) {
+          let sample;
+          try {
+            sample = fromBinary(TimedTransformSchema, component.value);
+          } catch {
+            break;
+          }
+          const pose = sample.pose;
+          const position = pose?.translation;
+          const rotation = pose?.rotation;
+          if (!sample.complete || !pose || !position || !rotation) break;
+          const scale = pose.scale ?? { $typeName: "osage.math.v1.Vec3" as const, x: 1, y: 1, z: 1 };
+          const values = [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w, scale.x, scale.y, scale.z];
+          if (values.every(Number.isFinite)) {
+            const bytes = toBinary(TransformSchema, { ...pose, scale });
+            this.applyStateValue(entity, this.transformType, bytes, sample.tick, events);
+          }
+        }
         break;
+      }
       case "state":
         if (m.value.tick > this.tick) this.tick = m.value.tick;
         for (const v of m.value.values) {
-          const replica = this.entityMap.get(v.entity);
-          if (!replica || !v.component || !this.typesById.has(v.component.type)) continue;
-          if (replica.snapshotTick !== undefined && m.value.tick <= replica.snapshotTick) continue;
-          if ((replica.ticks.get(v.component.type) ?? 0n) > m.value.tick) continue;
-          replica.ticks.set(v.component.type, m.value.tick);
-          this.set(v.entity, v.component.type, v.component.value, false, events);
+          if (v.component) this.applyStateValue(v.entity, v.component.type, v.component.value, m.value.tick, events);
         }
         break;
     }
     return events;
+  }
+
+  private applyStateValue(entity: bigint, type: number, value: Uint8Array, tick: bigint, events: WorldEvent[]): void {
+    const replica = this.entityMap.get(entity);
+    if (!replica || !this.typesById.has(type) || (replica.snapshotTick !== undefined && tick <= replica.snapshotTick) ||
+        (replica.ticks.get(type) ?? 0n) > tick) return;
+    replica.ticks.set(type, tick);
+    this.set(entity, type, value, false, events);
   }
 
   private set(entity: bigint, typeId: number, value: Uint8Array, removed: boolean, events: WorldEvent[]): void {

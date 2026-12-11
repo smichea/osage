@@ -407,6 +407,7 @@ fn main() -> anyhow::Result<()> {
             websocket_nodelay: tag_course.is_some(),
             independent_pairing: pair_tag_changes.then_some(regional_tag::SCORE_PAIR),
             independent_tick_group: tick_group.then_some(regional_tag::SCORE_PAIR),
+            projected_transform_source: regional_tag.as_ref().map(|_| "paris.tag_display/1"),
             ..Config::default()
         };
         if let (Some(course_path), Some(journal_path)) = (tag_course, tag_store) {

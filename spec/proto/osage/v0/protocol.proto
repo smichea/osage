@@ -83,6 +83,9 @@ message Capabilities {
   repeated string suffix_components = 5;
   // Reliable component names this WebTransport reader can receive on a separate stream.
   repeated string independent_components = 6;
+  // A reliable component whose flagged changes the reader can also apply as a
+  // same-tick Transform (osage.components.v1.TimedTransform wire layout).
+  string projected_transform_source = 7;
 }
 
 message Anonymous {}
@@ -188,6 +191,9 @@ message Welcome {
   repeated uint32 suffix_components = 7;
   // Accepted independent component IDs. Disjoint from suffix_components; empty on WebSocket.
   repeated uint32 independent_components = 8;
+  // Accepted session-local type ID, or zero. Requires snapshot_tick_floor;
+  // this type uses ordinary absolute changes on the reliable game stream.
+  uint32 projected_transform_source = 9;
 }
 
 // ------------------------------------------------------------- replication
@@ -225,6 +231,9 @@ message ComponentChanged {
   uint64 entity = 1;
   Component component = 2;
   bool removed = 3;
+  // Only on an accepted source and a current, complete physical mirror sample.
+  // EntityEnter still carries the actual Transform. All other changes are ordinary.
+  bool projects_transform = 4;
 }
 
 // Length-delimited records on the negotiated server-initiated unidirectional stream.

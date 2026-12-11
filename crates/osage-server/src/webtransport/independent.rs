@@ -371,6 +371,7 @@ mod tests {
                             entity: id,
                             component: Some(Component { r#type: 7, value: vec![value] }),
                             removed: false,
+                            projects_transform: false,
                         });
                         assert!(lane.route(&mut ServerMessage { message: Some(m) }, None, mark).unwrap());
                     }

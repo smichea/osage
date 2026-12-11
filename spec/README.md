@@ -58,6 +58,14 @@ With a nonempty selection, the gateway opens one server-initiated unidirectional
 
 Apply a record only after the matching game-stream snapshot has been applied and only while that admission remains current. Buffer future admissions within a finite budget. Drop retired admissions and duplicate sequence numbers. A skipped sequence, unnegotiated type, conflicting entry identity, selected change received on the game stream or exhausted backlog invalidates the connection. A full replacement snapshot creates a fresh admission even for an already visible entity. Application score revisions and ownership epochs remain inside their world-defined values. There is no cross-stream order relative to unrelated updates or action replies. Both streams still share QUIC congestion control. [Decision D-268](../design/decisions.md#d-268--negotiate-an-independent-webtransport-stream-for-selected-reliable-components)
 
+### Optional mirror Transform projection
+
+A client implementing `osage.components.v1.TimedTransform` can offer one reliable source type name in `Hello.capabilities.projected_transform_source`, together with snapshot tick floors. A compatible gateway returns its schema ID in `Welcome.projected_transform_source`. Zero retains the ordinary stream. Suffix or independent delivery of this same type takes precedence. Negotiation applies to one connection and starts again on reconnect.
+
+A reliable, absolute `ComponentChanged` with `projects_transform=true` supplies both the source component and the generic Transform on that entity at the tick encoded in its value. Decode the complete timed pose with finite translation, quaternion and scale, expanding absent scale to (1, 1, 1). Apply Transform using the same per-entity snapshot and per-component tick floors as a state datagram. A missing or malformed pose supplies no Transform. An unmarked change, removal, or snapshot never synthesizes one. Every entry/re-entry snapshot retains its full components. The State tick still travels if its final value was omitted.
+
+The source world marks presentation-only mirrors. The region certifies each change against the authoritative Transform bytes and the recipient's ordinary selected State set at that exact tick. The gateway suppresses only the corresponding value after matching its entity, type, tick and bytes. Selection still charges the ordinary budget. Controlled movement acknowledgments and other volatile state retain their ordinary lanes. Paris enables this for remote sporting walkers, excluding local walkers, gates and world markers.
+
 ### Optional reliable component suffixes
 
 A receiver can list reliable component names in `Hello.capabilities.suffix_components`. The gateway returns the chosen reliable type IDs in `Welcome.suffix_components` for that connection. An empty list in either direction retains absolute messages. The regional simulation continues to emit absolute component values.

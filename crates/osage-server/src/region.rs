@@ -84,6 +84,7 @@ pub fn app(
         .init_resource::<PendingCommands>()
         .insert_resource(ids)
         .init_resource::<Index>()
+        .init_resource::<PreparedState>()
         .init_resource::<Tick>()
         .insert_resource(Keyframe(u64::from(tick_hz.max(1))))
         // Startup systems may have to recover durable world objects before clients can join.
@@ -104,7 +105,7 @@ pub fn app(
         .add_systems(Update, (receive, expire_commands).chain().in_set(RegionSet::Receive))
         .add_systems(
             Update,
-            (despawn_orphans, retire, announce, spatial::update, publish_changes, broadcast_state)
+            (despawn_orphans, retire, announce, spatial::update, prepare_state, publish_changes, send_prepared_state)
                 .chain()
                 .in_set(RegionSet::Replicate),
         )
@@ -457,57 +458,87 @@ impl Sessions {
     }
 }
 
+type PublishedDiscrete = (
+    &'static Replicated,
+    &'static Discrete,
+    &'static mut DiscreteSent,
+    Option<&'static crate::world::MirrorTransformSource>,
+    Option<&'static Transform>,
+    Has<Owner>,
+);
+
 /// Sends the discrete values that changed since clients last had them.
 fn publish_changes(
-    traced: Res<TracedComponent>,
-    grouping: Option<Res<TickGrouping>>,
+    (traced, grouping): (Res<TracedComponent>, Option<Res<TickGrouping>>),
     tick: Res<Tick>,
     sessions: Res<Sessions>,
-    mut changed: Query<(&Replicated, &Discrete, &mut DiscreteSent), Changed<Discrete>>,
+    prepared: Res<PreparedState>,
+    mut changed: Query<PublishedDiscrete, Changed<Discrete>>,
     mut removed: RemovedComponents<Discrete>,
     mut absent: Query<(&Replicated, &mut DiscreteSent), Without<Discrete>>,
 ) {
     let grouping = grouping.filter(|rule| sessions.members.values().any(|m| m.tick_group_component == Some(rule.0)));
     let mut group_changes = Vec::new();
-    let mut publish = |entity: u64, type_id: u32, message: ServerMessage| {
-        if grouping.as_ref().is_some_and(|g| g.0 == type_id) {
-            // Only the already negotiated independent stream can defer its changes until the end of this pass.
-            for (&session, member) in &sessions.members {
-                if member.tick_group_component != Some(type_id) && sessions.visible_change(session, entity) {
-                    sessions.send(session, message.clone());
-                }
-            }
-            group_changes.push((entity, message));
-        } else {
+    let mut publish = |entity: u64, type_id: u32, message: ServerMessage, certified: bool| {
+        let grouped = grouping.as_ref().is_some_and(|g| g.0 == type_id);
+        if !certified && !grouped {
             sessions.changed(entity, message);
+            return;
+        }
+        for (&session, member) in &sessions.members {
+            if (grouped && member.tick_group_component == Some(type_id)) || !sessions.visible_change(session, entity) {
+                continue;
+            }
+            let mut packet = message.clone();
+            if certified
+                && member.projected_transform_source == type_id
+                && prepared.transforms.get(&session).is_some_and(|ids| ids.contains(&entity))
+                && let Some(server_message::Message::ComponentChanged(change)) = &mut packet.message
+            {
+                change.projects_transform = true;
+            }
+            sessions.send(session, packet);
+        }
+        if grouped {
+            // TickPart readers receive their complete group, including uncertified geometry.
+            group_changes.push((entity, message));
         }
     };
-    for (id, discrete, mut sent) in &mut changed {
+    for (id, discrete, mut sent, projection, transform, owned) in &mut changed {
         for (type_id, value) in &discrete.0 {
             if sent.0.get(type_id) != Some(value) {
                 let message = component_changed(id.0, *type_id, value.clone(), false);
+                let certified = !prepared.transforms.is_empty()
+                    && projection.is_some_and(|p| p.0 == *type_id)
+                    && !owned
+                    && !discrete.0.contains_key(&schema::CONTROLLER)
+                    && transform.is_some_and(|t| {
+                        osage_proto::projection::decode(value).is_some_and(|(sample, pose)| {
+                            sample == tick.0 && pose.encode_to_vec() == transform_to_proto(t).encode_to_vec()
+                        })
+                    });
                 if traced.0 == Some(*type_id)
                     && tracing::enabled!(target:"osage_region_publication",tracing::Level::TRACE)
                 {
                     let before_us = crate::now_us();
-                    publish(id.0, *type_id, message);
+                    publish(id.0, *type_id, message, certified);
                     let after_us = crate::now_us();
                     let digest = crate::gateway::component_digest(value);
                     tracing::trace!(target:"osage_region_publication", entity=id.0, tick=tick.0, %digest, before_us, after_us);
                 } else {
-                    publish(id.0, *type_id, message);
+                    publish(id.0, *type_id, message, certified);
                 }
             }
         }
         for type_id in sent.0.keys().filter(|t| !discrete.0.contains_key(t)) {
-            publish(id.0, *type_id, component_changed(id.0, *type_id, Vec::new(), true));
+            publish(id.0, *type_id, component_changed(id.0, *type_id, Vec::new(), true), false);
         }
         sent.0 = discrete.0.clone();
     }
     for entity in removed.read() {
         if let Ok((id, mut sent)) = absent.get_mut(entity) {
             for &type_id in sent.0.keys() {
-                publish(id.0, type_id, component_changed(id.0, type_id, Vec::new(), true));
+                publish(id.0, type_id, component_changed(id.0, type_id, Vec::new(), true), false);
             }
             sent.0.clear();
         }
@@ -669,9 +700,56 @@ fn device_transform(components: &BTreeMap<u32, Vec<u8>>) -> Transform {
         .map_or_else(Transform::default, |t| transform_from_proto(&t))
 }
 
-fn broadcast_state(
-    tick: Res<Tick>,
-    keyframe: Res<Keyframe>,
+/// Compute the normal bandwidth and visibility selection once, then preserve
+/// discrete-before-state delivery. Only negotiated recipients need an index.
+#[derive(Resource, Default)]
+struct PreparedState {
+    packets: Vec<ToGateway>,
+    transforms: HashMap<u64, std::collections::HashSet<u64>>,
+}
+impl PreparedState {
+    fn push(&mut self, members: &HashMap<u64, Member>, packet: ToGateway) {
+        let (only, state) = match &packet {
+            ToGateway::Send { session, message } => (Some(*session), message),
+            ToGateway::Broadcast { message } => (None, message),
+            _ => {
+                self.packets.push(packet);
+                return;
+            }
+        };
+        if let Some(server_message::Message::State(s)) = &state.message {
+            let mut record = |id| {
+                self.transforms.entry(id).or_default().extend(
+                    s.values
+                        .iter()
+                        .filter(|v| v.component.as_ref().is_some_and(|c| c.r#type == schema::TRANSFORM))
+                        .map(|v| v.entity),
+                );
+            };
+            if let Some(id) = only {
+                if members[&id].projected_transform_source != 0 {
+                    record(id);
+                }
+            } else {
+                for (&id, member) in members {
+                    if member.projected_transform_source != 0 {
+                        record(id);
+                    }
+                }
+            }
+        }
+        self.packets.push(packet);
+    }
+}
+fn send_prepared_state(sessions: Res<Sessions>, mut prepared: ResMut<PreparedState>) {
+    for packet in prepared.packets.drain(..) {
+        let _ = sessions.gateway.send(packet);
+    }
+    prepared.transforms.clear();
+}
+fn prepare_state(
+    mut prepared: ResMut<PreparedState>,
+    (tick, keyframe): (Res<Tick>, Res<Keyframe>),
     mut sessions: ResMut<Sessions>,
     replicated: Query<Moving>,
     index: Res<Index>,
@@ -684,7 +762,15 @@ fn broadcast_state(
     if let Some(bandwidth) = bandwidth
         && sessions.spatial.is_some()
     {
-        state_budget::publish(&mut sessions, &replicated, &index, &anchors, tick.0, keyframe.0, bandwidth.0.get());
+        state_budget::publish(
+            &mut prepared,
+            &mut sessions,
+            &replicated,
+            &index,
+            &anchors,
+            (tick.0, keyframe.0),
+            bandwidth.0.get(),
+        );
         return;
     }
     let all = tick.0.is_multiple_of(keyframe.0);
@@ -723,13 +809,22 @@ fn broadcast_state(
             }
             let state = StateDatagram { tick: state.tick, server_time_us: state.server_time_us, values };
             if sessions.members[&session].snapshot_tick_floor {
-                sessions.reply(session, server_message::Message::State(state));
+                prepared.push(
+                    &sessions.members,
+                    ToGateway::Send {
+                        session,
+                        message: ServerMessage { message: Some(server_message::Message::State(state)) },
+                    },
+                );
             } else {
-                let _ = sessions.gateway.send(ToGateway::SendReliableState { session, state });
+                prepared.packets.push(ToGateway::SendReliableState { session, state });
             }
         }
     } else {
-        sessions.broadcast(ServerMessage { message: Some(server_message::Message::State(state)) });
+        prepared.push(
+            &sessions.members,
+            ToGateway::Broadcast { message: ServerMessage { message: Some(server_message::Message::State(state)) } },
+        );
     }
 }
 
@@ -759,6 +854,7 @@ fn component_changed(id: u64, type_id: u32, value: Vec<u8>, removed: bool) -> Se
             entity: id,
             component: Some(wire(type_id, value)),
             removed,
+            projects_transform: false,
         })),
     }
 }
@@ -790,6 +886,101 @@ mod tests {
             .collect();
         entered.sort();
         entered
+    }
+
+    #[test]
+    fn projection_preserves_transformless_discrete_updates_and_other_members_tick_groups() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let member = |group, source| Member {
+            controller: Default::default(),
+            kind: Kind::Human,
+            role: Role::Observer,
+            owner: String::new(),
+            snapshot_tick_floor: true,
+            persistent_identity: false,
+            tick_group_component: group,
+            projected_transform_source: source,
+        };
+        let source = 500;
+        let mut app = App::new();
+        app.insert_resource(Sessions {
+            members: HashMap::from([(1, member(None, source)), (2, member(Some(source), 0)), (3, member(None, 0))]),
+            spatial: None,
+            gateway: tx,
+        })
+        .insert_resource(Tick(8))
+        .insert_resource(TracedComponent(None))
+        .insert_resource(PreparedState {
+            transforms: HashMap::from([(1, [41, 42].into_iter().collect())]),
+            ..Default::default()
+        })
+        .insert_resource(TickGrouping(
+            source,
+            crate::IndependentPairing {
+                component: "display/1",
+                identify: |bytes| {
+                    let (_, p) = osage_proto::projection::decode(bytes)?;
+                    Some(if p.translation?.x == 0. {
+                        crate::PublicationPart::First { epoch: 1, revision: 8 }
+                    } else {
+                        crate::PublicationPart::Second { epoch: 1, revision: 8 }
+                    })
+                },
+            },
+        ))
+        .add_systems(Update, publish_changes);
+        for (id, x) in [(41, 0.), (42, 1.)] {
+            let t = Transform::from_xyz(x, 0., 0.);
+            let sample = components::TimedTransform { tick: 8, complete: true, pose: Some(transform_to_proto(&t)) };
+            app.world_mut().spawn((
+                Replicated(id),
+                t,
+                crate::world::MirrorTransformSource(source),
+                Discrete(BTreeMap::from([(source, sample.encode_to_vec())])),
+                DiscreteSent::default(),
+            ));
+        }
+        app.world_mut().spawn((Replicated(45), Discrete(BTreeMap::from([(90, vec![9])])), DiscreteSent::default()));
+        app.update();
+        let mut marked = Vec::new();
+        let mut ordinary = Vec::new();
+        let mut groups = 0;
+        let mut transformless = 0;
+        while let Ok(message) = rx.try_recv() {
+            match message {
+                ToGateway::Send { session, message } => {
+                    let Some(server_message::Message::ComponentChanged(c)) = message.message else {
+                        panic!("unexpected message")
+                    };
+                    if session == 1 {
+                        assert!(c.projects_transform);
+                        marked.push(c.entity);
+                    } else {
+                        assert_eq!(session, 3);
+                        assert!(!c.projects_transform);
+                        ordinary.push(c.entity);
+                    }
+                }
+                ToGateway::SendPair { session: 2, tick: 8, first, second } => {
+                    for (packet, id) in [(first, 41), (second, 42)] {
+                        let Some(server_message::Message::ComponentChanged(c)) = packet.message else {
+                            panic!("missing group member")
+                        };
+                        assert_eq!(c.entity, id);
+                        assert!(!c.projects_transform);
+                    }
+                    groups += 1;
+                }
+                ToGateway::Broadcast { message } => {
+                    assert!(
+                        matches!(message.message,Some(server_message::Message::ComponentChanged(c)) if c.entity==45)
+                    );
+                    transformless += 1;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!((marked, ordinary, groups, transformless), (vec![41, 42], vec![41, 42], 1, 1));
     }
 
     /// Found by a flaky end-to-end test: inputs handled in the same tick did
