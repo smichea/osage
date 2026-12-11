@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import {Group, PerspectiveCamera} from 'three';
+import {observeBoundary} from './tag-view-boundary.mjs';
 import {sportingVisit} from './tag.js';
 import {installTagView} from './tag-view.js';
 
@@ -71,3 +72,25 @@ for(const [tick,scale] of [[10n,nonUnit],[11n,undefined]]) {
 }
 lifetime.abort();
 console.log('Regional route assembles exact named poses, rejects mixed ticks, and invalidates its image on leave.');
+
+// A late scene can omit the final source tick entirely from the actual draws.
+const button={disabled:false};
+globalThis.document={querySelector:k=>k==='#tag-action' ? button : {textContent:'Façade et quartier chargés.'}};
+globalThis.court={scene:{shapes:[]}};
+observeBoundary({point:[0,0],normal:[1,0]});
+const drawSource=(tick,x)=>court.observeRender({view:String(tick),origin:[x,0,0],player:'tag-player/3'});
+drawSource(10,-0.02);
+drawSource(11,0.02);
+assert.deepEqual(court.boundary.crossing.map(row=>row.tick),['10','11']);
+court.boundary.waiting=14;
+button.disabled=true;
+court.observeRender();
+assert.equal(court.boundary.last.tick,'11');
+button.disabled=false;
+drawSource(13,0.1);
+assert.equal(court.boundary.hidden,undefined,'a later actual draw cancels a temporary gap');
+button.disabled=true;
+court.observeRender();
+assert.equal(court.boundary.last.tick,'13');
+assert.equal(court.boundary.hidden.visible,0);
+assert.equal(court.boundary.hidden.enabled,false);

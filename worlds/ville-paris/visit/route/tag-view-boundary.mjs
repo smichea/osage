@@ -8,13 +8,13 @@ import {setTimeout as pause} from 'node:timers/promises';
 
 // Records only what Chromium drew. Distances are signed metres from a fixed
 // cross-section of the route in the manifest's local coordinate system.
-function observe(line) {
+export function observeBoundary(line) {
   const audit=court.boundary={};
   court.observeRender=frame=>{
     const now=performance.now(), enabled=!document.querySelector('#tag-action').disabled;
     if(!frame) {
-      if(audit.final && !audit.hidden && !enabled)
-        audit.hidden={at:now,ageMs:now-audit.final.at,enabled,visible:court.scene.shapes.length,
+      if(audit.waiting && audit.last && !audit.hidden && !enabled)
+        audit.hidden={at:now,ageMs:now-audit.last.at,enabled,visible:court.scene.shapes.length,
           sceneStatus:document.querySelector('#status').textContent};
       return;
     }
@@ -25,7 +25,7 @@ function observe(line) {
     if(!audit.first)audit.first=row;
     if(!audit.crossing && audit.last?.signed<0 && signed>=0)audit.crossing=[audit.last,row];
     audit.last=row;
-    if(audit.waiting && Number(row.tick)===audit.waiting)audit.final=row;
+    audit.hidden=undefined;
   };
 }
 
@@ -44,7 +44,7 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
   // Keep the plane tied to the surveyed course path even if admission jitters.
   const point=waypoint.goal.map((v,i)=>v-waypoint.bridgeOffset[i]+0.5*normal[i]);
   const line={point,normal};
-  await evaluate('('+observe.toString()+')('+JSON.stringify(line)+')');
+  await evaluate('('+observeBoundary.toString()+')('+JSON.stringify(line)+')');
   await waitFor('court.boundary.first');
   assert((await evaluate('court.boundary.first.signed'))<0,'shooter starts on source side');
   await evaluate("document.querySelector('#walk').focus()");
@@ -68,8 +68,12 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
   } while(Date.now()<deadline);
   assert.equal(prepared.ack_tick,boundary);
   assert.equal(prepared.owner,'A');
-  await waitFor('court.boundary.final && court.boundary.hidden && !court.frame && document.querySelector("#tag-action").disabled');
-  const timed=await evaluate('({last:court.boundary.final,hidden:court.boundary.hidden})');
+  // A coalesced or delayed scene may never draw the final committed source
+  // tick. Measure the last frame people actually saw and its subsequent loss.
+  await pause(450);
+  await waitFor('court.boundary.last && court.boundary.hidden && !court.frame && document.querySelector("#tag-action").disabled');
+  const timed=await evaluate('({last:court.boundary.last,hidden:court.boundary.hidden})');
+  assert(Number(timed.last.tick)<=boundary && Number(timed.last.tick)>=Number(crossing[1].tick));
   assert.equal(timed.last.target,'tag-player/'+before.targetActor);
   assert(timed.last.enabled && !timed.hidden.enabled && timed.hidden.visible===0,JSON.stringify(timed));
   assert(timed.hidden.ageMs>0 && timed.hidden.sceneStatus.includes('quartier chargés'));
