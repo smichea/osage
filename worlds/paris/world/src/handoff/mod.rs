@@ -635,6 +635,26 @@ impl WalkerCoordinator {
         Ok(epoch)
     }
 
+    /// Certify a locally sampled body after the handoff's movement systems have
+    /// finished this tick. A region may still publish an older replica on its gateway.
+    pub(crate) fn contact_authority(&self, actor: u64, tick: u64) -> io::Result<Option<(String, u64)>> {
+        let rec = read(&self.file)?;
+        let Some(op) = rec.operation.as_ref().filter(|op| op.actor == actor) else { return Ok(None) };
+        if op.ended.is_some_and(|end| end <= tick) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "walker left before contact observation"));
+        }
+        let before_first_capture = op.source_epoch == 1 && tick < op.capture_tick;
+        let has_image = [&op.confirmed, &op.boundary, &op.captured].into_iter().flatten().any(|img| img.tick == tick);
+        if !before_first_capture && !has_image {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no authoritative walker image for contact tick"));
+        }
+        if op.first_target_tick.is_some_and(|first| first <= tick) {
+            Ok(Some((op.target.clone(), op.source_epoch + 1)))
+        } else {
+            Ok(Some((op.source.clone(), op.source_epoch)))
+        }
+    }
+
     /// Identify the simulator for one completed actor tick. Checkpoints bound
     /// the contiguous sequence of executed ticks; a decision alone cannot
     /// certify the first tick on the destination. No pose or lease is returned.
