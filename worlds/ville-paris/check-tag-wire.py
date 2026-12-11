@@ -329,6 +329,9 @@ def run(args, setup_inputs=inputs):
                                 r['actionMs'] <= r['socketSrttMs'] + 2*tick_ms for r in clean)
                     if trace:
                         chrome.wait(timeout=10)  # Flush the NetLog footer after Browser.close.
+                        if stream_trace:
+                            outage = runpy.run_path(str(HERE/'check-score-outage.py'))['audit'](cell_dir)
+                            write(cell_dir/'score-outage.json',outage)
                         saved = runpy.run_path(str(HERE/'check-tag-quic.py'))['audit'](cell_dir)
                         write(cell_dir/'transport.json', saved)
                         summary['quic'] = saved['summary']

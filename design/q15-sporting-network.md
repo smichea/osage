@@ -315,6 +315,35 @@ For the deferred WS and WT cells, and the synchronous WS cell, the quiet predica
 
 Use the same 96-attempt regional bridge command with `--score-stage-trace deferred` or `--score-stage-trace sync`. Receipts are under `bench/out/agent-roadmap/s5-regional-score-stages-{deferred-full,sync-ws}`; the full deferred receipt has SHA-256 `2158e73c9920a69bfb95d9620a5d507d3557ac2f8eb1a60deab5143b6965cf17`. The two synchronous WT raw stage reports live in `s5-regional-score-stages-{sync-full,sync-repeat}/webtransport/score-stages-raw.json` under the same parent. For those cells run `python3 worlds/ville-paris/check-tag-stages.py CELL sync --unconfirmed-quic`. That replay accepts only the specific missing positive-control observation and suppresses all quiet aggregation. An earlier deferred WS pass in `s5-regional-score-stages-deferred-48` completed its 48 points and cut, then hit a runner timeout waiting for a browser exit specific to QUIC capture. Its raw logs were audited separately and its points are excluded from this table. [Stage oracle](../knowledge/oracles/regional-score-publication.md)
 
+### A scored reliable frame from its public FIFO to the browser
+
+Two independent WebTransport runs on the Grenelle 100 m bridge used the same executable, Chromium SDK, S5 profile, six players and one observer. Each contained 96 ordinary actions, 48 target points and one point recovered after a two-second interruption of the shooter’s connection. For each run the writer and SDK agreed on the exact framed offset range for all 435 score observations across the shooter (A), target (B) and observer (O). The recovering shooter’s first observation came from the new session’s snapshot. The whole-prefix timing below accounts for earlier stream bytes required to deliver the given frame in order. [Frame and STREAM audit](../worlds/ville-paris/check-score-stream.py)
+
+Ordinary target points, p95 in milliseconds. “Quiet” requires all three original connections to pass the existing commit-to-reader guard. Each column reports its own percentile. Writer return means the transport accepted the application’s bytes. Quinn timestamps construction of a STREAM frame and Chromium NetLog timestamps its observation. The cross-clock columns retain their ±3 ms envelope; values crossing zero leave sub-millisecond ordering unresolved.
+
+| Run, window | Reader | Points | FIFO → dequeue | Write call | Return → first STREAM | All score bytes framed → observed | Score complete → continuous prefix | Prefix → SDK stream read |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1, all | A | 48 | 0.255–0.259 | 0.129 | 7.983 | 46.1–52.1 | 15–17 | −0.6–5.4 |
+| 1, all | B | 48 | 0.353 | 0.045 | 23.686 | 45.2–51.2 | 83–85 | 1.0–7.0 |
+| 1, all | O | 48 | 0.511–0.512 | 0.064 | 18.391 | 45.8–51.8 | 15–17 | 0.3–6.3 |
+| 1, quiet | A | 31 | 0.259–0.261 | 0.134 | 0.779 | 46.1–52.1 | 13–15 | −0.6–5.4 |
+| 1, quiet | B | 31 | 0.355–0.356 | 0.017 | 23.686 | 43.4–49.4 | 13–15 | 1.1–7.1 |
+| 1, quiet | O | 31 | 0.511–0.512 | 0.086 | 18.391 | 45.1–51.1 | 8–10 | 1.1–7.1 |
+| 3, all | A | 48 | 0.257–0.259 | 0.070 | 15.346 | 45.5–51.5 | 12–14 | −0.2–5.8 |
+| 3, all | B | 48 | 0.647–0.648 | 0.091 | 19.652 | 44.9–50.9 | 15–17 | 0.7–6.7 |
+| 3, all | O | 48 | 1.105–1.106 | 0.051 | 36.496 | 150.0–156.0 | 14–16 | 1.2–7.2 |
+| 3, quiet | A | 30 | 0.257–0.259 | 0.285 | 15.346 | 45.6–51.6 | 12–14 | −0.2–5.8 |
+| 3, quiet | B | 30 | 0.474 | 0.097 | 2.670 | 41.6–47.6 | 11–13 | 1.6–7.6 |
+| 3, quiet | O | 30 | 1.105–1.106 | 0.051 | 0.463 | 45.0–51.0 | 12–14 | 2.2–8.2 |
+
+For 57/144 ordinary point reads in run 1 and 40/144 in run 3, Chromium already held the complete score frame while waiting for lower stream offsets. In run 1 the observer waited a further 122 ms at revision 73; run 3 reached 127 ms on the observer at revision 11. At least one receiver segment straddled an application-frame boundary in 127/144 and 132/144 reads. Repeated offsets left more than one compatible source copy for 12/144 and 14/144 reads. The per-event receipts retain the clipped intersections and each plausible source. On the original shooter socket during the 96 ordinary actions, Quinn framed repeated game data or FIN 175 times in run 1 and 166 in run 3, and the client did so 12 and 10 times. The quiet commit-to-last-SDK-read p95 was 118.6–120.6 and 95.3–97.3 ms; across all points it was 181.3–183.3 and 215.4–217.4 ms.
+
+The historical positive control searches from the end of the last ordinary action to the departure of the original socket. Runs 1 and 3 passed with three and one late repeated STREAM ranges, respectively. All four preceded the unique 64-byte cut request; the latest repeat preceded the durable outage commit by 184 and 125 ms respectively, whereas the cut requests left 70 and 66 ms before it. Run 2 completed all gameplay and recovered its 49th point, but had zero repeats in that historical window. Its transport receipt stays incomplete. During ordinary actions it still recorded 160 server and 19 client game-stream repetitions.
+
+The runner installs a downstream drop before sending the cut request. A narrower check starts 3 ms after the identified cut request’s NetLog transmission and ends 3 ms before the durable commit time plus the measured two-second bidirectional hold. Each of the three runs recorded **zero repeated game-stream offsets or FINs on the shooter during this proven subset of the outage**. Quinn continued constructing fresh ranges (12, 11 and 10 frames, covering 3,260, 3,565 and 3,564 bytes). The firewall counted 13/13/6 downlink and 3/3/3 uplink drops and all three SDK trials recovered the exact committed answer. These observations establish application recovery and leave a blackout-induced retransmission of the shooter’s game stream unconfirmed. [Outage interval audit](../worlds/ville-paris/check-score-outage.py)
+
+Reproduce with the regional bridge wire command plus `--transports webtransport --quic-trace --score-stage-trace deferred --score-both-readers --score-background-players 4 --score-rounds 96 --score-stream-trace`. Use the same instrumented SDK for each run. Local evidence is under `bench/out/agent-roadmap/regional-score-receivers/wt-{1,2,3}/webtransport`. The complete run receipts have SHA-256 `bf7335eb8f2aa62dc333ede2be7c18f9deeadda53befa32125787e303eaff484` and `495476b2815515f907ab58e02b69cd8b22b70954fcec82422dfb475743b3b858`. The intervening incomplete run retains its original logs and the reason for rejection. [Wire runner](../worlds/ville-paris/check-tag-wire.py)
+
 ## Reliable pose traffic at two and eight players
 
 Two local simulators each admitted half the moving players and one unanchored observer. The oracle warmed up each population, sent two numbered walking steps per player per tick and read 48 ticks on every socket, first under public visibility and then with the ordinary spatial policy. All players remained close enough to see one another. The public observers saw the players, while each spatial observer saw the global objects. The measurements are serialized protobuf envelope bytes at the SDK. [Reproduction and timing scope](../knowledge/algorithms/shared-region-tick.md#oracle)
