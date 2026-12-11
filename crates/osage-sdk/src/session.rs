@@ -204,7 +204,7 @@ enum Receiver {
     WebSocket(SplitStream<Socket>),
     /// Fed by a task reading the stream and the datagrams; aborted on drop.
     WebTransport {
-        messages: mpsc::Receiver<Result<ServerMessage>>,
+        messages: mpsc::Receiver<Result<(ServerMessage, usize)>>,
         task: JoinHandle<()>,
         datagrams: Arc<AtomicU64>,
     },
@@ -314,7 +314,7 @@ async fn handshake(mut sender: SessionSender, mut receiver: SessionReceiver, hel
 async fn receive_webtransport(
     connection: Connection,
     mut stream: RecvStream,
-    to_receiver: mpsc::Sender<Result<ServerMessage>>,
+    to_receiver: mpsc::Sender<Result<(ServerMessage, usize)>>,
     datagrams: Arc<AtomicU64>,
 ) {
     let mut frames = FrameReader::default();
@@ -329,7 +329,7 @@ async fn receive_webtransport(
                 }
                 loop {
                     let message = match frames.next_frame() {
-                        Ok(Some(payload)) => ServerMessage::decode(payload.as_slice()).map_err(Into::into),
+                        Ok(Some(payload)) => decode_received(&payload),
                         Ok(None) => break,
                         Err(error) => Err(error.into()),
                     };
@@ -341,13 +341,17 @@ async fn receive_webtransport(
             }
             datagram = connection.receive_datagram() => {
                 let Ok(datagram) = datagram else { continue };
-                if let Ok(message) = ServerMessage::decode(datagram.payload()) {
+                if let Ok(message) = decode_received(&datagram.payload()) {
                     datagrams.fetch_add(1, Ordering::Relaxed);
                     let _ = to_receiver.try_send(Ok(message));
                 }
             }
         }
     }
+}
+
+fn decode_received(payload: &[u8]) -> Result<(ServerMessage, usize)> {
+    Ok((ServerMessage::decode(payload)?, payload.len()))
 }
 
 impl Session {
@@ -362,6 +366,11 @@ impl Session {
     /// Next message from the gateway; `None` once the connection is closed.
     pub async fn next_message(&mut self) -> Option<Result<ServerMessage>> {
         self.receiver.next_message().await
+    }
+
+    /// Returns the message and the actual protobuf payload length, excluding transport framing.
+    pub async fn next_message_with_size(&mut self) -> Option<Result<(ServerMessage, usize)>> {
+        self.receiver.next_message_with_size().await
     }
 
     pub async fn send(&mut self, message: client_message::Message) -> Result<()> {
@@ -404,10 +413,15 @@ impl SessionSender {
 impl SessionReceiver {
     /// Next message from the gateway; `None` once the connection is closed.
     pub async fn next_message(&mut self) -> Option<Result<ServerMessage>> {
+        self.next_message_with_size().await.map(|result| result.map(|(message, _)| message))
+    }
+
+    /// Returns the message and the actual protobuf payload length, excluding transport framing.
+    pub async fn next_message_with_size(&mut self) -> Option<Result<(ServerMessage, usize)>> {
         match &mut self.0 {
             Receiver::WebSocket(stream) => loop {
                 match stream.next().await? {
-                    Ok(Message::Binary(bytes)) => return Some(ServerMessage::decode(bytes).map_err(Into::into)),
+                    Ok(Message::Binary(bytes)) => return Some(decode_received(&bytes)),
                     Ok(Message::Close(_)) => return None,
                     Ok(_) => continue,
                     Err(error) => return Some(Err(error.into())),
@@ -435,4 +449,17 @@ fn from_hex(hex: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
     }
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn received_length_includes_unknown_fields_skipped_by_prost() {
+        // Future field 100 with value zero. A decoded v0 message omits it when encoded again.
+        let (message, size) = decode_received(&[0xa0, 0x06, 0x00]).unwrap();
+        assert_eq!(message.encoded_len(), 0);
+        assert_eq!(size, 3);
+    }
 }

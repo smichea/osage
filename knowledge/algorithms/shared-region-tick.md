@@ -49,12 +49,29 @@ The default server uses its local scheduler. Worlds with an absolute-deadline co
 
 The server integration tests log startup, tick and virtual time during pauses and jumps. Two independent server processes admit WebSocket observers at different releases, publish the same orbit at a later common tick, and exit when the release regresses. A separate gateway rejects the region-only clock option. [Shared tick tests](https://github.com/smichea/osage/blob/main/crates/osage-server/tests/shared_tick.rs)
 
-The Paris load trial runs two regional servers with two and eight authenticated moving players, split evenly, and an unanchored observer on each gateway. It holds each measured tick until the SDK receives its complete sporting display or explicit incomplete marker. The JSON records timings by region, protobuf bytes by socket, and the number of complete displays. State datagrams are counted separately from reliable messages even on WebSocket. This weighs the simulation and replication of a nearby population with a moving gate. It excludes transport framing, encryption, and browser rendering. [Load trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_load.rs)
+The Paris load trial runs two regional servers with two, eight and sixteen authenticated moving players, split evenly, and an unanchored observer on each gateway. It holds each measured tick until the SDK receives its complete sporting display or explicit incomplete marker. The JSON records timings by region, protobuf bytes by socket, and the number of complete displays. The SDK supplies the length of each received protobuf payload before decoding. The report checks the decoded outer envelope against that length and independently adds the reported fields back to each channel and socket total. `wire_breakdown` indexes entity data by the replicated ID and the type announced in the Welcome. `entities` identifies players, gates and scene objects. Each player socket carries its own `controlled_actor` ID.
+
+State datagrams use their original server tick, including late packets drained while reading the following display. Reliable messages are counted between successive display markers. In each reliable component change the enclosing message, entity ID, type and byte-string header count towards the component’s `envelope`. For a batched state message, each entry owns its repeated-field prefix and component wrapper. The packet’s tick, server time and outer envelope stay separate. Inside sporting and ordinary transform poses, vector and quaternion coordinates include their protobuf field keys. The nested message keys and length prefixes are recorded under `frame`. Walk confirmations expose their sequence and three coordinates separately. This weighs the simulation and replication of a nearby population with a moving gate. It excludes transport framing, encryption, and browser rendering. [Load trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_load.rs)
 
 ```sh
 OSAGE_REGIONAL_LOAD_REPORT=/tmp/regional-load.json cargo test -p osage-paris-server \
   --test visit_region_ids regional_tag::load -- --ignored --nocapture --test-threads=1
 ```
+
+The 11 December 2026 trial used the Grenelle bridge manifest `27dcb01df65a83672865ba3ef61cc3d04d7cef980a24ed232efe6c82453be922` and the compact sporting pose with implicit unit scale. Each cell used two live regions, 12 warm-up ticks, then 48 measured ticks. Each player issued two numbered walk substeps per tick and stayed within the other players’ neighbourhood. The gate moved throughout. Both repetitions delivered all 3,072 expected displays. The columns below give mean protobuf bytes per moving player per tick. The p95 range spans the two regions and the two repetitions; the shared host ran an unoptimized server without CPU isolation.
+
+| Gateway visibility | Players | Reliable | State transform | State walk confirmation | Shared state prefix and clock | Total bytes/player/tick | Regional update p95, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Public | 2 | 140.75 | 157.54 | 28.00 | 14.69 | 340.98 | 6.03–7.47 |
+| Public | 8 | 390.88 | 469.54 | 112.00 | 14.69 | 987.10 | 9.02–9.94 |
+| Public | 16 | 724.38 | 885.54 | 224.00 | 14.69 | 1,848.60 | 10.18–11.72 |
+| Spatial | 2 | 140.75 | 157.54 | 28.00 | 14.69 | 340.98 | 7.75–8.92 |
+| Spatial | 8 | 390.88 | 363.38 | 84.00 | 14.69 | 852.94 | 10.84–12.34 |
+| Spatial | 16 | 724.38 | 347.12 | 93.62 | 14.69 | 1,179.81 | 14.51–17.56 |
+
+The stable-population reliable stream consisted entirely of sporting display changes. At 16 players each socket received 41.6875 bytes per tick for its own pose, the same amount for each of 15 other players and for the gate, and 15.6875 for the world marker. The resulting 724.375 bytes split into 289 for translation, 119 for rotation, 34 for the pose field prefixes, 48.375 for ticks, 36 for completeness flags and 198 for outer messages and component wrappers. An unanchored spatial observer received 57.375 reliable and 67.23 state bytes per tick at each density.
+
+At 16 players on a public socket, each region published walk confirmations for its eight locally simulated bodies. Each confirmation used 28 bytes including its wrapper. The player’s own transform and confirmation together used 80 state bytes per tick. On a spatial socket, the Paris budget of 14,400 volatile bytes per simulation second paced batches by recipient, while each nearby body still published the reliable sporting pose. The timing ranges and byte counts describe this moving cluster and its two observers. [Spatial bandwidth policy](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/spatial.rs)
 
 Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on its bridge. By default the trial generates its own walkable test grid.
 

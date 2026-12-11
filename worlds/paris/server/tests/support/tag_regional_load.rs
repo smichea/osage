@@ -3,7 +3,10 @@
 
 //! Measure two regional Paris gateways with real, independently authenticated players.
 use super::{Peer, Role, Trial, course, launch_configured, proto, score, server_message};
-use osage_world_paris::tag;
+use osage_sdk::{TypeTable, v0::ServerMessage};
+use osage_world_paris::{tag, types};
+#[path = "tag_regional_bytes.rs"]
+mod bytes;
 use prost::Message;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, time::Duration};
@@ -21,22 +24,53 @@ struct Traffic {
     complete: bool,
 }
 
+struct SocketSample {
+    first: u64,
+    rows: Vec<Traffic>,
+    attribution: bytes::Attribution,
+}
+
+impl SocketSample {
+    fn new(first: u64) -> Self {
+        Self { first, rows: (0..TICKS).map(|_| Traffic::default()).collect(), attribution: Default::default() }
+    }
+
+    fn receive(&mut self, read_tick: u64, table: &TypeTable, packet: &ServerMessage, wire: usize) {
+        let stamp = match packet.message.as_ref() {
+            Some(server_message::Message::State(s)) => s.tick,
+            _ => read_tick,
+        };
+        let Some(row) = stamp.checked_sub(self.first).and_then(|i| self.rows.get_mut(usize::try_from(i).ok()?)) else {
+            return;
+        };
+        self.attribution.record(table, packet, wire);
+        match packet.message.as_ref() {
+            Some(server_message::Message::State(_)) => row.state += wire as u64,
+            change => {
+                row.reliable += wire as u64;
+                if let Some(server_message::Message::ComponentChanged(c)) = change
+                    && !c.removed
+                    && c.component.as_ref().is_some_and(|c| Some(c.r#type) == table.id(DISPLAY))
+                {
+                    row.display += wire as u64;
+                }
+            }
+        }
+    }
+}
+
 // The clock stays held until every socket has the frame (or an explicit incomplete marker).
 // Counting from one completed frame to the next keeps untimestamped lifecycle traffic on
 // the same continuous socket interval. Count State separately even over WebSocket.
-async fn frame(peer: &mut Peer, tick: u64, visible_players: usize) -> Traffic {
-    let mut traffic = Traffic::default();
+async fn frame(peer: &mut Peer, tick: u64, visible_players: usize, mut sample: Option<&mut SocketSample>) -> bool {
     let mut poses = BTreeSet::new();
     let mut marker = None;
     let ty = peer.world.types().id(DISPLAY).unwrap();
     timeout(Duration::from_secs(8), async {
         loop {
-            let packet = peer.session.next_message().await.unwrap().expect("live SDK channel");
-            let bytes = packet.encoded_len() as u64;
-            if matches!(packet.message, Some(server_message::Message::State(_))) {
-                traffic.state += bytes;
-            } else {
-                traffic.reliable += bytes;
+            let (packet, wire) = peer.session.next_message_with_size().await.unwrap().expect("live SDK channel");
+            if let Some(sample) = sample.as_deref_mut() {
+                sample.receive(tick, peer.world.types(), &packet, wire);
             }
             peer.world.apply(&packet);
             let mut observe = |id, c: &osage_sdk::v0::Component| {
@@ -57,9 +91,6 @@ async fn frame(peer: &mut Peer, tick: u64, visible_players: usize) -> Traffic {
             match packet.message {
                 Some(server_message::Message::ComponentChanged(change)) if !change.removed => {
                     let c = change.component.as_ref().unwrap();
-                    if c.r#type == ty {
-                        traffic.display += bytes;
-                    }
                     observe(change.entity, c);
                 }
                 Some(server_message::Message::EntityEnter(enter)) => {
@@ -70,8 +101,7 @@ async fn frame(peer: &mut Peer, tick: u64, visible_players: usize) -> Traffic {
                 _ => {}
             }
             if marker == Some(false) || (marker == Some(true) && poses.len() > visible_players) {
-                traffic.complete = marker.unwrap();
-                if traffic.complete {
+                if marker == Some(true) {
                     let visible = peer
                         .world
                         .entities()
@@ -92,7 +122,7 @@ async fn frame(peer: &mut Peer, tick: u64, visible_players: usize) -> Traffic {
             visible_players + 1
         )
     });
-    traffic
+    marker.unwrap()
 }
 
 fn distribution(mut data: Vec<u64>) -> Value {
@@ -160,7 +190,7 @@ async fn population(scoped: bool, players: usize) -> Value {
         site.release();
         warm = true;
         for (peer, observer, _) in &mut sockets {
-            warm &= frame(peer, site.tick, visible(*observer)).await.complete;
+            warm &= frame(peer, site.tick, visible(*observer), None).await;
         }
     }
     assert!(warm, "complete regional admission");
@@ -178,7 +208,7 @@ async fn population(scoped: bool, players: usize) -> Value {
     let first = site.tick + 1;
     // Two substeps per released tick. Refill while four ticks of inputs remain.
     let mut next_step = 25;
-    let mut samples: Vec<Vec<Traffic>> = sockets.iter().map(|_| Vec::new()).collect();
+    let mut samples: Vec<_> = sockets.iter().map(|_| SocketSample::new(first)).collect();
     for t in 0..TICKS {
         if t > 0 && t % 8 == 0 {
             for (peer, observer, _) in &mut sockets {
@@ -190,13 +220,13 @@ async fn population(scoped: bool, players: usize) -> Value {
         }
         site.release();
         for ((peer, observer, _), row) in sockets.iter_mut().zip(&mut samples) {
-            row.push(frame(peer, site.tick, visible(*observer)).await);
+            row.rows[t as usize].complete = frame(peer, site.tick, visible(*observer), Some(row)).await;
         }
     }
     // Release a further update to flush final timing/pose messages out of the measured interval.
     site.release();
-    for (peer, observer, _) in &mut sockets {
-        frame(peer, site.tick, visible(*observer)).await;
+    for ((peer, observer, _), sample) in sockets.iter_mut().zip(&mut samples) {
+        frame(peer, site.tick, visible(*observer), Some(sample)).await;
         if !*observer {
             peer.at(site.tick).await;
             let id = peer.actor(&peer.identity);
@@ -207,8 +237,29 @@ async fn population(scoped: bool, players: usize) -> Value {
     let per_socket: Vec<_> = sockets
         .iter()
         .zip(&samples)
-        .map(|((_, observer, region), row)| {
+        .map(|((peer, observer, region), sample)| {
+            let row = &sample.rows;
+            assert_eq!(sample.attribution.reliable.sum(), row.iter().map(|t| t.reliable).sum::<u64>());
+            assert_eq!(sample.attribution.state.sum(), row.iter().map(|t| t.state).sum::<u64>());
+            let actor = (!*observer).then(|| peer.actor(&peer.identity));
+            let entities: std::collections::BTreeMap<_, _> = peer
+                .world
+                .entities()
+                .map(|id| {
+                    let kind = if peer.world.get::<proto::TagPlayer>(id, tag::PLAYER).is_some() {
+                        "player"
+                    } else if peer.world.get::<proto::TagGate>(id, tag::GATE).is_some() {
+                        "gate"
+                    } else if peer.world.get::<proto::World>(id, types::WORLD).is_some() {
+                        "world"
+                    } else {
+                        "scene"
+                    };
+                    (id, kind)
+                })
+                .collect();
             json!({
+                "controlled_actor": actor, "entities": entities, "wire_breakdown": sample.attribution,
                 "region": region,
                 "role": if *observer { "observer" } else { "player" },
                 "expected_visible_players": visible(*observer),
@@ -220,7 +271,7 @@ async fn population(scoped: bool, players: usize) -> Value {
         })
         .collect();
     let per_tick = |f: fn(&Traffic) -> u64| {
-        distribution((0..TICKS as usize).map(|t| samples.iter().map(|s| f(&s[t])).sum()).collect())
+        distribution((0..TICKS as usize).map(|t| samples.iter().map(|s| f(&s.rows[t])).sum()).collect())
     };
     assert!(regions.iter_mut().all(|r| r.0.try_wait().unwrap().is_none()));
     json!({"scope":if scoped{"scoped"}else{"public"}, "players":players,"observers":2,
@@ -232,11 +283,11 @@ async fn population(scoped: bool, players: usize) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "explicit two-server, four-cell sporting load measurement"]
+#[ignore = "explicit two-server, six-cell sporting load measurement"]
 async fn sdk_player_density_and_replication_cost() {
     let mut cells = Vec::new();
     for scoped in [false, true] {
-        for players in [2, 8] {
+        for players in [2, 8, 16] {
             let cell = population(scoped, players).await;
             eprintln!(
                 "{} · {} players: {} reliable B/tick",
@@ -245,9 +296,10 @@ async fn sdk_player_density_and_replication_cost() {
             cells.push(cell);
         }
     }
-    let report = json!({"version":1,"transport":"WebSocket loopback; protobuf envelope bytes","cells":cells});
+    let report = json!({"version":2,"transport":"WebSocket loopback; received protobuf envelope bytes","cells":cells});
     if let Some(path) = std::env::var_os("OSAGE_REGIONAL_LOAD_REPORT") {
         fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    } else {
+        println!("{report}");
     }
-    println!("{report}");
 }
