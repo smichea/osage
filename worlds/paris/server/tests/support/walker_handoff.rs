@@ -256,4 +256,17 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
         site.tick,
         b.pose(resident).0.applied
     );
+    a.session.send(client_message::Message::Goodbye(osage_sdk::v0::Goodbye::default())).await.unwrap();
+    timeout(Duration::from_secs(5), async { while let Some(Ok(_)) = a.session.next_message().await {} })
+        .await
+        .expect("home gateway closes the player's original socket");
+    for _ in 0..3 {
+        site.release();
+        b.at(site.tick).await;
+        if b.world.controlled_by(&who).is_none() {
+            break;
+        }
+    }
+    assert_eq!(b.world.controlled_by(&who), None, "destination removes the departed traveller");
+    assert_eq!(b.actor(&b.identity), resident, "a numerically identical local session survives departure");
 }
