@@ -122,7 +122,7 @@ async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_
             if epoch > 1 {
                 assert_eq!(b.pose(other).0.applied, 6 * (epoch - 2) + 2 * (offset + 1), "resident input");
             }
-            let distance = (coordinate(reference, actor, direction) - line) * sign;
+            let distance = (coordinate(&reference, actor, direction) - line) * sign;
             let side = if offset == 2 { distance } else { -distance };
             closest = closest.min(side);
             assert!(side > 0.01, "wrong side of crossing at epoch {epoch}, tick {}: {distance} m", site.tick);
