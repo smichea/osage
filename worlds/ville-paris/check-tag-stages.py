@@ -216,9 +216,15 @@ def audit(cell, publication, mode, both_readers=False):
                         p95_ms=DIST([[d,d] for d in by_lock])['p95'][0] if by_lock else None)
                 v['last_reader_ms'] = DIST([[max(x[i] for x in r['commit_to_sdk_ms'].values()) for i in (0,1)] for r in group])
             parts[key] = v
+        if publication.get('unconfirmed_quic_control'):
+            del parts['quiet']
         summary[field] = parts
-    return dict(mode=mode, browser_wall_minus_monotonic_at_callback=wall_check, trace_sha256=hashes, probe_sha256=publication['probe_sha256'], summary=summary, rows=rows,
+    result = dict(mode=mode, browser_wall_minus_monotonic_at_callback=wall_check, trace_sha256=hashes, probe_sha256=publication['probe_sha256'], summary=summary, rows=rows,
                 dispatches={s:len(data[s]['osage_publication_batch']) for s in 'AB'})
+
+    if publication.get('unconfirmed_quic_control'):
+        result['unconfirmed_quic_control'] = publication['unconfirmed_quic_control']
+    return result
 
 
 if __name__ == '__main__':
@@ -226,5 +232,6 @@ if __name__ == '__main__':
     cli.add_argument('cell', type=Path)
     cli.add_argument('mode', choices=('deferred','sync'))
     cli.add_argument('--both-readers', action='store_true')
+    cli.add_argument('--unconfirmed-quic', action='store_true',help='Reproduce failed QUIC positive control and audit raw stages only')
     args = cli.parse_args()
-    print(json.dumps(audit(args.cell, PUBLIC['audit'](args.cell), args.mode, args.both_readers), indent=2, allow_nan=False))
+    print(json.dumps(audit(args.cell, PUBLIC['audit'](args.cell, args.unconfirmed_quic), args.mode, args.both_readers), indent=2, allow_nan=False))

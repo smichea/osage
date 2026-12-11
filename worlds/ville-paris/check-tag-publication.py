@@ -57,7 +57,7 @@ def verified(cell, receipt, recompute):
     return actual
 
 
-def audit(cell):
+def audit(cell, unconfirmed_quic=False):
     scores = verified(cell, 'score-latency.json', SCORE['audit'])
     probe = (cell/'probe.log').read_bytes()
     trial = json.loads(probe.splitlines()[-1])
@@ -68,7 +68,18 @@ def audit(cell):
     events, rejected, trace_hash = sources(cell)
     admitted = {(a['region'], a['sessionId']): a['name'] for a in trial['admissions'] if 'sessionId' in a}
     quic = {}
-    if trial['transport'] == 'webtransport' and ((cell/'netlog.json').exists() or (cell/'score-delivery.json').exists()):
+    loss_control = None
+    if unconfirmed_quic:
+        if trial['transport'] != 'webtransport' or not trial.get('regionalEndpoints'):
+            raise ValueError('unconfirmed control replay requires a traced regional WebTransport cell')
+        checker = runpy.run_path(str(Path(__file__).with_name('check-tag-quic.py')))
+        try:
+            checker['audit'](cell)
+        except checker['UnconfirmedLossControl'] as error:
+            loss_control = str(error)
+        else:
+            raise ValueError('QUIC positive control succeeded, use the qualified audit')
+    elif trial['transport'] == 'webtransport' and ((cell/'netlog.json').exists() or (cell/'score-delivery.json').exists()):
         quic_audit = runpy.run_path(str(Path(__file__).with_name('check-score-delivery.py')))['audit']
         delivery = verified(cell, 'score-delivery.json', quic_audit)
         if delivery['input_sha256']['probe.log'] != probe_hash:
@@ -134,13 +145,21 @@ def audit(cell):
                                max(r['readers'][p][stage][1] for p in r['possible_last'])] for r in sample]
                     part['last_reader_' + stage] = DIST(bounds)
             parts[group] = part
+        if loss_control:
+            del parts['all_connections_quiet']
         summary[field] = parts
-    return dict(trace_sha256=trace_hash, probe_sha256=probe_hash, transport=trial['transport'], summary=summary, rows=rows,
+    result = dict(trace_sha256=trace_hash, probe_sha256=probe_hash, transport=trial['transport'], summary=summary, rows=rows,
                 rejected_enqueues=rejected, scope='Public reliable FIFO acceptance, bracketed by the session router. '
                 'Original regional publication and later socket snapshots are distinguished by region, session, entity and exact component digest.')
+
+    if loss_control:
+        result['unconfirmed_quic_control'] = loss_control
+    return result
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cell', type=Path)
-    print(json.dumps(audit(parser.parse_args().cell), indent=2, allow_nan=False))
+    parser.add_argument('--unconfirmed-quic', action='store_true', help='Retain raw score timing only when the original QUIC loss control fails')
+    args = parser.parse_args()
+    print(json.dumps(audit(args.cell, args.unconfirmed_quic), indent=2, allow_nan=False))

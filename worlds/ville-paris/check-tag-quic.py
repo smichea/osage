@@ -268,6 +268,10 @@ def classify(row, client, server):
     return out
 
 
+class UnconfirmedLossControl(ValueError):
+    """The original connection did not repeat game stream bytes or FIN in the lost-reply control."""
+
+
 def audit(cell):
     trial = json.loads((cell/'probe.log').read_text().splitlines()[-1])
     endpoints = trial.get('regionalEndpoints')
@@ -299,7 +303,7 @@ def audit(cell):
         raise ValueError('Insufficient cross-endpoint evidence')
     late_server_repeats = [r for r in server['repeats'] if r['at_ms']>rows[-1]['end_unix_ms']]
     if endpoints and not any(r['stream'] == GAME_STREAM for r in late_server_repeats):
-        raise ValueError('No repeated server game-stream bytes or FIN in the regional lost-reply control')
+        raise UnconfirmedLossControl('No repeated server game-stream bytes or FIN in the regional lost-reply control')
     qualified = [r for r in rows if r['eligible']]
     sources = ['probe.log','netlog.json','server.log']
     if endpoints:
