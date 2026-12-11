@@ -7,7 +7,7 @@ use std::{fs::File, io::Read, path::Path, thread, time::Duration};
 use anyhow::{Context, Result, ensure};
 use bevy::{
     app::{MainScheduleOrder, PluginsState},
-    prelude::*,
+    prelude::{App, Mut, Real, Time, Virtual},
     time::TimeUpdateStrategy,
 };
 use osage_world_module_api::Tick;
@@ -38,7 +38,7 @@ pub(super) fn run(mut app: App, path: &Path, tick_hz: u32) -> Result<()> {
     app.cleanup();
 
     let mut released = read(path)?;
-    let period = Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
+    let period = Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1))).max(Duration::from_nanos(1));
     let elapsed_ns = u128::from(released) * period.as_nanos();
     let elapsed = Duration::new((elapsed_ns / 1_000_000_000) as u64, (elapsed_ns % 1_000_000_000) as u32);
     let world = app.world_mut();
