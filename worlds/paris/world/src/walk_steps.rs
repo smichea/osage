@@ -283,6 +283,35 @@ mod tests {
     }
 
     #[test]
+    fn a_retransmitted_second_packet_fills_the_window_without_replacing_accepted_steps() {
+        let mut authority = Authority::default();
+        let walk = course(false);
+        let right = proto::Stroll { right: 1., ..Default::default() };
+        let forward = proto::Stroll { forward: 1., ..Default::default() };
+        let packet = |first, step| proto::WalkSteps { first, steps: vec![step; PACKET] };
+
+        // A later datagram can arrive first. Retrying it after the gap is filled
+        // is legal even if the client has yet to receive a single acknowledgement.
+        assert!(!authority.receive(packet(25, forward), 48));
+        assert!(authority.receive(packet(1, right), 24));
+        assert!(authority.receive(packet(25, forward), 48));
+        assert!(authority.receive(packet(1, forward), 24));
+        assert!(!authority.receive(proto::WalkSteps { first: 49, steps: vec![right] }, 49));
+        assert_eq!((authority.applied, authority.pending_count()), (0, HISTORY));
+
+        let mut feet = walk.start;
+        let mut expected = feet;
+        let mut heading = 0.;
+        for seq in 1..=48 {
+            let command = if seq <= 24 { right } else { forward };
+            expected = walk.step(expected, &stride(&command).unwrap(), DT);
+            assert!(authority.advance_one(&walk, &mut feet, &mut heading));
+            assert_eq!((authority.applied, feet), (seq, expected));
+        }
+        assert!(!authority.advance_one(&walk, &mut feet, &mut heading));
+    }
+
+    #[test]
     fn delayed_walk_and_collision_on_the_authoritative_grid() {
         let world = course(true);
         let incomplete = course(false);

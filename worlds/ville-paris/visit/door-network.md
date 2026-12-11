@@ -37,6 +37,14 @@ The sender repeats up to the oldest 24 inputs within a pending window of 48. In 
 
 The local outputs include `queue-after-cut.json` for the release, admission and acknowledgement times, `reconciliation.json` in each trial for the two input indices at reconciliation, and `positions-par-commande.png` for the original prediction and regional foot at every plotted input. A negative control changed one replayed revision and a second moved a public foot by 15 cm. The raw-trace checker rejected each altered capture.
 
+## Following a stalled input through the gateway
+
+One additional worker/WebTransport visit enabled `osage_input_timing=trace` on the same regional binary. It is separate from the four table rows. During recovery there was a 1.761 s gap between consumption of inputs 6080 and 6081. The region recorded 103 walking substeps for this actor with an empty queue. The gateway continued receiving packets ending at 6080, including 157 such messages in the measured interval. Input 6081 was still outside the oldest 24 until a sufficient acknowledgement reached the client. That acknowledgement finished reconciliation 5.224 s after the network returned. Messages ending at 6082 appeared at the gateway at 5.266 and 5.278 s. The region admitted the new inputs at 5.295 s and consumed 6081 about 1.2 ms after admission. The gateway log is stamped after inbox dequeue. It establishes when a message became visible there, without separating client scheduling, transport retransmission and prior queuing.
+
+Another gap in the same visit persisted for 1.387 s after input 6068 was eligible for transmission. The first matching gateway observation preceded regional admission by 0.98–26.84 ms, depending on which duplicate supplied the message. Its consumption followed admission by 1.55 ms. Capturing the client send timestamp in the next experiment would narrow the interval before gateway delivery.
+
+The per-message evidence is in `worker-webtransport-ingress/queue-ingress.json`. To repeat the diagnostic, set `RUST_LOG=info,osage_input_timing=trace` when invoking the worker/WebTransport visit in a fresh directory. The two-packet admission regression exercises the existing regional receiver with packets delivered in reverse order, a retry after the missing prefix, and a conflicting duplicate. [Regional receiver and regression](../../paris/world/src/walk_steps.rs)
+
 ## Reproduce the four visits
 
 Build the Paris server and the ordinary hosted page, worker and motion Wasm as in the [walking-contact trial](door-contact.md). Each run uses a fresh output directory, two real logins and a fresh door journal. Run these commands on Linux with the local Chromium, networking tools and user namespaces available.
