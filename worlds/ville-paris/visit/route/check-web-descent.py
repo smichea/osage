@@ -144,6 +144,7 @@ def compare_native_pages(prefix, report):
             elif event['state']=='evicted':
                 final.discard(key)
         browser=set(map(tuple,data['result']['visualPages']['residentTiles']))
+        assert browser==final, (name, sorted(browser-final), sorted(final-browser))
         checks[name]=dict(reference_sha256=digest(path),native=sorted(final),browser=sorted(browser),
                           only_native=sorted(final-browser),only_browser=sorted(browser-final),
                           settings=native['settings'])
@@ -210,6 +211,13 @@ def run(args):
                 report['page_source_sha256']=read(args.pages)['source_sha256']
                 if args.native_pages:
                     report['native_page_comparison']=compare_native_pages(args.native_pages,report)
+                with (args.output/'navigation.log').open('w') as log:
+                    result=subprocess.run(['node',HERE/'check-descent-navigation.mjs',NET['DEBUGGER'],site,
+                        assets+'/manifests/'+args.manifest.name,evidence,args.output],stdout=log,stderr=subprocess.STDOUT,
+                        timeout=250)
+                if result.returncode:
+                    raise RuntimeError('Navigation check failed, see '+str(args.output/'navigation.log'))
+                report['navigation']=read(args.output/'navigation.log')
             report['complete']=True
     finally:
         (args.output/'receipt.json').write_text(json.dumps(report,indent=2)+'\n')
