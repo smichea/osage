@@ -446,17 +446,23 @@ fn finish_peer(cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {
     })
 }
 
-fn mirror(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {
+fn receive_mirror(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<Option<WalkerCheckpoint>> {
     let r = wait(cfg, tick, |_, op| latest(op).is_some_and(|im| im.tick >= tick))?;
     let op = r.operation.as_ref().unwrap();
     if op.ended.is_some() {
         remove_remote(world, op.actor)?;
-        return finish_peer(cfg, tick);
+        return Ok(None);
     }
     let image = image_by_tick(op, tick)
         .filter(|im| im.tick == tick)
         .ok_or_else(|| invalid("walker mirror missed a numbered pose"))?;
-    install_image(world, cfg, op, &image.decode()?, WalkerRole::Proxy)?;
+    let cp = image.decode()?;
+    install_image(world, cfg, op, &cp, WalkerRole::Proxy)?;
+    Ok(Some(cp))
+}
+
+fn mirror(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {
+    receive_mirror(world, cfg, tick)?;
     finish_peer(cfg, tick)
 }
 

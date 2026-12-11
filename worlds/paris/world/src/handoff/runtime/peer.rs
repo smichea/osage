@@ -31,9 +31,33 @@ struct Shared {
 struct Progress {
     released: u64,
     finished: u64,
+    observed: u64,
+    timed_out_at: Option<u64>,
     /// Only the latest completed image is eligible for publication, at exactly its own tick.
     image: Option<WalkerCheckpoint>,
     fault: Option<String>,
+}
+
+impl Progress {
+    fn wait_budget(&self, tick: u64) -> Duration {
+        // A healthy home must seal inputs and fsync its authoritative pose. Allow three
+        // 30 Hz intervals while close to live time. After a miss, serve subsequent ticks
+        // immediately until the worker makes progress and is close enough to rendezvous.
+        if self.timed_out_at == Some(self.observed) || tick.saturating_sub(self.observed) > 3 {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(100)
+        }
+    }
+}
+
+impl Shared {
+    fn observe(&self, tick: u64, image: Option<WalkerCheckpoint>) {
+        let mut p = self.progress.lock().unwrap();
+        p.observed = tick;
+        p.image = image;
+        self.wake.notify_all();
+    }
 }
 
 impl Peer {
@@ -84,7 +108,14 @@ pub(super) fn start_if_ready(world: &mut World, cfg: &WalkerCoordinator, op: &Op
     install_remote(&mut worker_world, op, &seed, WalkerRole::Proxy)?;
 
     let shared = Arc::new(Shared {
-        progress: Mutex::new(Progress { released: tick, finished: tick, image: Some(seed), fault: None }),
+        progress: Mutex::new(Progress {
+            released: tick,
+            finished: tick,
+            observed: tick,
+            timed_out_at: None,
+            image: Some(seed),
+            fault: None,
+        }),
         wake: Condvar::new(),
         stop: Arc::new(AtomicBool::new(false)),
     });
@@ -135,33 +166,43 @@ fn run(mut world: World, cfg: &WalkerCoordinator, shared: &Shared, actor: u64) -
         })?;
         if op.ended.is_some() {
             remove_remote(&mut world, actor)?;
+            shared.observe(tick, None);
             finish_peer(cfg, tick)?;
-        } else {
+        } else if op.owner() == cfg.region {
             advance_remote(&mut world, cfg, op, tick)?;
+            let image =
+                find_actor(&mut world, actor)?.map(|e| WalkerCheckpoint::capture(&world, e, tick)).transpose()?;
+            shared.observe(tick, image);
+        } else {
+            // The source has already committed this pose. Its replica's own journal
+            // acknowledgement may wait for the transaction without withholding the pose.
+            let image = receive_mirror(&mut world, cfg, tick)?;
+            shared.observe(tick, image);
+            finish_peer(cfg, tick)?;
         }
-        let image = find_actor(&mut world, actor)?.map(|e| WalkerCheckpoint::capture(&world, e, tick)).transpose()?;
         let mut p = shared.progress.lock().unwrap();
+        tracing::debug!(target: "osage_walker_peer", worker_tick=tick, released_tick=p.released, actor, present=p.image.is_some(), "walker checkpoint finished");
         p.finished = tick;
-        p.image = image;
         shared.wake.notify_all();
     }
 }
 
 pub(super) fn project(world: &mut World) -> io::Result<()> {
     let tick = world.resource::<Tick>().0;
+    let start = std::time::Instant::now();
     let peer = world.resource::<Peer>();
     let p = peer.shared.progress.lock().unwrap();
-    // Give an unblocked peer a fraction of one 30 Hz tick to publish the matching
-    // image. A stalled writer must never hold admissions or unrelated substeps.
-    let (p, _) = peer
-        .shared
-        .wake
-        .wait_timeout_while(p, Duration::from_millis(10), |p| p.finished < tick && p.fault.is_none())
-        .unwrap();
+    let budget = p.wait_budget(tick);
+    let (mut p, _) =
+        peer.shared.wake.wait_timeout_while(p, budget, |p| p.observed < tick && p.fault.is_none()).unwrap();
+    if p.observed < tick {
+        p.timed_out_at = Some(p.observed);
+    }
     if let Some(fault) = &p.fault {
         return Err(io::Error::other(fault.clone()));
     }
     let image = p.image.as_ref().filter(|cp| cp.tick == tick).cloned();
+    tracing::debug!(target:"osage_walker_peer",world_tick=tick, worker_tick=p.finished, observed_tick=p.observed, budget_ms=budget.as_millis() as u64, image_tick=p.image.as_ref().map(|cp| cp.tick), wait_us=start.elapsed().as_micros() as u64, present=image.is_some(), actor=peer.actor,"walker projection");
     let (actor, principal) = (peer.actor, peer.principal.clone());
     drop(p);
     if let Some(cp) = image {
@@ -176,4 +217,21 @@ pub(super) fn project(world: &mut World) -> io::Result<()> {
         remove_remote(world, actor)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_once_for_a_late_sample_then_resumes_only_near_live_time() {
+        let mut p = Progress { released: 41, finished: 40, observed: 40, timed_out_at: None, image: None, fault: None };
+        assert_eq!(p.wait_budget(41), Duration::from_millis(100));
+        p.timed_out_at = Some(40);
+        assert_eq!(p.wait_budget(42), Duration::ZERO);
+        p.observed = 41;
+        assert_eq!(p.wait_budget(61), Duration::ZERO);
+        p.observed = 60;
+        assert_eq!(p.wait_budget(61), Duration::from_millis(100));
+    }
 }

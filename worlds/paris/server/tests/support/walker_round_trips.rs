@@ -57,6 +57,11 @@ async fn independent_peer_becomes_owner_again_and_retires_only_the_departed_trav
     crossings(3, true).await;
 }
 
+#[tokio::test]
+async fn independent_mirror_publishes_the_home_walkers_exact_pose_on_a_live_clock() {
+    crossings(2, true).await;
+}
+
 async fn crossings(count: u64, independent: bool) {
     assert!(count >= 2, "the short trial includes a complete A-B-A round trip");
     let mut site = Trial::new();
@@ -193,7 +198,42 @@ async fn crossings(count: u64, independent: bool) {
         site.tick
     );
     if independent {
-        assert_eq!(site.status()["owner"], "B");
+        assert_eq!(site.status()["owner"], if count % 2 == 0 { "A" } else { "B" });
+        let first = site.tick + 1;
+        let last = first + 59;
+        let movement = [direction; 6];
+        tokio::join!(a.steps(actor, applied + 1, &movement), reference.steps(actor, applied + 1, &movement));
+
+        // One ordinary delayed publication must retain the live entity and must never
+        // replace its real acknowledgement with the previous pose under the new tick.
+        let lock = fs::File::open(site.record.with_extension("json.transaction.lock")).unwrap();
+        lock.lock().unwrap();
+        let clock = site.clock.clone();
+        let release = async move {
+            let mut period = tokio::time::interval(Duration::from_nanos(1_000_000_000 / 30));
+            let mut guard = Some(lock);
+            for tick in first..=last {
+                period.tick().await;
+                let staged = clock.with_extension("next");
+                fs::write(&staged, tick.to_string()).unwrap();
+                fs::rename(staged, &clock).unwrap();
+                if tick == first {
+                    sleep(Duration::from_millis(35)).await;
+                    drop(guard.take());
+                }
+            }
+        };
+        let read = async {
+            for tick in first..=last {
+                tokio::join!(a.at(tick), b.at(tick), reference.at(tick));
+                assert_eq!(b.actor(&who), actor, "healthy peer membership at tick {tick}");
+                assert_eq!(b.pose(actor), reference.pose(actor), "confirmed peer pose at tick {tick}");
+                assert_eq!(a.pose(actor), reference.pose(actor), "home pose at tick {tick}");
+            }
+        };
+        tokio::join!(release, read);
+        site.tick = last;
+        assert_eq!(a.pose(actor).0.applied, applied + 6);
         drop(a);
         let local = resident.unwrap();
         let before = b.pose(local).0.applied;
