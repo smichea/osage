@@ -106,18 +106,24 @@ def audit(binary, library, manifest, trial):
             name, revision = phase["name"], int(phase["revision"])
             if name not in ("closed", "open", "reclosed", "same-side"):
                 continue
+            state = phase["state"]
             require(
-                revision
-                == {"closed": 0, "open": 1, "reclosed": 2, "same-side": 2}[name],
-                "unexpected door revision",
+                state["id"] == recipe["door_id"]
+                and int(state["revision"]) == revision
+                and state["open"] is (name == "open"),
+                f"{name}: inconsistent regional door observation",
             )
             source = recipe["source_m"]
             ear = phase["ear_m"]
             profile = verified(
-                root, files[recipe["profiles"]["open" if revision == 1 else "closed"]]
+                root, files[recipe["profiles"]["open" if state["open"] else "closed"]]
             )
             require(phase["events"], f"{name}: no stationary strikes")
             for event in phase["events"]:
+                require(
+                    int(event["revision"]) == revision,
+                    "strike uses a different door revision",
+                )
                 require(
                     phase["startFrame"] <= event["frame"] <= phase["endFrame"] - FRAMES,
                     f"{name}: incomplete stationary strike",
