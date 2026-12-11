@@ -68,7 +68,7 @@ Paris advertises `paris.walk_steps/1` for clients that send numbered fixed steps
 
 # Knowledge
 
-The optional regional door uses a [durable ownership epoch](/algorithms/door-ownership.md).
+The shared door uses a [durable ownership epoch](/algorithms/door-ownership.md). Its optional Linux [action relay](/algorithms/door-action-routing.md) lets a player operate it from their original gateway.
 
 - Decisions: D-134, D-135, D-136 (the client traces the 9 cubes around the walker and receives only the light coming into them), D-137 (that light taken by five probes inside the walker's cube).
 - Its client: [osage-paris-native](/modules/paris-native.md). Its light travels with [osage-hologram-stream](/modules/osage-hologram-stream.md).

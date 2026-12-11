@@ -83,9 +83,9 @@ paris-server transfer-door "$door" A B 1
 
 A successful transfer prints `2`. Retrying the last committed transition returns the same epoch. A competing transition from an earlier epoch fails. If the destination is offline or still catching up, the durable owner stays in place. Once it has acknowledged the current position, the operator can retry the same arguments. Restart either region with its original name and shared paths to recover the committed decision.
 
-Clients send new edits to the advertised owner with both `expected_revision` and `expected_owner_epoch`. The revision identifies the application state and the epoch identifies the period during which a particular region held authority. A delay can span A → B → A without changing the revision. The browser retains the epoch of the original click across reconnection. Replay an already committed request at the current owner with its original identity, operation key and payload to retrieve the recorded result. The public gateway currently serves one region link per endpoint. Changes to the endpoint that accepts mutations require a routing choice by the caller.
+Clients send new edits to the advertised owner with both `expected_revision` and `expected_owner_epoch`. The revision identifies the application state and the epoch identifies the period during which a particular region held authority. A delay can span A → B → A without changing the revision. The browser retains the epoch of the original click across reconnection. Replay an already committed request at the current owner with its original identity, operation key and payload to retrieve the recorded result. With the two commands above, each public gateway serves its own region. The caller sends edits to the endpoint for the current owner. The opt-in relay below lets the player keep using their original gateway.
 
-This pilot uses one trusted, lockable filesystem. Keep a single live ledger and door journal with their lock files. Independent writable copies can allocate overlapping IDs. Owner validation, recorded action outcomes and the new state share the same transaction lock and atomically replaced journal. The door test exercises a static object. Actor transfer at an agreed world tick, gateway routing, neighbouring history and a cross-border contact are separate Q16 requirements.
+This pilot uses one trusted, lockable filesystem. Keep a single live ledger and door journal with their lock files. Independent writable copies can allocate overlapping IDs. Owner validation, recorded action outcomes and the new state share the same transaction lock and atomically replaced journal. The door test exercises a static object. Actor transfer at an agreed world tick, neighbouring history and a cross-border contact are separate Q16 requirements.
 
 ### Grenelle transfer results
 
@@ -100,3 +100,19 @@ OSAGE_ID_TEST_MANIFEST="$manifest" OSAGE_DOOR_TRANSFERS=1000 \
   cargo test --locked -p osage-paris-server --test visit_region_ids \
     alternating_static_door_transfers_match_a_single_region -- --nocapture
 ```
+
+## Operating the door from the original gateway
+
+Add `--visit-route-door-actions` to **both** regional start commands above. In a split gateway/region deployment, put it on each `paris-server --region-only` process. Both region processes need to run on the same Linux host under one trusted Unix user with the same socket directory and journal. Use distinct region names. The operator can transfer ownership with the same `transfer-door` command while a player stays connected to either public gateway.
+
+The home region keeps its player session and walker and forwards the authenticated door action to the owner. Both peers check the Unix user. Socket names are derived from the canonical journal path and region name under `/tmp/osage-door-relay-<uid>`. The per-user directory must be owned by that user with mode 0700. Each region accepts up to 16 concurrent exchanges in either direction. An unavailable owner or lost reply can produce an `UNKNOWN` result after up to five seconds. Retry the original operation with its original arguments. The visit UI keeps it in the tab journal for the **Vérifier** button.
+
+To test the application retry through an owner outage, build `paris-server`, `osage-dev-credential` and the TypeScript SDK. Run the following with a Node runtime providing WebSocket and sessionStorage. The checker creates two disposable local regions, kills B after transfer, and reconnects B while the player stays on A.
+
+```sh
+node worlds/ville-paris/visit/route/check-door-relay-retry.mjs target/debug "$manifest"
+```
+
+On the Grenelle manifest above, two identified SDK players stayed on A while ownership moved A → B → A. Both used request number 41. One received B's committed revision 2 and the other received the rejection for their stale expected revision. The observers counted walkers 1003 and 1004 on A throughout and zero player walkers on B. Each batch of six fixed inputs moved the original walker 0.140 m. In the separate lock trial, input 12 was acknowledged while the test still held the journal lock. After release the replicas agreed at B, epoch 2, revision 1. Both gateway tests passed in each of 20 consecutive runs using the same server and SDK binaries.
+
+In the visit retry check, B was killed before the click. A delivered `UNKNOWN`; after restarting B, the same public session retried the identical 84-byte action and received revision 1 of door 1002. The ordinary Chromium route also exercised reply loss **after** a commit. Starting with B as owner, the public visit on A opened the door over WebSocket and closed it over WebTransport. After each lost receipt the test reloaded the tab and recovered the committed revision through A. To repeat that check, run the existing [browser checker](route/check-shared-live.mjs) against gateway A with both regional processes running, the served visit manifest, and `OSAGE_VISIT_RELOAD=1`.

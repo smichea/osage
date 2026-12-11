@@ -87,6 +87,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Settling a hanging ragdoll branch](algorithms/hanging-ragdoll-branches.md) - Follows a supported joint tree to damp the relative rotation of a freely hanging limb.
 * [Historical visibility in the Paris tag game](algorithms/paris-tag-history.md) - Resolves an avatar selection and course occlusion at one region tick.
 * [Durable region entity ID reservations](algorithms/entity-id-reservations.md) - Disjoint IDs for independent regions, including refill and restart.
+* [Routing a door action from a stable player session](algorithms/door-action-routing.md) - Deliver a door action and receipt across regions while the walker stays on its home gateway.
 * [Fencing a shared door by ownership epoch](algorithms/door-ownership.md) - Durable transfer and client retries between two live regions.
 * [Spatial replication membership](algorithms/spatial-membership.md) - Selects the authorized entities each session receives after a world tick.
 * [Finding a pedestrian route on the walk grid](algorithms/walk-grid-routing.md) - Connects two street positions around static obstacles.

@@ -27,7 +27,7 @@ Give the door a permanent entity ID, a visible revision for its state and an epo
 
 Regions load the current record under a transaction lock. A destination with a live process lease acknowledges the object's identity, manifest, epoch and journal position. The coordinator checks that acknowledgement and the expected current owner and epoch under the transaction lock. It writes the next owner, epoch and position with the existing door and operation history in one atomic replacement and synchronizes the directory. A repeat of the last transfer can retrieve its committed result.
 
-For a new edit, take the same lock, reload the record and check the handling region, requested epoch and content revision. Persist the operation outcome together with any state change before acknowledging the client. A recorded outcome can be retrieved with its original operation key and parameters on the current owner. Shadows publish the durable door state on their own reliable component streams.
+For a new edit, take the same lock, reload the record and check the handling region, requested epoch and content revision. Persist the operation outcome together with any state change before acknowledging the client. A recorded outcome can be retrieved with its original operation key and parameters on the current owner. Shadows publish the durable door state on their own reliable component streams. In the optional Linux relay mode, a shadow also forwards the authenticated operation to the current owner over a private same-host connection. [Door action routing](/algorithms/door-action-routing.md)
 
 # Invariants
 
