@@ -41,8 +41,24 @@ fn run_visit(world: impl WorldModule, config: Config, args: Vec<String>, fixed: 
     }
 }
 
+fn run_scoped_visit(
+    world: impl WorldModule,
+    config: Config,
+    args: Vec<String>,
+    fixed: bool,
+    spatial: bool,
+) -> anyhow::Result<()> {
+    if spatial {
+        run_visit(osage_world_paris::SpatialParis(world), config, args, fixed)
+    } else {
+        run_visit(world, config, args, fixed)
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let mut door_path: Option<PathBuf> = None;
+    let mut tag_course: Option<PathBuf> = None;
+    let mut tag_store: Option<PathBuf> = None;
     let mut street: Option<PathBuf> = None;
     let mut light_listen = "0.0.0.0:7883".to_owned();
     let mut horizon = 2.0f32;
@@ -55,6 +71,8 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--visit-tag-course" => tag_course = Some(args.next().context("--visit-tag-course needs a file")?.into()),
+            "--visit-tag-store" => tag_store = Some(args.next().context("--visit-tag-store needs a file")?.into()),
             "--visit-door-store" => door_path = Some(args.next().context("--visit-door-store needs a file")?.into()),
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
@@ -68,6 +86,11 @@ fn main() -> anyhow::Result<()> {
         }
     }
     anyhow::ensure!(!absolute_deadlines || fixed_walk, "--visit-absolute-deadlines requires --visit-fixed-walk");
+    anyhow::ensure!(
+        tag_course.is_some() == tag_store.is_some(),
+        "tag requires both --visit-tag-course and --visit-tag-store"
+    );
+    anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
     if let Some(path) = visit_manifest {
         anyhow::ensure!(street.is_none(), "--visit-manifest and --street select different scenes");
         let base = url::Url::parse(&content_url).context("--visit-manifest needs an absolute --content-url")?;
@@ -96,10 +119,23 @@ fn main() -> anyhow::Result<()> {
             absolute_region_deadlines: absolute_deadlines,
             ..Config::default()
         };
-        if spatial_interest {
-            return run_visit(osage_world_paris::SpatialParis(world), config, rest, fixed_walk);
+        if let (Some(course_path), Some(journal_path)) = (tag_course, tag_store) {
+            use osage_world_paris::tag::{SportingParis, TagCourse, TagStore};
+            use sha2::{Digest, Sha256};
+            let bytes = std::fs::read(&course_path).with_context(|| format!("reading {}", course_path.display()))?;
+            let course: TagCourse = serde_json::from_slice(&bytes)?;
+            let digest = visit::hex(&visit.digest);
+            course.validate(&digest).map_err(anyhow::Error::msg)?;
+            let store = TagStore::open(journal_path, format!("{digest}/{}", visit::hex(&Sha256::digest(&bytes))))?;
+            return run_scoped_visit(
+                SportingParis::new(world, store, course).map_err(anyhow::Error::msg)?,
+                config,
+                rest,
+                fixed_walk,
+                spatial_interest,
+            );
         }
-        return run_visit(world, config, rest, fixed_walk);
+        return run_scoped_visit(world, config, rest, fixed_walk, spatial_interest);
     }
     anyhow::ensure!(!fixed_walk, "--visit-fixed-walk requires --visit-manifest");
     anyhow::ensure!(!spatial_interest, "--visit-spatial-interest requires --visit-manifest");

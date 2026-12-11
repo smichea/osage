@@ -66,3 +66,39 @@ message WalkPose {
   float y = 3;
   float z = 4;
 }
+
+// A game action against the view published at view_tick. ActionRequest.target
+// is the sending player's controlled avatar. Retain epoch, target and sequence
+// for retries, even if the new session has been assigned another avatar.
+message TagAttempt {
+  uint64 epoch = 1;
+  uint64 sequence = 2;
+  uint64 view_tick = 3;
+  message Point { float x = 1; float y = 2; float z = 3; }
+  Point origin = 4;
+  Point direction = 5;
+}
+
+message TagResult {
+  enum Decision {
+    UNSPECIFIED = 0;
+    TAGGED = 1;
+    BLOCKED = 2;
+    MISS = 3;
+  }
+  Decision decision = 1;
+  uint64 target = 2; // Entity in the originating epoch, zero for a blocked view or a miss.
+  uint64 revision = 3;
+  uint64 commit_tick = 4;
+}
+
+// Reliable component carried by a player in the optional sporting visit.
+message TagPlayer {
+  uint64 epoch = 1;
+  uint64 times_tagged = 2;
+  uint64 last_tag_revision = 3;
+  uint64 last_action_revision = 4;
+}
+
+// Game-course obstacle. Its centre follows the ordinary replicated transform.
+message TagGate { TagAttempt.Point half_extents = 1; }

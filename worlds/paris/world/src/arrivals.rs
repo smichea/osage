@@ -57,13 +57,14 @@ pub(super) fn admit(
     mut commands: Commands,
     mut entity_ids: ResMut<EntityIds>,
     ids: Res<Ids>,
-    (grid, visit): (Res<Grid>, Option<Res<crate::door::DoorStore>>),
+    (grid, door, sporting): (Res<Grid>, Option<Res<crate::door::DoorStore>>, Option<Res<crate::tag::TagStore>>),
     (mut joined, mut left): (MessageReader<Joined>, MessageReader<Left>),
     people: Query<(&Transform, Option<&BodyGrid>), People>,
     mut entrance: Local<Entrance>,
 ) {
+    let standalone = door.is_none() && sporting.is_none();
     entrance.waiting.extend(
-        joined.read().filter(|j| j.role == Role::Player || (j.kind == SessionKind::Agent && visit.is_none())).cloned(),
+        joined.read().filter(|j| j.role == Role::Player || (j.kind == SessionKind::Agent && standalone)).cloned(),
     );
     for departure in left.read() {
         entrance.waiting.retain(|j| j.session != departure.session);

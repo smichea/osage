@@ -9,9 +9,9 @@ use osage_world_module_api::{
 use std::num::{NonZeroU16, NonZeroU32};
 
 /// A shared Paris walk with nearby walkers and the visit's global scene and door.
-pub struct SpatialParis(pub ParisWorld);
+pub struct SpatialParis<W = ParisWorld>(pub W);
 
-impl Plugin for SpatialParis {
+impl<W: WorldModule> Plugin for SpatialParis<W> {
     fn build(&self, app: &mut App) {
         self.0.build(app);
         // Reserve headroom for jitter in the 16,000 B/s receiver-side one-second windows.
@@ -20,7 +20,7 @@ impl Plugin for SpatialParis {
     }
 }
 
-impl WorldModule for SpatialParis {
+impl<W: WorldModule> WorldModule for SpatialParis<W> {
     fn spatial_interest(&self) -> Option<SpatialInterest> {
         Some(SpatialInterest { cell_metres: NonZeroU16::new(32).unwrap(), radius_cells: 1 })
     }
@@ -44,7 +44,7 @@ fn classify(
 ) {
     for (e, id, values, owner) in &spawned {
         let has = |name| schema.id(name).is_some_and(|t| values.0.contains_key(&t));
-        let reach = if has(types::WORLD) || has(types::DOOR) {
+        let reach = if has(types::WORLD) || has(types::DOOR) || has(crate::tag::GATE) {
             Reach::Global
         } else if has(types::WALKER) {
             if let Some(Owner(session)) = owner {

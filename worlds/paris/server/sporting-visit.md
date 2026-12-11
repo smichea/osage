@@ -1,0 +1,26 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Sporting tag in the Paris visit
+
+The Paris region offers the optional `paris.tag/1` game action when the operator supplies both a course and a journal. Clients discover it through the advertised `paris.tag_player/1` component. The ordinary shared visit and its door can run independently or with the game.
+
+```sh
+paris-server --visit-manifest "$manifest" --content-url "$content_url" \
+  --visit-tag-course "$course" --visit-tag-store "$private_dir/tag.json"
+```
+
+The course is a local JSON description of the playing area in the visit's coordinates. Set `manifest_sha256` to the SHA-256 of the exact manifest. Each gate has a centre and three positive half extents in metres. Optional `travel` and `period_ticks` move its centre to the other endpoint at half a period and return it at a full period. For example, a virtual gate at `[5, 1, 0]` with `half_extents` of `[0.25, 1, 1]` can move 3 m along Z over a 60-tick period by adding `"travel": [0, 0, 3], "period_ticks": 60`. An explicitly empty `gates` array defines an open course. The authority records the gate and player shapes on every region tick. The rule uses these authored game volumes; an occluding building in the rendered city must be represented in the course to participate. Gates replicate their bounds and current transform.
+
+Bind the journal to one manifest and one exact course file. The process locks the file for a single writer, allocates a new epoch on every open and fails startup if the stored course differs. Players' scores and action revisions survive a restart. The private JSON store rewrites the journal on the region thread. The number of distinct players determines its long-term size.
+
+Send `paris.v1.TagAttempt` as the arguments of a reliable `ActionRequest`, with the sender's controlled avatar in `target`. Supply its published epoch, an increasing action sequence within this incarnation, the tick of the displayed view, the origin and a unit direction. Each transport attempt gets its own nonzero request ID. A new operation requires an identified human player, ownership of the current avatar and a view within the 200 ms history window. Its declared origin must agree with the avatar's historic eyes. There is a three-region-tick cooldown between accepted actions on an avatar. A tagged, blocked or missed outcome has a durable revision and commit tick. The recipient sees its score and latest tag revision on the reliable component, and the sender sees its latest action revision. The ordinary spatial replication rules determine which observers receive each player's component.
+
+Retry the original epoch, avatar, sequence and arguments after a lost reply. The journal retains the last 64 decided operations per authenticated principal. A duplicate replays the saved bytes, even if the old avatar has left or its numeric ID now denotes another player after restart. Reusing that key with different arguments is rejected. An expired incarnation cannot create a new outcome. A write failure leaves the live score and operation uncommitted.
+
+```sh
+cargo test --locked -p osage-world-paris --lib tag_geometry
+cargo test --locked -p osage-paris-server --test tag --test door
+```
+
+The region harness includes the 100 m case on a synthetic walk grid and exercises two controlled clients and an observer. The frozen Grenelle visit uses a 261 × 205 grid at 0.25 m spacing (about 65 × 51 m). Its current supported surface cannot contain a straight 100 m gameplay baseline. [Authority](../world/src/tag/mod.rs) · [Region integration cases](tests/tag.rs) · [Roadmap acceptance](../../../design/07-city-scale-quality.md#q15--one-authoritative-answer-to-a-shared-interaction)

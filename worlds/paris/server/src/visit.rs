@@ -21,7 +21,7 @@ struct Manifest {
     files: HashMap<String, File>,
 }
 
-fn hex(digest: &[u8]) -> String {
+pub(super) fn hex(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
