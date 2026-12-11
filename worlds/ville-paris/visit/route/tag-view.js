@@ -76,7 +76,7 @@ export function installTagView(visit,scene,canvas,signal) {
         m.userData.gate=isGate;
         meshes.set(id,m); group.add(m);
       }
-      m.userData.viewTick=image.tick;
+      if (game.regional) m.userData.viewTick=String(image.tick);
       const t=entity.transform, p=t.translation;
       m.position.set(p.x,p.y+(isGate ? 0 : .925),p.z);
       if (t.rotation) m.quaternion.set(t.rotation.x,t.rotation.y,t.rotation.z,t.rotation.w);
@@ -89,7 +89,7 @@ export function installTagView(visit,scene,canvas,signal) {
     const feet=image.objects.get(game.actor)?.transform.translation;
     if (game.actor && game.epoch && image.tick && (!game.regional || feet)) {
       if (game.regional) camera.position.set(feet.x,feet.y+1.65,feet.z);
-      group.userData.viewTick=image.tick;
+      if (game.regional) group.userData.viewTick=String(image.tick);
       camera.getWorldDirection(direction);
       frame={actor:game.actor,epoch:game.epoch,tick:image.tick,membership:image.membership,
              origin:{x:camera.position.x,y:camera.position.y,z:camera.position.z},

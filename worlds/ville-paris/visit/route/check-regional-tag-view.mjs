@@ -31,6 +31,7 @@ async function inspectRoute() {
       const files=this.welcome.schemas.descriptors.file;
       const schemas=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
       const args=fromBinary(schemas.getMessage('paris.v1.TagAttempt'),m.value.arguments);
+      a.resultSchema=schemas.getMessage('paris.v1.TagResult');
       a.attempts.push({request:String(m.value.requestId),view:String(args.viewTick),actor:String(m.value.target),
         origin:[args.origin.x,args.origin.y,args.origin.z],direction:[args.direction.x,args.direction.y,args.direction.z],
         transport:this.transport,submitted:performance.now(),trusted:a.trusted,frame:a.frame});
@@ -41,7 +42,10 @@ async function inspectRoute() {
     const m=e.message;
     if(m.case==='actionResult') {
       const shot=a.attempts.findLast(s=>s.request===String(m.value.requestId));
-      if(shot)shot.answer={status:m.value.status,reason:m.value.reason,time:performance.now()};
+      if(shot) {
+        const r=m.value.status===1 && fromBinary(a.resultSchema,m.value.result);
+        shot.answer={status:m.value.status,reason:m.value.reason,time:performance.now(),revision:r&&String(r.revision)};
+      }
     }
     return deliver.call(this,e);
   };
@@ -103,7 +107,7 @@ async function secondPlayer(url,transport,credential) {
 
 async function drag(dx,dy) {
   if(!dx&&!dy)return;
-  const pt=await evaluate("(()=>{const r=document.querySelector('#walk').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
+  const pt=await evaluate("(()=>{const c=document.querySelector('#walk');c.scrollIntoView({block:'center'});const r=c.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',...pt});
   await call('Input.dispatchMouseEvent',{type:'mousePressed',...pt,button:'left',buttons:1,clickCount:1});
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:pt.x+dx,y:pt.y+dy,button:'left',buttons:1});
@@ -119,7 +123,7 @@ async function shoot(expected,keyboard) {
       await call('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
       await call('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
     } else {
-      const pt=await evaluate("(()=>{const r=document.querySelector('#tag-action').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
+      const pt=await evaluate("(()=>{const b=document.querySelector('#tag-action');b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
       await call('Input.dispatchMouseEvent',{type:'mousePressed',...pt,button:'left',clickCount:1});
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',...pt,button:'left',clickCount:1});
     }
@@ -136,6 +140,7 @@ async function shoot(expected,keyboard) {
     assert(shot.frame.distance>=99.8 && shot.frame.distance<=100.2,JSON.stringify(shot.frame));
     if(shot.answer.status===2 && ['view tick expired','tag cooldown','view tick unavailable'].includes(shot.answer.reason))continue;
     assert.equal(shot.answer.status,1,JSON.stringify(shot));
+    await waitFor("document.querySelector('#tag-status').dataset.revision==="+JSON.stringify(shot.answer.revision));
     const ui=await evaluate("({...document.querySelector('#tag-status').dataset})");
     assert.equal(Number(ui.decision),shot.frame.expected,JSON.stringify({shot,ui}));
     if(Number(ui.decision)===1)assert.equal(ui.target,shot.frame.player.split('/')[1]);
