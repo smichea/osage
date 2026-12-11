@@ -16,6 +16,7 @@
 mod arrivals;
 pub mod checkpoint;
 mod fixed_walk;
+pub mod handoff;
 mod journal;
 pub mod tag;
 pub use fixed_walk::{FixedParisWalk, WalkTick};
