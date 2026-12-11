@@ -77,7 +77,16 @@ try {
     receipt.offset = offset;
     receipt.error = await waitUntil('window.routeLoadError');
     assert.match(receipt.error,/Contenu divergent/);
-    assert.equal(await evaluate(ready), false);
+    assert.equal(await evaluate("Boolean(window.routeAudit) || !document.querySelector('#door-action').disabled"), false);
+    assert.equal(await evaluate("document.querySelector('#start').textContent"), 'Réessayer');
+    await call('Fetch.disable');
+    await evaluate("document.querySelector('#start').click()");
+    await waitUntil("document.querySelector('#join-visit')?.hidden === false");
+    await evaluate("document.querySelector('#join-visit').requestSubmit()");
+    await waitUntil('Boolean(window.routeAudit)');
+    await evaluate('routeAudit.ready()');
+    receipt.recovered = await evaluate('routeAudit.advance(routeAudit.fixture.end)');
+    assert.equal(receipt.recovered.support,'collider/quay');
   }
   receipt.actual_status = await evaluate("document.querySelector('#door-status').textContent");
   assert(receipt.actual_status.includes(transport));
