@@ -108,9 +108,19 @@ fn resume_target(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::R
         {
             cfg.acknowledge(img)?;
             op.ack_generation = Some(cfg.generation);
+            if op.first_target_tick.is_none() {
+                let mark = r.regions.get_mut(&cfg.region).unwrap();
+                mark.started = img.tick;
+                mark.finished = img.tick;
+            }
         }
         Ok(())
     })?;
+    let rec = wait_decision(cfg, read(&cfg.file)?, tick)?;
+    let op = rec.operation.as_ref().unwrap();
+    if op.ended.is_some() {
+        return remove_remote(world, op.actor);
+    }
     let Some(first) = op.first_target_tick else { return Ok(()) };
     let mut next = op.confirmed.as_ref().and_then(|p| p.tick.checked_add(1)).unwrap_or(first);
     while next <= tick {
@@ -184,6 +194,7 @@ fn before(
     let tick = world.resource::<Tick>().0;
     let walk_type = world.resource::<Ids>().walk_steps;
     let record = read(&cfg.file).expect("walker journal before update");
+    let record = wait_decision(&cfg, record, tick).expect("walker ownership decision at the boundary");
     let source = record.operation.as_ref().filter(|op| op.source == cfg.region && op.ended.is_none());
     let entity = source.and_then(|op| find_actor(world, op.actor).expect("unique source walker"));
     let session = entity.and_then(|ent| world.get::<Owner>(ent)).map(|o| o.0);
@@ -219,26 +230,19 @@ fn before(
                 let img = op.confirmed.as_ref().unwrap_or(boundary);
                 let base = img.decode()?;
                 let mut proposal = base.clone();
-                replay_inputs(&mut proposal, &op.buffered)?;
                 for (packet, last) in packets {
                     proposal.accept(packet, last);
                 }
-                op.buffered = added_inputs(&base, &proposal)?;
-                if let Some(first) = op.first_target_tick
-                    && tick >= first
-                {
-                    let expected = op.confirmed.as_ref().and_then(|p| p.tick.checked_add(1)).unwrap_or(first);
-                    if expected == tick {
-                        op.batch = Some(Batch {
-                            tick,
-                            base_tick: img.tick,
-                            base_applied: base.applied,
-                            inputs: std::mem::take(&mut op.buffered),
-                        });
-                    } else {
-                        op.reason.get_or_insert_with(|| format!("awaiting confirmed target tick {expected}"));
-                    }
+                let expected = img.tick.checked_add(1);
+                if expected != Some(tick) || op.batch.is_some() || op.first_target_tick.is_none() {
+                    return Err(invalid("walker input lot does not immediately follow its confirmed base"));
                 }
+                op.batch = Some(Batch {
+                    tick,
+                    base_tick: img.tick,
+                    base_applied: base.applied,
+                    inputs: added_inputs(&base, &proposal)?,
+                });
             }
         } else if op.target == cfg.region {
             if op.ended.is_none() && op.captured.is_some() && !live(&cfg.file, &op.source, None)? {
@@ -300,6 +304,24 @@ fn added_inputs(base: &WalkerCheckpoint, combined: &WalkerCheckpoint) -> io::Res
 enum Side {
     Source,
     Target,
+}
+
+// A premature clock release must not manufacture an idle physical tick.
+// Keep the preceding durable marks available to the operator's commit CAS.
+fn wait_decision(cfg: &WalkerCoordinator, rec: Record, tick: u64) -> io::Result<Record> {
+    if let Some(op) = &rec.operation
+        && op.ended.is_none()
+        && op.first_target_tick.is_none()
+        && tick > op.boundary_tick()
+    {
+        if cfg.region == op.source {
+            return wait(cfg, |op| op.first_target_tick.is_some(), Side::Target);
+        }
+        if cfg.region == op.target {
+            return wait(cfg, |op| op.first_target_tick.is_some(), Side::Source);
+        }
+    }
+    Ok(rec)
 }
 
 fn wait(cfg: &WalkerCoordinator, ready: impl Fn(&Operation) -> bool, side: Side) -> io::Result<Record> {
