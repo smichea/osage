@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import assert from 'node:assert/strict';
+import {Group, PerspectiveCamera} from 'three';
 import {sportingVisit} from './tag.js';
+import {installTagView} from './tag-view.js';
 
 const display='paris.tag_display/1', player='paris.tag_player/1', gate='paris.tag_gate/1';
 const rows=new Map(), mine=2n, target=3n, obstacle=4n, worldId=1n;
@@ -46,4 +48,26 @@ assert.equal(game.displayed(),undefined,'out-of-scope actors disappear immediate
 for(const id of [mine,obstacle])change(id,display,pose(id,9n));
 mark(9n);
 assert.equal(game.displayed().objects.has(target),false);
+// Draw consecutive complete poses onto the same mesh through the normal route renderer.
+globalThis.document={querySelector:()=>Object.assign(new EventTarget(),{dataset:{}})};
+const scene=new Group(), camera=new PerspectiveCamera(), lifetime=new AbortController();
+const draw=installTagView({onTag:fn=>fn(game,true),tagReady:true},scene,new EventTarget(),lifetime.signal);
+const rotation={x:0.5,y:0.5,z:0.5,w:0.5}, nonUnit={x:1.0000001192092896,y:2,z:0.25};
+let previous;
+for(const [tick,scale] of [[10n,nonUnit],[11n,undefined]]) {
+  const stamp=pose(obstacle,tick);
+  stamp.pose.rotation=rotation;
+  if (scale) stamp.pose.scale=scale;
+  change(mine,display,pose(mine,tick));
+  change(obstacle,display,stamp);
+  mark(tick);
+  draw(camera);
+  const mesh=scene.getObjectByName('tag-gate/'+obstacle);
+  if (previous) assert.equal(mesh,previous);
+  previous=mesh;
+  assert.deepEqual(mesh.position.toArray(),[4,0,Number(tick)]);
+  assert.deepEqual(mesh.quaternion.toArray(),[0.5,0.5,0.5,0.5]);
+  assert.deepEqual(mesh.scale.toArray(),scale ? [2*nonUnit.x,4,0.5] : [2,2,2]);
+}
+lifetime.abort();
 console.log('Regional route assembles exact named poses, rejects mixed ticks, and invalidates its image on leave.');

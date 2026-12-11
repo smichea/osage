@@ -148,6 +148,7 @@ message TagDisplay {
   message Pose {
     osage.math.v1.Vec3 translation = 1;
     osage.math.v1.Quat rotation = 2;
+    // An absent scale is (1, 1, 1). Each pose replaces the previous pose in full.
     osage.math.v1.Vec3 scale = 3;
   }
   Pose pose = 3;

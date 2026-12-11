@@ -397,15 +397,20 @@ mod regional_frames {
         let transform = Transform::from_xyz(0., 1., 0.5)
             .with_rotation(Quat::from_rotation_y(0.92))
             .with_scale(Vec3::new(2., 0.5, 1.));
-        b.world_mut().spawn((
-            Replicated(23),
-            transform,
-            shape,
-            Discrete::default().with(
-                gate,
-                &crate::proto::TagGate { half_extents: Some(crate::proto::tag_attempt::Point { x: 1., y: 2., z: 3. }) },
-            ),
-        ));
+        let authoritative_gate = b
+            .world_mut()
+            .spawn((
+                Replicated(23),
+                transform,
+                shape,
+                Discrete::default().with(
+                    gate,
+                    &crate::proto::TagGate {
+                        half_extents: Some(crate::proto::tag_attempt::Point { x: 1., y: 2., z: 3. }),
+                    },
+                ),
+            ))
+            .id();
         let id = |world: &mut World, wanted| {
             world.query::<(Entity, &Replicated)>().iter(world).find_map(|(e, id)| (id.0 == wanted).then_some(e))
         };
@@ -428,11 +433,11 @@ mod regional_frames {
         assert!(tick.complete);
         assert_eq!(tick.tick, 10);
         let expected = transform_to_proto(b.world().get::<Transform>(subject).unwrap());
+        let mut explicit = tick.clone();
+        explicit.pose.as_mut().unwrap().scale = expected.scale;
+        assert_eq!(prost::Message::encoded_len(&explicit), prost::Message::encoded_len(&tick) + 17);
         let pose = tick.pose.unwrap();
-        assert_eq!(
-            (pose.translation, pose.rotation, pose.scale),
-            (expected.translation, expected.rotation, expected.scale)
-        );
+        assert_eq!((pose.translation, pose.rotation, pose.scale), (expected.translation, expected.rotation, None));
         assert_eq!(displayed.get::<crate::proto::Walker>(walker).unwrap().look, 88);
         assert_eq!(
             displayed.get::<crate::proto::TagPlayer>(score),
@@ -441,14 +446,29 @@ mod regional_frames {
         assert_eq!(a.world().get::<Transform>(gate_entity), Some(&transform));
         let bounds = a.world().get::<Discrete>(gate_entity).unwrap().get::<crate::proto::TagGate>(gate).unwrap();
         assert_eq!(bounds.half_extents.unwrap().y, 2.);
+        let stamped_gate = |world: &World| {
+            world.get::<Discrete>(gate_entity).unwrap().get::<crate::proto::TagDisplay>(marker).unwrap().pose.unwrap()
+        };
+        let original = transform_to_proto(&transform);
+        let scaled = stamped_gate(a.world());
+        assert_eq!(
+            (scaled.translation, scaled.rotation, scaled.scale),
+            (original.translation, original.rotation, original.scale)
+        );
         let cp = WalkerCheckpoint::capture(b.world(), subject, 10).unwrap();
         let promoted = cp.install(a.world_mut(), 22, "bob", WalkerRole::Proxy).unwrap();
         assert_eq!(rendered, promoted);
         assert!(a.world().get::<display::DisplayOnly>(promoted).is_none());
         assert!(a.world().get::<Striding>(promoted).is_some());
         assert_eq!(a.world_mut().query::<&Replicated>().iter(a.world()).filter(|id| id.0 == 22).count(), 1);
-        drop(b);
+        b.world_mut().get_mut::<Transform>(authoritative_gate).unwrap().scale = Vec3::ONE;
+        b.insert_resource(Tick(11)).update();
         a.insert_resource(Tick(11)).update();
+        let reset = stamped_gate(a.world());
+        assert_eq!((reset.translation, reset.rotation, reset.scale), (original.translation, original.rotation, None));
+        assert_eq!(a.world().get::<Transform>(gate_entity).unwrap().scale, Vec3::ONE);
+        drop(b);
+        a.insert_resource(Tick(12)).update();
         assert!(id(a.world_mut(), 23).is_none());
         assert_eq!(id(a.world_mut(), 22), Some(promoted));
         let scene = a
@@ -457,7 +477,7 @@ mod regional_frames {
             .iter(a.world())
             .find_map(|d| d.get::<crate::proto::TagDisplay>(marker))
             .unwrap();
-        assert_eq!((scene.tick, scene.complete, scene.pose), (11, false, None));
+        assert_eq!((scene.tick, scene.complete, scene.pose), (12, false, None));
     }
 
     #[test]

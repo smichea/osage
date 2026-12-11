@@ -57,7 +57,7 @@ cargo test --locked -p osage-paris-server --test visit_region_ids regional_tag -
 
 ### Display on the two gateways
 
-The regional options above enable `paris.tag_display/1` in Welcome. Connect the ordinary shared visit page to either gateway. On a complete tick its Paris world entity carries `TagDisplay { tick, complete: true }`. Every player and gate visible to that client carries a value with the same tick and a full pose. The client waits for matching values before drawing a selectable frame and submits the tick of the frame it drew. A remote player has its public walker appearance and score under the same entity ID as its simulator. The gate has the same ID, bounds and orientation on both gateways.
+The regional options above enable `paris.tag_display/1` in Welcome. Connect the ordinary shared visit page to either gateway. On a complete tick its Paris world entity carries `TagDisplay { tick, complete: true }`. Every player and gate visible to that client carries a value with the same tick and a full pose. An absent scale resets all axes to one, including when the previous pose had a non-unit scale. The client waits for matching values before drawing a selectable frame and submits the tick of the frame it drew. A remote player has its public walker appearance and score under the same entity ID as its simulator. The gate has the same ID, bounds and orientation on both gateways.
 
 With `--visit-spatial-interest`, the gate and the world marker are global. Local and remote walkers enter and leave each player's three-by-three neighbourhood of 32 m cells. An observer without a player anchor sees the gate and world marker. Use an unscoped deployment when the acceptance test calls for observing both players from 100 m away.
 

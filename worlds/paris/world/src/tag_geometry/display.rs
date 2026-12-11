@@ -169,7 +169,7 @@ pub(crate) fn publish(world: &mut World) {
             pose: Some(proto::tag_display::Pose {
                 translation: pose.translation,
                 rotation: pose.rotation,
-                scale: pose.scale,
+                scale: if object.pose.scale == Vec3::ONE { None } else { pose.scale },
             }),
         };
         match present.get(&id) {
