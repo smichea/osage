@@ -49,6 +49,8 @@ A larger virtual course could index its shapes spatially. An interaction requiri
 
 `cargo test -p osage-world-paris --lib tag_geometry` runs a synthetic, asset-free 100 m course. It checks the first avatar, an occluder, a translated and rotated occluder, moving players, invalid origins and directions, disconnection, range, time boundaries and deterministic ties. The integration test `cargo test -p osage-paris-server --test tag_history` admits two players with the real region harness, positions their avatars on a synthetic 100 m strip, then resolves the open, obscured and departed cases at ticks read from the observing player’s SDK replica.
 
+The live three-session [S5 wire oracle](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md) records the replicated gate and both avatars at one tick, then checks the real action, repeat and lost-reply recovery on the published Grenelle visit.
+
 # Reuse
 
 Install `TagGeometry` with the sporting action, and read `TagHistory` from a handler ordered after `TagGeometrySet` in the world phase. Persistent outcomes, replay suppression and network delivery belong to the caller.
