@@ -478,6 +478,25 @@ Two earlier producer-traced Grenelle runs show a route to a timer-free experimen
 
 For the four-cell replay run the independent S5 command above in order `control-1, pair-1, pair-2, control-2`, adding `--score-pair-writes` for each `pair` run. Recompute from the raw sources with `python3 worlds/ville-paris/check-score-pair-writes.py ROOT`. The local comparison under `bench/out/agent-roadmap/regional-coalesced` has SHA-256 `2918f60018e0578b6a7e0a6c8ee0c69ec376628f92c9bc8be85a289b2477b957`. The server SHA-256 is `df589e9419c4bddc5f6c42adabe97fd4674a49493ca3947b21442867da0bf04e`.
 
+#### Grouping B’s publications at the simulation tick
+
+On Grenelle, region B assembled the visible changes to its negotiated score component at the end of the discrete replication pass. For each eligible reader it submitted the already known shooter/target pair from the same tick as one addressed region-link message. Its two halves stayed individually revocable in the scoped queue. Each unmatched action was submitted during the same pass. The independent stream writer preserved the original framing. The previous writer experiment used a one-millisecond lookahead. This option needs no wall-clock deadline. [Region, admissions and transport rules](../knowledge/algorithms/independent-component-stream.md)
+
+Four alternating S5 trials used the same executable, SDK, course, seed 42 and seven original readers. The B target and the independent load reader on B each received all 48 same-revision groups in the grouped trials. Their 48 isolated actions each took the direct path. All original sockets received the expected 96 action and 48 target values. Every trial recovered revision 97 on the new shooter connection. The target received 2,993 independent application bytes in every ordinary window.
+
+| Trial in order | B pairs in one write / one first-received packet (of 48) | B targets waiting for earlier bytes | B target commit → SDK p95 (ms) | Isolated B action dequeue → first write p95 (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Individual 1 | 0 / 20 | 19 | 105.839–107.839 | 609 |
+| Tick group 1 | 48 / 48 | 0 | 101.101–103.101 | 371 |
+| Individual 2 | 0 / 31 | 10 | 109.059–111.059 | 661 |
+| Tick group 2 | 48 / 48 | 0 | 109.938–111.938 | 369 |
+
+The target's last missing prefix in the two controls comprised 381 and 201 bytes from that revision’s shooter action, counted per delayed observation. The maximum waits were 109 and 12 ms. The grouped runs placed each complete pair in one first-sent STREAM range and one first-received authenticated Chromium packet. A had zero target-prefix waits in all four runs. The ordinary observer on B recorded 3, 4, 6 and 1. The target’s end-to-end p95 moved down in the first comparison and the second pair of timing brackets overlapped. These two runs per setting do not establish an end-to-end speedup.
+
+For isolated B actions the measured interval around the writer’s gathering decision was 2 µs at p95 in all four cells. The separately measured timed-lookahead trials above yielded 2,973 and 2,848 µs for that interval. The timestamps start after dequeue. Any wait until B completes the simulation’s discrete replication pass is outside this measurement. The reported packet counts use Quinn STREAM offsets and authenticated Chromium NetLog packet numbers, separately from the application write-call intervals. [Packet oracle](../knowledge/oracles/regional-score-publication.md)
+
+Reproduce the previous S5 command in order `control-1, group-1, control-2, group-2`, adding `--score-tick-group` only in the grouped cells. Verify with `python3 worlds/ville-paris/check-score-pair-writes.py ROOT --tick-group` and `python3 worlds/ville-paris/check-score-pair-packets.py ROOT/CELL/webtransport`. The local proof is under `bench/out/agent-roadmap/regional-tick-group`. The comparison SHA-256 is `2df44c73d831fda423a7f1ee2fcf7e572fa6c19f771cf1e1d1af3572c7e7dc25` and the pinned server SHA-256 is `065719795b8f336eb03511f2c618d611aeb15a6ee3c1d345d06b56038d77f283`.
+
 ## Reliable pose traffic at two and eight players
 
 Two local simulators each admitted half the moving players and one unanchored observer. The oracle warmed up each population, sent two numbered walking steps per player per tick and read 48 ticks on every socket, first under public visibility and then with the ordinary spatial policy. All players remained close enough to see one another. The public observers saw the players, while each spatial observer saw the global objects. The measurements are serialized protobuf envelope bytes at the SDK. [Reproduction and timing scope](../knowledge/algorithms/shared-region-tick.md#oracle)
