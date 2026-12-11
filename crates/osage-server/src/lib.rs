@@ -50,6 +50,11 @@ pub struct Config {
     /// WebTransport endpoint (ADR-0002 §3), announced on the WebSocket host;
     /// `None`: WebSocket only.
     pub webtransport: Option<WebTransportConfig>,
+    /// Where the world's immutable content is served from (Q17). `""`: not hosted.
+    pub content_base_url: String,
+    /// The world's geodetic frame (Q17, OGC GeoPose-compatible), announced
+    /// in the Welcome as `earth_frame`. `None`: not announced.
+    pub earth_frame: Option<osage_proto::v0::EarthFrame>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +78,8 @@ impl Default for Config {
             max_agents_per_human: 3,
             delegation_secret: random_secret(),
             webtransport: None,
+            content_base_url: String::new(),
+            earth_frame: None,
         }
     }
 }

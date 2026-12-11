@@ -245,3 +245,24 @@ async fn a_refusal_over_webtransport_is_not_retried_over_websocket() {
     let error = connect(&url, old).await.err().expect("refused");
     assert!(error.downcast_ref::<Refused>().is_some(), "{error}");
 }
+
+#[tokio::test]
+async fn the_welcome_carries_the_worlds_content_url_and_earth_frame() {
+    let earth_frame = osage_proto::v0::EarthFrame {
+        latitude_deg: 48.8557191467,
+        longitude_deg: 2.28755943222,
+        height_m: 36.78,
+        orientation: None,
+    };
+    let config = osage_server::Config {
+        content_base_url: "https://assets.example.invalid/grenelle".to_owned(),
+        earth_frame: Some(earth_frame),
+        ..Default::default()
+    };
+    let url = start_server_with(config);
+    let session = connect(&url, hello("osage-test", "0", Role::Observer, Tier::T0Headless)).await.unwrap();
+
+    let world_descriptor = session.welcome().world.clone().unwrap();
+    assert_eq!(world_descriptor.content_base_url, "https://assets.example.invalid/grenelle");
+    assert!(world_descriptor.earth_frame.unwrap() == earth_frame);
+}
