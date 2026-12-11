@@ -8,9 +8,11 @@ import {readFile,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {openTab} from './browser-tab.mjs';
+import {installPixelProbe,frameDoor,capturePixels,comparePixels} from './door-framebuffer.mjs';
 
 const [debug,site,regionA,regionB,transport,out]=process.argv.slice(2);
 const [ticketA,ticketB]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
+const pixelSettings=process.env.OSAGE_DOOR_PIXELS&&JSON.parse(process.env.OSAGE_DOOR_PIXELS);
 async function save(name,value) {
   const path=join(out,name);
   await writeFile(path+'.new',JSON.stringify(value,null,2)+'\n');
@@ -88,6 +90,7 @@ async function inspect() {
       const leaf=scene.getObjectByName('grenelle-door');
       const result=render.apply(this,arguments);
       if(leaf?.visible){p.angle=leaf.rotation.y;p.frames++;}
+      window.doorPixelProbe?.rendered(r,render,scene,camera,leaf);
       return result;
     };
   });
@@ -101,6 +104,7 @@ async function open(gateway,credential) {
   const url=new URL('/route.html',site);url.search=new URLSearchParams({world:gateway,transport,'confirmed-idle':'1'});
   await tab.call('Page.navigate',{url:url.href});
   await tab.waitFor("document.querySelector('#join-visit')?.hidden===false");
+  if(pixelSettings)await tab.evaluate('('+installPixelProbe.toString()+')()');
   await tab.evaluate('('+inspect.toString()+')()');
   await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
   await tab.call('Page.bringToFront');
@@ -128,6 +132,7 @@ try {
   await save('page-synchronized-required',true);
   const a=await open(regionA,ticketA),b=await open(regionB,ticketB),observer=await open(regionB,'');
   await a.waitFor('doorTrial.actor && doorTrial.poses[doorTrial.actor]');
+  const framing=pixelSettings&&await frameDoor(b,pixelSettings,out);
   const initial=await Promise.all(tabs.map(snapshot));
   const actor=initial[0].actor,principal=initial[0].sessions[0].principal;
   for(const snap of initial){
@@ -140,7 +145,8 @@ try {
   await save('ready.json',{actor,principal,pages:initial});
   const settled=await barrier('settled');
   await a.waitFor('doorTrial.poses['+JSON.stringify(actor)+']?.applied==='+JSON.stringify(String(settled.confirmedApplied)));
-  await save('page-synchronized',{actor,applied:String(settled.confirmedApplied)});
+  const closedPixels=pixelSettings&&await capturePixels(b,out,'before');
+  await save('page-synchronized',{actor,applied:String(settled.confirmedApplied),framing});
   const held=await barrier('held');
   const baseline=(await snapshot(a)).poses[actor];
   assert.equal(baseline.applied,String(held.confirmedApplied));
@@ -166,6 +172,7 @@ try {
   assert.deepEqual(traveller.poses[actor],baseline);
   assert(traveller.trusted.some(e=>e.event==='keydown'&&e.trusted&&e.code==='ArrowUp'));
   const movement=traveller.moving[0];assert.equal(movement.actor,actor);assert(BigInt(movement.moved)>BigInt(baseline.applied));
+  const heldPixels=pixelSettings&&await capturePixels(b,out,'held');
   await save('page-during.json',{actor,held,writer,reader,traveller});
   await barrier('resumed');
   await a.call('Page.bringToFront');
@@ -183,7 +190,11 @@ try {
     assert.equal(after[i].state.sceneBehind,'false');
   }
   assert.equal(after[1].sent.length,1);
-  await save('page-after.json',{actor,baseline,movement,after,render:'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
+  if(pixelSettings) {
+    const openedPixels=await capturePixels(b,out,'after');
+    await save('pixels.json',{framing,...comparePixels(closedPixels,heldPixels,openedPixels)});
+  }
+  await save('page-after.json',{actor,baseline,movement,after,render:pixelSettings?'WebGL framebuffer, verified door-leaf ablation and composited browser screenshot.':'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
 } finally {
   await Promise.allSettled(tabs.map(t=>t.close()));
 }

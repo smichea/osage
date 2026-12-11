@@ -128,12 +128,21 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
     stack.callback(resume_and_close)
     HOST['start_browser'](stack, SimpleNamespace(output=out, browser=args.browser), tmp, transport, [
         '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'])
+    page_env = {**os.environ, 'OSAGE_TAG_CREDENTIALS': json.dumps(credentials)}
+    if args.pixels:
+        entry=read(args.manifest)['files']
+        root=args.manifest.parent.parent
+        route=read(root/entry['route']['path'])['route']
+        door_target=read(root/entry['door']['path'])['target']
+        # The station near the end of the straight bridge leg looks at the front of the leaf.
+        station=next(row['xz'] for row in route if row['xz'][1]>door_target[2]+15)
+        page_env['OSAGE_DOOR_PIXELS']=json.dumps(dict(station=station,target=door_target))
     node = HOST['managed'](stack, out/'page.log', 'node', HERE/'check-stopped-door-page.mjs',
             HOST['DEBUGGER'], SITE, 'ws://127.0.0.1:7878', 'ws://127.0.0.1:7880', transport, out,
-            env={**os.environ, 'OSAGE_TAG_CREDENTIALS': json.dumps(credentials)})
+            env=page_env)
     report = dict(complete=False, transport=transport, pids=pids)
     try:
-        clock.drive(node, out/'ready.json', 100)
+        clock.drive(node, out/'ready.json', 220 if args.pixels else 100)
         ready = read(out/'ready.json')
         report['ready'] = ready
         assert ready['principal'] == 'browser-traveller'
@@ -189,6 +198,7 @@ def cell(args, stack, tmp, out, transport, hook, credentials):
         write(out/'resumed',dict(tick=clock.tick))
         clock.drive(node,out/'page-after.json',90)
         report['page_after']=read(out/'page-after.json')
+        if args.pixels: report['pixels']=read(out/'pixels.json')
         assert node.wait(timeout=10)==0
         LOCK['snapshot'](out/'recovered',clock.journal)
         after = read(clock.journal)['operation']
@@ -207,6 +217,7 @@ def main():
     for name in ['server','issuer','manifest','sdk-root','out']:
         parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--transport',choices=['websocket','webtransport'],required=True)
+    parser.add_argument('--pixels', action='store_true', help='Walk the writer onto the bridge and prove visible pixels by paired door-leaf ablation')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     args=parser.parse_args()
@@ -231,7 +242,7 @@ def main():
                      for who in ['browser-traveller','browser-writer']]
         write(args.out/'inputs.json',dict(manifest=digest(args.manifest),server=digest(args.server),
             sdk=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),hook=digest(hook),
-            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py']},
+            source={name:digest(HERE/name) for name in ['shared.js','client.js','check-stopped-door-page.mjs','check-stopped-door-page.py','door-framebuffer.mjs']},
             network='isolated loopback',browser=subprocess.check_output([args.browser,'--version'],text=True).strip()))
         cell(args,stack,tmp,args.out,args.transport,hook,credentials)
 

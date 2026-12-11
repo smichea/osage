@@ -10,7 +10,7 @@ sources:
   - id: q16
     title: Q16 — Two regions with a single writer per object
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T07:32:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T14:01:35Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -53,7 +53,7 @@ The original mode accepts edits sent directly to the advertised owner. A multi-h
 
 Two players on A reuse a request number while B owns the door. Distinct replies return to the originating sockets. Independent replicas count their walkers through A → B → A and an SDK client sends numbered walk steps while the door transaction is held. [SDK oracles](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/door_route.rs)
 
-Three Chromium visit pages also exercise the writer's receipt ahead of its replicated hinge during a real suspension of the walker lock holder. Both transports check the last hinge angle after a Three.js render, the unchanged confirmed walker pose and the same socket's accepted movement after recovery. [Browser stopped-owner trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-stopped-door.md)
+Three Chromium visit pages also exercise the writer's receipt ahead of its replicated hinge during a real suspension of the walker lock holder. Both transports check the rendered hinge, the unchanged confirmed walker pose and the same socket's fresh movement after recovery. A player who walks onto the Grenelle bridge can see the delay directly. The door-leaf mask in its composed Chromium view remains closed through the acknowledgement. The WebSocket and WebTransport framebuffer masks change on 141 and 140 silhouette pixels respectively after replication resumes, against the same ablated background. [Browser stopped-owner trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-stopped-door.md)
 
 # Reuse
 
