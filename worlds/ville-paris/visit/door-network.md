@@ -165,3 +165,32 @@ Across the sixteen qualified visits, the oracles matched 4,297 moving inputs to 
 The paced sender offered 18.6–45.4% more walking bytes during the fixed outage window in every pair. The regional FIFO admitted 168 of 192 eligible commands before the prefix acknowledgement, 23 after, and one within overlapping clock bounds. In the controls, all 144 eligible commands arrived after that acknowledgement. The paced sender immediately offered 820 changed suffixes, skipped 1,484 identical offers and repeated 287 at the retry interval. The observation interval straddled the 100 ms boundary in 43 decisions.
 
 Keep single-packet resend as the default. The paced sender reached sustained agreement earlier in five of eight pairs. Page/WebSocket improved in both orders; each of the other three predictor/transport combinations changed direction in reverse order. Earlier FIFO admission alone did not predict the sign of the recovery time. Each comparison uses one traversal per arm and order with independently realized S5 loss. Local raw evidence and the paired table are in `bench/out/agent-roadmap/grenelle-default-paced/` (`paired-trials.json`, `comparison.json` and `final-verification.log`). [Comparison tool](../summarize-door-resend.py) · [Regional admission oracle](../check-door-suffix-admission.py)
+
+## Retry the oldest packet less often when the worker is full
+
+The `paced-full-prefix` option retains a single walking packet of up to 24 inputs. On its first send with all 48 prediction slots occupied, the worker offers that prefix immediately. Under continuous saturation it offers an identical prefix again when at least 50 ms have elapsed. A changed prefix becomes eligible immediately. Below saturation it keeps offering the oldest pending packet on every send call. This experiment follows the [analysis of regional FIFO occupancy and missing inputs](door-fifo-wait.md).
+
+Four complete visits used worker bundle `a044802e…`, the same Grenelle manifest `2c4c9aab…` and the same regional executable `68e69bc1…`. The operator used the ordinary sender throughout. Each visit reached all ten approach waypoints on its first attempt with a 90 s limit per waypoint. WebSocket ran default then candidate. WebTransport ran candidate then default. The same predictor call and native writer observers covered both arms.
+
+| Worker transport and sender | API bytes in first 2 s of blackout | Batches in 2 s | Restore to authoritative crossing | Restore to sustained agreement | Matched public ACKs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| WebSocket default | 36,652 | 119 | 812 ms | 1,438 ms | 137 |
+| WebSocket paced full prefix | 14,476 | 47 | 629 ms | 1,210 ms | 139 |
+| WebTransport default | 36,344 | 118 | 2,153 ms | 15,339 ms | 130 |
+| WebTransport paced full prefix | 12,936 | 42 | 251 ms | 8,237 ms | 128 |
+
+The candidate reduced offered walking bytes by 60.5% and 64.4% respectively in the fixed blackout window. For the WebSocket default the host-to-worker clock brackets include 36,344–36,652 bytes. The other three counts are exact across their clock brackets. Each page crossed from both sides, observed the four durable revisions on the same door and retained the authenticated walker session. All 534 public ACKs for the 1,165 observed moving inputs matched the corresponding authoritative positions. In each cell the server admitted all 24 inputs beyond the first prefix after the browser received an ACK advancing that prefix.
+
+During the armed interval the WebSocket candidate suppressed 92 identical full-prefix calls and retried 35 times. The WebTransport candidate suppressed 195 and retried 72 times. The oracle brackets the actual policy check between independent call entry and either native write or return. Seven WebSocket and thirteen WebTransport calls straddled the timer boundary within measurement precision. The oracle rejects early retransmission and late suppression when the bracket distinguishes them.
+
+The total walking API bytes per visit were 1,403,827 default and 1,422,732 paced on WebSocket, and 2,138,817 default and 1,770,895 paced on WebTransport. These totals include approaches of different durations. Only one pair per transport ran with this configuration. Its fixed-window savings and two successful recovery paths support a counterbalanced repeat before changing the ordinary sender. The elapsed times alone do not isolate a latency improvement caused by pacing.
+
+To reproduce, give the runner the two release bundles built from the candidate source. It stages both once and every browser reports the SHA of its parsed prediction script. The same server and manifest arguments from the earlier procedure apply. The archived result directory is `bench/out/agent-roadmap/grenelle-full-prefix-worker`, with matrix SHA-256 `e8afdc5883cfab1ae7261ad809a237e5a2b26933b587f911b20f95094266d342` and comparison SHA-256 `6bc1ceda4f14d6e8db519c68f95d9b9d797b597775bc530e17837b52ddf98d1d`.
+
+```sh
+out="$bench/grenelle-full-prefix-worker-repeat"
+python3 worlds/ville-paris/check-door-resend-matrix.py "$built" "$server" "$manifest" "$out" \
+    --full-prefix --worker-bundles "$bench/grenelle-full-prefix-worker"
+python3 worlds/ville-paris/summarize-door-resend.py "$out" "$out/comparison.json"
+python3 worlds/ville-paris/test-door-walk-bytes.py
+```
