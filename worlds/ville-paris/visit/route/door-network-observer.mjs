@@ -146,7 +146,9 @@ export function createNetworkObserver(mode) {
     // of those globals and before acquisition of either writable writer.
     const source=await tab.evaluate('(async()=>{const r=await fetch('+JSON.stringify(workerFile)+');if(!r.ok)throw Error(r.status);return r.text()})()');
     const lineNumber=source.split('\n').findIndex(line=>line.includes('session = await connect(url, hello, options)'));
-    assert(lineNumber>=0,'walking worker SDK connect site missing');
+    // A prediction-only fixture and older workers may have no SDK connect
+    // site. WebSocket is already available on this provisional global.
+    if(lineNumber<0){await evaluate(wireInstall,id);return;}
     await call('Debugger.enable',{},id);
     await call('Debugger.setBreakpointByUrl',{urlRegex:'/route/walk-worker\\.bundle\\.js$',
       lineNumber,condition:'('+wireInstall+',false)'},id);

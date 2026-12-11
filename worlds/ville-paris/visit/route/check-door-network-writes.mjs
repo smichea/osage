@@ -43,3 +43,20 @@ test('count the bytes actually offered, distinguish framing and omit private pay
   globalThis.doorWireCapture.active=false;ws.send(intent);
   assert.equal(captured.length,5);assert.equal(seen.length,6);
 });
+
+test('observe the WebSocket Hello when a legacy worker has no WebTransport global',t=>{
+  const sent=[], events=[];
+  class LegacySocket {send(bytes){sent.push(bytes);}}
+  for(const [name,value] of Object.entries({WebSocket:LegacySocket,WebTransport:undefined,
+    osageDoorNetwork:raw=>events.push(JSON.parse(raw))})){
+    const previous=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{configurable:true,writable:true,value});
+    t.after(()=>previous?Object.defineProperty(globalThis,name,previous):delete globalThis[name]);
+  }
+  t.after(()=>{delete globalThis.doorWireCapture;});
+  watchTransportWrites();
+  const hello=Uint8Array.of(10,2,1,2);
+  new LegacySocket().send(hello);
+  assert.deepEqual(sent,[hello]);
+  assert.deepEqual(events.map(row=>[row.id,row.lane,row.message,row.wireBytes]),[[1,'websocket',1,4]]);
+});
