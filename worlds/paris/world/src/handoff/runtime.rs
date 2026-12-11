@@ -3,13 +3,13 @@
 
 use super::*;
 use crate::{
-    Ids, WalkTick,
+    Grid, Ids, Striding, WalkTick,
     checkpoint::{AfterWalk, BeforeWalk, WalkerRole, find_actor, set_role},
     proto,
 };
 use bevy::ecs::message::MessageCursor;
-use osage_world_module_api::{IntentReceived, Left, Owner, Tick};
-use std::time::{Duration, Instant};
+use osage_world_module_api::{IntentReceived, Left, Owner, Tick, Volatile};
+use std::time::Duration;
 
 #[derive(Component)]
 struct Imported;
@@ -61,25 +61,118 @@ fn startup(world: &mut World) {
         if mark.started > tick || mark.finished > tick {
             return Err(invalid("common walker clock went backwards on restart"));
         }
-        mark.started = tick;
-        mark.finished = tick;
-        let Some(op) = &mut r.operation else { return Ok(()) };
-        if op.source == cfg.region && op.source_generation != cfg.generation {
+        if let Some(op) = &mut r.operation
+            && op.source == cfg.region
+            && op.source_generation != cfg.generation
+        {
             end(op, tick, "original source session was lost on region restart");
-        }
-        if op.target == cfg.region && op.ended.is_none() {
-            let best = op.confirmed.as_ref().or(op.boundary.as_ref()).or(op.captured.as_ref());
-            if let Some(img) = best {
-                install_remote(world, op, &img.decode()?, WalkerRole::Proxy)?;
-            }
-            if let Some(img) = &op.boundary {
-                cfg.acknowledge(img)?;
-                op.ack_generation = Some(cfg.generation);
-            }
         }
         Ok(())
     })
     .expect("cannot resume walker coordinator");
+    resume_target(world, &cfg, tick).expect("cannot recover destination walker");
+    cfg.update(|r| {
+        let mark = r.regions.get_mut(&cfg.region).unwrap();
+        mark.started = tick;
+        mark.finished = tick;
+        Ok(())
+    })
+    .expect("cannot finish walker startup");
+}
+
+fn resume_target(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {
+    let rec = read(&cfg.file)?;
+    let Some(op) = rec.operation.as_ref().filter(|op| op.target == cfg.region && op.ended.is_none()) else {
+        return Ok(());
+    };
+    if tick < op.capture_tick {
+        return Ok(());
+    }
+    // Startup can occur at exactly the held capture/boundary tick, before
+    // the source has finished that tick. No extra clock release is required.
+    let rec = wait(
+        cfg,
+        |op| if tick >= op.boundary_tick() { op.boundary.is_some() } else { op.captured.is_some() },
+        Side::Source,
+    )?;
+    let op = rec.operation.as_ref().unwrap();
+    if op.ended.is_some() {
+        return Ok(());
+    }
+    let image = op.confirmed.as_ref().or(op.boundary.as_ref()).or(op.captured.as_ref()).unwrap();
+    install_remote(world, op, &image.decode()?, WalkerRole::Proxy)?;
+    cfg.update(|r| {
+        let op = r.operation.as_mut().unwrap();
+        if op.ended.is_none()
+            && let Some(img) = &op.boundary
+        {
+            cfg.acknowledge(img)?;
+            op.ack_generation = Some(cfg.generation);
+        }
+        Ok(())
+    })?;
+    let Some(first) = op.first_target_tick else { return Ok(()) };
+    let mut next = op.confirmed.as_ref().and_then(|p| p.tick.checked_add(1)).unwrap_or(first);
+    while next <= tick {
+        let Some(entity) = activate_batch(world, cfg, next)? else { break };
+        // No future startup schedule for this elapsed tick. Replay only the
+        // transferred actor, from the last durable image and its numbered lot.
+        let grid = world.resource::<Grid>().0.clone();
+        let pose = world.resource::<Ids>().walk_pose;
+        let mut query = world.query::<(&mut Striding, &mut Transform, &mut Volatile)>();
+        let (mut state, mut transform, mut volatile) = query.get_mut(world, entity).map_err(io::Error::other)?;
+        for _ in 0..2 {
+            let dt = crate::walk_steps::DT;
+            let from = transform.translation;
+            crate::move_numbered(&mut state.steps, &grid, &mut transform, &mut volatile, pose, dt, true);
+            state.velocity = (transform.translation - from) / dt;
+        }
+        cfg.update(|r| {
+            let op = r.operation.as_mut().unwrap();
+            if op.ended.is_none() {
+                confirm(world, op, next, entity)?;
+            }
+            let mark = r.regions.get_mut(&cfg.region).unwrap();
+            mark.started = next;
+            mark.finished = next;
+            Ok(())
+        })?;
+        set_role(world, entity, WalkerRole::Proxy)?;
+        if next == tick {
+            break;
+        }
+        next += 1;
+    }
+    Ok(())
+}
+
+fn activate_batch(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<Option<Entity>> {
+    let rec = wait(cfg, |op| op.batch.as_ref().is_some_and(|b| b.tick == tick), Side::Source)?;
+    let op = rec.operation.as_ref().unwrap();
+    if op.ended.is_some() {
+        remove_remote(world, op.actor)?;
+        return Ok(None);
+    }
+    let batch = op.batch.as_ref().unwrap();
+    let base = op.confirmed.as_ref().or(op.boundary.as_ref()).unwrap();
+    let mut cp = base.decode()?;
+    if (base.tick, cp.applied) != (batch.base_tick, batch.base_applied) {
+        return Err(invalid("input lot has wrong base"));
+    }
+    replay_inputs(&mut cp, &batch.inputs)?;
+    install_remote(world, op, &cp, WalkerRole::Simulator).map(Some)
+}
+
+fn confirm(world: &World, op: &mut Operation, tick: u64, entity: Entity) -> io::Result<()> {
+    if op.batch.as_ref().is_none_or(|b| b.tick != tick) {
+        return Err(invalid("no durable input lot for simulated tick"));
+    }
+    let cp = WalkerCheckpoint::capture(world, entity, tick)?;
+    op.check(&cp)?;
+    op.confirmed = Some(Image::from(&cp));
+    op.batch = None;
+    op.reason = None;
+    Ok(())
 }
 
 fn before(
@@ -167,20 +260,8 @@ fn before(
     .expect("cannot begin walker transfer tick");
     world.resource_mut::<Simulating>().0 = None;
     if await_batch {
-        let rec = wait(&cfg, |op| op.batch.as_ref().is_some_and(|b| b.tick == tick), Side::Source)
-            .expect("reading walker input lot");
-        let op = rec.operation.as_ref().unwrap();
-        if op.ended.is_some() {
-            remove_remote(world, op.actor).expect("remove departed walker");
-            return;
-        }
-        let Some(batch) = op.batch.as_ref().filter(|b| b.tick == tick) else { return };
-        let base = op.confirmed.as_ref().or(op.boundary.as_ref()).unwrap();
-        let mut cp = base.decode().expect("verified walker checkpoint");
-        assert_eq!((base.tick, cp.applied), (batch.base_tick, batch.base_applied), "input lot has wrong base");
-        replay_inputs(&mut cp, &batch.inputs).expect("invalid relayed walker FIFO");
-        let e = install_remote(world, op, &cp, WalkerRole::Simulator).expect("cannot activate destination walker");
-        world.resource_mut::<Simulating>().0 = Some((tick, e));
+        world.resource_mut::<Simulating>().0 =
+            activate_batch(world, &cfg, tick).expect("cannot activate destination walker").map(|e| (tick, e));
     }
 }
 
@@ -222,18 +303,25 @@ enum Side {
 }
 
 fn wait(cfg: &WalkerCoordinator, ready: impl Fn(&Operation) -> bool, side: Side) -> io::Result<Record> {
-    // Local pilot wall-clock bound. Other actors continue on a missing peer;
-    // the transferred actor can never skip a missing numbered tick.
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // A pose published under T must include both substeps of T. A stalled
+    // destination may restart, even after the operator releases more ticks.
+    // Stay on the region thread; its gateway remains independently connected.
     loop {
         let rec = read(&cfg.file)?;
         let op = rec.operation.as_ref().ok_or_else(|| invalid("missing active walker transfer"))?;
-        let peer = match side {
-            Side::Source => &op.source,
-            Side::Target => &op.target,
-        };
-        if ready(op) || op.ended.is_some() || Instant::now() >= deadline || !live(&cfg.file, peer, None)? {
+        if op.ended.is_some() || ready(op) {
             return Ok(rec);
+        }
+        if matches!(side, Side::Source) && !live(&cfg.file, &op.source, None)? {
+            cfg.update(|r| {
+                let op = r.operation.as_mut().unwrap();
+                if !live(&cfg.file, &op.source, None)? || r.regions[&op.source].generation != op.source_generation {
+                    let tick = r.regions[&cfg.region].started;
+                    end(op, tick, "source region and original session unavailable");
+                }
+                Ok(())
+            })?;
+            continue;
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -243,6 +331,7 @@ fn after(world: &mut World) {
     let cfg = world.resource::<WalkerCoordinator>().clone();
     let tick = world.resource::<Tick>().0;
     let state = read(&cfg.file).expect("reading walker handoff");
+    let mut prepared = None;
     if let Some(op) = state.operation.as_ref().filter(|op| op.ended.is_none()) {
         if cfg.region == op.target {
             let initial = tick == op.capture_tick && op.boundary.is_none();
@@ -260,15 +349,7 @@ fn after(world: &mut World) {
                         install_remote(world, op, &img.decode().expect("walker checkpoint"), WalkerRole::Proxy)
                             .expect("prepare walker shadow");
                         if boundary {
-                            cfg.update(|r| {
-                                let op = r.operation.as_mut().unwrap();
-                                if op.ended.is_none() && op.boundary.as_ref() == Some(img) {
-                                    cfg.acknowledge(img)?;
-                                    op.ack_generation = Some(cfg.generation);
-                                }
-                                Ok(())
-                            })
-                            .expect("acknowledge final walker snapshot");
+                            prepared = Some(img.clone());
                         }
                     }
                 }
@@ -297,6 +378,13 @@ fn after(world: &mut World) {
                 remove_remote(world, op.actor)?;
             }
             return Ok(());
+        }
+        if let Some(img) = &prepared {
+            if op.boundary.as_ref() != Some(img) {
+                return Err(invalid("prepared walker boundary changed"));
+            }
+            cfg.acknowledge(img)?;
+            op.ack_generation = Some(cfg.generation);
         }
         if cfg.region == op.source && (tick == op.capture_tick || tick == op.boundary_tick()) {
             let Some(e) = find_actor(world, op.actor)? else {
@@ -330,14 +418,10 @@ fn after(world: &mut World) {
         if cfg.region == op.target
             && let Some((t, e)) = world.resource::<Simulating>().0
         {
-            if t != tick || op.batch.as_ref().is_none_or(|b| b.tick != tick) {
-                return Err(invalid("no durable input lot for simulated tick"));
+            if t != tick {
+                return Err(invalid("wrong walker simulation tick"));
             }
-            let cp = WalkerCheckpoint::capture(world, e, tick)?;
-            op.check(&cp)?;
-            op.confirmed = Some(Image::from(&cp));
-            op.batch = None;
-            op.reason = None;
+            confirm(world, op, tick, e)?;
         }
         Ok(())
     })
