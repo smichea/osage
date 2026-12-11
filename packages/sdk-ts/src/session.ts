@@ -76,6 +76,19 @@ export class RefusedError extends Error {
 const DISCOVERY_TIMEOUT_MS = 2000;
 const WEBTRANSPORT_TIMEOUT_MS = 3000;
 
+/** Application-stream offsets include the length prefix, starting at the first byte of Welcome.
+ * Times use performance.timeOrigin + performance.now(). readUnixMs marks the read that completed this frame.
+ */
+export interface ReliableFrameTiming {
+  start: number;
+  end: number;
+  readUnixMs: number;
+  decodedUnixMs: number;
+}
+
+type FrameObserver = (message: ServerMessage, timing: ReliableFrameTiming) => void;
+type Deliver = (bytes: Uint8Array, timing?: Omit<ReliableFrameTiming, "decodedUnixMs">) => void;
+
 type Listener = (message: ServerMessage) => void;
 
 /** One connection to a gateway; delivers each encoded server message to the callback it was opened with. */
@@ -151,7 +164,7 @@ export class Session {
 export async function connect(
   url: string,
   helloMessage: Hello,
-  options: { transport?: Transport | "auto" } = {},
+  options: { transport?: Transport | "auto"; onReliableFrame?: FrameObserver } = {},
 ): Promise<Session> {
   const wanted = options.transport ?? "auto";
   if (wanted !== "websocket" && typeof WebTransport !== "undefined") {
@@ -160,7 +173,11 @@ export async function connect(
         ? { url, certificateHashes: [] }
         : await within(discover(url), DISCOVERY_TIMEOUT_MS);
       if (endpoint) {
-        const opening = open((deliver) => webTransportLink(endpoint, deliver), helloMessage);
+        const opening = open(
+          (deliver) => webTransportLink(endpoint, deliver, Boolean(options.onReliableFrame)),
+          helloMessage,
+          options.onReliableFrame,
+        );
         return await within(opening, WEBTRANSPORT_TIMEOUT_MS, (late) => late.close());
       }
     } catch (error) {
@@ -182,12 +199,13 @@ export async function discover(url: string): Promise<WebTransportEndpoint | unde
   return { url: advert.url, certificateHashes: (advert.certificateHashes ?? []).map(fromHex) };
 }
 
-async function open(makeLink: (deliver: (bytes: Uint8Array) => void) => Promise<Link>, helloMessage: Hello) {
+async function open(makeLink: (deliver: Deliver) => Promise<Link>, helloMessage: Hello, observe?: FrameObserver) {
   let session: Session | undefined;
   let settle!: { resolve: (session: Session) => void; reject: (error: Error) => void };
   const welcomed = new Promise<Session>((resolve, reject) => (settle = { resolve, reject }));
-  const link: Link = await makeLink((bytes) => {
+  const link: Link = await makeLink((bytes, timing) => {
     const message = fromBinary(ServerMessageSchema, bytes);
+    if (observe && timing) observe(message, { ...timing, decodedUnixMs: performance.timeOrigin + performance.now() });
     if (session) return session.deliver(message);
     const first = message.message;
     // A datagram may overtake the Welcome on the stream; its state is of no use yet.
@@ -234,7 +252,7 @@ function webSocketLink(url: string, deliver: (bytes: Uint8Array) => void): Promi
  * One bidirectional stream carries every reliable message, length-prefixed; server states arrive as datagrams,
  * and intents leave as datagrams when they fit.
  */
-async function webTransportLink(endpoint: WebTransportEndpoint, deliver: (bytes: Uint8Array) => void): Promise<Link> {
+async function webTransportLink(endpoint: WebTransportEndpoint, deliver: Deliver, trace: boolean): Promise<Link> {
   const serverCertificateHashes = endpoint.certificateHashes.map((value) => ({ algorithm: "sha-256", value }));
   const transport = new WebTransport(endpoint.url, serverCertificateHashes.length ? { serverCertificateHashes } : {});
   await transport.ready;
@@ -249,11 +267,22 @@ async function webTransportLink(endpoint: WebTransportEndpoint, deliver: (bytes:
   void (async () => {
     const frames = new FrameReader();
     const reader = stream.readable.getReader();
+    let received = 0, start = 0;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      const readUnixMs = trace ? performance.timeOrigin + performance.now() : 0;
+      if (trace) received += value.byteLength;
       frames.push(value);
-      for (let payload = frames.next(); payload; payload = frames.next()) deliver(payload);
+      for (let payload = frames.next(); payload; payload = frames.next()) {
+        if (trace) {
+          const end = received - frames.bufferedBytes;
+          deliver(payload, { start, end, readUnixMs });
+          start = end;
+        } else {
+          deliver(payload);
+        }
+      }
     }
   })()
     .catch(() => {})

@@ -45,7 +45,7 @@ function socketWindow(actorPort, wsPort) {
 }
 
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
-async function openClients(gateway, transport, credentials, playground, peerGateway, walkToWaypoint) {
+async function openClients(gateway, transport, credentials, playground, peerGateway, traceFrames, walkToWaypoint) {
   const {components, connect, frame, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
   const {create, createFileRegistry, fromBinary, toBinary} = await import('@bufbuild/protobuf');
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -64,12 +64,22 @@ async function openClients(gateway, transport, credentials, playground, peerGate
   const sub = (a, b) => a.map((v, k) => v - b[k]);
   const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const peers = {};
+  const frameTimes = new WeakMap();
+  const unixNow = () => performance.timeOrigin + performance.now();
   const admissions = [];
   async function admit(name,region,url,greeting) {
     const row = {name,region,startMs:Date.now()};
     admissions.push(row);
     try {
-      const session = await connect(url,greeting,{transport});
+      const options = {transport};
+      if (traceFrames && ['a', 'b', 'o'].includes(name)) {
+        options.onReliableFrame = (message, timing) => {
+          if (message.message.case === 'welcome') row.welcomeFrame = timing;
+          else frameTimes.set(message, timing);
+        };
+      }
+      const session = await connect(url,greeting,options);
+      if (options.onReliableFrame && row.welcomeFrame?.start !== 0) throw Error('Missing stream origin for ' + name);
       row.endMs = Date.now();
       row.sessionId = String(session.welcome.sessionId);
       row.perWorldId = session.welcome.identity?.perWorldId;
@@ -110,6 +120,25 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       samples: new Map(),
       poses: new Map(),
       scoreArrivals: new Map()
+    };
+    // A separate DOM output for each session, subject and counter lets rAF detect superseded revisions.
+    // This text probe measures a browser frame opportunity. The product route has its own two-page oracle.
+    const outputs = new Map();
+    const renderScore = (entity, key, revision, stamp) => {
+      const id = entity + '/' + key;
+      let output = outputs.get(id);
+      if (!output) {
+        output = document.createElement('output');
+        document.body.append(output);
+        outputs.set(id, output);
+      }
+      const text = String(revision);
+      output.textContent = text;
+      stamp.domAppliedUnixMs = unixNow();
+      requestAnimationFrame(() => {
+        if (peers[name] === peer && output.textContent === text) stamp.firstRafUnixMs = unixNow();
+        else stamp.supersededBeforeRaf = true;
+      });
     };
     const priorTarget = peers[name]?.latest?.target;
     peers[name] = peer;
@@ -179,10 +208,17 @@ async function openClients(gateway, transport, credentials, playground, peerGate
             : m.value.component;
           for (const [key,value] of [['action',score.lastActionRevision],['target',score.lastTagRevision]]) {
             const receipt = [event.entity,key,value].join('/');
-            if (!peer.scoreArrivals.has(receipt)) peer.scoreArrivals.set(receipt, {
+            if (peer.scoreArrivals.has(receipt)) continue;
+            const stamp = {
               startOfCallbackMs: performance.timeOrigin + at, beforeApplyMs, afterReadMs,
               session:row.sessionId,entity:String(event.entity),scoreBytes:Array.from(component.value)
-            });
+            };
+            if (traceFrames) {
+              stamp.reliableFrame = frameTimes.get(msg);
+              if (!stamp.reliableFrame) throw Error('Missing reliable frame for ' + receipt);
+              renderScore(event.entity, key, value, stamp);
+            }
+            peer.scoreArrivals.set(receipt, stamp);
           }
         }
         if (events.length) regionalView(at);
@@ -466,7 +502,11 @@ async function openClients(gateway, transport, credentials, playground, peerGate
         action:p.scoreArrivals.get([peers.a.mine,'action',revision].join('/')),
         target:p.scoreArrivals.get([peers.b.mine,'target',targetRevision].join('/'))
       });
-      return Object.fromEntries(Object.entries(peers).map(([key,p]) => [key,ts(p)]));
+      const receipts = Object.fromEntries(Object.entries(peers).map(([key,p]) => [key,ts(p)]));
+      if (traceFrames) await timeout(() => Object.values(receipts).every(pair =>
+        Object.values(pair).every(s => s && (s.firstRafUnixMs !== undefined || s.supersededBeforeRaf))),
+        'score frame callbacks');
+      return receipts;
     },
     displays: tick => Object.fromEntries(Object.entries(peers).map(([name,p]) => {
       const s = p.samples.get(tick);
@@ -534,7 +574,7 @@ try {
   await tab.waitFor('Boolean(document.querySelector(\'script[type=importmap]\'))');
   const joining = tab.evaluate(
       '(async()=>{window.tag = await (' + openClients.toString() + ')(' +
-      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
+      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null, process.env.OSAGE_SCORE_STREAM_TRACE === '1'].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
   await tab.waitFor('window.tagFirstConnected');
   const wsPort = new URL(gateway).port;
   const tcp = transport === 'websocket';

@@ -7,6 +7,7 @@ export {
   DELEGATE_AGENT,
   PROTOCOL_VERSION,
   RefusedError,
+  type ReliableFrameTiming,
   Session,
   type Transport,
   WEBTRANSPORT_DISCOVERY_PATH,

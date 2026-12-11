@@ -29,6 +29,11 @@ export function frame(payload: Uint8Array): Uint8Array<ArrayBuffer> {
 export class FrameReader {
   private buffer = new Uint8Array(0);
 
+  /** Unconsumed input bytes, including any partial length prefix. */
+  get bufferedBytes(): number {
+    return this.buffer.length;
+  }
+
   push(chunk: Uint8Array): void {
     const joined = new Uint8Array(this.buffer.length + chunk.length);
     joined.set(this.buffer);
