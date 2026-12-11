@@ -11,7 +11,7 @@ The browser trial admits a writer and a passive reader over local authenticated 
 built=../osage
 bench="$built/bench/out/agent-roadmap"
 python3 worlds/ville-paris/check-courtyard-door.py "$built" \
-  "$bench/grenelle-bollard-browser-scope/paris-server-shared" \
+  "$built/target/debug/paris-server" \
   "$bench/grenelle-door-acoustics/store/manifests/2c4c9aabe05313b35d36d0e78d081f76a6d88b7a91e949388723e203ae866432.json" \
   "$bench/grenelle-live-door-audio/visit-repeat" --live-audio
 ```
@@ -49,3 +49,5 @@ The recordings, served-source digests, spectrum, two login sessions' network sta
 Both sockets observed the same stable entity 1035 through the six accepted door operations. The ear was 1.340 m into the courtyard during the first three stationary measurements. After opening and crossing, the listener stood 0.686 m on the street side and closed the door. Five remote attacks in each phase gave median full-band levels of −6.628 dB (closed, revision 2), 0 dB (open, 3), −6.584 dB (reclosed, 4) and 0 dB (same side, closed, 6). The inferred response at 250 Hz, 1 kHz and 4 kHz was −6.04, −13.95 and −25.93 dB for both occluded poses. The six local walking sounds matched the entire independently replayed dry track on both channels.
 
 The recordings, stationary listener poses, network history, final journal and door images are in `bench/out/agent-roadmap/grenelle-door-collision/live-audio/`. The SHA-256 of `live-audio.json` is `ee0993cae3eaeee3543b42f4bf21b8da7e48ea571a13be5c061371ce6091e1d0`. [Predicted and regional capsule contact](door-contact.md)
+
+The independent native replay matched all 20 remote strikes from this crossing. The largest relative stereo RMS error was 0.00121% and the largest level error was 0.000048 dB. The browser and native renderer used the observed revisions 2, 3, 4 and 6. The per-strike positions, arrival frames, panel intersections and errors are in `bench/out/agent-roadmap/grenelle-door-collision/live-native-replay.json`. [Replay command](courtyard-door.md#listening-during-the-browser-visit)
