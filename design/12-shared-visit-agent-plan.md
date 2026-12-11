@@ -31,6 +31,8 @@ The geometric contact trial is integrated. On the mapped run actors 1002 and 103
 | Sporting action | Use the historical geometry and a single durable decision for the tag action. | Retrying the same action across a change of owner reproduces its receipt and increments the score at most once. |
 | SDK and recovery | Replay blocked and clear shots with participants hosted on different regions. Stop the deciding process before and after commit. | Both public clients agree with the control on result, score and revisions. Record the convergence tick after restart. |
 
+Use the [100 m bridge runner](../worlds/ville-paris/check-tag-wire.py) and its [two players and observer](../worlds/ville-paris/visit/route/check-tag-wire.mjs) to capture the sporting control. The [regional geometry history](../worlds/paris/world/src/tag_geometry.rs) currently selects avatars with a local session owner. A transferred simulator body can lack that component. Extend the history lookup at the [tag action handler](../worlds/paris/world/src/tag/mod.rs) and keep the existing score and retry semantics in the [sporting store](../worlds/paris/world/src/tag/store.rs).
+
 ## Workstream evidence
 
 | Owner | Evidence that determines the next step | Deliverable |
