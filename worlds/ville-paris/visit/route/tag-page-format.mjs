@@ -39,7 +39,7 @@ export async function installFormatProbe(targetPage) {
       kind==='componentChanged' && !v.removed && v.component?.type===type ||
       kind==='entityEnter' && v.components.some(c=>c.type===type);
     if(eligible) {
-      const id=String(v.entity), n=counts.get(id)??{entityEnter:0,componentSuffix:0,componentChanged:0};
+      const id=String(v.entity), n=counts.get(id)??{first:kind,entityEnter:0,componentSuffix:0,componentChanged:0};
       n[kind]++;counts.set(id,n);raw={id,kind};
     }
     try{return deliver.apply(this,arguments);}finally{raw=undefined;}
@@ -102,7 +102,9 @@ export async function verifyMixedPages(tab,compactRegion,handoff) {
       JSON.stringify(await evaluate(probe+'.sampledTicks')),{cause:error});}
     const report=await evaluate(probe+'.report()');
     assert.deepEqual(report.selected,region===compactRegion?[report.display]:[]);
-    assert(report.wireForActor.entityEnter>0);
+    // Local players can enter before the sporting projection is attached. In
+    // that case its first reliable ComponentChanged supplies the absolute base.
+    assert(['entityEnter','componentChanged'].includes(report.wireForActor.first));
     assert.equal(report.wireForActor.componentSuffix>0,region===compactRegion);
     assert.equal(report.actor,String(cp.actor));
     pages[region]={...report,atShooterDraw:await evaluate(probe+'.sample('+tickA+')'),
