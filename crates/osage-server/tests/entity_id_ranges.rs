@@ -114,6 +114,64 @@ fn an_old_ledger_keeps_its_history_and_one_identity_across_refills() {
     assert!(first.try_next_id().is_err());
 }
 
+#[test]
+fn live_regions_validate_other_reservations_without_spending_ids() {
+    let file = Ledger::new("adoption");
+    entity_ids::initialize(&file.0, "q16", 100, 2.try_into().unwrap()).unwrap();
+    let mut first = file.open().unwrap();
+    let (ns, _) = first.recovery_namespace().unwrap();
+    let mut second = file.open().unwrap();
+    let remote = second.next_id().0;
+    let before = fs::read(&file.0).unwrap();
+    first.validate_shared_id(ns, remote).unwrap();
+    assert!(first.validate_shared_id([0; 16], remote).is_err());
+    for invalid in [0, 100, 101, 102, 105] {
+        assert!(first.validate_shared_id(ns, invalid).is_err());
+    }
+    assert_eq!(fs::read(&file.0).unwrap(), before);
+    assert_eq!(first.next_id().0, 101);
+    assert_eq!(first.next_id().0, 102);
+    assert_eq!(first.next_id().0, 105);
+    // Keep rejecting the entire local reservation history after it leaves the hot block.
+    for local in [101, 102, 105, 106] {
+        assert!(first.validate_shared_id(ns, local).is_err());
+        second.validate_shared_id(ns, local).unwrap();
+    }
+    first.validate_shared_id(ns, remote).unwrap();
+    assert!(EntityIds::default().validate_shared_id(ns, remote).is_err());
+    OpenOptions::new().append(true).open(&file.0).unwrap().write_all(b"108").unwrap();
+    assert!(first.validate_shared_id(ns, remote).is_err());
+}
+
+#[test]
+fn validating_a_remote_final_id_succeeds_after_ledger_exhaustion() {
+    let file = Ledger::new("final-adoption");
+    entity_ids::initialize(&file.0, "q16", u64::MAX - 3, 2.try_into().unwrap()).unwrap();
+    let first = file.open().unwrap();
+    let mut last = file.open().unwrap();
+    let (ns, _) = first.recovery_namespace().unwrap();
+    assert_eq!(last.next_id().0, u64::MAX);
+    assert!(last.try_next_id().is_err());
+    first.validate_shared_id(ns, u64::MAX).unwrap();
+    last.validate_shared_id(ns, u64::MAX - 1).unwrap();
+}
+
+#[test]
+fn a_byte_identical_replacement_cannot_extend_a_live_allocator() {
+    let file = Ledger::new("original");
+    let clone = Ledger::new("clone");
+    entity_ids::initialize(&file.0, "q16", 0, 1.try_into().unwrap()).unwrap();
+    let mut first = file.open().unwrap();
+    let other = file.open().unwrap();
+    let (ns, _) = other.recovery_namespace().unwrap();
+    assert_eq!(first.next_id().0, 1);
+    first.validate_shared_id(ns, 2).unwrap();
+    fs::copy(&file.0, &clone.0).unwrap();
+    fs::rename(&clone.0, &file.0).unwrap();
+    assert!(first.validate_shared_id(ns, 2).is_err());
+    assert!(first.try_next_id().is_err());
+}
+
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {

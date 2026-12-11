@@ -11,9 +11,11 @@ use std::{
     num::NonZeroU64,
     ops::RangeInclusive,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use osage_world_module_api::EntityIds;
+use same_file::Handle;
 
 const FORMAT: &str = "osage-entity-ids/1";
 
@@ -46,29 +48,97 @@ pub fn allocator(path: PathBuf, world: String) -> io::Result<EntityIds> {
     // Make the ledger name durable even if a region races initial creation.
     let path = path.canonicalize()?;
     sync_parent(&path)?;
-    let (namespace, first) = reserve(&path, &world, None)?;
+    let ledger = Arc::new(Ledger { anchor: Handle::from_path(&path)?, path, world });
+    let (namespace, first) = ledger.reserve(None)?;
     let mut first = Some(first);
-    EntityIds::with_durable_reservations(namespace, move || match first.take() {
-        Some(block) => Ok(block),
-        None => reserve(&path, &world, Some(namespace)).map(|(_, block)| block),
-    })
+    let shared = Arc::clone(&ledger);
+    EntityIds::with_shared_reservations(
+        namespace,
+        move || match first.take() {
+            Some(block) => Ok(block),
+            None => ledger.reserve(Some(namespace)).map(|(_, block)| block),
+        },
+        move |entity, local_through| shared.validate(namespace, entity, local_through),
+    )
 }
 
-fn reserve(
-    path: &Path,
-    world: &str,
-    expected_namespace: Option<[u8; 16]>,
-) -> io::Result<([u8; 16], RangeInclusive<u64>)> {
-    let mut file = OpenOptions::new().read(true).append(true).open(path)?;
-    file.lock()?;
-    let mut reader = BufReader::new(&file);
+struct Ledger {
+    path: PathBuf,
+    world: String,
+    anchor: Handle,
+}
+
+impl Ledger {
+    fn open_locked(&self, append: bool) -> io::Result<Handle> {
+        let file = OpenOptions::new().read(true).append(append).open(&self.path)?;
+        if append {
+            file.lock()?;
+        } else {
+            file.lock_shared()?;
+        }
+        let handle = Handle::from_file(file)?;
+        if handle != self.anchor {
+            return Err(invalid("authoritative entity ID ledger was replaced"));
+        }
+        Ok(handle)
+    }
+
+    fn validate(&self, namespace: [u8; 16], entity: u64, local_through: u64) -> io::Result<()> {
+        let handle = self.open_locked(false)?;
+        let state = read_ledger(handle.as_file(), &self.world)?;
+        if state.namespace != Some(namespace)
+            || state.through < local_through
+            || entity <= state.legacy_through
+            || entity > state.through
+        {
+            return Err(invalid("shared entity ID has no reservation in this ledger"));
+        }
+        Ok(())
+    }
+
+    fn reserve(&self, expected_namespace: Option<[u8; 16]>) -> io::Result<([u8; 16], RangeInclusive<u64>)> {
+        let mut handle = self.open_locked(true)?;
+        let file = handle.as_file_mut();
+        let state = read_ledger(file, &self.world)?;
+        let first = state.through.checked_add(1).ok_or_else(|| io::Error::other("world entity ID space exhausted"))?;
+        let end = state.through.saturating_add(state.span.get());
+        if expected_namespace.is_some() && state.namespace != expected_namespace {
+            return Err(invalid("entity ID ledger namespace changed"));
+        }
+        // Upgrade numeric-only ledgers while holding the same exclusive reservation lock.
+        let namespace = match state.namespace {
+            Some(id) => id,
+            None => {
+                let mut id = [0; 16];
+                getrandom::fill(&mut id).map_err(io::Error::other)?;
+                writeln!(file, "namespace {}", serde_json::to_string(&id)?)?;
+                id
+            }
+        };
+        writeln!(file, "{end}")?;
+        file.sync_all()?;
+        Ok((namespace, first..=end))
+    }
+}
+
+struct LedgerState {
+    namespace: Option<[u8; 16]>,
+    legacy_through: u64,
+    through: u64,
+    span: NonZeroU64,
+}
+
+fn read_ledger(file: &File, world: &str) -> io::Result<LedgerState> {
+    let mut reader = BufReader::new(file);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let header = line.strip_suffix('\n').ok_or_else(|| invalid("incomplete entity ID ledger header"))?;
-    let (version, ledger_world, mut through, span): (String, String, u64, NonZeroU64) = serde_json::from_str(header)?;
+    let (version, ledger_world, legacy_through, span): (String, String, u64, NonZeroU64) =
+        serde_json::from_str(header)?;
     if version != FORMAT || ledger_world != world {
         return Err(invalid("entity ID ledger format or world mismatch"));
     }
+    let mut through = legacy_through;
     let mut namespace = None;
     loop {
         line.clear();
@@ -88,23 +158,5 @@ fn reserve(
         }
         through = expected;
     }
-    let first = through.checked_add(1).ok_or_else(|| io::Error::other("world entity ID space exhausted"))?;
-    let end = through.saturating_add(span.get());
-    if expected_namespace.is_some() && namespace != expected_namespace {
-        return Err(invalid("entity ID ledger namespace changed"));
-    }
-    // A ledger written by the original allocator contains only numeric leases.
-    // Append its identity under the same exclusive lock, without rewriting any prior lease.
-    let namespace = match namespace {
-        Some(id) => id,
-        None => {
-            let mut id = [0; 16];
-            getrandom::fill(&mut id).map_err(io::Error::other)?;
-            writeln!(file, "namespace {}", serde_json::to_string(&id)?)?;
-            id
-        }
-    };
-    writeln!(file, "{end}")?;
-    file.sync_all()?;
-    Ok((namespace, first..=end))
+    Ok(LedgerState { namespace, legacy_through, through, span })
 }

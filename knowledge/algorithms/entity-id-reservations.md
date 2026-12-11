@@ -39,6 +39,8 @@ One lock, a scan of the reservation history, an append and a file synchronizatio
 
 The region refuses an absent, truncated or inconsistent ledger, an incorrect world or exhausted ID space. Systems using `try_next_id` can handle allocation errors. Existing world systems calling `next_id` fail fast if no new block can be committed. Fully written but unused reservations consume space after a crash. Replacing, truncating, forking or rolling back a ledger can reissue old ranges. All allocating hosts must see the same authoritative file. Separate copies of a ledger do not coordinate.
 
+A running region can attach a durable object created by another allocator after this region started. Validate the journal's namespace and numeric ID against a fresh, read-only, shared-locked scan of the same ledger. Reject zero, the historical ceiling and everything below it, unreserved IDs, and all blocks this allocator has held. A full ledger remains readable at its last ID. This proves a reservation; the object journal must establish which object received that ID. The open allocator pins the ledger's file identity. A replacement at the same path closes validation and refill for that process. Independently starting allocators on copies of the same ledger still forks the world.
+
 # Alternatives
 
 The original single-region counter remains the default. An existing world must retire all old allocators before switching. The old counter recorded no durable historical ceiling. Where deployment records cannot bound earlier IDs, the operator cannot safely infer this ceiling from surviving entities alone.

@@ -99,14 +99,20 @@ pub struct Replicated(pub u64);
 #[derive(Resource)]
 pub struct EntityIds {
     recovery: Option<([u8; 16], u64)>,
+    shared: Option<SharedValidation>,
     issued: u64,
     through: u64,
     reserve: Option<Box<dyn FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync>>,
 }
 
+struct SharedValidation {
+    owned: Vec<RangeInclusive<u64>>,
+    validate: Box<dyn Fn(u64, u64) -> io::Result<()> + Send + Sync>,
+}
+
 impl Default for EntityIds {
     fn default() -> Self {
-        Self { recovery: None, issued: 0, through: u64::MAX, reserve: None }
+        Self { recovery: None, shared: None, issued: 0, through: u64::MAX, reserve: None }
     }
 }
 
@@ -116,7 +122,7 @@ impl EntityIds {
     pub fn with_reservations(
         reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let mut ids = Self { recovery: None, issued: 0, through: 0, reserve: Some(Box::new(reserve)) };
+        let mut ids = Self { recovery: None, shared: None, issued: 0, through: 0, reserve: Some(Box::new(reserve)) };
         ids.refill()?;
         Ok(ids)
     }
@@ -132,6 +138,32 @@ impl EntityIds {
         Ok(ids)
     }
 
+    /// A shared ledger can also check IDs reserved by other live allocators.
+    /// The validator receives the remote ID and the inclusive end of the latest local reservation.
+    pub fn with_shared_reservations(
+        namespace: [u8; 16],
+        reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
+        validate: impl Fn(u64, u64) -> io::Result<()> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let mut ids = Self::with_durable_reservations(namespace, reserve)?;
+        ids.shared = Some(SharedValidation { owned: vec![ids.issued + 1..=ids.through], validate: Box::new(validate) });
+        Ok(ids)
+    }
+
+    /// Check the reserved ID of an object that another allocator created.
+    /// The object's journal supplies the proof of its identity within that reservation.
+    pub fn validate_shared_id(&self, namespace: [u8; 16], entity: u64) -> io::Result<()> {
+        let shared = self.shared.as_ref().ok_or_else(|| io::Error::other("shared entity ID validation unavailable"))?;
+        if self.recovery_namespace().map(|(id, _)| id) != Some(namespace) || entity == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid shared entity ID or namespace"));
+        }
+        let slot = shared.owned.partition_point(|block| *block.end() < entity);
+        if shared.owned.get(slot).is_some_and(|block| block.contains(&entity)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "shared entity ID belongs to the local allocator"));
+        }
+        (shared.validate)(entity, self.through)
+    }
+
     /// Durable ledger identity and inclusive limit for restoring IDs from earlier runs.
     pub fn recovery_namespace(&self) -> Option<([u8; 16], u64)> {
         self.recovery
@@ -145,6 +177,13 @@ impl EntityIds {
         }
         self.issued = range.start() - 1;
         self.through = *range.end();
+        if let Some(shared) = &mut self.shared {
+            if let Some(last) = shared.owned.last_mut().filter(|last| *last.end() == self.issued) {
+                *last = *last.start()..=self.through;
+            } else {
+                shared.owned.push(range);
+            }
+        }
         Ok(())
     }
 
