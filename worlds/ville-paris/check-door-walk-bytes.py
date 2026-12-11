@@ -60,6 +60,146 @@ def summarize(rows):
     }
 
 
+def check_calls(rows, calls, mode, actor, session):
+    groups = defaultdict(list)
+    for row in rows:
+        predictor = row.get("predictor")
+        if predictor is not None:
+            check(
+                (predictor["actor"], predictor["session"]) == (actor, session),
+                "prediction identity mismatch",
+            )
+            groups[predictor["generation"], predictor["cycle"]].append(row)
+    check(groups, "no calls scoped to the armed predictor")
+    if calls is None:
+        check(mode != "paced-suffix", "missing independent send calls for paced sender")
+        # Older captures predate the call-entry/return observer. They certify
+        # the range of every observed batch, but cannot detect a wholly missing call.
+        calls = [bundle[0]["predictor"] for bundle in groups.values()]
+        bracketed = False
+    else:
+        bracketed = True
+        check(
+            calls and len({c["realm"] for c in calls}) == 1,
+            "missing calls or replaced predictor realm",
+        )
+
+    # The production clock is sampled after sendWalk(prefix) and before
+    # sendWalk(suffix), or before send() returns when the suffix was suppressed.
+    # Same-realm stamps all use performance.now() + a constant timeOrigin.
+    tolerance = 0.2  # ms, allowing the observed Chromium timer quantization.
+    counts = Counter()
+    previous_key = previous_stamp = None
+    seen = set()
+    for i, call in enumerate(calls):
+        check(
+            (call["actor"], call["session"]) == (actor, session),
+            "call identity mismatch",
+        )
+        key = call["generation"], call["cycle"]
+        check(key not in seen, "duplicate send call")
+        if bracketed:
+            check(
+                call["cycle"] == i + 1 and call["atUnixMs"] <= call["doneUnixMs"],
+                "send call gap or inverted interval",
+            )
+        seen.add(key)
+        bundle = groups.get(key, [])
+        pending, applied = call["pending"], int(call["applied"])
+        check(0 <= pending <= 48, "invalid pending window")
+        check(
+            len(bundle) in ((1, 2) if pending > 24 else (int(pending > 0),)),
+            "missing prefix or extra batch",
+        )
+        for offset, row in enumerate(bundle):
+            predictor = row["predictor"]
+            check(
+                predictor["packetIndex"] == offset + 1
+                and predictor["pending"] == pending
+                and int(predictor["applied"]) == applied,
+                "send call lost its sequence scope",
+            )
+            check(
+                int(row["first"]) == applied + 1 + 24 * offset
+                and row["count"] == min(24, pending - 24 * offset),
+                "actual serialized interval differs from pending window",
+            )
+            if bracketed:
+                check(
+                    call["atUnixMs"]
+                    <= row["atUnixMs"]
+                    <= row["doneUnixMs"]
+                    <= call["doneUnixMs"],
+                    "write outside its send call",
+                )
+        if mode != "paced-suffix":
+            check(
+                len(bundle)
+                == int(pending > 0) + int(mode == "two-packets" and pending > 24),
+                "unexpected batches in a predictor send call",
+            )
+            continue
+        if pending <= 24:
+            previous_key = previous_stamp = None
+            continue
+
+        suffix_key = applied + 25, applied + pending
+        has_suffix = len(bundle) == 2
+        low = bundle[0]["doneUnixMs"]
+        high = bundle[1]["atUnixMs"] if has_suffix else call["doneUnixMs"]
+        check(low <= high, "inverted suffix decision bracket")
+        if i == 0:
+            # Even before arming, every native offer was captured from Hello.
+            # An earlier packet starting at applied+25 cannot be a prefix: the
+            # cumulative applied sequence never decreases on this connection.
+            for j in range(len(rows) - 1, 0, -1):
+                prior = rows[j]
+                if (
+                    prior["id"] >= bundle[0]["id"]
+                    or (int(prior["first"]), int(prior["last"])) != suffix_key
+                ):
+                    continue
+                prefix = rows[j - 1]
+                check(
+                    int(prefix["first"]) == applied + 1 and prefix["count"] == 24,
+                    "unscoped suffix lacks adjacent prefix",
+                )
+                previous_key, previous_stamp = (
+                    suffix_key,
+                    (prefix["doneUnixMs"], prior["atUnixMs"]),
+                )
+                counts["seeded_from_approach"] += 1
+                break
+        if suffix_key != previous_key:
+            check(has_suffix, "changed suffix was not offered on its first call")
+            counts["changed_offered"] += 1
+        else:
+            earliest, latest = low - previous_stamp[1], high - previous_stamp[0]
+            if latest < 100 - tolerance:
+                check(not has_suffix, "identical suffix retried early")
+            elif earliest >= 100 + tolerance:
+                check(has_suffix, "due identical suffix omitted")
+            else:
+                counts["deadline_overlaps_measurement_bounds"] += 1
+            counts["identical_retried" if has_suffix else "identical_suppressed"] += 1
+        if has_suffix:
+            previous_key, previous_stamp = suffix_key, (low, high)
+    check(
+        not set(groups).difference(seen),
+        "native writes without a corresponding send call",
+    )
+    return {
+        "armed_send_calls": len(calls),
+        "two_batch_calls": sum(len(g) == 2 for g in groups.values()),
+        "suffix_cadence": {
+            "independent_call_capture": bracketed,
+            "deadline_ms": 100 if mode == "paced-suffix" else None,
+            "timer_tolerance_ms": tolerance if mode == "paced-suffix" else None,
+            **dict(counts),
+        },
+    }
+
+
 def reduce(folder):
     def read(name):
         return json.loads((folder / name).read_bytes())
@@ -78,7 +218,9 @@ def reduce(folder):
         "walk session missing from gateway",
     )
     expected_mode = client["walkSend"]["walker"]
-    check(expected_mode in (None, "two-packets"), "unknown walking sender")
+    check(
+        expected_mode in (None, "two-packets", "paced-suffix"), "unknown walking sender"
+    )
     offers = trace["walkWrites"]
     check(
         offers and all("decodeError" not in r and not r.get("threw") for r in offers),
@@ -136,39 +278,9 @@ def reduce(folder):
         "nonmonotonic write times",
     )
 
-    # Associate actual writes within one synchronous WalkPrediction.send call,
-    # regardless of whether the callback emitted one or two batches.
-    groups = defaultdict(list)
-    for r in rows:
-        p = r.get("predictor")
-        if p is not None:
-            check(
-                (p["actor"], p["session"]) == (actor, session),
-                "prediction identity mismatch",
-            )
-            groups[p["generation"], p["cycle"]].append(r)
-    check(groups, "no calls scoped to the armed predictor")
-    for bundle in groups.values():
-        pending = bundle[0]["predictor"]["pending"]
-        base = int(bundle[0]["predictor"]["applied"])
-        two = expected_mode == "two-packets" and pending > 24
-        check(
-            1 <= pending <= 48 and len(bundle) == 1 + int(two),
-            "unexpected batches in a predictor send call",
-        )
-        for offset, r in enumerate(bundle):
-            p = r["predictor"]
-            check(
-                p["packetIndex"] == offset + 1
-                and p["pending"] == pending
-                and int(p["applied"]) == base,
-                "send call lost its sequence scope",
-            )
-            check(
-                int(r["first"]) == base + 1 + 24 * offset
-                and r["count"] == min(24, pending - 24 * offset),
-                "actual serialized interval differs from the selected sender",
-            )
+    call_summary = check_calls(
+        rows, trace.get("sendCalls"), expected_mode, actor, session
+    )
     street, court = client["presses"]
     w = net["outage"]
     inst = w["clock_after_install"]
@@ -280,8 +392,7 @@ def reduce(folder):
         "walking": totals,
         "phases": phases,
         "windows": windows,
-        "armed_send_calls": len(groups),
-        "two_batch_calls": sum(len(g) == 2 for g in groups.values()),
+        **call_summary,
     }
 
 

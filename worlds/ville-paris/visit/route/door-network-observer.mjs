@@ -44,9 +44,14 @@ export function watchDoorPrediction(prototype, sessionId) {
   prototype.send=function(...args) {
     if(!globalThis.doorNetworkRecording)return send.apply(this,args);
     const prior=globalThis.doorPredictionSend;
-    globalThis.doorPredictionSend={...identity(this),cycle:++cycle,packetIndex:0,
-      applied:String(this.applied),pending:this.pending.length};
-    try{return send.apply(this,args);}finally{globalThis.doorPredictionSend=prior;}
+    const call={...identity(this),cycle:++cycle,applied:String(this.applied),pending:this.pending.length};
+    const atUnixMs=stamp();
+    globalThis.doorPredictionSend={...call,packetIndex:0};
+    try{return send.apply(this,args);}finally{
+      globalThis.doorPredictionSend=prior;
+      // An independent record also exists for a call that offered no buffer.
+      emit('sendCall',{...call,atUnixMs,doneUnixMs:stamp()});
+    }
   };
   const step=prototype.step, reconcile=prototype.reconcile, move=prototype.move;
   // A reconciliation can replay several still-pending steps. Copy the panel
@@ -103,7 +108,7 @@ export function createNetworkObserver(mode) {
   assert(['page','worker'].includes(mode));
   let call,tab,activeWorker,workerLine,armed=false,recording=false,error,arming;
   const steps=[],acks=[],states=[],replays=[],realms=[],clocks=[],lifecycle=[];
-  const walkWrites=[], wireInstall='('+watchTransportWrites.toString()+')()';
+  const walkWrites=[],sendCalls=[],wireInstall='('+watchTransportWrites.toString()+')()';
   let sourceHash,restoreScript;
   const installPage='(async()=>('+watchDoorPrediction.toString()+')((await import("/route/prediction.js")).WalkPrediction.prototype,'+pageSession+'))()';
   async function evaluate(expression,id) {
@@ -129,6 +134,7 @@ export function createNetworkObserver(mode) {
     }
     if(kind==='realm'){realms.push({realm,...data});return;}
     const row={realm,...data};
+    if(kind==='sendCall')sendCalls.push(row);
     if(kind==='step')steps.push(row);
     if(kind==='state')states.push(row);
     if(kind==='ack') {
@@ -137,7 +143,7 @@ export function createNetworkObserver(mode) {
         ackSeq:ack.seq,...s});
       acks.push({...ack,replayCount:replayed.length});
     }
-    if(steps.length+acks.length+replays.length>300000) error??=Error('door-network capture capacity exceeded');
+    if(steps.length+acks.length+replays.length+sendCalls.length>300000) error??=Error('door-network capture capacity exceeded');
   };
   const live=async(id,flag)=>evaluate('globalThis.doorNetworkRecording='+Boolean(flag),id);
   async function beforeWorkerOpen(id) {
@@ -258,7 +264,7 @@ export function createNetworkObserver(mode) {
       if(error)throw error;
       assert(realms.length && steps.length && acks.length,'missing real steps/acknowledgements');
       assert([...steps,...acks].every(r=>r.session!==null),'unbound prediction session');
-      return {mode,source_sha256:sourceHash,steps,acks,states,replays,realms,clocks,lifecycle,walkWrites};
+      return {mode,source_sha256:sourceHash,steps,acks,states,replays,realms,clocks,lifecycle,walkWrites,sendCalls};
     }
   };
 }
