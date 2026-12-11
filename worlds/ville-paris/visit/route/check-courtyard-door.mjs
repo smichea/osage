@@ -79,6 +79,8 @@ async function observe(){
   });
 }
 const live=process.env.OSAGE_LIVE_DOOR_AUDIO?(await import('./live-door-audio.mjs')).liveDoorAudio(geometry,process.env.OSAGE_LIVE_DOOR_AUDIO,out,digest):undefined;
+const contactMode=process.env.OSAGE_DOOR_COLLISION;
+const contact=contactMode?(await import('./door-contact-observer.mjs')).doorContactObserver(contactMode):undefined;
 const tabs=[];
 async function state(tab,revision){
   await tab.waitFor("doorRead.states.at(-1)?.revision==="+JSON.stringify(String(revision)));
@@ -94,13 +96,14 @@ async function capture(tab,label){
   return {changed_pixels:f.samples.length,normal_sha256:sha(Buffer.from(f.normal,'base64')),
     ablated_sha256:sha(Buffer.from(f.ablated,'base64')),camera:f.camera,screen_sha256:sha(Buffer.from(screen.data,'base64'))};
 }
-try{
+async function visit(){
   // The reader joins first; the writer's ordinary foreground page performs the walk.
   const reader=await openTab(debug);tabs.push(reader);
   await enter(reader,creds[1],false,site,gateway,undefined,observe);
-  const writer=await openTab(debug,live?.event);tabs.push(writer);
+  const writer=await openTab(debug,live?.event??contact?.event);tabs.push(writer);
   if(live)await live.install(writer);
-  await enter(writer,creds[0],false,site,gateway,undefined,observe);
+  if(contact)await contact.start(writer);
+  await enter(writer,creds[0],contactMode==='worker',site,gateway,undefined,observe);
   await writer.evaluate('('+installPixelProbe.toString()+')()');
   await writer.waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
   const marks=[];
@@ -118,6 +121,12 @@ try{
     await click(writer,'#door-action');
     await Promise.all([state(writer,revision),state(reader,revision)]);
     await writer.waitFor('doorRead.mesh?.angle_deg==='+((revision%2)?door.angle_deg:0));
+  }
+  if(contact){
+    const {measureContact}=await import('./check-door-contact.mjs');
+    const result=await measureContact({writer,reader,walk,observer:contact,door,geometry,toggle,state,out});
+    await writeFile(join(out,'page-states.json'),JSON.stringify({...result,mode:contactMode,manifest_sha256:digest},null,2)+'\n');
+    return;
   }
   const first=live?2:0;
   if(live){
@@ -167,4 +176,5 @@ try{
     door_sha256:manifest.files.door.sha256,acoustics_sha256:manifest.files.doorAcoustics.sha256,states,
     witness:{principal:b.principal,session:b.session[0],states:witness,history:b.states},history:a.states,actions:a.actions,receipts:a.answers};
   await writeFile(join(out,'page-states.json'),JSON.stringify(record,null,2)+'\n');
-}finally{for(const tab of tabs.reverse())await tab.close();}
+}
+try{await visit();}finally{for(const tab of tabs.reverse())await tab.close();}

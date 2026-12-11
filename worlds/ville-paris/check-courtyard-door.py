@@ -28,7 +28,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("built_root", "server", "manifest", "output"):
         parser.add_argument(key, type=lambda value: Path(value).resolve())
-    parser.add_argument("--live-audio", action="store_true", help="capture the remote and local worklet outputs at the passage")
+    trial = parser.add_mutually_exclusive_group()
+    trial.add_argument("--collision", choices=("page", "worker"), help="measure physical door contacts and region acknowledgements")
+    trial.add_argument("--live-audio", action="store_true", help="capture the remote and local worklet outputs at the passage")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -47,7 +49,7 @@ def main():
     region_name = "courtyard"
     with TemporaryDirectory() as stage, ExitStack() as stack:
         tmp = Path(stage)
-        if args.live_audio:
+        if args.live_audio or args.collision:
             # AudioWorklet's module fetches can live outside the page CDP target.
             # Record the exact HTTP bodies at the ordinary authenticated visit's asset host.
             os.environ["OSAGE_VISIT_BUILT_ROOT"] = str(args.built_root)
@@ -93,14 +95,14 @@ def main():
         probe = HERE / "visit/route/check-courtyard-door.mjs"
         probe_sha = sha(probe)
         subprocess.run(["node", probe, S5["DEBUGGER"], S5["SITE"], S5["GATEWAY"],args.manifest,args.output,region_name],
-                       timeout=320, check=True, env=dict(os.environ,OSAGE_SCOPE_CREDS=json.dumps(creds),OSAGE_LIVE_DOOR_AUDIO=str(args.built_root) if args.live_audio else ""))
+                       timeout=360, check=True, env=dict(os.environ,OSAGE_SCOPE_CREDS=json.dumps(creds),OSAGE_DOOR_COLLISION=args.collision or "",OSAGE_LIVE_DOOR_AUDIO=str(args.built_root) if args.live_audio else ""))
         assert region.poll() is None
         S5["stop_browser"](browser)
         record = json.loads((args.output/"page-states.json").read_bytes())
         persisted = json.loads(journal.read_bytes())
         assert bytes(persisted["manifest_sha256"]).hex()==args.manifest.stem and persisted["owner"]==region_name
         door = persisted["door"]
-        final_revision = 6 if args.live_audio else 2
+        final_revision = 6 if args.live_audio else (4 if args.collision else 2)
         assert str(door["identity"]["entity"])==record["entity"] and door["revision"]==final_revision and not door["open"]
         assert list(door["writers"])==principals[:1]
         incarnations = list(door["writers"][principals[0]].values())
@@ -110,6 +112,15 @@ def main():
         (args.output/"journal.json").write_bytes(journal.read_bytes())
         record.update(server_sha256=sha(args.server),journal_sha256=sha(journal),probe_sha256=probe_sha,
                       browser=subprocess.check_output([args.browser,"--version"],text=True).strip())
+        if args.collision:
+            proof = json.loads((args.output / "door-contact.json").read_bytes())
+            served = map(json.loads, (args.output / "live-served.ndjson").read_text().splitlines())
+            assets = {row["path"]: row["sha256"] for row in served}
+            script, key = ("prediction.js", "predictor_sha256") if args.collision == "page" else ("walk-worker.bundle.js", "worker_sha256")
+            assert proof["observer"][key] == assets["/route/" + script]
+            record.update(contact_sha256=sha(args.output / "door-contact.json"),
+                          movement_wasm_sha256=assets["/route/bollard-motion.wasm"],
+                          prediction_script_sha256=proof["observer"][key])
         if args.live_audio:
             subprocess.run(["node", probe.with_name("live-door-audio.mjs"), args.output], check=True)
             audio = json.loads((args.output / "live-audio.json").read_bytes())
