@@ -48,6 +48,34 @@ On 11 December 2026, two local regional servers ran the Grenelle bridge manifest
 
 At 16 players a capable reader saved 187.04 reliable bytes per tick (24.05%). The reader’s per-body traffic fell from 45.02 to 34.00 bytes, the moving gate from 41.69 to 33.69 and the world marker from 15.69 to 13.02. The calculation includes protobuf envelopes and excludes transport framing. Legacy reliable counts were identical in baseline and mixed populations. Within each mixed cell both reader groups received equal state bytes per player. Tick p95 covers both regions and repetitions. These timings measure regional updates; encoding runs on gateway writers. CPU cost was not isolated.
 
+## CPU cost of reliable pose delivery
+
+The 11 December 2026 replay used actual SDK messages from the same Grenelle workload at two, eight and sixteen players. Both regions admitted one observer in addition to their players. The capture exported 64 ordered session streams across the six populations. Each socket observed its complete sporting display for all 48 measured ticks. The capture used the absolute server representation and recorded each reliable protobuf envelope in canonical length-delimited form. The decoded envelope size was checked against the actual WebSocket payload size. The stable population produced only reliable component changes in this interval.
+
+The first captured tick initializes each session’s dictionary. The next 47 ticks contributed 38,916 envelopes to timing. The Rust writer generated both encodings from the same owned messages. Rust restored each compact packet and compared it against its original message. The Node SDK restored and reserialized every compact packet and compared all bytes with the absolute capture. Both checks include the dictionary seed. The four stages measure the following work.
+
+- **Rust encode** runs the actual writer’s suffix selection or ordinary pass-through over already owned messages. **Rust write** also serializes each resulting envelope using prost.
+- **JS expand** starts with parsed envelopes and runs the SDK’s reconstruction or ordinary pass-through. **JS read** includes Buf protobuf parsing from the actual wire form. Both JS paths consume the same materialized component lengths and endpoint bytes.
+
+The table reports median main-thread CPU per envelope and aggregate CPU per simulation tick across all recipients on both gateways. Each cell shows absolute / compact. A tick aggregates independent readers in the JS columns. They usually execute in separate clients.
+
+| Visibility | Players | Envelopes/tick | Rust write ns/envelope | Rust write µs/tick | JS read ns/envelope | JS read µs/tick |
+|---|---:|---:|---:|---:|---:|---:|
+| Public | 2 | 16 | 117 / 268 | 1.9 / 4.3 | 1,625 / 4,306 | 26.0 / 68.9 |
+| Public | 8 | 100 | 127 / 302 | 12.7 / 30.2 | 1,672 / 4,500 | 167.2 / 450.0 |
+| Public | 16 | 324 | 117 / 328 | 38.0 / 106.2 | 1,686 / 4,399 | 546.2 / 1,425.4 |
+| Scoped | 2 | 12 | 113 / 269 | 1.4 / 3.2 | 1,477 / 4,042 | 17.7 / 48.5 |
+| Scoped | 8 | 84 | 120 / 297 | 10.1 / 25.0 | 1,512 / 4,102 | 127.0 / 344.6 |
+| Scoped | 16 | 292 | 115 / 332 | 33.6 / 96.8 | 1,452 / 3,987 | 424.1 / 1,164.2 |
+
+At 16 public players, selection alone cost 24.8 / 221.9 ns per envelope. JS expansion alone cost 64.7 / 2,474.4 ns. For scoped readers those stages cost 24.6 / 218.2 ns and 65.6 / 2,360.5 ns respectively. At public density 16, the compact form saved 158,832 serialized bytes over the 47 ticks. The median paired extra CPU per tick was 68.6 µs for gateway serialization and 862.3 µs across the 18 JS readers (47.9 µs per reader). The paired 10th–90th percentile intervals were 64.0–71.2 µs and 748.4–950.2 µs. The state channel uses its existing representation and was excluded.
+
+The Linux host had an Intel Core i5-1335U. Both processes were pinned to logical CPU 2, whose SMT sibling is CPU 3. The host was shared and a separate compilation was active. Rust used the release profile with rustc 1.99.0. Node v26.12.0 ran the built TypeScript SDK. Each runtime made two independent invocations with two warm-up pairs then seven measured pairs per cell and stage per invocation. Absolute and compact execution order alternated every pair. Batches contained at least 24,000 envelopes, or 2,400,000 for the inexpensive JS pass-through-only control. Allocation of input packets, cache seeding, disk I/O, and correctness checks preceded the clocks. Serialization and reconstruction allocate their own outputs inside the timed loops. The consumers are included in all timings.
+
+Rust recorded Linux thread CPU time and monotonic elapsed time. Node recorded main-thread user plus system CPU, whole-process CPU, and elapsed time. In the 16-player public compact read, median main-thread CPU was 4.40 µs/envelope, whole-process CPU 5.59 µs, and elapsed time 5.66 µs. The latter two can include helper work and time sharing the core. The replay excludes router queues, transport, volatile updates, simulation, browser scheduling and drawing. The JSON also gives each stage’s elapsed times and 10th–90th percentiles.
+
+Reproduce on Linux by adding `OSAGE_CODEC_CORPUS=OUTPUT/source` to the absolute, turning load test with `OSAGE_REGIONAL_LOAD_REPORT=OUTPUT/capture.json`; start with an empty output directory. Build the TypeScript SDK and the release example `cargo build --release -p osage-proto --example reliable_suffix_cost`. Run the example with `OUTPUT` as its sole argument and redirect stdout to `OUTPUT/rust.jsonl`. Run `node packages/sdk-ts/examples/reliable-suffix-cost.mjs OUTPUT` into `OUTPUT/node.jsonl`. Repeat into `rust-repeat.jsonl` and `node-repeat.jsonl` using the same CPU affinity, then run `python3 worlds/paris/server/tests/experiments/compare-suffix-cost.py OUTPUT`. The original comparison receipt under `bench/out/agent-roadmap/regional-mixed-transport/codec` has SHA-256 `c04b839bac050e9346f1c98bf1c40ca7afbc61e77859e3066a3d99de98559c67`. [Capture and load setup](/algorithms/shared-region-tick.md)
+
 # Failure modes
 
 Invalid lengths, absent bases and unsupported negotiated types invalidate the stream. A fresh reader starts again with absolute snapshots. Datagram corruption is independent of the reliable history.

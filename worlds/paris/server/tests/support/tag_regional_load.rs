@@ -29,17 +29,21 @@ struct SocketSample {
     actor: Option<u64>,
     rotations: BTreeSet<[u32; 4]>,
     deltas: usize,
+    corpus: Option<Vec<u8>>,
+    seed_messages: usize,
     rows: Vec<Traffic>,
     attribution: bytes::Attribution,
 }
 
 impl SocketSample {
-    fn new(first: u64, actor: Option<u64>) -> Self {
+    fn new(first: u64, actor: Option<u64>, capture: bool) -> Self {
         Self {
             first,
             actor,
             rotations: BTreeSet::new(),
             deltas: 0,
+            corpus: capture.then(Vec::new),
+            seed_messages: 0,
             rows: (0..TICKS).map(|_| Traffic::default()).collect(),
             attribution: Default::default(),
         }
@@ -54,6 +58,12 @@ impl SocketSample {
             return;
         };
         self.attribution.record(table, packet, wire);
+        if let Some(bytes) = &mut self.corpus
+            && !matches!(packet.message, Some(server_message::Message::State(_)))
+        {
+            packet.encode_length_delimited(bytes).unwrap();
+            self.seed_messages += usize::from(stamp == self.first);
+        }
         if matches!(packet.message, Some(server_message::Message::ComponentSuffix(_))) {
             self.deltas += 1;
             row.display += wire as u64;
@@ -260,9 +270,16 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
     let first = site.tick + 1;
     // Two substeps per released tick. Refill while four ticks of inputs remain.
     let mut next_step = 25;
+    let capture = std::env::var_os("OSAGE_CODEC_CORPUS").map(std::path::PathBuf::from);
+    if let Some(directory) = &capture {
+        assert_eq!(encoding, "off", "capture an absolute source stream");
+        fs::create_dir_all(directory).unwrap();
+    }
     let mut samples: Vec<_> = sockets
         .iter()
-        .map(|(peer, observer, _)| SocketSample::new(first, (!*observer).then(|| peer.actor(&peer.identity))))
+        .map(|(peer, observer, _)| {
+            SocketSample::new(first, (!*observer).then(|| peer.actor(&peer.identity)), capture.is_some())
+        })
         .collect();
     for t in 0..TICKS {
         if t > 0 && t % 8 == 0 {
@@ -297,7 +314,7 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
     let per_socket: Vec<_> = sockets
         .iter()
         .zip(&samples)
-        .map(|((peer, observer, region), sample)| {
+        .enumerate().map(|(index, ((peer, observer, region), sample))| {
             let row = &sample.rows;
             assert_eq!(sample.attribution.reliable.sum(), row.iter().map(|t| t.reliable).sum::<u64>());
             assert_eq!(sample.attribution.state.sum(), row.iter().map(|t| t.state).sum::<u64>());
@@ -327,7 +344,7 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
                 .collect();
             let compact = !peer.session.welcome().suffix_components.is_empty();
             assert_eq!(sample.deltas > 0, compact, "wire matches this session's negotiation");
-            json!({
+            let mut result = json!({
                 "compact":compact,"suffix_messages":sample.deltas,"controlled_actor": actor, "received_quaternion_bits": sample.rotations, "entities": entities, "wire_breakdown": sample.attribution,
                 "region": region,
                 "role": if *observer { "observer" } else { "player" },
@@ -336,7 +353,20 @@ async fn population(scoped: bool, players: usize, turns: bool, encoding: &str) -
                 "reliable_bytes": distribution(row.iter().map(|t| t.reliable).collect()),
                 "display_change_bytes": distribution(row.iter().map(|t| t.display).collect()),
                 "state_bytes": distribution(row.iter().map(|t| t.state).collect()),
-            })
+            });
+            if let Some(dir) = &capture {
+                let scope = if scoped { "scoped" } else { "public" };
+                let file = format!("{scope}-{players}-{region}-{index}.pb");
+                assert!(row.iter().all(|t| t.complete));
+                let mut output = fs::File::create_new(dir.join(&file)).unwrap();
+                std::io::Write::write_all(&mut output, sample.corpus.as_ref().unwrap()).unwrap();
+                result["corpus"] = json!({
+                    "file": file,
+                    "display": peer.world.types().id(DISPLAY).unwrap(),
+                    "seed_messages": sample.seed_messages,
+                });
+            }
+            result
         })
         .collect();
     let per_tick = |f: fn(&Traffic) -> u64| {
