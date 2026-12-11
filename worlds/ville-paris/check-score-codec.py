@@ -12,6 +12,7 @@ import runpy
 
 HERE = Path(__file__).resolve().parent
 QUIC = runpy.run_path(str(HERE/'check-tag-quic.py'))
+SCORE = runpy.run_path(str(HERE/'check-tag-score.py'))
 CLASSES = ('welcome','snapshot','pose-absolute','pose-suffix','other')
 READERS = ('a','b','o','load-0','load-1','load-2','load-3')
 COMPACT = {'b','load-0','load-1'}
@@ -125,8 +126,11 @@ def audit(cell, running_report=None):
         hashlib.sha256((cell/('score-stream'+suffix+'.json')).read_bytes()).hexdigest()!=browser['stream_sha256'] or
         streams['historical_control']!=('qualified' if qualifying else 'unconfirmed')):
         raise ValueError('inputs differ or campaign did not complete')
-    if QUIC['digest'](cell/'netlog.json')!=streams['inputs_sha256']['netlog.json']:
-        raise ValueError('different NetLog from stream receipt')
+    for source in ('server.log','target-server.log','netlog.json'):
+        if QUIC['digest'](cell/source)!=streams['inputs_sha256'][source]:
+            raise ValueError('different original source from stream receipt: '+source)
+    measured = {s['commit']['revision']:s for s in SCORE['audit'](cell)['rows']}
+
     duration,sockets=population(trial,netlog_prefixes(cell/'netlog.json'))
     commits={r['revision']:r for r in publication['rows'] if r['field']=='target'}
     actions={r['revision']:r for r in trial['rounds']}
@@ -138,7 +142,11 @@ def audit(cell, running_report=None):
         frame=obs['reliableFrame']
         if (frame['start'],frame['end'])!=(r['writer']['start'],r['writer']['end']):
             raise ValueError('joined a different application frame')
-        c=commits[rev]; at=c['commit']['committed_us']/1000
+        c=commits[rev]
+        score=measured[rev]
+        if score['commit']!=c['commit'] or score['post_save_to_sdk_ms']['target'][p]!=c['commit_to_sdk_ms'][p]:
+            raise ValueError('derived commit-to-World timing differs from journal and browser stamps')
+        at=score['commit']['committed_us']/1000
         gap=r['netlog']['contiguous_ms']-r['netlog']['complete_ms']
         raf=obs.get('firstRafUnixMs')
         rows.append(dict(revision=rev,reader=p,session=r['connection']['session'],recovered=r['recovered'],
