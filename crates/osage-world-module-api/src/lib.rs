@@ -22,7 +22,7 @@ use std::{
 
 pub mod schema;
 
-use std::time::SystemTime;
+use std::{io, ops::RangeInclusive, time::SystemTime};
 
 pub use bevy;
 use bevy::prelude::*;
@@ -95,14 +95,54 @@ pub enum RegionSet {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Replicated(pub u64);
 
-/// Hands out entity ids.
-#[derive(Resource, Default)]
-pub struct EntityIds(u64);
+/// Issues positive world entity IDs. By default a single region starts at one.
+#[derive(Resource)]
+pub struct EntityIds {
+    issued: u64,
+    through: u64,
+    reserve: Option<Box<dyn FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync>>,
+}
+
+impl Default for EntityIds {
+    fn default() -> Self {
+        Self { issued: 0, through: u64::MAX, reserve: None }
+    }
+}
 
 impl EntityIds {
+    /// Reserve an initial block now, then another only when the previous one is spent.
+    /// The provider must commit disjoint, increasing ranges before returning them.
+    pub fn with_reservations(
+        reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let mut ids = Self { issued: 0, through: 0, reserve: Some(Box::new(reserve)) };
+        ids.refill()?;
+        Ok(ids)
+    }
+
+    fn refill(&mut self) -> io::Result<()> {
+        let reserve = self.reserve.as_mut().ok_or_else(|| io::Error::other("world entity ID space exhausted"))?;
+        let range = reserve()?;
+        if range.is_empty() || *range.start() <= self.through {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid or overlapping entity ID reservation"));
+        }
+        self.issued = range.start() - 1;
+        self.through = *range.end();
+        Ok(())
+    }
+
+    /// An exhausted or unavailable reservation never falls back to local numbering.
+    pub fn try_next_id(&mut self) -> io::Result<Replicated> {
+        if self.issued == self.through {
+            self.refill()?;
+        }
+        self.issued += 1;
+        Ok(Replicated(self.issued))
+    }
+
+    /// Existing spawning systems treat failure to obtain a unique ID as fatal.
     pub fn next_id(&mut self) -> Replicated {
-        self.0 += 1;
-        Replicated(self.0)
+        self.try_next_id().expect("cannot allocate a world entity ID")
     }
 }
 

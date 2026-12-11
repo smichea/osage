@@ -5,7 +5,10 @@
 //! `[--listen ADDR] [--webtransport ADDR|off] [--certificate PEM --private-key PEM]
 //!   [--tick HZ] [--world NAME] [--source-url URL]
 //!   [--issuers FILE.json] [--trust-dev-issuer] [--sanction PER_WORLD_ID]… [--max-agents N]
-//!   [--region-only ADDR | --region-at ADDR]`
+//!   [--region-only ADDR | --region-at ADDR] [--entity-id-ledger PATH]`
+//!
+//! `--create-entity-id-ledger PATH LEGACY_THROUGH BLOCK_SIZE` initializes a
+//! new ledger for `--world NAME` and exits.
 //!
 //! WebSocket on `--listen` (default 127.0.0.1:7878), WebTransport on
 //! `--webtransport` (default 127.0.0.1:7879, UDP) with the given certificate,
@@ -17,7 +20,11 @@
 //! to the region at `ADDR`. The link is not authenticated (D-038): keep it on
 //! a private network.
 
-use std::net::{TcpListener, TcpStream};
+use std::{
+    net::{TcpListener, TcpStream},
+    num::NonZeroU64,
+    path::PathBuf,
+};
 
 use anyhow::{Context, Result, bail};
 use tracing_subscriber::EnvFilter;
@@ -44,6 +51,8 @@ pub fn run_with(
     let mut listen = "127.0.0.1:7878".to_owned();
     let (mut webtransport, mut certificate, mut private_key) = ("127.0.0.1:7879".to_owned(), None, None);
     let (mut region_only, mut region_at) = (None, None);
+    let mut initialize_ids = None;
+    let mut entity_id_ledger = None;
     let mut args = arguments.into_iter();
     while let Some(flag) = args.next() {
         let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
@@ -68,12 +77,29 @@ pub fn run_with(
                 config.sanctioned.insert(value()?);
             }
             "--max-agents" => config.max_agents_per_human = value()?.parse().context("--max-agents")?,
+            "--entity-id-ledger" => entity_id_ledger = Some(PathBuf::from(value()?)),
+            "--create-entity-id-ledger" => {
+                let file = PathBuf::from(value()?);
+                let through = value()?.parse::<u64>().context("expected historical entity ID ceiling")?;
+                let span = value()?.parse::<NonZeroU64>().context("expected a positive ID range size")?;
+                initialize_ids = Some((file, through, span));
+            }
             "--region-only" => region_only = Some(value()?),
             "--region-at" => region_at = Some(value()?),
             _ => bail!("unknown argument {flag}"),
         }
     }
 
+    if let Some((file, through, span)) = initialize_ids {
+        if entity_id_ledger.is_some() || region_only.is_some() || region_at.is_some() {
+            bail!("creating an ID ledger is a separate operation from starting a region or gateway");
+        }
+        crate::entity_ids::initialize(&file, &config.world_name, through, span)?;
+        return Ok(());
+    }
+    if region_at.is_some() && entity_id_ledger.is_some() {
+        bail!("--entity-id-ledger belongs on the region process");
+    }
     if webtransport != "off" {
         let address = webtransport.parse().context("--webtransport takes ADDRESS:PORT or off")?;
         let certificate = match (certificate, private_key) {
@@ -83,19 +109,19 @@ pub fn run_with(
         };
         config.webtransport = Some(WebTransportConfig { address, certificate });
     }
+    let allocate = || match entity_id_ledger {
+        Some(path) => crate::entity_ids::allocator(path, config.world_name.clone()),
+        None => Ok(crate::world::EntityIds::default()),
+    };
     match (region_only, region_at) {
         (Some(_), Some(_)) => bail!("--region-only and --region-at exclude each other"),
         (Some(address), None) => {
             let links = TcpListener::bind(&address).with_context(|| format!("binding {address}"))?;
+            let ids = allocate()?;
             tracing::info!(%address, "region waiting for its gateway");
             let (stream, gateway) = links.accept()?;
             tracing::info!(%gateway, "gateway linked");
-            crate::run_region_with_clock(
-                network::region_end(stream)?,
-                config.tick_hz,
-                world,
-                config.absolute_region_deadlines,
-            );
+            crate::run_region_with_entity_ids(network::region_end(stream)?, &config, world, ids);
             Ok(())
         }
         (None, Some(address)) => {
@@ -107,7 +133,8 @@ pub fn run_with(
         }
         (None, None) => {
             let listener = TcpListener::bind(&listen).with_context(|| format!("binding {listen}"))?;
-            crate::serve(listener, config, world)
+            let ids = allocate()?;
+            crate::serve_with_entity_ids(listener, config, world, ids)
         }
     }
 }
