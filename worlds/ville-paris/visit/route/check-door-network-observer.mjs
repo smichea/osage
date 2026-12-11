@@ -48,3 +48,26 @@ test('pair a step with its own ACK, retain the original revision during replay, 
   assert.ok(steps[0].atUnixMs<=a.atUnixMs && a.atUnixMs<=steps[2].atUnixMs);
   for(const key of ['doorNetworkInstalled','doorNetworkRecording','doorNetworkRealm','osageDoorNetwork'])delete globalThis[key];
 });
+
+test('a send call has independent evidence even if it offers no buffer',t=>{
+  const events=[], offers=[];
+  t.after(()=>{
+    for(const key of ['doorNetworkInstalled','doorNetworkRecording','doorNetworkRealm','doorPredictionSend','osageDoorNetwork'])delete globalThis[key];
+  });
+  globalThis.osageDoorNetwork=raw=>events.push(JSON.parse(raw));
+  class Instrumented extends WalkPrediction {}
+  watchDoorPrediction(Instrumented.prototype,()=>12n);
+  globalThis.doorNetworkRecording=true;
+  const walker={reset(){}}, feet={x:0,y:0,z:0,grounded:true,applied:0n};
+  const p=new Instrumented(walker,123n,feet);
+  const session={sendWalk(actor,first,steps){
+    offers.push({cycle:globalThis.doorPredictionSend.cycle,actor,first,count:steps.length});
+  }};
+  p.send(session);
+  p.step({forward:0,right:0,heading:0});
+  p.send(session);
+  const calls=events.filter(e=>e.kind==='sendCall');
+  assert.deepEqual(calls.map(e=>[e.cycle,e.actor,e.session,e.pending]),[[1,'123','12',0],[2,'123','12',1]]);
+  assert.ok(calls[0].doneUnixMs<=calls[1].atUnixMs);
+  assert.deepEqual(offers,[{cycle:2,actor:123n,first:1n,count:1}]);
+});
