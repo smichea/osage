@@ -63,12 +63,28 @@ async function openClients(gateway, transport, credentials, playground, peerGate
   const sub = (a, b) => a.map((v, k) => v - b[k]);
   const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const peers = {};
+  const admissions = [];
+  async function admit(name,region,url,greeting) {
+    const row = {name,region,startMs:Date.now()};
+    admissions.push(row);
+    try {
+      const session = await connect(url,greeting,{transport});
+      row.endMs = Date.now();
+      row.sessionId = String(session.welcome.sessionId);
+      row.perWorldId = session.welcome.identity?.perWorldId;
+      return {session,row};
+    } catch (e) {
+      row.endMs = Date.now();
+      row.reason = e.reason;
+      throw e;
+    }
+  }
   const schemaName =
       {player: 'TagPlayer', gate: 'TagGate', attempt: 'TagAttempt', result: 'TagResult', stroll: 'Stroll'};
   const open = async (name, credential, role) => {
     let greeting = hello('paris-tag-wire', '0.1', role, v0.Tier.T1_MINIMAL);
     if (credential) greeting = withIdentity(greeting, credential);
-    const session = await connect(name === 'a' ? gateway : (peerGateway ?? gateway), greeting, {transport});
+    const {session,row} = await admit(name,name === 'a' || !peerGateway ? 'A' : 'B',name === 'a' ? gateway : (peerGateway ?? gateway),greeting);
     if (session.transport !== transport) throw Error('Unexpected negotiated transport');
     const world = new World(session.welcome), desc = session.welcome.schemas.descriptors;
     const registry =
@@ -94,6 +110,7 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       poses: new Map(),
       scoreArrivals: new Map()
     };
+    const priorTarget = peers[name]?.latest?.target;
     peers[name] = peer;
     const position = e => xyz(world.get(e, types.transform, components.TransformSchema)?.translation);
     peer.position = position;
@@ -107,11 +124,15 @@ async function openClients(gateway, transport, credentials, playground, peerGate
     function regionalView(at) {
       const ids = Array.from(world.entities());
       const playerIds = ids.filter(id => peer.player(id));
-      const target = name === 'a' ? playerIds.find(id => id !== peer.mine) : world.controlledBy(peers.b?.id);
-      const actor = name === 'a' ? peer.mine : playerIds.find(id => id !== target);
+      // At first admission only the two players are present. Retain the sporting pair selected on
+      // this socket throughout the load trial, including the shooter's own reconnection.
+      const previousTarget = peer.latest?.target ?? priorTarget;
+      const other = id => playerIds.length === 2 && playerIds.find(p => p !== id);
+      const target = name === 'a' ? (previousTarget ? BigInt(previousTarget) : other(peer.mine)) : world.controlledBy(peers.b?.id);
+      const actor = name === 'a' ? peer.mine : (peer.latest?.actor ? BigInt(peer.latest.actor) : other(target));
       const gate = ids.find(id => world.get(id, 'paris.tag_gate/1', schemas.gate));
       const region = ids.find(id => world.get(id, 'paris.world/1', schemas.world));
-      if (!actor || !target || !gate || !region || playerIds.length !== 2) return;
+      if (!actor || !target || !gate || !region) return;
       const display = id => world.get(id, 'paris.tag_display/1', schemas.display);
       const marker = display(region);
       if (!marker?.complete || peer.samples.has(Number(marker.tick))) return;
@@ -142,8 +163,10 @@ async function openClients(gateway, transport, credentials, playground, peerGate
           target: decoded && String(decoded.target)
         });
       }
+      const beforeApplyMs = Date.now();
       const events = world.apply(msg);
       peer.mine = peer.id && world.controlledBy(peer.id);
+      if (peer.mine && !row.actor) row.actor=String(peer.mine);
       if (peerGateway) {
         for (const event of events) {
           if (event.kind !== 'entered' && !(event.kind === 'changed' && event.typeName === 'paris.tag_player/1')) continue;
@@ -151,7 +174,9 @@ async function openClients(gateway, transport, credentials, playground, peerGate
           if (!score) continue;
           for (const [key,value] of [['action',score.lastActionRevision],['target',score.lastTagRevision]]) {
             const receipt = [event.entity,key,value].join('/');
-            if (!peer.scoreArrivals.has(receipt)) peer.scoreArrivals.set(receipt, performance.timeOrigin + at);
+            if (!peer.scoreArrivals.has(receipt)) peer.scoreArrivals.set(receipt, {
+              startOfCallbackMs: performance.timeOrigin + at, beforeApplyMs, afterReadMs:Date.now()
+            });
           }
         }
         if (events.length) regionalView(at);
@@ -191,6 +216,48 @@ async function openClients(gateway, transport, credentials, playground, peerGate
   };
   const walkTo = (goal, offset) => walkToWaypoint(goal, offset, () => peers.a.position(peers.a.mine),
       () => peers.b.position(peers.b.mine), sendStroll);
+  const extras = [];
+  async function startLoad() {
+    if (credentials.length === 2) return [];
+    await timeout(() => [peers.a,peers.b,peers.o].every(p => p.latest?.actor && p.latest?.target), 'pair identified before background joins');
+    const from = peers.a.position(peers.a.mine), to = peers.b.position(peers.b.mine);
+    const length = Math.hypot(to[0]-from[0], to[2]-from[2]);
+    const axis = [(to[0]-from[0])/length,(to[2]-from[2])/length], side=[-axis[1],axis[0]];
+    for (const [i,token] of credentials.slice(2).entries()) {
+      const region = i % 2 === 0 ? 'A' : 'B';
+      const {session,row} = await admit('load-'+i,region,region === 'A' ? gateway : peerGateway,
+          withIdentity(hello('paris-score-load','1',v0.Role.PLAYER,v0.Tier.T1_MINIMAL),token));
+      if (session.transport !== transport) throw Error('Unexpected load player transport');
+      const world = new World(session.welcome);
+      const extra = {region,session,messages:0,inputs:0,min:Infinity,max:-Infinity};
+      extras.push(extra);
+      session.onMessage(m => {world.apply(m); extra.messages++;});
+      const actor = await timeout(() => world.controlledBy(session.welcome.identity.perWorldId),'admit background player');
+      row.actor = extra.actor = String(actor);
+      const feet = () => xyz(world.get(actor,types.transform,components.TransformSchema)?.translation);
+      const send = (forward,heading) => session.sendIntent(BigInt(++extra.inputs),actor,world.typeId('paris.stroll/1'),
+          toBinary(peers.b.schemas.stroll,create(peers.b.schemas.stroll,{forward,heading,run:true})));
+      const behind = 2.2 + .7 * Math.floor(i/2);
+      const goal = [from[0]-behind*axis[0]+(i%2-.5)*side[0],from[2]-behind*axis[1]+(i%2-.5)*side[1]];
+      await walkToWaypoint(goal,null,()=>from,feet,send);
+      const initial = feet();
+      let sign = 1;
+      extra.timer = setInterval(() => {
+        const p = feet(), offset = (p[0]-initial[0])*side[0]+(p[2]-initial[2])*side[1];
+        extra.min = Math.min(extra.min,offset);
+        extra.max = Math.max(extra.max,offset);
+        if (sign*offset >= .35) sign = -sign;
+        send(.4,Math.atan2(-sign*side[0],-sign*side[1]));
+      },70);
+    }
+    await timeout(() => [peers.a,peers.b,peers.o].every(p => extras.every(e => p.player(BigInt(e.actor)))),
+        'all measured gateways display all background players');
+    return extras.map(e => ({actor:e.actor,region:e.region}));
+  }
+  function loadStats() {
+    return extras.map(e => ({actor:e.actor,region:e.region,messages:e.messages,inputs:e.inputs,
+        transverseSpanM:e.max-e.min}));
+  }
   let timer, sent = 0, turns = 0;
   function beginMotion() {
     const b = peers.b, centre = b.position(b.mine)[0];
@@ -305,6 +372,7 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       otherFeet: op.sample.b,
       gateAtView: op.sample.g,
       sequence: Number(op.op.sequence),
+      epoch: Number(op.op.epoch),
       actionMs: r.at - submitted.start,
       requestFrameBytes: submitted.framedBytes,
       startUnixMs: performance.timeOrigin + submitted.start,
@@ -359,6 +427,9 @@ async function openClients(gateway, transport, credentials, playground, peerGate
   let lost, old;
   return {
     walkTo,
+    startLoad,
+    loadStats,
+    admissions: () => admissions,
     beginMotion,
     endMotion,
     observedPose,
@@ -418,7 +489,10 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       return {newActor: String(a.mine), priorActor: String(lost.actor), duplicateSessionRefusals,
         admissionWaitMs:performance.now()-start, answer: await answer(lost, issue(lost))};
     },
-    stop: () => Object.values(peers).forEach(p => p.session.close())
+    stop: () => {
+      for (const extra of extras) {clearInterval(extra.timer); extra.session.close();}
+      Object.values(peers).forEach(p => p.session.close());
+    }
   };
 }
 
@@ -448,6 +522,8 @@ try {
   const walk = await tab.evaluate(
       'tag.walkTo(' + [route.goal, route.relativeOffset ?? route.bridgeOffset ?? null].map(v => JSON.stringify(v)).join(',') + ')');
   if (route.peerGateway) console.log(JSON.stringify({stage:'positioned',walk}));
+  const load = await tab.evaluate('tag.startLoad()');
+  if (load.length) console.log(JSON.stringify({stage:'background-admitted',load}));
   const moving = route.playground === 'moving';
   if (moving) await tab.evaluate('tag.beginMotion()');
   const rounds = [], expiredDuringPlay = [];
@@ -479,9 +555,12 @@ try {
       round.displayReplicas = Object.keys(images).filter(p => images[p]);
       const hits = [...rounds,round].filter(r => r.decision === 1);
       const stamps = await tab.evaluate('tag.scoreTimes(' + [round.revision,hits.length,hits.at(-1).revision] + ')');
-      round.scoreConvergenceMs = Math.max(...Object.values(stamps).map(p => p.action)) - round.startUnixMs;
+      if (actorPort) round.scoreEnvelopeTcpRetransmits = await tcpRetransmits() - before;
+      round.scoreObservations = Object.fromEntries(Object.entries(stamps).map(([name,p]) =>
+        [name,round.decision === 1 ? p : {action:p.action}]));
+      round.scoreConvergenceMs = Math.max(...Object.values(stamps).map(p => p.action.startOfCallbackMs)) - round.startUnixMs;
       if (round.decision === 1) {
-        round.targetConvergenceMs = Math.max(...Object.values(stamps).map(p => p.target)) - round.startUnixMs;
+        round.targetConvergenceMs = Math.max(...Object.values(stamps).map(p => p.target.startOfCallbackMs)) - round.startUnixMs;
         assert.ok(round.targetConvergenceMs >= 0);
       }
       assert.ok(round.scoreConvergenceMs >= 0);
@@ -496,6 +575,11 @@ try {
     await sleep(125);
   }
   const windowEnd = actorPort && socketWindow(actorPort, wsPort);
+  const backgroundPlayers = await tab.evaluate('tag.loadStats()');
+  for (const extra of backgroundPlayers) {
+    assert.ok(extra.messages > 24 && extra.inputs > 24 && extra.transverseSpanM > .5,
+        'each extra socket must receive updates and move its own subscribed body throughout the trial');
+  }
   const motion = moving && await tab.evaluate('tag.endMotion()');
   if (route.playground) {
     for (const round of rounds) {
@@ -594,12 +678,16 @@ ${proto} dport ${cutPort} counter drop
       rounds.some(r => r.expectedAtCommit !== undefined && r.expected !== r.expectedAtCommit),
       'At least one real result must distinguish historic and commit-time visibility');
   if (route.bridgeOffset) assert.ok(rounds.every(r => Math.abs(r.rangeM-100)<.12), 'both assigned players must finish 100 m apart');
+  const cutScoreObservations = route.peerGateway && await tab.evaluate(
+      'tag.scoreTimes(' + [last+1,hits.length+1,last+1].join(',') + ')');
   const durable = JSON.parse(await readFile(journalFile, 'utf8'));
   const journal = route.peerGateway ? durable.score : durable;
   assert.equal(journal.revision, last + 1);
   console.log(JSON.stringify({
     transport,
     subjects,
+    backgroundPlayers,
+    admissions:await tab.evaluate('tag.admissions()'),
     regionalEndpoints:route.peerGateway && {A:'127.0.0.1:'+route.wtPort,B:'127.0.0.1:'+route.wtPortB},
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},
     walk,
@@ -608,7 +696,7 @@ ${proto} dport ${cutPort} counter drop
     expiredDuringPlay,
     stale,
     before,
-    cut: {oldActor, drops, upstreamDrops, committed, heldMs, pendingAtB, replySeenBeforeDisconnect: false},
+    cut: {oldActor, drops, upstreamDrops, committed, heldMs, pendingAtB, cutScoreObservations, replySeenBeforeDisconnect: false},
     retry,
     final,
     journalRevision: journal.revision

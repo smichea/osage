@@ -96,7 +96,7 @@ def parse_server_log(actor_log, require_quic):
     return joins, leaves, streams
 
 
-def server_trace(path, endpoints=None):
+def server_trace(path, endpoints=None, background=0):
     actor_log = path.read_text()
     joins, leaves, streams = parse_server_log(actor_log, endpoints is not None)
     peer_start = None
@@ -110,7 +110,10 @@ def server_trace(path, endpoints=None):
                 if 'transport="webtransport"' not in line:
                     raise ValueError('Regional target and observer must use WebTransport')
                 peer_joins.append((datetime.fromisoformat(line.split()[0]).timestamp()*1000, found[2]))
-        if ([j[2] for j in joins] != ['tag-wire-a','tag-wire-a'] or len(peer_joins) != 2 or
+        expected_a = ['tag-wire-a',*(f'tag-load-{i}' for i in range(0,background,2)),'tag-wire-a']
+        expected_b_extra = [f'tag-load-{i}' for i in range(1,background,2)]
+        if ([j[2] for j in joins] != expected_a or len(peer_joins) != 2 + len(expected_b_extra) or
+            [p[1] for p in peer_joins[2:]] != expected_b_extra or
             peer_joins[0][1] != 'tag-wire-b' or not re.fullmatch(r'guest-\d+',peer_joins[1][1]) or
             not joins[0][0] < peer_joins[0][0] < peer_joins[1][0] < joins[1][0]):
             raise ValueError('Expected A original and rejoining shooter, B authenticated target then observer')
@@ -118,7 +121,7 @@ def server_trace(path, endpoints=None):
                [(endpoints['A'],actor_log),(endpoints['B'],'\n'.join(peer_log))]):
             raise ValueError('Regional server traces disagree with the declared WebTransport endpoint')
         peer_start = peer_joins[0][0]
-        if len({j[1] for j in joins}) != 2:
+        if len({j[1] for j in joins}) != len(joins):
             raise ValueError('Regional rejoin must be a distinct gateway session')
     elif len(joins) != 4 or [j[2] for j in joins[:2]] != ['tag-wire-a','tag-wire-b'] or joins[3][2] != 'tag-wire-a':
         raise ValueError('Expected the original actor to connect alone, then the target, observer and actor rejoin')
@@ -143,13 +146,13 @@ def server_trace(path, endpoints=None):
                 repeats=stream_repeats(all_events), events=events)
 
 
-def client_trace(path, regional=None, refusals=0):
+def client_trace(path, regional=None, refusals=0, background=0, admissions=None):
     doc = json.loads(path.read_bytes())  # A truncated NetLog cannot support an absence claim.
     c = doc['constants']
     names = {v:k for k,v in c['logEventTypes'].items()}
     ready = [(e['source']['id'], int(e['time'])) for e in doc['events']
              if names[e['type']] == 'QUIC_SESSION_WEBTRANSPORT_SESSION_READY']
-    count = 4 + (refusals if regional else 0)
+    count = 4 + (refusals + background if regional else 0)
     if len(ready) != count or len({s for s,_ in ready}) != count or ready[1][1]-ready[0][1] < 100:
         raise ValueError('Unexpected WebTransport admissions or ambiguous first browser session')
     expected_peer = regional['A'] if regional else '127.0.0.1:7879'
@@ -160,8 +163,16 @@ def client_trace(path, regional=None, refusals=0):
             if e['source']['id'] in sources and names[e['type']] == 'QUIC_SESSION_PACKET_RECEIVED':
                 addresses[e['source']['id']].add(e['params']['peer_address'])
         endpoints = [addresses[s] for s,_ in ready]
-        if regional['A'] == regional['B'] or endpoints != [{regional['A']},{regional['B']},{regional['B']}] + [{regional['A']}]*(count-3):
+        regions = ['A','B','B',*(['A','B']*(background//2)),*(['A']*(refusals+1))]
+        if regional['A'] == regional['B'] or endpoints != [{regional[region]} for region in regions]:
             raise ValueError('NetLog endpoints must identify shooter on A, both B sessions, then A rejoin(s)')
+        if admissions is not None:
+            if len(admissions) != count:
+                raise ValueError('Browser admission count does not match the ready transports')
+            for row, region, (_,at) in zip(admissions,regions,ready,strict=True):
+                ready_ms = int(c['timeTickOffset']) + at
+                if row['region'] != region or not row['startMs']-GUARD_MS <= ready_ms <= row['endMs']+GUARD_MS:
+                    raise ValueError('QUIC ready outside its SDK admission window')
     return decode_client_session(doc, ready[0][0], expected_peer)
 
 
@@ -260,8 +271,10 @@ def classify(row, client, server):
 def audit(cell):
     trial = json.loads((cell/'probe.log').read_text().splitlines()[-1])
     endpoints = trial.get('regionalEndpoints')
-    client = client_trace(cell/'netlog.json', endpoints, trial['retry'].get('duplicateSessionRefusals',0))
-    server = server_trace(cell/'server.log', endpoints)
+    background = len(trial.get('backgroundPlayers',[]))
+    client = client_trace(cell/'netlog.json', endpoints, trial['retry'].get('duplicateSessionRefusals',0),
+                          background,trial.get('admissions'))
+    server = server_trace(cell/'server.log', endpoints,background)
     rows = [classify(r,client,server) for r in sorted([*trial['rounds'],*trial.get('expiredDuringPlay',[])],
                                                       key=lambda r:r['sequence'])]
     # Independently cross-check the two endpoint identities with server STREAM

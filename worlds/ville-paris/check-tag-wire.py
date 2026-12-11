@@ -104,14 +104,23 @@ def inputs(manifest, output, bridge_100m=False):
 PEER_WS, PEER_WT = 7880, 7881
 
 
-def start_clock(stack, clock):
+def start_clock(stack, clock, hold_file=None):
     """Release shared 30 Hz world boundaries without exposing a partially written number."""
     done = threading.Event()
-    start = time.monotonic()
     def advance():
+        start = time.monotonic()
         last = 100
         while not done.is_set():
             tick = 100 + int((time.monotonic() - start) * 30)
+            # Only the optional walker transfer trial holds a future exact boundary.
+            if hold_file is not None:
+                try:
+                    limit = int(hold_file.read_text())
+                except FileNotFoundError:
+                    limit = None
+                if limit is not None and tick >= limit:
+                    tick = limit
+                    start = time.monotonic() - (limit - 100) / 30
             if tick > last:
                 staged = clock.with_suffix('.next')
                 staged.write_text(str(tick))
@@ -126,7 +135,7 @@ def start_clock(stack, clock):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, trace):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False):
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
         sides.append(('B', PEER_WS, PEER_WT))
@@ -140,24 +149,30 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
             config = ['--visit-fixed-walk', '--region-tick-file', clock, '--entity-id-ledger', ids,
                       '--visit-tag-history', score.with_suffix('.frames'), '--visit-tag-region', region,
                       '--visit-tag-peer', 'B' if region == 'A' else 'A', '--visit-tag-gate-region', 'B']
+        if target_handoff:
+            config.extend(['--visit-walker-region', region, '--visit-walker-store', score.with_suffix('.walker')])
         env = dict(os.environ)
         if trace:
-            env['RUST_LOG'] = ('info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
-                               if region == 'A' else 'info')
+            env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
+        if score_trace:
+            env['RUST_LOG'] = env.get('RUST_LOG','info') + ',osage_tag_commit=trace'
         proc = NETWORK['managed'](stack, directory/('server.log' if region == 'A' else 'target-server.log'),
             server, '--visit-manifest', manifest, '--content-url', site+'/', '--visit-tag-course', course,
             '--visit-tag-store', score, '--trust-dev-issuer', '--listen', f'127.0.0.1:{ws}',
             '--webtransport', f'127.0.0.1:{wt}', *config, env=env)
         NETWORK['wait_http'](f'http://127.0.0.1:{ws}/.well-known/osage/webtransport', proc)
     if regional:
-        start_clock(stack, clock)
+        start_clock(stack, clock, score.with_suffix('.hold') if target_handoff else None)
 
 
 def run(args, setup_inputs=inputs):
     args.out.mkdir(parents=True,exist_ok=True)
     regional = getattr(args, 'regional', False)
     route_view = getattr(args, 'route_view', False)
+    target_handoff = getattr(args, 'target_handoff', False)
     source = getattr(args, 'source', HERE.parents[1])
+    background = getattr(args, 'score_background_players', 0)
+    score_trace = bool(getattr(args, 'score_commit_trace', False) or background)
     probe = HERE/'visit/route'/('check-regional-tag-view.mjs' if route_view else 'check-tag-wire.mjs')
     NETWORK['isolate_network']()
     if args.local:
@@ -172,9 +187,13 @@ def run(args, setup_inputs=inputs):
     report = dict(inputs=setup_inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
                   probe_sha256=digest(probe), walk_probe_sha256=digest(HERE/'visit/route/tag-wire-walk.mjs'),
                   topology='regional' if regional else 'single', route_view=route_view,
+                  score_commit_trace=score_trace, score_background_players=background,
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
+    if target_handoff:
+        report['target_handoff'] = True
+        report['handoff_probe_sha256'] = digest(HERE/'visit/route/tag-view-handoff.mjs')
     if regional or args.local:
         wp = args.out/'waypoint.json'
         waypoint = json.loads(wp.read_text())
@@ -206,13 +225,16 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace)
+                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
-                                 for principal in ('tag-wire-a','tag-wire-b')]
+                                 for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
                         [f'--log-net-log={cell_dir}/netlog.json'] if trace else [])
                     queues=NETWORK['qdiscs']()
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials)}
+                    if target_handoff:
+                        env['OSAGE_TAG_HANDOFF'] = json.dumps(dict(server=str(server),journal=str(state.with_suffix('.walker')),
+                            clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold'))))
                     if trace:
                         env['OSAGE_TAG_QUIC_TRACE']='1'
                     command=['node',probe,NETWORK['DEBUGGER'],site,NETWORK['GATEWAY']]
@@ -241,6 +263,10 @@ def run(args, setup_inputs=inputs):
                                    historic_decision_differs_from_commit_geometry=sum(
                                        r['expected'] != r['expectedAtCommit'] for r in rows if 'expectedAtCommit' in r),
                                    samples_within_echo_plus_two_ticks=sum(r['actionMs']<=r['rttMs']+2*tick_ms for r in rows))
+                    if score_trace:
+                        score_latency = runpy.run_path(str(HERE/'check-tag-score.py'))['audit'](cell_dir)
+                        write(cell_dir/'score-latency.json', score_latency)
+                        summary['commit_to_sdk_ms'] = score_latency['summary']
                     if regional:
                         for field in ('targetConvergenceMs', 'scoreConvergenceMs', 'viewToCommitTicks'):
                             values = [r[field] for r in rows if field in r]
@@ -278,6 +304,11 @@ if __name__=='__main__':
     parser.add_argument('--sdk-root',type=Path,default=HERE.parents[1],help='Built checkout used only to serve the browser SDK')
     parser.add_argument('--source',type=Path,default=HERE.parents[1],help='Checkout providing the real route page and its scripts')
     parser.add_argument('--regional',action='store_true',help='Place the shooter on A and the target, observer and gate on B')
+    parser.add_argument('--score-commit-trace',action='store_true',
+                        help='Measure the first SDK score observation from the durable regional journal commit')
+    parser.add_argument('--score-background-players',type=int,default=0,
+                        help='Additional moving SDK players, equally split between the two sporting gateways')
+    parser.add_argument('--target-handoff',action='store_true',help='Transfer the rendered target from B to A across a real click')
     parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
@@ -286,6 +317,12 @@ if __name__=='__main__':
     parser.add_argument('--local',action='store_true')
     parser.add_argument('--inside',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.score_background_players < 0 or args.score_background_players % 2:
+        parser.error('--score-background-players must be a nonnegative even count')
+    if (args.score_commit_trace or args.score_background_players) and (not args.regional or args.route_view):
+        parser.error('score timing and extra sporting players require the regional score wire probe')
+    if args.target_handoff and not (args.route_view and args.bridge_100m):
+        parser.error('--target-handoff requires --route-view and --bridge-100m')
     if args.route_view and not args.regional:
         parser.error('--route-view requires --regional')
     if args.route_view and args.quic_trace:

@@ -6,6 +6,7 @@ use std::{
     fs::File,
     io,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use bevy::prelude::Resource;
@@ -258,7 +259,18 @@ impl TagStore {
                 player.last_played_tick = Some(tick);
             }
             let answer = score.record(op, tick, decision)?;
+            let started = (answer.is_ok() && tracing::enabled!(target: "osage_tag_commit", tracing::Level::TRACE))
+                .then(SystemTime::now);
             self.file.save(&record)?;
+            if let Some(started) = started
+                && let Ok(committed) = SystemTime::now().duration_since(UNIX_EPOCH)
+                && let Ok(started) = started.duration_since(UNIX_EPOCH)
+            {
+                // save has synchronized file and directory. All readers still wait on our transaction.
+                tracing::trace!(target: "osage_tag_commit", region = %member.name, epoch = op.epoch, actor = op.actor,
+                    sequence = op.sequence, tick, revision = record.score.revision,
+                    save_begin_us = %started.as_micros(), committed_us = %committed.as_micros());
+            }
             self.data = record.score;
             return Ok(answer);
         }
