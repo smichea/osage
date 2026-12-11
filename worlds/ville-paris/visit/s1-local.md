@@ -85,6 +85,19 @@ python3 worlds/ville-paris/check-s1-camera-pair.py --binary "$binary" --manifest
 
 The review directory `bench/out/agent-roadmap/s1-camera-pair/` holds the replay, receipt and four-image comparison. Its SHA-256 sums are listed in `SHA256SUMS`. The receipt is `0861f699ddb64f40f574d718b59b9f4fc4b1cbe4d7182f8ced9335936ff092f6` and the sheet is `2036827a1c2067f39f4e8cb324ba3eed0895f3ec0c46d3fd4b6cb0c22852e04e`. The native binary was an offline Cargo dev build, SHA-256 `41318a9d11f3a974fe98763f3a15344310609d7dcc1bf2ac11695652d7ac88e3`, on Intel Iris Xe with Mesa 26.2.5 Vulkan.
 
+### Single-camera regression and Kart T2 control
+
+Replaying the earlier one-tick cut on the new native build reproduces all nine frozen PNGs byte for byte. All fields in its receipt agree except the executable SHA-256. The local `osage-ville-paris` binary suite passed 84 tests with four opt-in measurement tests ignored, including a new regression for visual union, coincident views and independent physical demand. The focused Clippy run passed with warnings denied.
+
+The separate Kart T2 control repeated the stock 2,400-frame `paddock` race on the same laptop, after the concurrent S5/CPU campaigns finished. Both runs used the Iris Xe, Mesa 26.2.5 Vulkan, 1,920 × 1,080 output and 1,632 × 918 internal rendering. The archived control is `bench/out/T2-20261210-smoke/report.json`. The repeat ran the existing release Kart executable (SHA-256 `a5d8f41b52a82030ab2eb970d211729f91a13649f4b655176a54ae5dabae2bf8`) with `--bench --tier T2 --headless`. Both report content manifest `b0f80b1d9fb59ec08136866c9131d903a629a497dcdfcf93cc0ada388b755f3f`. The repeat selected the manifest stored at `ae8a4b3:assets/manifest.toml` and the locally retained assets. The historical receipt identifies its checkout but does not record an executable SHA.
+
+| Kart run | Timed frames | Mean | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Historical control | 2,265 | 31.19 ms | 46.31 ms | 65.62 ms |
+| Repeat | 2,264 | 29.71 ms | 38.12 ms | 43.17 ms |
+
+Both races finish with digest `2a62476cae77818b`. Three of four captures match exactly. At frame 300, 1,904 pixels differ, with a maximum channel change of 9/255. No capture exceeds the 12-level threshold. In the repeat, 99.6% of frames exceed the T2 budget of 16.67 ms. A single pair on this shared machine cannot attribute changes in Kart timing to Grenelle or measure the cadence of its two cameras. The lightweight review directory also contains both Kart reports and `kart-comparison.json` with the four RGB comparisons.
+
 ## Reproduce
 
 Supply the local binary, stepped manifest, archived height receipt and historical page directory. The `--shots` option also requires ffmpeg and a configured display. It writes both images and decoded RGB hashes. Omitting it runs the headless replay.
