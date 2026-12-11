@@ -15,7 +15,7 @@ Play [osage-sound](/modules/osage-sound.md) in a browser client (issue #16): the
 
 # Concepts
 
-- **The module:** `osage_sound_web.wasm`, built for `wasm32-unknown-unknown`; it imports nothing and exports its memory, the scene API and the discrete footstep API.
+- **The module:** `osage_sound_web.wasm`, built for `wasm32-unknown-unknown`; it imports nothing and exports its memory, the scene API, the local footstep API and a separate spatialised footstep source.
 - **The worklet:** an `AudioWorkletProcessor` named `osage-sound` that opens the engine on a scene and makes one block in each call of `process()`. The context must run at 48 kHz, the engine's rate.
 - **A pose:** a node's placement in its parent and its velocity, posted to the worklet's port; it is given to the engine before the next block (`Engine::drive`).
 
@@ -93,6 +93,12 @@ To generate three mono 48 kHz PCM WAV files at one common gain, add `--materials
 - Measured with `tools/paris-soundscape/web/live.py play`: the bridge for 45 s in a headless Chromium 155, the listener walked by a pose sixty times a second, on the Intel Core i5-1335U while other sessions loaded it (load 6 to 7), 2026-11-24. At low, 0.35 ms a block on average (13 % of the 2.67 ms budget) and no block over its budget; at medium, 0.74 ms (28 %) and 4 blocks of 17 132 over it, the worst 5 ms, which the context's 10.7 ms buffer can absorb. A headless browser plays to a fake output on its own clock: this says whether the engine keeps up, not what a sound card adds.
 - Chromium 155 exposes neither `AudioContext.renderCapacity` nor `playoutStats`, even with its experimental features: the page reports them where a browser has them.
 - The native counterpart is `osage_sound::live`, a thread a few blocks ahead of the output.
+
+## Listening through the Grenelle door
+
+A walker's own footfalls are rendered dry. An opt-in `osage-remote-footsteps` worklet has a separate Wasm instance and event sequence for a fixed source of limestone footsteps in the passage. It receives band energies and the source position in listener coordinates. The remote renderer delays the mono voice by the rounded travel time at 343 m/s, runs the same three-band transmission filter as the native room renderer and applies distance gain and equal-power stereo pan. It interpolates a change in the delay taps, pan or filter over a 128-frame block. Reset clears the delay and the voices. [Remote rendering and state](https://github.com/smichea/osage/blob/main/crates/osage-sound-web/src/remote.rs) · [Shared transmission filter](https://github.com/smichea/osage/blob/main/crates/osage-sound-voices/src/transmission.rs)
+
+The browser checks the listener position against the two authored cells, the finite portal and the pose of the replicated leaf. It sends a dry path when there is a clear line of sight and resets the remote branch when the geometry or door state no longer defines a path. One strike sequence belongs to this authored cue. It is independent of the visitor's steps and of regional pedestrian motion. [Browser path selection](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/courtyard-audio.js) · [Replay from captured browser poses](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-live-door-replay.py)
 
 # Reuse
 

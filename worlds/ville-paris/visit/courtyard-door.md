@@ -47,3 +47,17 @@ python3 "$world/check-courtyard-door-levels.py" "$manifest" "$out/wav"
 ```
 
 A separate listening example applies the same unscaled render to eight limestone footsteps. `listening/footsteps-open-then-closed.wav` places the open passage first and the reclosed passage second, separated by 250 ms. Integrated stereo energy decreases by 6.47 dB for that source. These native outputs measure authored direct transmission. Browser sound for a moving listener, reflections and device latency remain separate measurements. [How the acoustic profiles are cooked](courtyard-door-authoring.md)
+
+## Listening during the browser visit
+
+**Écouter les pas dans le passage** enables a fixed sound source inside the acoustic cells. **Son des pas** independently enables the visitor's own grounded steps. In the live trial, the visitor operated the door from the courtyard side and walked back into the source's cell after closing it. The client uses the observed door state and the actual camera position and orientation to update the remote worklet. [Visit procedure, state observations and stereo capture](live-courtyard-audio.md)
+
+The independent replay starts with the dry limestone voice in a native library. For every stationary strike it renders the exact ID and speed using the native room query at the ear position measured by Chromium. The room query independently finds the portal and tests the actual door sheet. The CLI listener faces world −Z, so the comparison removes its equal-power pan and reapplies the recorded camera heading before comparing both browser channels. The output window starts at the browser's emission frame and includes the physical delay and the heel and sole. Both the latency and relative stereo levels therefore affect the result. Swapping the channels of a native control preserves energy and fails the waveform comparison.
+
+```sh
+python3 worlds/ville-paris/check-live-door-replay.py \
+  "$built/target/debug/ville-paris" "$built/target/debug/libosage_sound_web.so" \
+  "$manifest" "$trial"
+```
+
+Here `trial` is the browser output directory containing `live-audio.json` and `live-remote.wav`. On the final capture, all 20 strikes agreed with independent native stereo renders to a relative RMS error below 0.001% over 16,384 frames per strike. The largest absolute level error was 0.000055 dB. The recorded comparison used the reference binaries from the preceding native milestone, retained in `bench/out/agent-roadmap/grenelle-live-door-audio/reference/`. The refactored native renderer also reproduced all twelve original calibration WAVs byte for byte. The synthetic source uses the page timer to issue individual strikes. It skips missed deadlines when the page is busy. This trial measures software PCM in two authored cells.
