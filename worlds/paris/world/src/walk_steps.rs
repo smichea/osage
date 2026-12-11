@@ -193,6 +193,51 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_input_burst_remains_ahead_of_a_continuous_fixed_rate_walk() {
+        let street = course(false);
+        let idle = proto::Stroll::default();
+        let moving = proto::Stroll { right: 1., ..idle };
+        for fixed in [false, true] {
+            let mut authority = Authority::default();
+            let mut feet = street.start;
+            let mut heading = 0.;
+            let mut advance = |authority: &mut Authority, feet: &mut Vec3| {
+                if fixed {
+                    for _ in 0..2 {
+                        authority.advance_one(&street, feet, &mut heading);
+                    }
+                } else {
+                    authority.advance(&street, feet, &mut heading, 2. * DT);
+                }
+            };
+            // The numbered controller already exists. Simulate late network delivery:
+            // three ticks without packets, then six idle samples arrive together.
+            for _ in 0..3 {
+                advance(&mut authority, &mut feet);
+            }
+            assert!(authority.receive(proto::WalkSteps { first: 1, steps: vec![idle; 6] }, 6));
+            advance(&mut authority, &mut feet);
+            let mut first_motion_tick = None;
+            for tick in 1..=30 {
+                let last = 6 + 2 * tick;
+                assert!(authority.receive(proto::WalkSteps { first: last - 1, steps: vec![moving; 2] }, last));
+                advance(&mut authority, &mut feet);
+                if feet.x > street.start.x {
+                    first_motion_tick.get_or_insert(tick);
+                }
+                assert_eq!(last - authority.applied, if fixed { 4 } else { 0 });
+            }
+            assert_eq!(first_motion_tick, Some(if fixed { 3 } else { 1 }));
+            // No fresh samples: both clocks apply the same entire numbered stream.
+            for _ in 0..2 {
+                advance(&mut authority, &mut feet);
+            }
+            assert_eq!(authority.applied, 66);
+            assert!((feet.x - street.start.x - super::super::walk::WALK).abs() < 0.0001);
+        }
+    }
+
+    #[test]
     fn the_server_spends_elapsed_time_once_for_each_contiguous_input() {
         let walk = course(false);
         let mut feet = walk.start;
