@@ -258,7 +258,7 @@ def audit(path):
     toward = min((math.dist(route_end, q), q) for a, b in edges(projected) for q in [closest(route_end, a, b)])[1]
     nearest_court_line = segment(route_end, toward)
     nearest_court_line["building"] = last["building"]
-    return {
+    report = {
         "manifest_sha256": path.stem,
         "hashes": {
             k: files[k]["sha256"]
@@ -293,6 +293,32 @@ def audit(path):
         "straight_line_toward_nearest_court": nearest_court_line,
         "mapped_courtyards": sorted(court, key=lambda item: item["gap_from_published_support_m"]),
     }
+    if "courtyard" in files:
+        recipe = json.loads(read("courtyard"))
+        points = recipe["route_xz"]
+        (selected,) = (q for q in court if q["building"] == recipe["building"])
+        rings = src[selected["building"]]["geometry"]["coordinates"][selected["polygon"]]
+        boundary = list(map(project, rings[selected["inner_ring"]][:-1]))
+        if (
+            recipe["map_sha256"] != report["block_sha256"]
+            or points[0] != route_points[4]
+            or points[-1] != recipe["arrival_xz"]
+            or not inside(points[-1], boundary)
+            or "collider/" + recipe["support_id"] not in supports
+        ):
+            raise ValueError("courtyard approach does not join the route to the verified inner footprint")
+        links = [segment(a, b) for a, b in itertools.pairwise(points)]
+        report["courtyard_approach"] = {
+            "source": files["courtyard"]["sha256"],
+            "building": recipe["building"],
+            "segments": links,
+            "length_m": sum(s["length_m"] for s in links),
+            "arrival_xz": points[-1],
+            "arrival_to_ring_edge_m": min(
+                math.dist(points[-1], closest(points[-1], a, b)) for a, b in edges(boundary)
+            ),
+        }
+    return report
 
 
 def check(row, extent):
@@ -318,7 +344,7 @@ def check(row, extent):
         gaps = [v["end_m"] - v["start_m"] for v in s["surface"] if not v["value"]]
         if sum(gaps) > 0.0001:
             raise ValueError(f"uncovered support along segment {s['start_xz']}: {gaps}")
-    if extent == "full":
+    if extent in ("full", "courtyard"):
         if not clear(cross_seine):
             raise ValueError("expanded grid does not span the crossing")
     elif not any(s["value"] == "no_ground" and 3 < s["start_m"] < 4 for s in cross_seine["grid"]):
@@ -326,14 +352,27 @@ def check(row, extent):
     if sorted(q["building"] for q in row["mapped_courtyards"]) != [
         "BATIMENT0000000241922924",
         "BATIMENT0000000241922939",
-    ] or any(q["gap_from_published_support_m"] < 45 for q in row["mapped_courtyards"]):
+    ]:
+        raise ValueError("mapped inner footprint inventory changed")
+    if extent == "courtyard":
+        court = row["courtyard_approach"]
+        if not all(clear(s) for s in court["segments"]) or court["arrival_to_ring_edge_m"] <= 0.30:
+            raise ValueError("courtyard centreline lacks clearance")
+        if any(
+            sum(v["end_m"] - v["start_m"] for v in s["surface"] if not v["value"]) > 1e-4
+            for s in court["segments"]
+        ):
+            raise ValueError("courtyard centreline has a surface gap")
+    elif any(q["gap_from_published_support_m"] < 45 for q in row["mapped_courtyards"]):
         raise ValueError("mapped courtyard inventory or support coverage changed")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("manifest", type=Path)
-    cli.add_argument("--expect", choices=("cropped", "full"), help="check the retained Grenelle geometry")
+    cli.add_argument(
+        "--expect", choices=("cropped", "full", "courtyard"), help="check the retained Grenelle geometry"
+    )
     args = cli.parse_args()
     result = audit(args.manifest)
     if args.expect:

@@ -46,3 +46,18 @@ Towards Passy the cropped grid loses the full neighbourhood at 3.050 m and the c
 | BATIMENT0000000241922924 | 102.722 m | 68.895 m |
 
 Towards the nearer inner ring at (134.2575, 136.9788), the straight line from the last station loses its grid centre at 2.502 m and its surface at 2.570 m. In these two manifests the positive gaps rule out a continuous approach from any other road or quay triangle as well. Local receipts for both variants are in `bench/out/agent-roadmap/grenelle-two-client/geometry/`.
+
+## Traversing the authored entrance
+
+The later manifest `ceb4c074…` adds a floor from route station 4 to the inner ring of `BATIMENT0000000241922939`. The approach follows the retained `TRONROUT0000000330588197` geometry for part of its length. The connection, level, passage and surface dimensions are authored. The 74.061 m centreline has continuous grid clearance. Its endpoint (132.9270, 142.1432) is inside the mapped inner ring by 1.843 m. [Courtyard construction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/build_courtyard.py)
+
+The browser oracle imports the normal page's `createWalker` into isolated loopback Chromium. It loads every collision mesh, including the roof, sidewalls and doorway. From the original spawn it steers the 0.30 m radius capsule at up to 1.4 m/s to route station 4, then through the passage, into the court and back to station 4. Each 60 Hz step uses the production Rapier 0.12.0 controller. Every waypoint requires actual arrival within 18 mm. The oracle records foot positions, support transitions, the number of grounded steps, and any loss of progress. [Browser trial](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/check-courtyard-motion.mjs)
+
+```sh
+out=bench/out/agent-roadmap/grenelle-two-client
+visit="$out/courtyard-open/manifests/ceb4c0747cd7c4928fce5eaf9f7bbeef6a868c6e79d8aab6c59bcaa82091fac5.json"
+python3 worlds/ville-paris/check-s6-route-geometry.py --expect courtyard "$visit"
+python3 worlds/ville-paris/check-courtyard-motion.py "$PWD" "$visit" "$out/geometry/courtyard-open-final"
+```
+
+On the corrected scene, the walker arrived at (132.9183, 0.1218, 142.1530) on the courtyard floor at step 5,553. It returned to (83.0424, −0.1768, 111.8361) on the quay at step 8,726. Across 203.015 m of recorded horizontal travel, all steps stayed grounded. Support rays hit road on 2,284 steps, quay on 96 and courtyard floor on 6,346. Removing the floor on a fresh replay lost ray support at step 2,477. Closing the entrance with two triangles spanning its actual jambs blocked the capsule at step 5,168 while the foot still had support. The earlier `efa73dc0…` cook produced this same failure with all its meshes present. Removing just its malformed passage lining allowed the round trip. These controls isolate the doorway obstruction from missing terrain. The test drives the page's physical movement API. Keyboard navigation, multiplayer propagation and visual inspection require their own observations. [Local runner](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-courtyard-motion.py)

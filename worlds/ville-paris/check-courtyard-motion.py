@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Run the production browser capsule through the authored Grenelle entrance and back."""
+
+import argparse
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TOOLS = runpy.run_path(str(HERE / "visit/route/check-s5.py"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("built_root", "manifest", "output"):
+        parser.add_argument(name, type=lambda s: Path(s).resolve())
+    parser.add_argument("--browser", default="chromium")
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not args.inside:
+        subprocess.run(
+            ["unshare", "--user", "--map-root-user", sys.executable, __file__, *sys.argv[1:], "--inside"],
+            check=True,
+        )
+        return
+    TOOLS["isolate_network"]()
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    args.output.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        env = dict(os.environ, OSAGE_VISIT_BUILT_ROOT=str(args.built_root))
+        proc = TOOLS["managed"](
+            stack,
+            args.output / "site.log",
+            sys.executable,
+            HERE / "serve-visit.py",
+            "--content-dir",
+            args.manifest.parents[1],
+            "--port",
+            str(TOOLS["WEB"]),
+            env=env,
+        )
+        site = TOOLS["SITE"]
+        TOOLS["wait_http"](site + "/route.html", proc)
+        chrome = TOOLS["start_browser"](stack, args, tmp, "courtyard")
+        subprocess.run(
+            [
+                "node",
+                HERE / "visit/route/check-courtyard-motion.mjs",
+                TOOLS["DEBUGGER"],
+                site,
+                args.manifest.stem,
+                args.output / "motion.json",
+            ],
+            check=True,
+            timeout=120,
+        )
+        TOOLS["stop_browser"](chrome)
+
+
+if __name__ == "__main__":
+    main()
