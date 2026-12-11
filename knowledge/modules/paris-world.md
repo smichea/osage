@@ -53,7 +53,7 @@ Run `cargo test -p osage-paris-server --test door` to exercise lost replies, rec
 
 ## Fixed region pacing
 
-A visit using `--visit-fixed-walk` executes two 60 Hz movement substeps on each 30 Hz region tick. Add `--visit-absolute-deadlines` to pace that region against a monotonic deadline. Short scheduler delays reduce the next wait. If a full period is missed, the clock rebases and resumes regular spacing. The ordinary server and the fixed region without this flag retain their previous runner. [Region cadence, CPU and suspension measurements](../../design/q14-region-interest.md#absolute-deadlines-on-the-fixed-paris-region).
+A visit using `--visit-fixed-walk` executes two 60 Hz movement substeps on each 30 Hz region tick. Add `--visit-absolute-deadlines` to pace that region against a monotonic deadline. Short scheduler delays reduce the next wait. If a full period is missed, the clock rebases and resumes regular spacing. The ordinary server and the fixed region without this flag retain their previous runner. [Region cadence, CPU and suspension measurements](https://github.com/smichea/osage/blob/main/design/q14-region-interest.md#absolute-deadlines-on-the-fixed-paris-region).
 
 # Invariants
 
