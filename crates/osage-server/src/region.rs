@@ -8,6 +8,7 @@
 //! may opt into per-session spatial interest and audiences.
 
 mod spatial;
+mod state_budget;
 use crate::world::InterestAnchors;
 use spatial::Spatial;
 
@@ -542,8 +543,22 @@ fn device_transform(components: &BTreeMap<u32, Vec<u8>>) -> Transform {
         .map_or_else(Transform::default, |t| transform_from_proto(&t))
 }
 
-fn broadcast_state(tick: Res<Tick>, keyframe: Res<Keyframe>, sessions: Res<Sessions>, replicated: Query<Moving>) {
+fn broadcast_state(
+    tick: Res<Tick>,
+    keyframe: Res<Keyframe>,
+    mut sessions: ResMut<Sessions>,
+    replicated: Query<Moving>,
+    index: Res<Index>,
+    bandwidth: Option<Res<crate::world::VolatileBandwidth>>,
+    anchors: Res<InterestAnchors>,
+) {
     if sessions.members.is_empty() {
+        return;
+    }
+    if let Some(bandwidth) = bandwidth
+        && sessions.spatial.is_some()
+    {
+        state_budget::publish(&mut sessions, &replicated, &index, &anchors, tick.0, keyframe.0, bandwidth.0.get());
         return;
     }
     let all = tick.0.is_multiple_of(keyframe.0);

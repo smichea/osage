@@ -3,8 +3,10 @@
 
 //! Optional shared-visit replication policy. Unrecognized entities stay private.
 use super::*;
-use osage_world_module_api::{Audience, InterestAnchors, Owner, Reach, ReplicatedVisibility, SpatialInterest};
-use std::num::NonZeroU16;
+use osage_world_module_api::{
+    Audience, InterestAnchors, Owner, Reach, ReplicatedVisibility, SpatialInterest, VolatileBandwidth,
+};
+use std::num::{NonZeroU16, NonZeroU32};
 
 /// A shared Paris walk with nearby walkers and the visit's global scene and door.
 pub struct SpatialParis(pub ParisWorld);
@@ -12,6 +14,7 @@ pub struct SpatialParis(pub ParisWorld);
 impl Plugin for SpatialParis {
     fn build(&self, app: &mut App) {
         self.0.build(app);
+        app.insert_resource(VolatileBandwidth(NonZeroU32::new(16_000).unwrap()));
         app.add_systems(Update, classify.after(arrivals::admit).in_set(RegionSet::World));
     }
 }

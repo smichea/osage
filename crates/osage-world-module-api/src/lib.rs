@@ -149,6 +149,11 @@ pub struct SpatialInterest {
     pub radius_cells: u8,
 }
 
+/// Optional per-session budget for volatile protobuf payloads in a spatial world, in bytes per
+/// simulation second. Lifecycle snapshots and discrete events remain on the reliable path.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct VolatileBandwidth(pub std::num::NonZeroU32);
+
 /// World-selected audience of a replicated entity. In a spatial world an
 /// entity without this component is hidden, including from its owner.
 #[derive(Component, Clone, Debug)]

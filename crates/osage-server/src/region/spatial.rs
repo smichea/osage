@@ -21,7 +21,8 @@ pub(super) struct View {
     pub(super) subscriptions: HashMap<u64, u64>,
     visible: BTreeSet<u64>,
     snapshotted: BTreeSet<u64>,
-    distance_order: Vec<u64>,
+    pub(super) distance_order: Vec<u64>,
+    pub(super) budget: super::state_budget::Pending,
 }
 
 impl View {
@@ -220,6 +221,7 @@ pub(super) fn update(
             snapshotted = view.snapshotted.len(),
             "scoped region membership"
         );
+        view.budget.retain(|entity| visible.contains(&entity) && !view.snapshotted.contains(&entity));
         view.visible = visible;
     }
 }
@@ -348,8 +350,18 @@ mod tests {
 
     #[test]
     fn movement_grants_and_subscriptions_filter_snapshots_changes_and_keyframes() {
-        // At one tick per second every tick exercises the periodic full volatile refresh.
+        exercise_membership(Harness::new(District, 1));
+    }
+
+    #[test]
+    fn budgeted_refresh_obeys_the_same_membership_and_revocations() {
         let mut h = Harness::new(District, 1);
+        h.app.insert_resource(crate::world::VolatileBandwidth(std::num::NonZeroU32::new(16_000).unwrap()));
+        exercise_membership(h);
+    }
+
+    fn exercise_membership(mut h: Harness) {
+        // At one tick per second every tick exercises the periodic full volatile refresh.
         let (alice, mut a) = h.join(SessionKind::Human, Role::Player, "alice");
         let (bob, mut b) = h.join(SessionKind::Agent, Role::Observer, "bob");
         let origin = h
