@@ -76,3 +76,7 @@ plain=$(python3 "$cook" "$bridge" "$out/courtyard-open")
 dressed=$(python3 "$cook" "$bridge" "$out/courtyard-dressed" --dressed)
 python3 worlds/ville-paris/check-courtyard-dressing.py "$plain" "$dressed"
 ```
+
+## Eye clearance on the full courtyard and Passy circuit
+
+The visit capsule completed a 658.701 m return walk on both structural and dressed scenes. From 28,402 eye samples, the continuous clearance to the dressed mesh was at least 0.9528 m, leaving 0.7908 m beyond the 16:9 near-plane corners at any orientation. The independent regional grid centreline gave 0.9546 m. Closing the opening intersected the recorded path at the entrance and exit. The receipts identify the limiting triangles, the height of the roof around the courtyard hole and the earlier controller stall on the bridge. [S6 camera measurement and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/s6-camera-clearance.md)
