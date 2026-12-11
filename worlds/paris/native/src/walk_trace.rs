@@ -37,10 +37,16 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_micros() as u64
 }
 
-pub fn frame(me: Res<Me>, actor: Res<WalkerId>, placed: Res<Placed>, trace: Res<WalkTrace>) {
+pub fn frame(
+    me: Res<Me>,
+    actor: Res<WalkerId>,
+    placed: Res<Placed>,
+    trace: Res<WalkTrace>,
+    cameras: Query<&Transform, With<osage_render::OsageCamera>>,
+) {
     if let (Some(actor), Some(sequence)) = (actor.0, me.network_input) {
         let us = now();
-        trace.row(json!({"frame":us, "entity":actor, "feet":me.feet.to_array(), "input":sequence,
+        trace.row(json!({"frame":us, "entity":actor, "feet":me.feet.to_array(), "eyes":cameras.single().ok().map(|camera| camera.translation.to_array()), "input":sequence,
                          "forward":me.stride.forward, "right":me.stride.right, "placed":placed.ready}));
     }
 }

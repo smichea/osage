@@ -88,7 +88,8 @@ impl WalkClock {
         if let Some(trace) = trace {
             trace.row(serde_json::json!({
                 "controller": crate::walk_trace::now(), "feet": active.feet.to_array(),
-                "entity": active.actor, "input": active.prediction.last_predicted()
+                "entity": active.actor, "input": active.prediction.last_predicted(),
+                "acked": packet.first - 1, "packet_first": packet.first, "packet_last": end
             }));
         }
         Some(intent(end, active.actor, active.step_type, &packet))
