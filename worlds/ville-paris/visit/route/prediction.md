@@ -1,0 +1,55 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Controlled browser walking on the Grenelle bridge
+
+The shared browser uses the controlling identity from Welcome, the SDK's accepted entity components, and the existing Paris WalkSteps and WalkPose descriptors. The first accepted pose or translation places the Rapier capsule at the server spawn. A 60 Hz main-thread timer samples held keys independently of the render callback. A packet repeats the oldest 24 pending inputs. At 48 pending the capsule holds its place until an acknowledgement frees space. On acknowledgement the browser restores the server position and replays the remaining inputs against the scene's contact mesh. Only the view carries a decaying correction. The controller's physical support and the server's sampled grid differ. [Implementation](prediction.js) · [Paris movement contract](../../../paris/world/src/walk_steps.rs)
+
+## Ordinary route on impaired loopback
+
+The Linux runner starts a real region and Chromium with a fresh profile for each transport. It selects the ordinary route, joins with a local player credential and sends a trusted W key to the focused canvas. A second SDK replica independently identifies that player's actor and decodes its transforms and atomic poses. The probe reads the actual Rapier rigid body, projected Three camera and emitted walk intents. All timestamps use one machine. A kernel input filter cuts traffic for two seconds while the key remains held. The probe checks the queue limit, outstanding input replay, recovery and final authority agreement after key release. [Browser probe](check-prediction.mjs) · [S5 runner](check-s5.py)
+
+The shared i5-1335U used Chromium 155.0.8059.84, the runner's 640×480 window, SwiftShader, 40 ± 10 ms per direction, 20 Mbit/s on content, and 2% random loss on QUIC UDP. All rows below used the stepped manifest `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c` and release region executable SHA-256 `bb2ead4b692a15d5b275ed62f556924a7909cc26eca8123ae1a783519815849a`. The region used its default tick mode and public replication.
+
+| Original client e41603c | Controlled transforms | Sent walk intents | Capsule travel | Camera travel | Server travel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| WebSocket | 467 | 0 | 9.59 m | 9.59 m | 0 m |
+| WebTransport | 405 | 0 | 10.64 m | 10.64 m | 0 m |
+
+The following distances are Euclidean. **Same input** compares an acknowledged server position with the saved physical sample at that sequence. **Same time** compares the server position at its timestamp with the most recent local physics step at that instant, during forward walking before the cut. **At reception** compares local feet with the latest received authority before the cut and includes link and event-loop delay. **Recovery** uses same-time samples from link restoration to key release.
+
+| Client and transport | Same input p95 | Same time p95 (samples) | At reception p95 | Recovery p95 | First capsule / draw / matching ack | Region travel |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Timer build before commit, WS | 3.7 mm | 9.3 cm (65) | 37.2 cm | 74.2 cm | 52 / 100 / 221 ms | 6.65 m |
+| Timer build before commit, WT | 4.1 mm | 11.6 cm (53) | 30.2 cm | 95.3 cm | 68 / 155 / 196 ms | 6.37 m |
+| 5dd8298, WS | 3.4 mm | 6.9 cm (75) | 30.2 cm | 92.9 cm | 25 / 82 / 219 ms | 6.56 m |
+| 5dd8298, WT | 3.6 mm | 9.3 cm (73) | 25.6 cm | 102.3 cm | 14 / 82 / 204 ms | 6.35 m |
+| 5a82b4b, WS | 4.1 mm | 9.3 cm (69) | 30.2 cm | 83.3 cm | 25 / 97 / 202 ms | 6.77 m |
+| 5a82b4b, WT | 3.2 mm | 9.3 cm (73) | 20.9 cm | 76.6 cm | 16 / 77 / 141 ms | 7.21 m |
+
+The cuts stopped real packets in every cell. Repeated local ticks at the cap kept both sequence and physical feet fixed. Acknowledgements later advanced beyond that sequence. The first moving local step preceded its matching acknowledgement in every cell. All runs finished with the stationary capsule and camera within 1 cm of the latest server feet. The probe samples the eye passed to Three and does not measure display scanout. Timer wake-up, rendering and transport callbacks still share one JavaScript thread. A preliminary software-rendered trial produced a local movement before its ack and a draw after it.
+
+The repeated bridge trials include a WebTransport same-time p95 above 10 cm. Recovery errors reach about one metre while a bounded input backlog drains. This dataset covers ordinary forward walking and transport recovery for one player on the bridge. The S5 wall-collision convergence time, other terrain, hardware populations and loaded-region qualification need their own measurements.
+
+## Reproduce
+
+Supply a local stepped manifest, a directory with `paris-server` and `osage-dev-credential`, a configured Chromium installation, and the installed JS dependencies and built TypeScript SDK in each client checkout. The runner starts its own disposable network namespace and records the declared source hashes, actual region binary hash, filter counts, browser receipt and both raw pose traces. Use the same region executable for the original and updated client.
+
+```sh
+python3 worlds/ville-paris/visit/route/check-s5.py --source "$original_checkout" \
+  --manifest "$manifest" --bin-dir "$bin_dir" --output bench/out/q14-web/reference --prediction-baseline
+python3 worlds/ville-paris/visit/route/check-s5.py --source . \
+  --manifest "$manifest" --bin-dir "$bin_dir" --output bench/out/q14-web/corrections --prediction
+node worlds/ville-paris/visit/route/check-shared.mjs "$paris_descriptor_set"
+```
+
+The SDK fixture also delivers control before translation, and a second grant with an atomic pose before its transform. Its predictor checks that an amended pose at the current sequence resets and replays the two remaining inputs. An identical duplicate, an old acknowledgement and an acknowledgement beyond the pending window leave the capsule unchanged.
+
+Local measurement receipts are stored under `bench/out/q14-web/`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `reference/receipt.json` | `9913daa8b3008cbd882724120fd72bd695def24dd336babc6b269f85f5afe11b` |
+| `final/receipt.json` | `ad6015ec50125c7d79d4606a8d7ba154fb0ef26cdc0b969eb2995222d19380d2` |
+| `committed/receipt.json` | `4508623a1b6683fc431790a28f00184402d3ab1f0510777930f8941821746a01` |
+| `corrections/receipt.json` | `ba201d549c592df6b4fcb7703bc9ae700053e3a5054be920cfaa7fb3dbe0d313` |
