@@ -16,6 +16,7 @@ PAIR = runpy.run_path(str(Path(__file__).with_name("check-s1-camera-pair.py")))
 WARM = 90
 LAST = 269
 NAMES = ("bridge", "pair", "roof")
+SECOND_ROUTE = {"pair": "depart", "duplicate": "bridge"}
 
 
 def times(values):
@@ -36,10 +37,11 @@ def times(values):
     }
 
 
-def trial(args, label, mode, replay, poses, size, source_sha, replay_sha):
+def trial(args, label, mode, replay, poses, size, source_sha, replay_sha, shots=False):
     prefix = args.out / f"{label}-{mode}"
     trace, reader = prefix.with_suffix(".gpu.json"), prefix.with_suffix(".reader.json")
-    route = "bridge" if mode == "pair" else mode
+    second = SECOND_ROUTE.get(mode)
+    route = "bridge" if second else mode
     cmd = [
         args.binary,
         "--paging",
@@ -64,9 +66,19 @@ def trial(args, label, mode, replay, poses, size, source_sha, replay_sha):
         "--out",
         reader,
     ]
-    if mode == "pair":
-        cmd.extend(["--second-camera", "depart"])
+    if second:
+        cmd.extend(["--second-camera", second])
+    if shots:
+        cmd.extend(["--shot", prefix.with_suffix(".png")])
+        if second:
+            cmd.extend(["--second-shot", prefix.with_suffix(".second.png")])
     run(cmd, prefix.with_suffix(".log"))
+    return verify_trial(trace, reader, mode, poses, size, source_sha, replay_sha)
+
+
+def verify_trial(trace, reader, mode, poses, size, source_sha, replay_sha):
+    second = SECOND_ROUTE.get(mode)
+    route = "bridge" if second else mode
     gpu, world = read(trace), read(reader)
     frames = gpu["frames"]
     require(
@@ -82,7 +94,7 @@ def trial(args, label, mode, replay, poses, size, source_sha, replay_sha):
         gpu["viewport"] == size
         and gpu["route"] == route
         and gpu["frame_stride_ticks"] == 1
-        and gpu.get("second_camera_route") == ("depart" if mode == "pair" else None),
+        and gpu.get("second_camera_route") == second,
         "wrong render setup",
     )
     for f in frames:
@@ -96,16 +108,22 @@ def trial(args, label, mode, replay, poses, size, source_sha, replay_sha):
             "bad frame interval",
         )
         require(
-            f["render_world_camera_meshes"] > 0
-            and math.dist(f["camera_eye"], poses[route][0]) < 1e-4,
+            f["render_world_camera_meshes"]
+            == f["group_visibility"]["camera_candidates"]
+            > 0
+            and math.dist(f["camera_eye"], poses[route][0]) < 1e-4
+            and math.dist(f["camera_aim"], poses[route][1]) < 1e-4,
             "missing primary view",
         )
-        if mode == "pair":
+        if second:
             require(
                 f["distinct_colour_targets"], "paired views share their colour target"
             )
             PAIR["verify_pose"](f, poses["bridge"], size)
-            PAIR["verify_pose"](f["second_view"], PAIR["split_pose"](tick, poses), size)
+            target_pose = (
+                PAIR["split_pose"](tick, poses) if second == "depart" else poses[second]
+            )
+            PAIR["verify_pose"](f["second_view"], target_pose, size)
     steady = frames[WARM:]
     expected = 10 if mode == "pair" else 6
     require(
