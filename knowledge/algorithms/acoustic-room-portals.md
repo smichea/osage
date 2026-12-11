@@ -61,6 +61,15 @@ A straight-line test handles a sight line through aligned openings. A shortest-h
 
 Exercise the resident object reader on original room trees, rotated placements, skew and vertically staggered openings, partial and full closure, ambiguous membership, disconnected components and a district of repeated buildings. Compare feasible crossing positions, independently computed path lengths, brackets, forward and reverse routes, and search counters. Include a short route with four portals that beats a two-portal route and a cyclic work-limit case with a known strict gap.[^oracle]
 
+The Grenelle courtyard visit exercises the mapped street and passage with a moving timber leaf. After two authenticated clients have observed the closed, open and reclosed revisions, run the native room-audio replay:
+
+```sh
+python3 worlds/ville-paris/check-visit-door-audio.py \
+  target/debug/ville-paris "$MANIFEST" "$BROWSER_RUN/door-states.json" "$OUT/wav"
+```
+
+The replay checks the manifest, profile and journal hashes and uses each observed pose to select the corresponding acoustic GLB. A fixed mono sine drives a speaker pair for each frequency. The GLBs contain the two finite volumes, their rectangular portal and the rotating leaf. The portal stays connected when the timber closes, permitting propagation through its authored material. On the 2.100 m route the closed source ray intersected the timber once, 1.050 m from the source. Opening turned the timber clear of the ray. The 250 Hz, 1 kHz and 4 kHz steady-state WAVs gave **6.041, 13.954 and 25.946 dB** of attenuation, against authored values of 6.021, 13.979 and 26.021 dB. Reclosing reproduced the original PCM. A separate negative retained the open leaf, sealed only the graph aperture and emitted digital silence in all three bands. The exercise measures a stationary, dry, speaker-mode path. It does not model room reflections or measure a real courtyard door. [Mapped door replay](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-visit-door-audio.py)
+
 # Reuse
 
 Run the Ville-Paris resident inspector with a segment in world metres or probe the cooked district with an acoustic ray. Read the optional `roomPath` member. The room and portal geometry is carried by the model tree and its cooked directory.[^model][^routing]
