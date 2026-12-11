@@ -319,7 +319,7 @@ impl ToGateway {
                 Kind::ReliableState(wire::ReliableState { session, state: Some(state) })
             }
             Self::SendPair { session, tick, first, second } => {
-                Kind::Pair(wire::Pair { session, tick, first: Some(*first), second: Some(*second) })
+                Kind::Pair(Box::new(wire::Pair { session, tick, first: Some(*first), second: Some(*second) }))
             }
             Self::Broadcast { message } => Kind::Broadcast(message),
         };
@@ -421,8 +421,8 @@ mod wire {
             Ready(super::Ready),
             #[prost(message, tag = "7")]
             ReadySpatial(super::Ready),
-            #[prost(message, tag = "8")]
-            Pair(super::Pair),
+            #[prost(message, boxed, tag = "8")]
+            Pair(Box<super::Pair>),
             #[prost(uint64, tag = "2")]
             Joined(u64),
             #[prost(uint64, tag = "3")]
