@@ -135,7 +135,8 @@ def start_clock(stack, clock, hold_file=None):
     stack.callback(stop)
 
 
-def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False):
+def start_regions(stack, directory, server, manifest, site, course, score, regional, trace, target_handoff=False, score_trace=False, publication_trace=False, stages=None, both_readers=False, stream_trace=False):
+    pids = {}
     sides = [('A', NETWORK['WS'], NETWORK['WT'])]
     if regional:
         sides.append(('B', PEER_WS, PEER_WT))
@@ -154,6 +155,8 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
         env = dict(os.environ)
         if trace:
             env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
+        if stream_trace:
+            env['RUST_LOG'] += ',osage_stream_write=trace'
         if score_trace:
             env['RUST_LOG'] = env.get('RUST_LOG','info') + ',osage_tag_commit=trace'
         if publication_trace:
@@ -172,8 +175,10 @@ def start_regions(stack, directory, server, manifest, site, course, score, regio
             '--visit-tag-store', score, '--trust-dev-issuer', '--listen', f'127.0.0.1:{ws}',
             '--webtransport', f'127.0.0.1:{wt}', *config, env=env)
         NETWORK['wait_http'](f'http://127.0.0.1:{ws}/.well-known/osage/webtransport', proc)
+        pids[region] = proc.pid
     if regional:
         start_clock(stack, clock, score.with_suffix('.hold') if target_handoff else None)
+    return pids
 
 
 def run(args, setup_inputs=inputs):
@@ -188,6 +193,7 @@ def run(args, setup_inputs=inputs):
     rounds = getattr(args, 'score_rounds', 24)
     stages = getattr(args, 'score_stage_trace', None)
     both_readers = getattr(args, 'score_both_readers', False)
+    stream_trace = getattr(args, 'score_stream_trace', False)
     publication_trace = bool(getattr(args, 'score_publication_trace', False) or stages)
     score_trace = bool(getattr(args, 'score_commit_trace', False) or background or publication_trace)
     probe = HERE/'visit/route'/('check-regional-tag-view.mjs' if route_view else 'check-tag-wire.mjs')
@@ -204,10 +210,14 @@ def run(args, setup_inputs=inputs):
     report = dict(inputs=setup_inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
                   probe_sha256=digest(probe), walk_probe_sha256=digest(HERE/'visit/route/tag-wire-walk.mjs'),
                   topology='regional' if regional else 'single', route_view=route_view,
-                  score_commit_trace=score_trace, score_publication_trace=publication_trace, score_stage_trace=stages, score_both_readers=both_readers, score_background_players=background, score_rounds=rounds,
+                  score_commit_trace=score_trace, score_publication_trace=publication_trace, score_stage_trace=stages, score_both_readers=both_readers, score_stream_trace=stream_trace, score_background_players=background, score_rounds=rounds,
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
+    suspend_incoming = getattr(args, 'suspend_incoming_target', False)
+    if suspend_incoming:
+        report['suspend_incoming_target'] = True
+        report['process_probe_sha256'] = digest(HERE/'visit/route/tag-incoming-suspension.mjs')
     if target_boundary or boundary_handoff:
         report['target_boundary_handoff' if target_boundary else 'boundary_handoff'] = True
         if target_boundary:
@@ -247,7 +257,7 @@ def run(args, setup_inputs=inputs):
                 cell_dir.mkdir(exist_ok=True)
                 with ExitStack() as cell:
                     state=tmp/(transport+'-journal.json')
-                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers)
+                    pids = start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,trace,target_handoff,score_trace,publication_trace,stages,both_readers,stream_trace)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -256,9 +266,12 @@ def run(args, setup_inputs=inputs):
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials),'OSAGE_TAG_ROUNDS':str(rounds)}
                     if target_handoff:
                         env['OSAGE_TAG_HANDOFF'] = json.dumps(dict(server=str(server),journal=str(state.with_suffix('.walker')),
-                            clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff or target_boundary,targetBoundary=target_boundary))
+                            clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff or target_boundary,targetBoundary=target_boundary,
+                            suspendIncoming=pids if suspend_incoming else None))
                     if trace:
                         env['OSAGE_TAG_QUIC_TRACE']='1'
+                    if stream_trace:
+                        env['OSAGE_SCORE_STREAM_TRACE']='1'
                     command=['node',probe,NETWORK['DEBUGGER'],site,NETWORK['GATEWAY']]
                     if route_view:
                         command.extend([waypoint['peerGateway'],transport,args.out/'waypoint.json'])
@@ -327,6 +340,10 @@ def run(args, setup_inputs=inputs):
                         stages_report = runpy.run_path(str(HERE/'check-tag-stages.py'))['audit'](cell_dir, publication, stages, both_readers)
                         write(cell_dir/'score-stages.json', stages_report)
                         summary['score_stages_ms'] = stages_report['summary']
+                    if stream_trace:
+                        stream = runpy.run_path(str(HERE/'check-score-stream.py'))['audit'](cell_dir)
+                        write(cell_dir/'score-stream.json',stream)
+                        summary['score_stream_ms'] = stream['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
@@ -344,6 +361,7 @@ if __name__=='__main__':
     parser.add_argument('--regional',action='store_true',help='Place the shooter on A and the target, observer and gate on B')
     parser.add_argument('--score-commit-trace',action='store_true',
                         help='Measure the first SDK score observation from the durable regional journal commit')
+    parser.add_argument('--score-stream-trace',action='store_true',help='Bind exact reliable score frames to the writer, Quinn and Chromium')
     parser.add_argument('--score-both-readers',action='store_true',help='Record both regions’ score reads to identify lock contention')
     parser.add_argument('--score-stage-trace',choices=['deferred','sync'],help='Trace regional journal, ECS, fanout and public FIFO edges; choose log emission outside or inside the router lock')
     parser.add_argument('--score-publication-trace',action='store_true',help='Include durable commit and per-session public FIFO publication timing')
@@ -352,6 +370,7 @@ if __name__=='__main__':
                         help='Additional moving SDK players, equally split between the two sporting gateways')
     parser.add_argument('--target-handoff',action='store_true',help='Transfer the rendered target from B to A across a real click')
     parser.add_argument('--target-boundary-handoff',action='store_true',help='Drive the target page across a bridge boundary while the shooter remains on A')
+    parser.add_argument('--suspend-incoming-target',action='store_true',help='Suspend the incoming Paris process after the target-boundary decision, before its first confirmed step')
     parser.add_argument('--boundary-handoff',action='store_true',help='Walk the route player across a fixed bridge boundary and delay the ownership decision')
     parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
     parser.add_argument('--browser',default=shutil.which('chromium'))
@@ -363,12 +382,16 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.score_rounds < 24 or args.score_rounds % 6 or (args.score_rounds != 24 and (not args.regional or args.route_view)):
         parser.error('--score-rounds requires a multiple of six, at least 24, on the regional wire probe')
+    if args.score_stream_trace and (not args.score_stage_trace or not args.quic_trace or args.transports!=['webtransport']):
+        parser.error('--score-stream-trace requires --score-stage-trace --quic-trace --transports webtransport')
     if args.score_both_readers and not args.score_stage_trace:
         parser.error('--score-both-readers requires --score-stage-trace')
     if args.score_background_players < 0 or args.score_background_players % 2:
         parser.error('--score-background-players must be a nonnegative even count')
     if (args.score_commit_trace or args.score_background_players or args.score_publication_trace or args.score_stage_trace) and (not args.regional or args.route_view):
         parser.error('score timing and extra sporting players require the regional score wire probe')
+    if args.suspend_incoming_target and not args.target_boundary_handoff:
+        parser.error('--suspend-incoming-target requires --target-boundary-handoff')
     if sum([args.boundary_handoff,args.target_handoff,args.target_boundary_handoff])>1:
         parser.error('select one walker handoff trial')
     if (args.target_handoff or args.boundary_handoff or args.target_boundary_handoff) and not (args.route_view and args.bridge_100m):

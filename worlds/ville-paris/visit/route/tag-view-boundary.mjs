@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import {setTimeout as pause} from 'node:timers/promises';
+import {suspendIncomingTarget} from './tag-incoming-suspension.mjs';
 import {targetKey} from './tag-target-page.mjs';
 
 // Records only what Chromium drew. Distances are signed metres from a fixed
@@ -40,7 +41,7 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
   const sourceRegion=movingTarget ? 'B' : 'A', destinationRegion=movingTarget ? 'A' : 'B';
   const actor=movingTarget ? original.ui.target : original.shot.actor;
   const principal=await evaluate((movingTarget ? 'remote.session' : 'court.shooter')+'.welcome.identity.perWorldId');
-  const connections=()=>evaluate('({shooter:String(court.shooter.welcome.sessionId),target:String(remote.session.welcome.sessionId),targetActor:court.target,open:!court.shooterClosed&&!remote.closed})');
+  const connections=()=>evaluate('({shooter:String(court.shooter.welcome.sessionId),target:String(remote.session.welcome.sessionId),targetActor:court.target,shooterActor:court.attempts[0].actor,shooterPrincipal:court.shooter.welcome.identity.perWorldId,targetPrincipal:remote.session.welcome.identity.perWorldId,open:!court.shooterClosed&&!remote.closed})');
   const before=await connections(), previousScore=await evaluate('remote.score()');
   assert(before.open && before.shooter===original.shot.session);
   const length=Math.hypot(...waypoint.bridgeOffset), normal=waypoint.bridgeOffset.map(v=>v/length);
@@ -86,26 +87,38 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
   } while(Date.now()<deadline);
   assert.equal(prepared.ack_tick,boundary);
   assert.equal(prepared.owner,sourceRegion);
-  // A coalesced or delayed scene may never draw the final committed source
-  // tick. Measure the last frame people actually saw and its subsequent loss.
-  await pause(450);
-  await waitFor('court.boundary.last && court.boundary.hidden && !court.frame && document.querySelector("#tag-action").disabled');
-  const timed=await evaluate('({last:court.boundary.last,hidden:court.boundary.hidden})');
-  assert(Number(timed.last.tick)<=boundary && Number(timed.last.tick)>=Number(crossing[1].tick));
-  assert.equal(timed.last.target,'tag-player/'+before.targetActor);
-  assert(timed.last.enabled && !timed.hidden.enabled && timed.hidden.visible===0,JSON.stringify(timed));
-  assert(timed.hidden.ageMs>0 && timed.hidden.sceneStatus.includes('quartier chargés'));
-  const attempts=await evaluate('court.attempts.length');
-  await key('keyDown','Space',' ',32);
-  await key('keyUp','Space',' ',32);
-  await pause(120);
-  assert.equal(await evaluate('court.attempts.length'),attempts,'a blank frame sent no action');
-  assert.deepEqual(await connections(),before);
-  assert.deepEqual(await evaluate('remote.score()'),previousScore);
-  const beforeCommit=await clock();
-  assert(beforeCommit>first,'operator clock advanced while the decision was outstanding');
-  assert.equal(status().first_target_tick,null);
-  assert.equal(cli('commit-walker',first,1),'2');
+  async function testBlank() {
+    // A coalesced or delayed scene may never draw the final committed source
+    // tick. Measure the last frame people actually saw and its subsequent loss.
+    await pause(450);
+    await waitFor('court.boundary.last && court.boundary.hidden && !court.frame && document.querySelector("#tag-action").disabled');
+    const timed=await evaluate('({last:court.boundary.last,hidden:court.boundary.hidden})');
+    assert(Number(timed.last.tick)<=boundary && Number(timed.last.tick)>=Number(crossing[1].tick));
+    assert.equal(timed.last.target,'tag-player/'+before.targetActor);
+    assert(timed.last.enabled && !timed.hidden.enabled && timed.hidden.visible===0,JSON.stringify(timed));
+    assert(timed.hidden.ageMs>0 && timed.hidden.sceneStatus.includes('quartier chargés'));
+    const attempts=await evaluate('court.attempts.length');
+    await key('keyDown','Space',' ',32);
+    await key('keyUp','Space',' ',32);
+    await pause(120);
+    assert.equal(await evaluate('court.attempts.length'),attempts,'a blank frame sent no action');
+    assert(await evaluate('court.trusted && !court.frame && document.querySelector("#tag-action").disabled'));
+    assert.deepEqual(await connections(),before);
+    assert.deepEqual(await evaluate('remote.score()'),previousScore);
+    return timed;
+  }
+  let timed,beforeCommit,suspension;
+  if(config.suspendIncoming) {
+    await evaluate('court.firstTargetTick='+first);
+    suspension=await suspendIncomingTarget({config,tab,actor,first,clock,cli,status,testBlank});
+    ({timed,beforeCommit}=suspension);
+  } else {
+    timed=await testBlank();
+    beforeCommit=await clock();
+    assert(beforeCommit>first,'operator clock advanced while the decision was outstanding');
+    assert.equal(status().first_target_tick,null);
+    assert.equal(cli('commit-walker',first,1),'2');
+  }
   const subsequent=await shoot(1,true,undefined,movingTarget ? 90 : 95);
   const owner=tick=>JSON.parse(cli('walker-owner-at',actor,tick));
   const source=owner(boundary), destination=owner(first), adjudicated=owner(Number(subsequent.ui.tick));
@@ -125,6 +138,13 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
     assert(targetMovement.ui.endsWith(String(score[0])));
     assert.deepEqual(subsequent.shot.frame.origin,original.shot.frame.origin,'the shooter stayed still');
   }
-  return {line,targetMovement,crossing,capture,boundary,first,beforeCommit,source,destination,adjudicated,timed,
+  if(suspension) {
+    const rendered=await evaluate('court.firstTargetFrame');
+    assert(Number(rendered.view)>=first && rendered.player==='tag-player/'+actor);
+    assert.deepEqual(owner(Number(rendered.view)),{actor:Number(actor),tick:Number(rendered.view),epoch:2,owner:'A'});
+    for(const i of [0,2])assert(Math.abs(rendered.feet[i]-suspension.checkpoint.feet[i])<0.001);
+    suspension.firstRendered=rendered;
+  }
+  return {line,suspension,targetMovement,crossing,capture,boundary,first,beforeCommit,source,destination,adjudicated,timed,
     blankSpaceRequests:0,connections:before,previousScore,score,subsequent};
 }
