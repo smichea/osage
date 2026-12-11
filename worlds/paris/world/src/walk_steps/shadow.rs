@@ -38,7 +38,7 @@ struct Snapshot {
 fn region(first_id: u64) -> App {
     // A straight wall starts at x=0.5. The player approaches it, stops and turns.
     let mut heights = vec![0.; 16 * 16];
-    for row in heights.chunks_exact_mut(16) {
+    for row in heights.as_chunks_mut::<16>().0 {
         row[10..].fill(f32::NAN);
     }
     let mut grid = Walk::new(0.25, 16, 16, Vec2::splat(-2.), heights, Vec3::ZERO);
