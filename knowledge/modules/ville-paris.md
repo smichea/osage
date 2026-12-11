@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/ville-paris
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, replay, physics]
-generated: { by: "openai-codex/gpt-6", at: "2026-12-11T05:33:00Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T05:49:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -40,6 +40,8 @@ The rigid replay can time a window of public physics steps with `--time-physics-
 The viewer follows the GLB object tree when placing static geometry. The headless inspector identifies the model path in each geometry channel. `--predict-impact` returns that path with the first instant of a geometric capsule contact. [Object profile](/modules/osage-objects.md) · [Ballistic impact](/algorithms/ballistic-impact.md)
 
 # Interfaces
+
+The local IGN road axes identify both the upper Quai de Grenelle and the lower Port de Grenelle. The preserved terrain queries and municipal levels leave the first 100 m of both pedestrian floors unresolved. The coverage check distinguishes the elevated bridge collision from the lower route at plan-view intersections. [Coverage, source limits and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md)
 
 The shared browser can run its authenticated session, Rapier walker and 60 Hz numbered-input producer in a dedicated worker. The page forwards keyboard state, heading and visibility and reads the latest corrected display pose. The S5 comparison checks the physical capsule, SDK sends, gateway queue and historical server position on the same clock. [Worker and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/worker.md)
 
