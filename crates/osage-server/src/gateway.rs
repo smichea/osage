@@ -27,7 +27,7 @@ use osage_proto::{
         ServerMessage, SessionIdentity, SourceOffer, Welcome, WorldDescriptor, client_message, server_message,
     },
 };
-use osage_region_link::{GatewayEnd, Member, Router, ToGateway, ToRegion};
+use osage_region_link::{Delivery, GatewayEnd, Member, Router, ToGateway, ToRegion};
 use tokio::{
     net::TcpListener,
     sync::mpsc::{Receiver, UnboundedReceiver, UnboundedSender},
@@ -53,7 +53,7 @@ pub(crate) struct Gateway {
     region: Sender<ToRegion>,
     /// Where the region's messages go: shared by the sessions, which open
     /// their routes, and the task that delivers ([`route`]).
-    router: Mutex<Router>,
+    router: Mutex<Router<Delivery>>,
     /// What the region said of its world when it was ready.
     schemas: SchemaBundle,
     tick_hz: u32,
@@ -114,7 +114,7 @@ impl Gateway {
         &self,
         transport: &'static str,
         incoming: Receiver<ClientMessage>,
-        out: UnboundedSender<ServerMessage>,
+        out: UnboundedSender<Delivery>,
         reader: JoinHandle<()>,
         mut writer: JoinHandle<()>,
     ) -> Result<()> {
@@ -133,7 +133,7 @@ impl Gateway {
         &self,
         transport: &'static str,
         mut incoming: Receiver<ClientMessage>,
-        out: UnboundedSender<ServerMessage>,
+        out: UnboundedSender<Delivery>,
     ) -> Result<()> {
         let hello = match timeout(HELLO_TIMEOUT, incoming.recv()).await? {
             Some(ClientMessage { message: Some(client_message::Message::Hello(hello)) }) => hello,
@@ -151,14 +151,16 @@ impl Gateway {
             Ok(admission) => admission,
             Err(Refusal(reason, detail)) => {
                 tracing::info!(session, ?reason, %detail, "session refused");
-                out.send(goodbye(reason, detail))?;
+                out.send(Delivery::Automatic(goodbye(reason, detail)))?;
                 return Ok(());
             }
         };
         let identity = admission.identity().clone();
 
-        out.send(self.welcome(session, &identity))?;
+        out.send(Delivery::Automatic(self.welcome(session, &identity)))?;
+        let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
+            snapshot_tick_floor,
             kind: identity.kind,
             role: hello.role(),
             persistent_identity: identity.level >= AssuranceLevel::A1,
@@ -166,7 +168,6 @@ impl Gateway {
             owner: identity.responsible.clone().unwrap_or_default(),
         };
         // The route first: the region may answer as soon as it hears of the session.
-        let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         self.router.lock().expect("router").open_with_snapshot_tick_floor(session, out.clone(), snapshot_tick_floor);
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");
@@ -194,7 +195,7 @@ impl Gateway {
 
     /// Issues a delegation to a human: for one agent (needs `run_agents`, A2
     /// by default) or for one device bridge (needs an account, A1).
-    fn delegate(&self, identity: &Identity, request: &ActionRequest, out: &UnboundedSender<ServerMessage>) {
+    fn delegate(&self, identity: &Identity, request: &ActionRequest, out: &UnboundedSender<Delivery>) {
         let mut result = ActionResult { request_id: request.request_id, ..Default::default() };
         let (role, prefix, allowed, requirement) = if request.action == DELEGATE_AGENT {
             let allowed = privileges(identity.level).iter().any(|p| p == "run_agents");
@@ -230,7 +231,8 @@ impl Gateway {
                 result.reason = requirement.to_owned();
             }
         }
-        let _ = out.send(ServerMessage { message: Some(server_message::Message::ActionResult(result)) });
+        let _ = out
+            .send(Delivery::Automatic(ServerMessage { message: Some(server_message::Message::ActionResult(result)) }));
     }
 
     fn welcome(&self, session: u64, identity: &Identity) -> ServerMessage {

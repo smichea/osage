@@ -13,6 +13,7 @@ use osage_proto::{
     WEBTRANSPORT_DISCOVERY_PATH,
     v0::{ClientMessage, ServerMessage},
 };
+use osage_region_link::Delivery;
 use prost::Message as _;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -42,7 +43,7 @@ async fn connection(mut stream: TcpStream, gateway: &Gateway) -> Result<()> {
     }
     let (mut sink, mut source) = accept_async(stream).await?.split();
     let (to_session, incoming) = mpsc::channel(INBOX);
-    let (out, mut outbox) = mpsc::unbounded_channel::<ServerMessage>();
+    let (out, mut outbox) = mpsc::unbounded_channel::<Delivery>();
     let reader = tokio::spawn(async move {
         while let Some(Ok(frame)) = source.next().await {
             let Message::Binary(bytes) = frame else { continue };
@@ -54,7 +55,7 @@ async fn connection(mut stream: TcpStream, gateway: &Gateway) -> Result<()> {
     });
     let writer = tokio::spawn(async move {
         while let Some(message) = outbox.recv().await {
-            if sink.send(Message::binary(message.encode_to_vec())).await.is_err() {
+            if sink.send(Message::binary(ServerMessage::from(message).encode_to_vec())).await.is_err() {
                 return;
             }
         }

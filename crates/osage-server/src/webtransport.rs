@@ -3,8 +3,9 @@
 
 //! WebTransport transport (ADR-0002 §3). The client opens one bidirectional
 //! stream that carries every reliable message, length-prefixed
-//! ([`osage_proto::framing`]); `StateDatagram`s travel as datagrams, cut to
-//! the datagram size, and the client's intents may too. Anything else
+//! ([`osage_proto::framing`]). Ordinary state travels as datagrams, cut to
+//! their size limit. A region can require stream delivery for addressed state.
+//! The client may send intents as datagrams. Anything else
 //! arriving in a datagram is dropped.
 
 use std::{sync::Arc, time::Duration};
@@ -14,6 +15,7 @@ use osage_proto::{
     framing::{FrameReader, frame},
     v0::{ClientMessage, EntityComponent, ServerMessage, StateDatagram, client_message, server_message},
 };
+use osage_region_link::Delivery;
 use prost::Message as _;
 use tokio::{
     sync::mpsc::{self, Sender, UnboundedReceiver},
@@ -132,9 +134,12 @@ async fn read(connection: Connection, mut stream: RecvStream, to_session: Sender
 }
 
 /// Carries the session's messages until every sender is gone.
-async fn write(connection: Connection, mut stream: SendStream, mut outbox: UnboundedReceiver<ServerMessage>) {
-    while let Some(mut message) = outbox.recv().await {
-        if let Some(server_message::Message::State(state)) = &message.message
+async fn write(connection: Connection, mut stream: SendStream, mut outbox: UnboundedReceiver<Delivery>) {
+    while let Some(delivery) = outbox.recv().await {
+        let automatic = matches!(delivery, Delivery::Automatic(_));
+        let mut message = ServerMessage::from(delivery);
+        if automatic
+            && let Some(server_message::Message::State(state)) = &message.message
             && let Some(max) = connection.max_datagram_size()
         {
             let (datagrams, too_large) = split_state(state, max);
