@@ -90,3 +90,20 @@ The local WS and S5/WT trials exceeded the 25 ms tick target at p99. The trials 
 
 
 A separate local WT spatial trial instrumented the pre-budget code with the identical cadence counter. Both players received 29.69 then 29.85 accepted transforms per visible passer-second. The 16,000 B/s scheduler yielded 7.49 then 7.28 on this cell. The historical trial ran after all four 16,000 B/s cells, used executable SHA-256 `7308671b598e2bd15323dd54f520da3626251a70e128d352f5b3abd6dc853135`, and produced receipt SHA-256 `213a4c5f1fba467eba5aa45a4f71a2236d2ae18ad138602d28ed341b7eb3684f`.
+
+## Thirty-two sessions with arrival headroom
+
+The region allowed 14,400 volatile protobuf bytes per simulation second. Two players plus an observer on S5 received at most 14,596 B/s at p95 across both transports and both phases. The larger cohort used 31 independent SDK player sessions and one observer, on release binary `3355956144fda06457e2b68eca5a48b301b0e73ccbe48218d2acc3ce89f40446` built from `2ec3d03`. The same 32 bidirectional quay patrols ran on the same manifest. The 31 players had distinct controlled actors, travelled on the mapped route and kept 65 replicated entities in the authority at each sampled tick.
+
+Each table row covers two 20-second phases. The bandwidth figure is the largest player's p95 across one-second receive windows. Region time is the p99 from the beginning to the end of a Bevy tick. Both columns give stationary / moving values.
+
+| Link | Transport | Worst player state p95 (B/s) | Region tick p99 (ms) |
+|---|---|---:|---:|
+| local | WS | 13,344 / 13,865 | 19.24 / 13.91 |
+| local | WT | 13,359 / 13,865 | 15.01 / 8.83 |
+| s5 | WS | 14,142 / 15,254 | 24.71 / 19.91 |
+| s5 | WT | 13,654 / 13,865 | 25.18 / 20.88 |
+
+All 248 player/phase/transport/profile measurements stayed within 16,000 B/s in this run. The scoped observer retained two global entities in each phase. Each player applied approximately 3.2–3.4 transform updates per visible passer per second. The S5 WebTransport stationary phase reached 25.175 ms at p99 against a 25 ms reference. The laptop shared CPU time with other builds. The reference uses four dedicated vCPUs and the full S3 population, including vehicles and animals. This run measures the populated quay corridor.
+
+Reproduce with the corridor runner above using `--players 31 --policy spatial`. The SHA-256 receipts are `65ec50f63c428e3c9c95cb458b3b026ddc43a1d677428a46289ce7b7f328512e` for local and `3b23c50bada15b8ca7661af46ea619e585b3c879adb9962447c2239015a3431c` for S5. The separate three-client S5 receipt is `93d9f331dab0e9eb1a5c540be764db77acade402c2bb67305ca756a63ebd00ae`.
