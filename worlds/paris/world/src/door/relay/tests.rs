@@ -69,7 +69,7 @@ fn independent_connections_carry_each_gateway_identity_and_return_to_its_origina
     let mut stalled = StdStream::connect(address(&origin.0.directory, &journal, "east").unwrap()).unwrap();
     stalled.write_all(&[0, 0]).unwrap();
     for session in [17, 18] {
-        origin.forward("east", BINDING, &action(session)).unwrap();
+        origin.forward("east", BINDING, &action(session), None).unwrap();
     }
     let pending = [await_value(|| owner.incoming()), await_value(|| owner.incoming())];
     assert_ne!(pending[0].action.session, pending[1].action.session);
@@ -111,17 +111,17 @@ fn oversized_requests_and_undrained_replies_bound_the_origin_queue() {
     let relay = Relay::bind(&journal, "solo").unwrap();
     let mut too_big = action(1);
     too_big.request.arguments = vec![0; MAX_FRAME + 1];
-    assert!(relay.forward("offline", BINDING, &too_big).is_err());
+    assert!(relay.forward("offline", BINDING, &too_big, None).is_err());
     for i in 0..CAPACITY {
-        relay.forward("offline", BINDING, &action(i as u64)).unwrap();
+        relay.forward("offline", BINDING, &action(i as u64), None).unwrap();
     }
-    assert!(relay.forward("offline", BINDING, &action(100)).is_err());
+    assert!(relay.forward("offline", BINDING, &action(100), None).is_err());
     for _ in 0..CAPACITY {
         let result = await_value(|| relay.completed());
         assert_eq!(result.result.request_id, 9);
         assert_eq!(result.result.status(), ActionStatus::Unknown);
     }
-    relay.forward("offline", BINDING, &action(100)).unwrap();
+    relay.forward("offline", BINDING, &action(100), None).unwrap();
     assert_eq!(await_value(|| relay.completed()).session, 100);
 }
 
@@ -131,7 +131,7 @@ fn the_origin_expires_a_request_while_the_owner_still_holds_its_reply() {
     let journal = folder.0.join("door");
     let origin = Relay::bind(&journal, "west").unwrap();
     let owner = Relay::bind(&journal, "east").unwrap();
-    origin.forward("east", BINDING, &action(17)).unwrap();
+    origin.forward("east", BINDING, &action(17), None).unwrap();
     let pending = await_value(|| owner.incoming());
     let (expired, _slot) = origin.0.completed.recv_timeout(DEADLINE + Duration::from_secs(3)).unwrap();
     assert_eq!(expired.session, 17);
@@ -153,4 +153,19 @@ fn a_directory_symlink_or_shared_permissions_cannot_host_the_private_relay() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(private_directory(&path, uid).is_err());
     assert!(directory.metadata().unwrap().is_dir());
+}
+
+#[test]
+fn independent_completion_reaches_only_its_own_sink_before_another_tick() {
+    let folder = Folder::new();
+    let journal = folder.0.join("door");
+    let relay = Relay::bind(&journal, "east").unwrap();
+    let (finished, replies) = bounded(1);
+    let sink: ActionReplySink = Arc::new(move |reply| finished.try_send(reply).unwrap());
+    relay.forward("east", BINDING, &action(81), Some(sink)).unwrap();
+    let incoming = await_value(|| relay.incoming());
+    incoming.reply.send(ActionResult { request_id: 9, result: vec![3, 1, 2], ..Default::default() });
+    let reply = replies.recv_timeout(DEADLINE).unwrap();
+    assert_eq!((reply.session, reply.result.request_id, reply.result.result), (81, 9, vec![3, 1, 2]));
+    assert!(relay.completed().is_none());
 }

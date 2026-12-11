@@ -21,7 +21,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 use osage_world_module_api::{
-    SessionKind, WorldAction, WorldActionReply,
+    ActionReplySink, SessionKind, WorldAction, WorldActionReply,
     osage_proto::v0::{ActionRequest, ActionResult, ActionStatus, Role},
 };
 use prost::Message;
@@ -145,6 +145,7 @@ struct Outbound {
     request_id: u64,
     deadline: Instant,
     permit: OwnedSemaphorePermit,
+    reply: Option<ActionReplySink>,
 }
 
 type Completion = (WorldActionReply, OwnedSemaphorePermit);
@@ -299,7 +300,13 @@ impl Relay {
         })))
     }
 
-    pub fn forward(&self, owner: &str, binding: Binding, action: &WorldAction) -> io::Result<()> {
+    pub fn forward(
+        &self,
+        owner: &str,
+        binding: Binding,
+        action: &WorldAction,
+        reply: Option<ActionReplySink>,
+    ) -> io::Result<()> {
         let permit = self.0.capacity.clone().try_acquire_owned().map_err(|_| io::Error::other("door relay is busy"))?;
         let item = Outbound {
             address: address(&self.0.directory, &self.0.journal, owner)?,
@@ -308,6 +315,7 @@ impl Relay {
             request_id: action.request.request_id,
             deadline: Instant::now() + DEADLINE,
             permit,
+            reply,
         };
         self.0.outgoing.try_send(item).map_err(|_| io::Error::other("door relay unavailable"))
     }
@@ -363,8 +371,13 @@ async fn forward_one(item: Outbound, uid: u32, answers: Sender<Completion>) {
             ..Default::default()
         },
     };
-    // The permit reserves this result's queue slot until the originating tick takes it.
-    let _ = answers.try_send((WorldActionReply { session: item.session, result }, item.permit));
+    let reply = WorldActionReply { session: item.session, result };
+    if let Some(send) = item.reply {
+        send(reply);
+    } else {
+        // The permit reserves a slot until the originating ECS tick drains it.
+        let _ = answers.try_send((reply, item.permit));
+    }
 }
 
 async fn receive_one(mut stream: UnixStream, uid: u32, deliver: Sender<Incoming>) -> io::Result<()> {

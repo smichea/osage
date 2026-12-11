@@ -11,7 +11,8 @@ use super::{
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, RecvTimeoutError, bounded};
 use osage_world_module_api::{
-    Discrete, Replicated, Schema, WorldAction, WorldActionReply, osage_proto::v0::ActionStatus,
+    ActionReplySink, Discrete, IndependentAction, Replicated, Schema, WorldAction, WorldActionReply,
+    osage_proto::v0::ActionStatus,
 };
 use std::{
     io,
@@ -67,18 +68,44 @@ impl RoutedDoor {
         Ok(Self { relay, binding, member, visible, published, stop, worker: Some(worker), finished })
     }
 
-    // The opaque transport correlation belongs to the ingress session, even
-    // when an authenticated writer uses the same operation sequence elsewhere.
-    fn submit(&self, action: &WorldAction) -> Result<(), (ActionStatus, &'static str)> {
-        authorize(action)?;
-        if action.request.target != self.binding.entity {
-            return Err((ActionStatus::Rejected, "unknown door"));
+    pub(super) fn independent_action(&self) -> IndependentAction {
+        let published = self.published.clone();
+        let relay = self.relay.clone();
+        let binding = self.binding;
+        IndependentAction {
+            name: SET,
+            submit: Box::new(move |action, reply| {
+                let result = published
+                    .try_read()
+                    .map_err(|_| (ActionStatus::Unknown, "door route is being refreshed"))
+                    .and_then(|latest| submit(&relay, binding, &latest, &action, Some(reply.clone())));
+                if let Err(reason) = result {
+                    reply(WorldActionReply {
+                        session: action.session,
+                        result: action_result(action.request.request_id, Err(reason)),
+                    });
+                }
+            }),
         }
-        let owner = self.visible.owner_region.as_deref().expect("shared owner");
-        self.relay
-            .forward(owner, self.binding, action)
-            .map_err(|_| (ActionStatus::Unknown, "door relay is unavailable or at capacity"))
     }
+}
+
+fn submit(
+    relay: &Relay,
+    mut binding: Binding,
+    state: &proto::DoorState,
+    action: &WorldAction,
+    reply: Option<ActionReplySink>,
+) -> Result<(), (ActionStatus, &'static str)> {
+    authorize(action)?;
+    if action.request.target != binding.entity {
+        return Err((ActionStatus::Rejected, "unknown door"));
+    }
+    let owner = state.owner_region.as_deref().expect("shared owner");
+    binding.epoch = state.owner_epoch.expect("shared epoch");
+    relay
+        .forward(owner, binding, action, reply)
+        .map_err(|_| (ActionStatus::Unknown, "door relay is unavailable or at capacity"))
 }
 
 struct ActiveMember(super::authority::Member);
@@ -111,6 +138,7 @@ fn run(
     published: &RwLock<proto::DoorState>,
     stop: &AtomicBool,
 ) {
+    let mut last_published = store.state();
     while !stop.load(Ordering::Acquire) {
         for _ in 0..DRAIN_LIMIT {
             if stop.load(Ordering::Acquire) {
@@ -139,9 +167,9 @@ fn run(
                     return;
                 }
                 let state = store.state();
-                let mut latest = published.write().expect("door state publication");
-                if *latest != state {
-                    *latest = state;
+                if last_published != state {
+                    *published.write().expect("door state publication") = state.clone();
+                    last_published = state;
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => (),
@@ -168,12 +196,11 @@ pub(super) fn handle(
     let snapshot =
         routed.published.try_read().ok().and_then(|latest| (*latest != routed.visible).then(|| latest.clone()));
     if let Some(state) = snapshot {
-        routed.binding.epoch = state.owner_epoch.expect("shared epoch");
         door.set(schema.id(types::DOOR).expect("door registered"), &state);
         routed.visible = state;
     }
     for action in requests.read().filter(|action| action.request.action == SET) {
-        if let Err(reason) = routed.submit(action) {
+        if let Err(reason) = submit(&routed.relay, routed.binding, &routed.visible, action, None) {
             replies.write(WorldActionReply {
                 session: action.session,
                 result: action_result(action.request.request_id, Err(reason)),

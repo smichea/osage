@@ -7,6 +7,7 @@
 //! ([`crate::world`]). Public worlds replicate to every session. A world
 //! may opt into per-session spatial interest and audiences.
 
+mod independent;
 mod spatial;
 mod state_budget;
 use crate::world::InterestAnchors;
@@ -72,7 +73,7 @@ pub fn app(
     let wait = if absolute { Duration::ZERO } else { tick };
     app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(wait)))
         .insert_resource(WorldActions(world.actions()))
-        .insert_resource(Inbox(link.from_gateway))
+        .insert_resource(Inbox { incoming: link.from_gateway, independent: None })
         .insert_resource(TracedComponent(traced))
         .insert_resource(schema)
         .insert_resource(Sessions { members: HashMap::new(), gateway: link.to_gateway, spatial })
@@ -84,9 +85,13 @@ pub fn app(
         .init_resource::<Tick>()
         .insert_resource(Keyframe(u64::from(tick_hz.max(1))))
         // Startup systems may have to recover durable world objects before clients can join.
-        .add_systems(PostStartup, move |sessions: Res<Sessions>| {
-            let _ = sessions.gateway.send(ready.clone());
-        })
+        .add_systems(
+            PostStartup,
+            (independent::install, move |sessions: Res<Sessions>| {
+                let _ = sessions.gateway.send(ready.clone());
+            })
+                .chain(),
+        )
         .add_message::<Joined>()
         .add_message::<Left>()
         .add_message::<IntentReceived>()
@@ -118,7 +123,10 @@ fn send_action_replies(sessions: Res<Sessions>, mut replies: MessageReader<World
 }
 
 #[derive(Resource)]
-struct Inbox(crossbeam_channel::Receiver<ToRegion>);
+struct Inbox {
+    incoming: crossbeam_channel::Receiver<ToRegion>,
+    independent: Option<independent::Ingress>,
+}
 
 /// The sessions the region has taken in, and the way to them: the gateway.
 #[derive(Resource)]
@@ -179,6 +187,17 @@ fn kind(kind: Kind) -> SessionKind {
         Kind::Human => SessionKind::Human,
         Kind::Agent => SessionKind::Agent,
         Kind::Bridge => SessionKind::Bridge,
+    }
+}
+
+fn world_action(session: u64, member: &Member, request: ActionRequest) -> WorldAction {
+    WorldAction {
+        session,
+        kind: kind(member.kind),
+        role: member.role,
+        principal: member.controller.per_world_id.clone(),
+        persistent_identity: member.persistent_identity,
+        request,
     }
 }
 
@@ -244,7 +263,7 @@ fn receive(
     (mut joined, mut left, mut intents): (MessageWriter<Joined>, MessageWriter<Left>, MessageWriter<IntentReceived>),
 ) {
     tick.0 += 1;
-    for input in inbox.0.try_iter() {
+    for input in inbox.incoming.try_iter() {
         match input {
             ToRegion::Join { session, member } => {
                 joined.write(Joined {
@@ -254,6 +273,9 @@ fn receive(
                     controller: member.controller.clone(),
                 });
                 sessions.join(session, member);
+                if let Some(ingress) = &inbox.independent {
+                    ingress.joined(session);
+                }
                 if sessions.spatial.is_some() {
                     continue;
                 }
@@ -316,14 +338,7 @@ fn receive(
                     if world_actions.0.contains(&request.action.as_str()) =>
                 {
                     if let Some(member) = sessions.members.get(&session) {
-                        actions.write(WorldAction {
-                            session,
-                            kind: kind(member.kind),
-                            role: member.role,
-                            principal: member.controller.per_world_id.clone(),
-                            persistent_identity: member.persistent_identity,
-                            request,
-                        });
+                        actions.write(world_action(session, member, request));
                     }
                 }
                 client_message::Message::ActionRequest(request) => {

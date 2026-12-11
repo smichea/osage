@@ -312,7 +312,23 @@ pub struct WorldAction {
     pub request: osage_proto::v0::ActionRequest,
 }
 
-/// A world's reply, routed to the originating session after the world tick.
+/// A bounded, nonblocking submission to a world worker whose authority is independent
+/// of simulation time. Install this resource during startup to accept the named action
+/// from admitted sessions while the region tick is waiting. The worker must check the
+/// live authority at commit and return the result to the original session.
+#[derive(Resource)]
+pub struct IndependentAction {
+    pub name: &'static str,
+    pub submit: Box<ActionSubmission>,
+}
+
+/// Accept an authenticated request without waiting for the action to complete.
+pub type ActionSubmission = dyn Fn(WorldAction, &ActionReplySink) + Send + Sync;
+
+/// A nonblocking route back to the ingress gateway. Retain only for an in-flight action.
+pub type ActionReplySink = std::sync::Arc<dyn Fn(WorldActionReply) + Send + Sync>;
+
+/// A world's reply, routed to the originating session.
 #[derive(Message)]
 pub struct WorldActionReply {
     pub session: u64,

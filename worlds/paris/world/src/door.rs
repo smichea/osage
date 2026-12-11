@@ -436,12 +436,22 @@ fn persistence_error(error: io::Error) -> (ActionStatus, &'static str) {
 #[derive(Component)]
 struct Door;
 
-fn spawn(mut commands: Commands, mut store: ResMut<DoorStore>, schema: Res<Schema>, mut ids: ResMut<EntityIds>) {
+fn spawn(
+    mut commands: Commands,
+    mut store: ResMut<DoorStore>,
+    schema: Res<Schema>,
+    mut ids: ResMut<EntityIds>,
+    #[cfg(target_os = "linux")] walker: Option<Res<crate::handoff::WalkerCoordinator>>,
+) {
     let door_type = schema.id(types::DOOR).expect("door registered");
     let entity = store.entity(&mut ids).expect("cannot publish durable visit door");
     #[cfg(target_os = "linux")]
     if store.relay.is_some() {
-        commands.insert_resource(routing::RoutedDoor::start(store.clone(), entity).expect("cannot start routed door"));
+        let routed = routing::RoutedDoor::start(store.clone(), entity).expect("cannot start routed door");
+        if walker.is_some() {
+            commands.insert_resource(routed.independent_action());
+        }
+        commands.insert_resource(routed);
     }
     commands.spawn((
         Door,

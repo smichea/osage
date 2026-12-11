@@ -27,17 +27,21 @@ Keep admission, movement and the public connection in the player's home region. 
 
 The player's region takes the role, kind and persistent principal from its admitted session. Its current door snapshot supplies the destination and delivery epoch. A private Unix connection carries the operation, including its original argument bytes, request ID, target and binding to the manifest and ledger namespace. The destination validates this binding and checks its durable ownership under the same transaction lock as the edit. A journal worker publishes the resulting state to the region tick. The ingress associates the returned receipt with its own session.
 
+When the same region enables both walker handoff and the routed door, a dispatcher on the region side of its normal gateway link accepts `paris.door.set/1` from players already admitted by the ECS. It submits to the bounded door relay and returns the receipt directly to that session. The worker’s last published owner and epoch select the route, and the destination verifies them inside its door transaction. Other actions, joins, departures and walker inputs remain ordered in the tick inbox. The ECS acknowledges admission before the dispatcher submits an operation. A departure removes that session and its waiting requests, even if the ECS processes the admission later. Each session submits one operation at a time. A second session can use the door while the first awaits its receipt. The dispatcher never synthesizes a tick, pose or public component update.
+
 # Invariants
 
 A forwarded action creates no player or session on the destination. An ownership change during delivery cannot authorize a stale mutation. Replaying a committed operation at the current owner recovers its historical receipt. Walking can advance during a stalled journal transaction.
 
 # Cost
 
-Each forwarded operation opens one local connection. Each region allows 16 outstanding exchanges per direction and caps each frame at 64 KiB. An exchange has a five-second deadline. The tick reads the worker's last published door snapshot.
+Each forwarded operation opens one local connection. Each region allows 16 outstanding exchanges per direction and caps each frame at 64 KiB. An exchange has a five-second deadline. The dispatcher's pre-admission and per-session backlog holds up to 16 additional requests of at most 64 KiB each per region, for up to five seconds before submission. The tick reads the worker's last published door snapshot.
 
 # Failure modes
 
 An interrupted exchange can leave the outcome unknown to the player. Keep the original operation and its observed epoch for an exact retry. The Linux peers run under the same trusted Unix user, share the journal and see the same private socket directory. If a peer dies, the other region still serves its local players. If the journal worker exits, the region withdraws its ready acknowledgement. A short wait for the transaction lock lets normal concurrent readers finish; prolonged contention returns a retryable result.
+
+If the walker transaction holder is suspended, the other region can still commit or replay its independently owned door and return the durable revision on an existing socket. The replicated door component and walker poses catch up once the tick resumes. This does not keep a suspended process’s sockets serving, make an unavailable door owner writable, or advance a local resident's simulation during the blocked tick.
 
 # Alternatives
 
