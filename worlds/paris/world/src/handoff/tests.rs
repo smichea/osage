@@ -133,12 +133,7 @@ fn decisions_replay_read_only_across_an_aba_and_ignore_an_interrupted_archive_su
     assert_eq!(op.home_session, Some(5));
 }
 
-#[test]
-fn a_v1_inflight_lot_keeps_its_original_home_session_and_epoch_on_upgrade() {
-    let mut site = Site::new();
-    WalkerCoordinator::request(site.path.clone(), "A", "B", 88, "legacy", 21).unwrap();
-    site.stage(&site.b, 1);
-    assert_eq!(WalkerCoordinator::commit(site.path.clone(), 23).unwrap(), 2);
+fn legacy_record(site: &Site) -> Value {
     let mut old: Value = serde_json::from_slice(&fs::read(&site.path).unwrap()).unwrap();
     old["context"]["format"] = json!("osage-paris-walker-handoff/1");
     old.as_object_mut().unwrap().remove("history_bytes");
@@ -148,6 +143,17 @@ fn a_v1_inflight_lot_keeps_its_original_home_session_and_epoch_on_upgrade() {
     obj.remove("source_epoch");
     let session = obj.remove("home_session").unwrap();
     obj.insert("source_session".into(), session);
+    old
+}
+
+#[test]
+fn a_v1_inflight_lot_keeps_its_original_home_session_and_epoch_on_upgrade() {
+    let mut site = Site::new();
+    WalkerCoordinator::request(site.path.clone(), "A", "B", 88, "legacy", 21).unwrap();
+    site.stage(&site.b, 1);
+    assert_eq!(WalkerCoordinator::commit(site.path.clone(), 23).unwrap(), 2);
+    let mut old = legacy_record(&site);
+    let obj = old["operation"].as_object_mut().unwrap();
     obj.insert("batch".into(), json!({"tick":23,"base_tick":22,"base_applied":18,"inputs":[]}));
     fs::write(&site.path, serde_json::to_vec(&old).unwrap()).unwrap();
     let legacy_bytes = fs::read(&site.path).unwrap();
@@ -268,4 +274,54 @@ fn owner_at_requires_completed_actor_ticks_on_each_side_of_an_aba() {
     assert_ne!(altered.as_bytes(), prefix);
     fs::write(&history, altered).unwrap();
     assert!(owner(19).is_err(), "a forged epoch in a complete-length prefix is not an ownership chain");
+}
+
+#[test]
+fn a_delayed_v1_cut_preserves_its_unexecuted_ticks_and_both_receipt_keys_in_the_archive() {
+    let site = Site::new();
+    let path = || site.path.clone();
+    WalkerCoordinator::request(path(), "A", "B", 81, "legacy", 21).unwrap();
+    site.stage(&site.b, 1);
+    site.confirm(27);
+    let mut old = legacy_record(&site);
+    old["operation"]["first_target_tick"] = json!(26);
+    fs::write(&site.path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+    let verify = || {
+        let who = |t| WalkerCoordinator::owner_at(path(), 81, t);
+        assert_eq!(who(21).unwrap()["epoch"], 1);
+        assert_eq!(who(22).unwrap()["owner"], "A");
+        for t in 23..26 {
+            assert_eq!(who(t).unwrap_err().kind(), io::ErrorKind::NotFound);
+        }
+        assert_eq!(who(26).unwrap()["owner"], "B");
+        assert_eq!(who(27).unwrap()["epoch"], 2);
+        WalkerCoordinator::request(path(), "A", "B", 81, "legacy", 21).unwrap();
+        assert_eq!(WalkerCoordinator::commit(path(), 26).unwrap(), 2);
+        assert!(WalkerCoordinator::commit(path(), 23).is_err());
+    };
+    verify();
+    // Run the production cold format upgrade. Keep the original synthetic
+    // memberships for this journal-only test of subsequent admin commands.
+    site.a.lease.unlock().unwrap();
+    site.b.lease.unlock().unwrap();
+    let _observer =
+        WalkerCoordinator::open(path(), "observer".into(), [123; 32], site.dir.join("ledger"), site.dir.join("clock"))
+            .unwrap();
+    site.a.lease.try_lock().unwrap();
+    site.b.lease.try_lock().unwrap();
+    WalkerCoordinator::request_at_epoch(path(), "B", "A", 81, "legacy", 28, 2).unwrap();
+    let journal = fs::read(path()).unwrap();
+    let sidecar = history_path(&site.a.file);
+    let before = fs::read(&sidecar).unwrap();
+    verify();
+    assert_eq!(fs::read(path()).unwrap(), journal);
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+
+    site.stage(&site.a, 2);
+    WalkerCoordinator::commit_at_epoch(path(), 30, 2).unwrap();
+    site.confirm(30);
+    WalkerCoordinator::request_at_epoch(path(), "A", "B", 81, "legacy", 31, 3).unwrap();
+    verify();
+    assert_eq!(WalkerCoordinator::owner_at(path(), 81, 30).unwrap()["epoch"], 3);
 }

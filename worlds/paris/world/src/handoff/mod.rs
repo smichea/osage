@@ -266,6 +266,22 @@ struct Receipt {
     first_target_tick: u64,
 }
 
+impl Receipt {
+    fn valid_cut(&self) -> bool {
+        self.key.capture_tick.checked_add(2).is_some_and(|successor| {
+            self.first_target_tick == successor
+                // The original single-transfer v1 protocol could leave its
+                // source frozen at capture+1 before starting the destination.
+                || (self.source_epoch == 1 && self.first_target_tick > successor)
+        })
+    }
+
+    fn paused_at(&self, tick: u64) -> bool {
+        // visit_receipts validated capture+2 before handing this receipt to a reader.
+        tick > self.key.capture_tick + 1 && tick < self.first_target_tick
+    }
+}
+
 fn history_path(file: &JournalFile) -> PathBuf {
     let mut path = file.path().as_os_str().to_owned();
     path.push(".decisions");
@@ -318,7 +334,7 @@ fn visit_receipts(file: &JournalFile, bytes: u64, op: &Operation, mut visit: imp
                 || &receipt.key.source != source
                 || &receipt.key.target != target
                 || receipt.key.capture_tick <= previous_cut
-                || receipt.key.capture_tick.checked_add(2) != Some(receipt.first_target_tick)
+                || !receipt.valid_cut()
             {
                 return Err(invalid("archived walker receipt conflicts with the ownership history"));
             }
@@ -334,10 +350,15 @@ fn visit_receipts(file: &JournalFile, bytes: u64, op: &Operation, mut visit: imp
     Ok(())
 }
 
-fn historical(file: &JournalFile, bytes: u64, op: &Operation, first_target_tick: u64) -> io::Result<Receipt> {
+fn historical(
+    file: &JournalFile,
+    bytes: u64,
+    op: &Operation,
+    matches: impl Fn(&Receipt) -> bool,
+) -> io::Result<Receipt> {
     let mut found = None;
     visit_receipts(file, bytes, op, |r| {
-        if r.first_target_tick == first_target_tick {
+        if matches(&r) {
             found = Some(r);
         }
     })?;
@@ -472,7 +493,7 @@ impl WalkerCoordinator {
                 let (original, source_epoch) = if key.capture_tick == op.capture_tick {
                     (op.key(), op.source_epoch)
                 } else {
-                    let receipt = historical(&file, r.history_bytes, op, key.capture_tick + 2)?;
+                    let receipt = historical(&file, r.history_bytes, op, |r| r.key.capture_tick == key.capture_tick)?;
                     (receipt.key, receipt.source_epoch)
                 };
                 if key != original {
@@ -572,7 +593,7 @@ impl WalkerCoordinator {
         let mut r = read(&file)?;
         let op = r.operation.as_mut().ok_or_else(|| invalid("no walker transfer request"))?;
         if first_target_tick < op.capture_tick + 2 {
-            let receipt = historical(&file, r.history_bytes, op, first_target_tick)?;
+            let receipt = historical(&file, r.history_bytes, op, |r| r.first_target_tick == first_target_tick)?;
             expect_epoch(expected, receipt.source_epoch, true)?;
             file.sync_directory()?;
             return Ok(receipt.source_epoch + 1);
@@ -653,18 +674,20 @@ impl WalkerCoordinator {
         }
 
         let mut first_capture = op.capture_tick;
+        let mut paused = false;
         let mut owner = op.home.clone();
         let mut epoch = 1;
         visit_receipts(&file, rec.history_bytes, op, |receipt| {
             if receipt.source_epoch == 1 {
                 first_capture = receipt.key.capture_tick;
             }
+            paused |= receipt.paused_at(tick);
             if receipt.first_target_tick <= tick {
                 owner = receipt.key.target;
                 epoch = receipt.source_epoch + 1;
             }
         })?;
-        if tick < first_capture || (op.source_epoch == 1 && op.captured.is_none()) {
+        if paused || tick < first_capture || (op.source_epoch == 1 && op.captured.is_none()) {
             return Err(unknown_tick());
         }
         if let Some(first) = op.first_target_tick {
