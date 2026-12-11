@@ -75,6 +75,32 @@ def regions(driver,tmp):
     raise RuntimeError('failed to identify both children of the SDK trial')
 
 
+def holder_evidence(pid, sidecar, expected_inode):
+    # Btrfs may report a different minor number for a subvolume in stat than in
+    # /proc/locks. Identify the file both by matching stat on the open FD, and by
+    # the kernel device + inode shown for that exact FD in fdinfo.
+    held_fd=None
+    for fd in (Path('/proc')/str(pid)/'fd').iterdir():
+        try:
+            fd_stat=fd.stat()
+            if os.readlink(fd)!=str(sidecar) or (fd_stat.st_dev,fd_stat.st_ino)!=(sidecar.stat().st_dev,expected_inode):
+                continue
+            lines=read_proc(pid,'fdinfo/'+fd.name).splitlines()
+        except FileNotFoundError: continue
+        for line in lines:
+            parts=line.split()
+            if len(parts)==9 and parts[0]=='lock:' and parts[2:6]==['FLOCK','ADVISORY','WRITE',str(pid)]:
+                major,minor,inode=parts[6].split(':')
+                if int(inode)!=expected_inode: raise AssertionError('kernel and stat inodes differ')
+                kernel_key=(int(major,16),int(minor,16),int(inode))
+                held_fd=fd.name
+    if held_fd is None: raise AssertionError('no matching A flock in the stopped process fdinfo')
+    locks=proc_locks(kernel_key)
+    if not any(l['pid']==pid and not l['waiter'] for l in locks):
+        raise AssertionError(f'stopped A is not the kernel holder: {locks}')
+    return held_fd,kernel_key,locks
+
+
 def stopped_holder(driver,pid,pidfd,bpid,journal,sidecar,key,out,server):
     deadline=time.monotonic()+40
     arm=out/f'arm-{pid}'
@@ -106,28 +132,7 @@ def stopped_holder(driver,pid,pidfd,bpid,journal,sidecar,key,out,server):
             checked=read_json(journal)
             op=checked['operation']
             if not op or op['target']!='A' or op['first_target_tick'] is None: continue
-            # Btrfs may report a different minor number for a subvolume in stat than in
-            # /proc/locks. Identify the file both by matching stat on the open FD, and by
-            # the kernel device + inode shown for that exact FD in fdinfo.
-            held_fd=None
-            for fd in (Path('/proc')/str(pid)/'fd').iterdir():
-                try:
-                    fd_stat=fd.stat()
-                    if os.readlink(fd)!=str(sidecar) or (fd_stat.st_dev,fd_stat.st_ino)!=(sidecar.stat().st_dev,key[2]):
-                        continue
-                    lines=read_proc(pid,'fdinfo/'+fd.name).splitlines()
-                except FileNotFoundError: continue
-                for line in lines:
-                    parts=line.split()
-                    if len(parts)==9 and parts[0]=='lock:' and parts[2:6]==['FLOCK','ADVISORY','WRITE',str(pid)]:
-                        major,minor,inode=parts[6].split(':')
-                        if int(inode)!=key[2]: raise AssertionError('kernel and stat inodes differ')
-                        kernel_key=(int(major,16),int(minor,16),int(inode))
-                        held_fd=fd.name
-            if held_fd is None: raise AssertionError('no matching A flock in the stopped process fdinfo')
-            locks=proc_locks(kernel_key)
-            if not any(l['pid']==pid and not l['waiter'] for l in locks):
-                raise AssertionError(f'stopped A is not the kernel holder: {locks}')
+            held_fd,kernel_key,locks=holder_evidence(pid,sidecar,key[2])
             # The ordinary driver releases ticks, then waits for their public SDK images.
             # Only retain a stop for which B also tries to acquire the same transaction.
             end=time.monotonic()+.12

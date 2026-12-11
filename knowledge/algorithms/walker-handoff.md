@@ -10,7 +10,7 @@ sources:
   - id: q16
     title: Two regions with a single writer per object
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T07:52:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T13:28:30Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -48,6 +48,8 @@ A single process can exercise checkpoint decoding and queue resumption using a m
 Two live regions and a single-region SDK control compare poses and acknowledgements through the transition. The destination already hosts a locally controlled walker. [Repeated physical crossings](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_round_trips.rs) compare each input and pose while the same actor changes sides. A second [SDK test](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_return_crash.rs) kills the non-home region before and after the return decision. On Linux, the one-way trial suspends the destination after the first input batch reaches the source journal. [SDK trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_handoff.rs)
 
 The operator can append `--try` to `walker-transfer-status JOURNAL` and `walker-owner-at JOURNAL ACTOR TICK`. If another process holds the transaction lock, the command returns `{"transaction":"busy"}` without reading or certifying any journal state. If it acquires the lock, it performs the same consistent query as the ordinary command, including its errors for an absent actor or an unconfirmed tick. This bounds waiting for transaction ownership. Filesystem access and ordinary process scheduling still take time. The [stopped-holder oracle](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/stopped-walker-lock.md) verifies the PID, inode, waiting processes and both CLI modes. Across two local runs the pair of nonblocking CLI processes returned in 5.6–5.8 ms and 18.4–18.6 ms respectively, including process startup. B still waited for the stopped writer before executing the next walker tick.
+
+An [independent-service trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/independent-walker-service.md) compares two versions on the same stopped-owner handoff. While B waits for the walker transaction, its already admitted visitors can commit and retry an independently routed door mutation and obtain the original durable receipt. The replicated door catches up when B finishes its tick. The oracle compares every recovered traveller and resident pose with separate single-region references and retains the frozen walker checkpoint.
 
 # Reuse
 

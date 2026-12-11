@@ -54,6 +54,16 @@ impl Trial {
     }
 
     async fn start(&self, name: Option<&str>, principal: &str) -> (Region, Peer) {
+        let (region, peer, _) = self.start_with(name, principal, |_| {}).await;
+        (region, peer)
+    }
+
+    async fn start_with(
+        &self,
+        name: Option<&str>,
+        principal: &str,
+        configure: impl FnOnce(&mut Command),
+    ) -> (Region, Peer, std::net::SocketAddr) {
         let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let mut cmd = visit(&self.manifest);
         cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
@@ -64,9 +74,10 @@ impl Trial {
         if let Some(region) = name {
             cmd.args(["--visit-walker-region", region, "--visit-walker-store"]).arg(&self.record);
         }
+        configure(&mut cmd);
         let mut process = Region(cmd.stdout(Stdio::null()).spawn().unwrap());
         let peer = Peer::connect(&mut process, address, Role::Player, principal).await;
-        (process, peer)
+        (process, peer, address)
     }
 
     fn release(&mut self) {
@@ -371,3 +382,7 @@ mod contact_trial;
 
 #[path = "tag_regional.rs"]
 mod regional_tag;
+
+#[cfg(target_os = "linux")]
+#[path = "walker_independent_service.rs"]
+mod independent_service;
