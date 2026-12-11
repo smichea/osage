@@ -38,6 +38,11 @@ fn assert_one_begin(state: &proto::ContactState, tick: u64, solver: &str) {
     let event = &state.events[0];
     assert_eq!((event.kind.as_str(), event.tick, event.substep), ("begin", tick, 2));
     assert_eq!(event.solver, solver);
+    assert_eq!(event.solver_epoch, 1);
+    let regions = if solver == "R" { ["R", "R"] } else { ["A", "B"] };
+    assert_eq!(event.sample_regions, regions);
+    assert_eq!(event.sample_generations, [1, 1]);
+    assert_eq!(event.body_epochs, [1, 1]);
     assert!(!event.event_id.is_empty() && !event.episode_id.is_empty());
     assert_eq!(event.revisions, [1, 1]);
     assert_eq!(state.revisions, [1, 1]);

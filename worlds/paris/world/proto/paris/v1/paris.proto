@@ -117,7 +117,11 @@ message ContactEvent {
   uint32 substep = 5; // 1 or 2 in a fixed Paris region tick
   repeated uint64 revisions = 6; // Low-ID participant first
   string solver = 7;
-  uint64 solver_generation = 8;
+  uint64 solver_generation = 8; // Deciding process incarnation
+  uint64 solver_epoch = 9; // Ownership epoch of the smaller actor at commit
+  repeated string sample_regions = 10; // Region that observed each body, low-ID participant first
+  repeated uint64 sample_generations = 11; // Observing process incarnations in the same order
+  repeated uint64 body_epochs = 12; // Ownership epochs at the observed substep
 }
 
 // Reliable world component shared by the participating regions.

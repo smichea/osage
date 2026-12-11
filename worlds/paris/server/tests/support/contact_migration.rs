@@ -74,6 +74,10 @@ async fn a_live_episode_ends_once_on_the_new_owner_of_its_lower_id() {
         let end = &split.events[1];
         assert_eq!((end.kind.as_str(), end.tick, end.substep), ("end", first + 1, 1));
         assert_eq!(end.solver, "B");
+        assert_eq!(end.solver_epoch, 2);
+        assert_eq!(end.sample_regions, ["B", "B"]);
+        assert_eq!(end.sample_generations, [1, 1]);
+        assert_eq!(end.body_epochs, [2, 1]);
         assert!(end.solver_generation > 0);
         assert_eq!(end.episode_id, begin.episode_id);
         assert_ne!(end.event_id, begin.event_id);

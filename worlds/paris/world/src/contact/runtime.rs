@@ -225,6 +225,10 @@ fn projection(view: ContactView) -> proto::ContactState {
                 revisions: e.revisions.to_vec(),
                 solver: e.solver,
                 solver_generation: e.solver_generation,
+                solver_epoch: e.solver_epoch,
+                sample_regions: e.owners.to_vec(),
+                sample_generations: e.generations.to_vec(),
+                body_epochs: e.body_epochs.to_vec(),
             })
             .collect(),
     }
