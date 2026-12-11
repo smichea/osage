@@ -106,6 +106,9 @@ async fn session_run(
         let mut enters = 0;
         let mut leaves = 0;
         let mut states = 0;
+        let mut volatile_windows = vec![0usize; phase.as_secs() as usize];
+        let mut control_bytes = 0;
+        let phase_begin = end - phase;
         let mut min_entities = world.entities().count();
         let mut max_entities = min_entities;
         let datagrams = rx.datagrams();
@@ -132,7 +135,14 @@ async fn session_run(
                 }
                 frame = rx.next_message() => {
                     let frame=frame.context("session closed")??;
-                    bytes_down+=frame.encoded_len();
+                    let size = frame.encoded_len();
+                    bytes_down += size;
+                    if matches!(frame.message, Some(server_message::Message::State(_))) {
+                        let second = Instant::now().saturating_duration_since(phase_begin).as_secs() as usize;
+                        if let Some(window) = volatile_windows.get_mut(second) { *window += size; }
+                    } else {
+                        control_bytes += size;
+                    }
                     match frame.message {
                         Some(server_message::Message::EntityEnter(_)) => enters+=1,
                         Some(server_message::Message::EntityLeave(_)) => leaves+=1,
@@ -161,7 +171,11 @@ async fn session_run(
                 "walker did not move: {origin:?} -> {at:?}"
             );
         }
+        let mut ranked = volatile_windows.clone();
+        ranked.sort_unstable();
+        let volatile_p95 = ranked[(95 * ranked.len()).div_ceil(100) - 1];
         rows.push(json!({"phase":name,"down_bytes":bytes_down,"up_bytes":bytes_up,
+            "state_bytes_by_second":volatile_windows,"state_p95_Bps":volatile_p95,"control_bytes":control_bytes,
             "down_Bps":bytes_down as f64/phase.as_secs_f64(),"up_Bps":bytes_up as f64/phase.as_secs_f64(),
             "min_entities":min_entities,"max_entities":max_entities,"end_entities":world.entities().count(),
             "passers_at_end":world.entities().filter(|&e|world.get::<proto::Walker>(e,types::WALKER).is_some_and(|w|w.passer_by)).count(),

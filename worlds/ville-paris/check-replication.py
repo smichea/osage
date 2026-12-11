@@ -77,6 +77,7 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, logfi
         NETWORK["netem"]()
     else:
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    load_before = os.getloadavg()
     with logfile.open("w") as log:
         result = subprocess.run([binary, manifest, route, policy, transport, str(seconds)],
             env=dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1"),
@@ -96,7 +97,8 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, logfi
                 raise ValueError(f"Public session lacks a member in {logfile}")
             if policy == "spatial" and session["role"] == "Observer" and phase["max_entities"] != 2:
                 raise ValueError(f"Unanchored observer saw a nearby walker in {logfile}")
-    return dict(row, profile=profile, outboxes=outboxes, qdiscs=NETWORK["qdiscs"]())
+    return dict(row, profile=profile, outboxes=outboxes, qdiscs=NETWORK["qdiscs"](),
+                loadavg_before=load_before, loadavg_after=os.getloadavg(), logical_cpus=len(os.sched_getaffinity(0)))
 
 
 def main():
