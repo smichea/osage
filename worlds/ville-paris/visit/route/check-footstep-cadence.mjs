@@ -46,38 +46,43 @@ for(let i=0;i<140;i++) {
 assert.deepEqual(ids,[1,2]);
 assert.ok(Math.abs(cadence.metres-(96*1.4*stepTime-1.5))<1e-9);
 
-// Exercise the real page-side worker bridge. An actor switch, new session or
-// hide/mute epoch invalidates a notification that was already queued in the browser.
+// The worklet port is granted only to the matching worker session. A cached
+// worker without direct audio can still move and never receives a transferred port.
 const workers=[];
 globalThis.Worker=class {
-  constructor(){workers.push(this);}
-  postMessage(){}
+  constructor(){this.messages=[];workers.push(this);}
+  postMessage(message,transfer=[]){this.messages.push(structuredClone(message,{transfer}));}
   terminate(){}
   emit(type,data){this.onmessage({data:{type,data}});}
 };
-const held=new AbortController(),heard=[];
-const thread=walkThread(held.signal,(id,speed)=>heard.push([id,speed]));
-const open=()=>thread.open('ws://example.invalid',{},{}).catch(()=>{});
+const held=new AbortController(), thread=walkThread(held.signal);
+const open=()=>thread.open('ws://example.invalid',{},{});
+const welcome={independentComponents:[],suffixComponents:[]};
 const first=open();
-thread.grant(8n);
-thread.footsteps(1);
-const event={actor:8n,id:1,generation:1,speed:0.6};
-workers[0].emit('footstep',event);
-thread.footsteps(undefined);
-workers[0].emit('footstep',{...event,id:2});
-thread.footsteps(3);
-thread.grant(9n);
-workers[0].emit('footstep',{...event,generation:3});
-workers[0].emit('footstep',{...event,actor:9n,generation:3});
-workers[0].emit('closed');
+workers[0].emit('welcome',{welcome,footstepPort:true});
 await first;
+assert(thread.supportsFootsteps);
+const pair=new MessageChannel();
+thread.grant(8n);
+thread.footsteps(2,()=>pair.port2);
+const {data:binding}=workers[0].messages.at(-1);
+assert.equal(binding.generation,2);
+assert.equal(binding.actor,8n);
+const struck=new Promise(resolve=>{pair.port1.onmessage=e=>resolve(e.data);});
+binding.port.postMessage({generation:2,id:1});
+assert.deepEqual(await struck,{generation:2,id:1});
+binding.port.close();pair.port1.close();
+thread.grant(undefined);
+thread.footsteps(3,()=>assert.fail('no port on revocation'));
+assert.equal(workers[0].messages.at(-1).data,undefined);
+workers[0].emit('closed');
 const second=open();
-thread.grant(9n);
-thread.footsteps(4);
-workers[0].emit('footstep',{...event,actor:9n,generation:4});
-workers[1].emit('footstep',{...event,actor:9n,generation:3});
-workers[1].emit('footstep',{...event,actor:9n,generation:4});
-held.abort();
+workers[1].emit('welcome',{welcome});
 await second;
-assert.deepEqual(heard,[[1,.6],[1,.6],[1,.6]]);
-console.log('Grounded distance, stop/resume, physical speed, ACK replay, full queue and obsolete worker notifications passed.');
+workers[0].emit('welcome',{welcome,footstepPort:true});
+assert.equal(thread.supportsFootsteps,false);
+thread.grant(10n);
+thread.footsteps(4,()=>assert.fail('no port for an older worker'));
+assert(!workers[1].messages.some(m=>m.type==='footstepPort'));
+held.abort();
+console.log('Grounded distance, stop/resume, physical speed, ACK replay, transfer to the granted worker and legacy fallback passed.');

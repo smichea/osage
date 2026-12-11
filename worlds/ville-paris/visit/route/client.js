@@ -42,7 +42,7 @@ async function start() {
     cadence.reset();
     audio?.reset();
     ++soundGeneration;
-    thread?.footsteps(audible() ? soundGeneration : undefined);
+    thread?.footsteps(soundGeneration,audible() ? g=>audio.workerPort(g) : undefined);
   }
   function strike(id,speed) { if(id && audible()) audio.strike(id,speed); }
   function stepSound(before,after,moving) {
@@ -110,7 +110,7 @@ async function start() {
     const {openContent, joinVisit} = await import('./shared.js');
     if (query.get('walk-worker')==='1') {
       const {walkThread}=await import('./walk-thread.js');
-      thread=walkThread(signal,strike);
+      thread=walkThread(signal);
     }
     visitSession = joinVisit(gateway.href, transport, token, update => {
       if (update.doorAvailable!==undefined) button.hidden=!update.doorAvailable;
@@ -364,7 +364,8 @@ async function start() {
   import('/sound/footsteps.js').then(({createFootstepAudio})=>{
     if(signal.aborted) return;
     createAudio=createFootstepAudio;
-    soundButton.disabled=false;
+    soundButton.disabled=Boolean(thread && !thread.supportsFootsteps);
+    if(soundButton.disabled) soundButton.title='Mettez à jour le module de marche pour activer le son.';
   }).catch(()=>{soundButton.title='Son des pas indisponible sur cette visite.';});
   let walkTimer, simTime, remainder;
   const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
@@ -402,13 +403,16 @@ async function start() {
   }
   signal.addEventListener('abort',()=>clearInterval(walkTimer),{once:true});
   visitSession?.onWalk((actor,pose) => {
-    if (prediction?.entity!==actor) {keys.clear();sendInput();resetSteps();}
+    const changed=prediction?.entity!==actor;
+    if (changed) {keys.clear();sendInput();}
     if (thread) {
       thread.grant(actor);
       if(actor===undefined) {prediction=undefined;keys.clear();sendInput();}
       else prediction={entity:actor,display:()=>thread.latest?.display ?? pose};
+      if(changed) resetSteps();
       return;
     }
+    if(changed) resetSteps();
     if (actor === undefined) {
       clearInterval(walkTimer);
       prediction = undefined;

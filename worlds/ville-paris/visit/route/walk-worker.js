@@ -19,7 +19,17 @@ let closing=false;
 let input={forward:0,right:0,heading:0}, travelled=0, outstanding=false, dirty=false;
 const period=stepTime*1000;
 const cadence=new FootstepCadence();
-let soundGeneration;
+let footstepLink;
+function bindFootsteps(link) {
+  footstepLink?.port.close();
+  cadence.reset();
+  footstepLink=link;
+  if (!link) return;
+  link.pending=new Set();
+  link.port.onmessage=({data})=>{
+    if(data.type==='rendered' && data.generation===link.generation) link.pending.delete(data.id);
+  };
+}
 const post=(type,data)=>self.postMessage({type,data});
 function publish() {
   if (!prediction) return;
@@ -39,9 +49,13 @@ function tick() {
     while(next<=now){
       const from=prediction.position;
       prediction.step(input);
-      if (soundGeneration!==undefined) {
+      if (footstepLink && footstepLink.actor===actor) {
         const id=cadence.advance(from,prediction.position,input.forward || input.right);
-        if (id) post('footstep',{actor,id,speed:cadence.speed,generation:soundGeneration,atUnixMs:performance.timeOrigin+performance.now()});
+        if (id && footstepLink.pending.size<32) {
+          footstepLink.pending.add(id);
+          footstepLink.port.postMessage({id,speed:cadence.speed,generation:footstepLink.generation,
+            atUnixMs:performance.timeOrigin+performance.now()});
+        }
       }
       next+=period;
     }
@@ -95,10 +109,10 @@ async function open({url,hello,options}) {
   });
   stepSchema=registry.getMessage('paris.v1.WalkSteps');poseSchema=registry.getMessage('paris.v1.WalkPose');
   stepId=world.typeId('paris.walk_steps/1');who=session.welcome.identity?.perWorldId;
-  post('welcome',{welcome:session.welcome,transport:session.transport});
+  post('welcome',{welcome:session.welcome,transport:session.transport,footstepPort:true});
   session.onMessage(envelope);
   await session.closed();
-  clearTimeout(timer);post('closed');
+  clearTimeout(timer);bindFootsteps(undefined);post('closed');
 }
 self.onmessage=async({data:{type,data}})=>{
   try {
@@ -107,7 +121,7 @@ self.onmessage=async({data:{type,data}})=>{
     if(type==='bollardShape'){bollardShape=data;installBollard();}
     if(type==='grant'){grant=data;activate();}
     if(type==='input') input=data;
-    if(type==='footsteps'){soundGeneration=data;cadence.reset();}
+    if(type==='footstepPort') bindFootsteps(data);
     if(type==='enabled' && enabled!==data){enabled=data;schedule();}
     if(type==='poseRead'){outstanding=false;if(dirty) publish();}
     if(type==='send'){
