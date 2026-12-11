@@ -97,7 +97,9 @@ async function start() {
   }
   if (content?.has('descent')) {
     const link = document.querySelector('#descent-link');
-    link.querySelector('a').href = '/descent.html?' + new URLSearchParams({manifest:content.url.href});
+    const parameters = new URLSearchParams({manifest:content.url.href});
+    if (query.has('pages')) parameters.set('pages', new URL(query.get('pages'), location.href).href);
+    link.querySelector('a').href = '/descent.html?' + parameters;
     link.hidden = false;
   }
   const [path,mesh,door] = await Promise.all(content

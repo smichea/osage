@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {openReplay, hex} from './content.js';
+import {openReplay} from './content.js';
 import {descentEngine} from './descent-physics.js';
 
 const status = document.querySelector('#status');
@@ -31,26 +31,30 @@ function validate(replay) {
   }
 }
 
-async function visit() {
+async function visit(signal) {
   if (!query.get('manifest')) throw Error('Ouvrez la descente depuis une visite munie d’une trajectoire enregistrée.');
-  const controller = new AbortController(), {signal} = controller;
-  addEventListener('pagehide', () => controller.abort(), {once:true});
   const content = await openReplay(new URL(query.get('manifest'), location.href), signal);
-  const [replay, contactBytes, visual] = await Promise.all([
-    content.json('descent'), content.file('contact'), content.file('visual')
-  ]);
+  const [replay, contactBytes] = await Promise.all([content.json('descent'), content.file('contact')]);
   validate(replay);
   const contact = JSON.parse(new TextDecoder().decode(contactBytes));
-  if (hex(new Uint8Array(await crypto.subtle.digest('SHA-256', visual))) !== contact.scene_sha256)
+  if (content.sha256('visual') !== contact.scene_sha256) {
     throw Error('Le décor et ses collisions proviennent de versions différentes.');
-  const [engine, gltf] = await Promise.all([
-    descentEngine(contactBytes, signal), new GLTFLoader().parseAsync(visual, content.url.href)
-  ]);
+  }
+  const scene = new THREE.Scene();
+  async function loadScene() {
+    if (query.has('pages')) {
+      const {streamedDescent} = await import('./descent-pages.js');
+      return streamedDescent(new URL(query.get('pages'), location.href), contact.scene_sha256, scene, signal);
+    }
+    const visual = await content.file('visual');
+    const gltf = await new GLTFLoader().parseAsync(visual, content.url.href);
+    scene.add(gltf.scene);
+  }
+  const [engine, pages] = await Promise.all([descentEngine(contactBytes, signal), loadScene()]);
   signal.throwIfAborted();
   const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
-  const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xafc4d3);
-  scene.add(gltf.scene, new THREE.HemisphereLight(0xfff4dd, 0x96a6ad, 2.3));
+  scene.add(new THREE.HemisphereLight(0xfff4dd, 0x96a6ad, 2.3));
   const sun = new THREE.DirectionalLight(0xfff0d6, 2.2);
   sun.position.set(-80, 140, 35);
   scene.add(sun);
@@ -78,11 +82,12 @@ async function visit() {
     const t = (tick-from.tick) / (to.tick-from.tick);
     camera.position.fromArray(from.eye).lerp(b.fromArray(to.eye), t);
     camera.lookAt(aim.fromArray(from.aim).lerp(b.fromArray(to.aim), t));
+    pages?.update([sample[0], sample[1] - .88, sample[2]], camera.position.toArray());
     renderer.render(scene, camera);
   }
   function advance(now) {
     if (signal.aborted || lost) return;
-    if (last !== undefined) {
+    if (last !== undefined && tick < route.ticks) {
       intervals?.push(now-last);
       remainder += Math.min(0.25, (now-last)/1000);
     }
@@ -96,14 +101,16 @@ async function visit() {
       }
     }
     draw();
-    if (tick < route.ticks) frame = requestAnimationFrame(advance);
+    if (tick < route.ticks || pages?.pending) frame = requestAnimationFrame(advance);
     else {
       status.textContent = firstContact
         ? 'Premier contact à ' + (firstContact.tick / replay.tick_hz).toLocaleString('fr-FR', {maximumFractionDigits:2}) + ' s.'
         : 'Trajectoire terminée sans contact.';
+      const visualPages = pages?.snapshot();
+      if (visualPages?.errors.length) status.textContent += ' Certaines pages détaillées sont indisponibles.';
       if (intervals) {
         const ordered = [...intervals].sort((a, b) => a-b);
-        canvas.dataset.result = JSON.stringify({route:route.id, tick, firstContact, manifest:content.digest,
+        canvas.dataset.result = JSON.stringify({route:route.id, tick, firstContact, manifest:content.digest, visualPages,
           eye:camera.position.toArray(), aim:aim.toArray(), triangles:renderer.info.render.triangles,
           viewport:[canvas.width, canvas.height], frameIntervals:intervals.length,
           frameP95Ms:ordered[Math.ceil(ordered.length * .95) - 1]});
@@ -113,6 +120,7 @@ async function visit() {
   function startRoute() {
     cancelAnimationFrame(frame);
     route = replay.routes[select.selectedIndex];
+    pages?.retry();
     engine.start(replay, route);
     key = tick = remainder = 0;
     if (intervals) intervals.length = 0;
@@ -142,4 +150,11 @@ async function visit() {
   }, {once:true});
   startRoute();
 }
-visit().catch(error => {status.textContent = error.message; status.dataset.failed = 'true';});
+const controller = new AbortController();
+addEventListener('pagehide', () => controller.abort(), {once:true});
+visit(controller.signal).catch(error => {
+  if (controller.signal.aborted) return;
+  controller.abort();
+  status.textContent = error.message;
+  status.dataset.failed = 'true';
+});

@@ -21,7 +21,7 @@ The named route specifies the initial capsule state in scene metres. The solver 
 
 # Architecture
 
-The cooker adds an optional immutable replay to the visit manifest. The browser verifies the replay, contact and GLB digests, copies the contact bytes into a private WebAssembly instance and renders the complete GLB in three.js. Each selected route creates a fresh instance of the Rust simulation over the resident meshes. The Wasm module retains its decoded meshes between routes. [Physics engine](/modules/osage-dynamics.md) · [City experiment](/modules/ville-paris.md)
+The cooker adds an optional immutable replay to the visit manifest. The browser verifies the replay, contact and GLB digests, copies the contact bytes into a private WebAssembly instance and renders the complete GLB in three.js by default. With a visual page index, the reader checks its source digest, displays the coarse district and replaces each selected tile when its verified fine geometry is ready. Each selected route creates a fresh instance of the Rust simulation over the resident meshes. The Wasm module retains its decoded meshes between routes. [Physics engine](/modules/osage-dynamics.md) · [City experiment](/modules/ville-paris.md)
 
 # Interfaces
 
@@ -41,4 +41,4 @@ Build the crate for `wasm32-unknown-unknown` in release mode and serve its Wasm 
 
 # Limits
 
-This path supports a capsule and fixed terrain. The complete scene and its collision geometry must fit in browser memory. Moving supports, articulated actors, paged physics and browser WebGPU each need their own integration and evidence.
+This path supports a capsule and fixed terrain. Collision geometry must fit in browser memory. The resident path also loads the complete GLB. The paged path retains the coarse scene and selected detailed tiles. Moving supports, articulated actors, paged physics and browser WebGPU each need their own integration and evidence.

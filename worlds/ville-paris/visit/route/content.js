@@ -29,7 +29,7 @@ export async function openContent(base, digest, signal) {
     if (!f || typeof f.path !== 'string' || !Number.isSafeInteger(f.bytes) || f.bytes < 0) throw Error('Manifeste incomplet : '+name);
     return verifiedBytes(base, f.path, f.sha256, f.bytes, signal);
   }
-  return {digest, url:new URL('manifests/'+digest+'.json', base), has:name => Object.hasOwn(manifest.files, name), file, json:async name => parse(await file(name))};
+  return {digest, url:new URL('manifests/'+digest+'.json', base), has:name => Object.hasOwn(manifest.files, name), sha256:name => manifest.files?.[name]?.sha256, file, json:async name => parse(await file(name))};
 }
 
 // A published replay URL pins the manifest and determines its content-store root.

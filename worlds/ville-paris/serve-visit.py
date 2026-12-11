@@ -33,6 +33,8 @@ ROUTE = WORLD / "visit/route"
 ROUTE_OUT = WORLD.parents[1] / "bench/out/grenelle-route"
 FILES["/route.html"] = ROUTE / "route.html"
 FILES["/descent.html"] = ROUTE / "descent.html"
+FILES["/route/descent-pages.js"] = ROUTE / "descent-pages.js"
+FILES["/route/visual-pages.js"] = ROUTE / "visual-pages.js"
 FILES["/route/descent.js"] = ROUTE / "descent.js"
 FILES["/route/descent-physics.js"] = ROUTE / "descent-physics.js"
 FILES["/route/descent.wasm"] = WORLD.parents[1] / "target/wasm32-unknown-unknown/release/osage_grenelle_descent.wasm"
@@ -50,7 +52,8 @@ ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
 for name in ROUTE_ARTIFACTS:
     FILES["/route/data/" + name] = ROUTE_OUT / name
 
-MIME = {".wasm": "application/wasm", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+MIME = {".vpage": "application/octet-stream", ".coarse": "application/octet-stream", ".png": "image/png",
+        ".wasm": "application/wasm", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css", ".glb": "model/gltf-binary", ".json": "application/json",
         ".bin": "application/octet-stream", ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
 
@@ -114,8 +117,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes(json.dumps(self.server.door.update()).encode(), MIME[".json"])
             return
         root = getattr(self.server, "content_dir", None)
-        if root is not None and re.fullmatch(r"/(?:manifests/[0-9a-f]{64}\.json|objects/[0-9a-f]{64}\.(?:json|glb|bin))", path):
+        file = None
+        if root and re.fullmatch(r"/(?:manifests/[0-9a-f]{64}\.json|objects/[0-9a-f]{64}\.(?:json|glb|bin))", path):
             file = root / path[1:]
+        pages = getattr(self.server, "visual_pages", None)
+        if pages and re.fullmatch(r"/pages/[0-9a-f]{64}\.(?:json|coarse|vpage|png)", path):
+            file = pages / path.removeprefix("/pages/")
+        if file is not None:
             if file.is_file():
                 self.send_bytes(file.read_bytes(), MIME[file.suffix], "public, max-age=31536000, immutable",
                                 getattr(self.server, "content_reader_origin", None))
@@ -163,6 +171,7 @@ if __name__ == "__main__":
     args.add_argument("--content-dir", type=Path, help="Serve a bundle made by visit_bundle.py")
     args.add_argument("--allow-content-origin", type=content_reader_origin, metavar="ORIGIN",
                       help="Allow this visit page origin to read and time immutable content")
+    args.add_argument("--visual-pages", type=Path, help="Serve the published visual page directory under /pages/")
     args.add_argument("--route-dir", type=Path, help="Use a different cooked pedestrian route")
     args.add_argument("--state-file", type=Path,
                       default=WORLD.parents[1] / "bench/out/bir-hakeim-visit/door.json")
@@ -171,6 +180,7 @@ if __name__ == "__main__":
         for name in ROUTE_ARTIFACTS:
             FILES["/route/data/" + name] = options.route_dir / name
     with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
+        server.visual_pages = options.visual_pages
         server.content_dir = options.content_dir
         server.content_reader_origin = options.allow_content_origin
         server.door = Door(options.state_file)

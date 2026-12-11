@@ -19,7 +19,7 @@ The bridge first contacts differ horizontally by 0.00215 m and vertically by 6.6
 
 ## Hosted browser descent
 
-Cook the native replay alongside the same mapped visit and build the Ville-Paris capsule for the browser. The replay is an optional role in the immutable manifest. Visits without that role retain their existing content identity.
+Use a checkout with the JavaScript dependencies installed and the TypeScript SDK built. Cook the native replay alongside the same mapped visit and build the Ville-Paris capsule for the browser. The replay is an optional role in the immutable manifest. Visits without that role retain their existing content identity.
 
 ```sh
 cargo build --locked --release --target wasm32-unknown-unknown -p osage-grenelle-descent
@@ -43,6 +43,34 @@ A fresh Chromium 155 profile fetched four immutable resources from the content o
 | Roof | 799 | 1.84 µm | 200.1 ms | 128 |
 
 The harness fixed the drawing buffer to 1280 × 720 at DPR 1. All three final frames were distinct. The software renderer exceeded the 33.3 ms browser target on every route at p95. Qualification on the T1 hardware, WebGPU and the district-scale S1 workload remains open. The local receipt is `bench/out/agent-roadmap/q17-web-descent/browser/receipt.json`, SHA-256 `62fad3d16be07a5d813dd289d9d375847f8c3000de4086df66746b716b7e1468`. It records executable and content digests, first contacts, screenshots and requests. [Browser physics and limitations](../../../knowledge/modules/grenelle-descent.md)
+
+### Streaming the visual district in Chromium
+
+The optional page index in the descent URL selects the same mapped visual source as the collision file. The browser checks its source digest before drawing the coarse scene. Fine pages within 90 m of the capsule foot or camera replace the corresponding coarse placements. Four loads may be outstanding. The reader cancels requests that leave demand and returns to coarse geometry when a resident tile moves more than another half tile out of range. The walk-in entry preserves the page index when opening the descent.
+
+```sh
+python3 worlds/ville-paris/publish-visual-pages.py "$native_pages" "$visual_store"
+python3 worlds/ville-paris/serve-visit.py --content-dir "$store" --visual-pages "$visual_store" --port 8765
+```
+
+Append `&pages=/pages/<index-digest>.json` to the manifest-based walking or descent URL. To reproduce the two-origin visual and network check, pass `--pages "$visual_index" --resident "$resident_run"` to the browser checker above. Its optional `--native-pages "$prefix"` compares final tile coordinates with three headless runs from the native paging command:
+
+```sh
+for route in rail road roof; do
+  "$ville_paris" --paging --pages "$native_pages" --replay "$native_replay" \
+    --route "$route" --visual-radius 90 --delay-ms 0 --mbps-per-kind 10000 --out "$prefix-$route.json"
+done
+```
+
+In a fresh Chromium 155 profile the three routes shared 10 distinct fine pages out of the district's 290. The application fetched 13 visual resources (index, parent, 10 fine pages and one atlas), plus the visit manifest, replay and collision file. The visual bodies totalled 1,368,386 bytes versus 1,486,092 bytes for the resident GLB. Chromium served four subsequent fine-page reads and one atlas read from disk. Peak concurrency was three fine HTTP requests. Across 218 observed renders the checker found every coarse placement or its detailed replacement exactly once. The three native contact ticks and final fine tile sets matched. Physics still uses the complete contact mesh.
+
+| Final image at 1280 × 720 | Fine tiles / hidden coarse placements | Pixels differing from the resident image | Mean absolute RGB difference, 0–255 | Frame interval p95, software WebGL2 |
+|---|---:|---:|---:|---:|
+| Rail | 5 / 60 | 0.0760% | 0.0157 | 366.6 ms |
+| Road | 7 / 64 | 0.0559% | 0.0122 | 466.6 ms |
+| Roof | 7 / 79 | 0.2286% | 0.0627 | 283.2 ms |
+
+The result covers final images and per-render placement ownership. The road had just 13 scored frame intervals. These paired paths used a shared laptop and software rendering. The T1 33.3 ms target remains open. The local receipt is `bench/out/agent-roadmap/q17-web-descent/browser-paged/receipt.json`, SHA-256 `81cc940049949b377a1996b933fce1a6d15249eed9d5a72bc7d1cb6d1360254a`.
 
 ## Scene coverage and render workload
 
