@@ -74,6 +74,30 @@ On revision `9854e28`, five runs on the i5-1335U repackaged the original ground 
 
 The new manifest accounts for 1,373 B and the door for 896 B. Geometry, route and contacts kept their original hashes. These timings cover the packaging subprocess. Geometry authoring and export happen upstream. Reproduce from the repository root with `python3 worlds/ville-paris/visit/route/check-block-cook.py --route bench/out/grenelle-route --output bench/out/block-cook.json`. The JSON records input hashes, all five timing triplets and per-file byte counts. [Cook and HTTP oracle](../worlds/ville-paris/visit/route/check-block-cook.py)
 
+#### From staged sources to a published revision
+
+At `9ff1725` the source trial read the façade GLB, calibrated poses, Bir-Hakeim fixture, bridge and block GeoJSON and sampled heights. Together they occupied 1,389,535 B. Five independent assemblies on Linux produced the same 1,363,020 B district GLB (`c38b21a3db9a823d03eb7f687bb5b6e77c3110ec672a66e844396c4c18f330c4`), 5,522 B route and 299,014 B contact export with 37 shapes and 2,474 triangles. The inputs start after photographic calibration, façade construction and elevation acquisition. Historical authoring and repair hours are unknown.
+
+| Command or phase | Median subprocess wall time | Observed logical content reads | Published payload / HTTP body | Grid builds |
+|---|---:|---:|---:|---:|
+| Assemble route from six inputs | 3,096 ms | 4,040,075 B | — | — |
+| Export contact from assembled route | 371 ms | 1,368,542 B | — | — |
+| Package into empty store | 291 ms | 1,972,985 B | 1,883,986 B / 1,883,986 B | 1 |
+| Edit panel colour, package | 280 ms | 3,854,702 B | 2,269 B / 2,269 B | 1 |
+| Package edited sources again | 289 ms | 3,856,971 B | 0 B / 0 B | 1 |
+
+The median sum of the three initial commands within each trial was **3.670 s** including interpreter startup, on the i5-1335U with the OS page cache retained. Rust compilation was active on the same host. The benchmark invoked only the packaging command after editing the moving panel's red channel in a scratch copy of `visit/door.json` (39 → 99). The edit preserved the authored ID `grenelle-door` and the hinge at (112.875, 0.101, 88.875) m. It changed the 896 B door object and the 1,373 B manifest. Five other content addresses stayed identical. These trials did not start a simulation server or issue an open-door command. Live opening advances the replicated state revision.
+
+The separate instrumented replay followed the same manifest sequence. It counted complete data-file reads through pathlib and bytes consumed by file hashing. These are logical payload bytes and exclude interpreter and library loading, filesystem metadata and HTTP verification. The counts do not measure physical disk traffic. Assembly read all six inputs and hashed the façade, bridge fixture and resulting GLB. On the panel edit the packager read the visual, route, contact and door sources, decoded route and contact from the store, and read 1,881,717 B to verify the five existing files. It recalculated the 261 × 205 ground grid. The next call verified all seven existing files and calculated the grid again. Q19 therefore has evidence for selective publication of this door edit. Selective computation still needs a dependency key for the grid, its placement result and its generating code, tested against changes in supporting geometry, route data and cooker version. The operator chose which upstream commands to rerun in this trial.
+
+With the local geometry Python environment (NumPy, SciPy and OpenCV), use the command below. The work directory must be new. It retains the independently assembled routes, both published generations and the per-stage traces. The JSON includes input and output hashes, each subprocess timing, HTTP body counts and individual logical reads.
+
+```sh
+python worlds/ville-paris/visit/route/check-block-cook.py \
+    --rebuild-from bench/out/mcjp-recalage bench/out/grenelle-route/heights.json \
+    --output bench/out/q19/source-cook.json --keep-work bench/out/q19/source-trials
+```
+
 ### Provenance of the two planning inputs
 
 The local pre-merge backup's untracked-files commit `dcf53cf` contains both documents cited in the original review. In the maintainer's checkout, use `git show dcf53cf:design/10-road-to-the-bar.md` for the horizon proposal and `git show dcf53cf:research/13-aholo3d.md` for the Gaia and Grenelle studies. Their blob IDs are `f5a7ea9e25646204f26a699bcb66552f617253fb` and `34498afd6fe262729018e64388f090e653e7db6e`, respectively. A fresh clone of the public branches needs a separately supplied copy. The horizon document identifies itself as a proposal dated 29 November. Its trial numbers and estimates need their own receipts or maintainer decisions. For the current network assignment the implementable contract and acceptance sequence are in the [Q14 region interest study](q14-region-interest.md).

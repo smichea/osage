@@ -4,6 +4,7 @@
 """Compare a new Grenelle bundle, an unchanged rebuild and a single visible door edit."""
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -61,16 +62,21 @@ def transfer(site, folder, manifest, known):
     return result
 
 
-def cook(cooker, route, folder, site, known):
-    before = scan(folder)
+def timed(command):
     cpu = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
-    command = subprocess.run([sys.executable, cooker, route, folder], check=True, text=True, capture_output=True)
+    result = subprocess.run([sys.executable, *command], check=True, stdout=subprocess.PIPE, text=True)
     wall = (time.perf_counter_ns() - start) / 1e6
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu_ms = (usage.ru_utime + usage.ru_stime - cpu.ru_utime - cpu.ru_stime) * 1000
+    return result.stdout.strip(), dict(wall_ms=round(wall, 3), cpu_ms=round(cpu_ms, 3))
+
+
+def cook(cooker, route, folder, site, known):
+    before = scan(folder)
+    stdout, timing = timed([cooker, route, folder])
     after = scan(folder)
-    manifest = Path(command.stdout.strip())
+    manifest = Path(stdout)
     assert manifest.stem == digest(manifest)
     roles = {role: entry["path"] for role, entry in json.loads(manifest.read_bytes())["files"].items()}
     roles["manifest"] = manifest.relative_to(folder).as_posix()
@@ -81,7 +87,7 @@ def cook(cooker, route, folder, site, known):
     added = {name: size for name, (_, size) in after.items() if name not in before}
     transferred = transfer(site, folder, manifest, known)
     return {
-        "manifest": manifest.stem, "wall_ms": round(wall, 3), "cpu_ms": round(cpu_ms, 3),
+        "manifest": manifest.stem, **timing,
         "written": written, "written_payload_bytes": sum(written.values()),
         "new_paths": added, "transfer": transferred, "http_body_bytes": sum(transferred.values()),
         "active_bundle_bytes": sum(after[name][1] for name in roles.values()),
@@ -89,15 +95,57 @@ def cook(cooker, route, folder, site, known):
     }
 
 
+def upstream_commands(source, route, raw):
+    scripts = source / "visit/route"
+    return {
+        "assembly": [scripts / "build_route.py", route, raw["facade"], raw["poses"], raw["fixture"],
+                     raw["bridge"].parent, raw["heights"]],
+        "contact": [scripts / "pack_contact.py", route],
+    }
+
+
+def trace_source_cook(source, scratch, raw, original_door, inventory):
+    # A fresh replay keeps Python instrumentation out of the published timing samples.
+    route, folder = scratch / "trace-route", scratch / "trace-store"
+    stages = upstream_commands(source, route, raw)
+    cooker, door = scratch / "visit_bundle.py", scratch / "visit/door.json"
+    shutil.copyfile(original_door, door)
+    phases = ("initial", "door_edit", "unchanged")
+    for phase in phases:
+        stages[phase] = [cooker, route, folder]
+    trace = {}
+    for stage, command in stages.items():
+        if stage == "door_edit":
+            author_edit(door)
+        report = scratch / f"reads-{stage}.json"
+        stdout, _ = timed([source / "visit/route/cook_trace.py", report, *command])
+        row = json.loads(report.read_bytes())
+        if stage in phases:
+            assert Path(stdout).stem == inventory[stage]["manifest"]
+        for read in row["reads"]:
+            path = Path(read["path"])
+            read["path"] = str(path.relative_to(scratch)) if path.is_relative_to(scratch) else str(path)
+        row["payload_read_bytes"] = sum(r["bytes"] for r in row["reads"])
+        trace[stage] = row
+    return trace
+
+
 def run(args):
     source = args.source / "worlds/ville-paris"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     source_files = {"visit_bundle.py": source / "visit_bundle.py", "visit/door.json": source / "visit/door.json"}
-    routes = {name: args.route / name for name in ("route.glb", "contact.json", "route-path.json")}
+    route_inputs = ("route.glb", "contact.json", "route-path.json")
+    routes = {name: args.route / name for name in route_inputs} if args.route else {}
+    raw = {}
+    if args.rebuild_from:
+        facade, heights = args.rebuild_from
+        raw = {"facade": facade / "facade.glb", "poses": facade / "eval-poses.json",
+               "fixture": source / "fixtures/bir-hakeim.glb", "heights": heights,
+               "bridge": source / "visit/reference/bridge.geojson", "block": source / "visit/reference/block.geojson"}
     receipt = {"scene": "grenelle-ground", "machine": platform.node(), "kernel": platform.release(),
                "python": platform.python_version(),
                "source_base_commit": subprocess.check_output(["git", "-C", args.source, "rev-parse", "HEAD"], text=True).strip(),
-               "input_hashes": {name: digest(path) for name, path in (source_files | routes).items()},
+               "input_hashes": {name: digest(path) for name, path in (source_files | routes | raw).items()},
                "edit": {"field": "parts[2].rgb[0]", "from": 39, "to": 99},
                "cache": "Each triplet starts with an empty output and an empty HTTP object cache. OS page cache retained.",
                "timing": "Subprocess wall and CPU time for visit_bundle.py. Already-exported geometry, route and contact inputs.",
@@ -109,10 +157,19 @@ def run(args):
         def log_message(self, fmt, *values):
             pass
 
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp, ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler) as server:
+    if args.rebuild_from:
+        receipt["upstream"] = {"inputs": {k: str(p) for k, p in raw.items()}, "trials": []}
+        receipt["timing"] = "Subprocess wall and CPU time per stage. Sum the initial three stages for the source cook."
+    if args.keep_work:
+        args.keep_work.mkdir(parents=True, exist_ok=False)
+        workspace = nullcontext(args.keep_work)
+    else:
+        workspace = tempfile.TemporaryDirectory(dir=args.output.parent)
+    with workspace as tmp, ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler) as server:
         scratch = Path(tmp)
         route = scratch / "input"
-        route.mkdir()
+        if routes:
+            route.mkdir()
         for name, path in routes.items():
             shutil.copyfile(path, route / name)
         (scratch / "visit").mkdir()
@@ -123,26 +180,41 @@ def run(args):
         site = f"http://127.0.0.1:{server.server_port}"
         try:
             for i in range(args.trials):
+                if args.rebuild_from:
+                    route = scratch / f"route-{i}"
+                    stages = upstream_commands(source, route, raw)
+                    receipt["upstream"]["trials"].append({name: timed(command)[1] for name, command in stages.items()})
+                    hashes = {name: digest(route / name) for name in route_inputs}
+                    if i == 0:
+                        receipt["upstream"]["output_hashes"] = hashes
+                    assert hashes == receipt["upstream"]["output_hashes"]
                 folder = scratch / str(i)
                 server.content_dir = folder
                 known = set()
                 door = scratch / "visit/door.json"
                 shutil.copyfile(source_files["visit/door.json"], door)
                 rows = {}
-                for phase in ("initial", "unchanged", "door_edit"):
+                phases = ("initial", "door_edit", "unchanged") if args.rebuild_from else ("initial", "unchanged", "door_edit")
+                for phase in phases:
                     if phase == "door_edit":
                         author_edit(door)
                     rows[phase] = cook(scratch / "visit_bundle.py", route, folder, site, known)
                 first, same, changed = (rows[k] for k in ("initial", "unchanged", "door_edit"))
-                assert first["role_paths"] == same["role_paths"] and not same["transfer"]
+                baseline = changed if args.rebuild_from else first
+                assert baseline["role_paths"] == same["role_paths"] and not same["transfer"]
+                assert not same["written"]
                 different = [k for k, name in changed["role_paths"].items() if first["role_paths"][k] != name]
                 assert sorted(different) == ["door", "manifest"]
                 assert set(changed["transfer"]) == {changed["role_paths"][k] for k in different}
+                assert first["written"] == first["transfer"]
+                assert changed["written"] == changed["transfer"]
                 assert all((folder / name).is_file() for name in first["role_paths"].values())
                 a = json.loads((folder / first["role_paths"]["door"]).read_bytes())
                 b = json.loads((folder / changed["role_paths"]["door"]).read_bytes())
                 a["parts"][2]["rgb"][0] = 99
                 assert a == b
+                receipt["edit"]["id"] = b["id"]
+                receipt["edit"]["source_after_sha256"] = digest(door)
                 if i == 0:
                     receipt["inventory"] = {key: {k: v for k, v in val.items() if k not in ("wall_ms", "cpu_ms")}
                                             for key, val in rows.items()}
@@ -150,11 +222,19 @@ def run(args):
                     for key, val in rows.items():
                         assert {k: v for k, v in val.items() if k not in ("wall_ms", "cpu_ms")} == receipt["inventory"][key]
                 receipt["trials"].append({key: {k: val[k] for k in ("wall_ms", "cpu_ms")} for key, val in rows.items()})
+            if args.rebuild_from:
+                receipt["upstream"]["trace"] = trace_source_cook(source, scratch, raw, source_files["visit/door.json"],
+                                                                  receipt["inventory"])
         finally:
             server.shutdown()
             worker.join()
     receipt["median_wall_ms"] = {k: statistics.median(row[k]["wall_ms"] for row in receipt["trials"])
                                  for k in ("initial", "unchanged", "door_edit")}
+    if args.rebuild_from:
+        paired = zip(receipt["upstream"]["trials"], receipt["trials"], strict=True)
+        receipt["upstream"]["median_initial_pipeline_wall_ms"] = round(statistics.median(
+            upstream["assembly"]["wall_ms"] + upstream["contact"]["wall_ms"] + bundle["initial"]["wall_ms"]
+            for upstream, bundle in paired), 3)
     args.output.write_text(json.dumps(receipt, indent=2) + "\n")
     return receipt
 
@@ -162,11 +242,21 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("."))
-    parser.add_argument("--route", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--route", type=Path, help="already exported route directory")
+    inputs.add_argument("--rebuild-from", type=Path, nargs=2, metavar=("FACADE_DIR", "HEIGHTS_JSON"),
+                        help="assemble route and export contact from staged local sources before each initial cook")
+    parser.add_argument("--keep-work", type=Path, help="retain all inputs and generations in a new directory")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--trials", type=int, default=5)
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("supply at least one triplet")
-    args.source, args.route, args.output = args.source.resolve(), args.route.resolve(), args.output.resolve()
+    args.source, args.output = args.source.resolve(), args.output.resolve()
+    if args.route:
+        args.route = args.route.resolve()
+    if args.rebuild_from:
+        args.rebuild_from = [p.resolve() for p in args.rebuild_from]
+    if args.keep_work:
+        args.keep_work = args.keep_work.resolve()
     print(json.dumps(run(args)["median_wall_ms"]))
