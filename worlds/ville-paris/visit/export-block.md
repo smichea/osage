@@ -135,6 +135,34 @@ For a timing control on the actual visit scene, a temporary system measured mono
 
 The separate Kart T2 control ran the same release executable twice on Iris Xe at 1920 × 1080 with 2,400 frames, identical assets and race hash `2a62476cae77818b`. The median frame times were 45.42 and 45.01 ms, p95 was 109.36 and 125.07 ms, and p99 was 191.76 and 202.98 ms. Concurrent Rust compilation was active. Both controls exceeded the 16.7 ms budget. The Kart scene does not load the Grenelle visit window. These runs record host conditions alongside the image comparison.
 
+### WebGL2 presentation on the interactive ground visit
+
+Chromium 155.0.8059.84 loaded the shared manifest `4ca084934e7b653bdbdc19655453e2076e704918e31838cb47be6919f95056dd` on loopback, replicated door entity 2 and rendered the detailed GLB `629d36e53241dacec67abc095f3a6fee5ee3a6e02c4b953fa97fbcbb145e5132`. The ordinary page ran Three 0.187.0 with antialiasing and the Rapier walking controller. The test sends a W key press through Chromium, measures the straight section from 1 to 8 m, releases the key and checks for support on the road deck. It also samples the stationary start for at least 3 seconds and 36 animation callbacks. The canvas drawing buffer and screenshots are 1280 × 720 at device pixel ratio 1.
+
+| WebGL2 backend | Phase | Frames presented over three runs | Pooled frames/s | Pooled p95 interval | Per-run p95 range |
+|---|---|---:|---:|---:|---:|
+| Intel Iris Xe, ANGLE Vulkan | Standing | 277 | 30.3 | 53.5 ms | 43.3–56.2 ms |
+| Intel Iris Xe, ANGLE Vulkan | Walking | 365 | 28.7 | 54.0 ms | 53.5–54.2 ms |
+| SwiftShader, ANGLE Vulkan | Standing | 105 | 2.6 | 565.3 ms | 466.8–753.4 ms |
+| SwiftShader, ANGLE Vulkan | Walking | 88 | 2.9 | 623.2 ms | 561.7–651.4 ms |
+
+The six trials were ordered Intel, software, software, Intel, Intel, software. The p95 is the nearest-rank 95th percentile of consecutive `Display::FrameDisplayed` intervals wholly inside each phase. Intervals between runs are excluded. The raw receipt keeps these timestamps, the independent animation callback times, renderer frame numbers and camera positions. For example, the first Intel walking run produced 121 presentation events and advanced the renderer's frame number by 120 between the first and last sampled callbacks. The software walking simulation takes longer in wall time because the ordinary controller caps accumulated time on a stalled frame.
+
+At the starting eye (52.638062, 0.788000, 66.063118) m and 64° vertical field of view, both backends submitted 72 draw calls and 8,647 triangles. Their first screenshots agreed exactly at 883,609 of 921,600 pixels. The maximum channel difference was zero at the 95th percentile and one at the 99th. The starting camera quaternion matched in all runs. Each receipt includes start and end images, hashes, and its actual positions at the measured boundaries.
+
+The i5-1335U host exposed 12 logical CPUs. One-minute load at the start of these trials was 23.51–27.86. Mesa 26.2.5 and ANGLE reported Intel device `0xa7a1`. Across each Intel measurement window the render-engine counters of Chromium's GPU process accumulated 6.8–7.5% of elapsed wall time. Chromium composited the Intel headless output in software after readback. SwiftShader reported device `0xc0de` and exposed no Intel render-engine counter in its GPU process. These presentation events belong to Chromium's virtual display. The measurements exclude physical panel scan-out and provide neither isolated GPU pass timings nor a causal breakdown of the host load.
+
+The Intel browser also created a non-fallback WebGPU device with architecture `gen-12lp`; the measured visit used WebGL2. The Q17 target is 33.3 ms p95 for the complete S1 route on the reference laptop, with S4 served remotely. This local bridge segment on a shared machine exceeded that threshold with both backends. External hosting, the remainder of S1 and WebGPU scene rendering remain unmeasured. [Q17 acceptance](../../../design/07-city-scale-quality.md#q17--browser-city-client-and-remotely-hosted-content) · [Browser oracle](route/check-web-cadence.mjs)
+
+Run the ordinary visit and content servers as described above, serving the selected route under `/route/data/` and the same visual by manifest digest. Use a private Chromium profile and debugging endpoint for each backend with a single visible page. The example below uses the local content and gateway ports from the measurement. Omit the gateway to run the local walking control. The oracle sets the browser viewport to 1440 × 1000 and sizes the canvas independently.
+
+```sh
+node worlds/ville-paris/visit/route/check-web-cadence.mjs \
+    http://127.0.0.1:19418 http://127.0.0.1:19427 bench/out/q17/intel ws://127.0.0.1:19428
+```
+
+Both dedicated Chromium processes used `--headless=new --ozone-platform=headless --enable-gpu --use-gl=angle --force-device-scale-factor=1 --window-size=1440,1000`, with distinct `--user-data-dir` and `--remote-debugging-port`. The Intel process selected the installed Mesa ICD via `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/intel_icd.json` and used `--use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --ignore-gpu-blocklist --disable-software-rasterizer`. The software control used `--use-angle=swiftshader --enable-unsafe-swiftshader`. Check the renderer string in each receipt before combining samples.
+
 ### Coordinate evidence
 
 Run the two readers against the same bundle. The JavaScript reader checks the manifest and visual hashes, loads the scene with Three.js and compares two vertices of building BATIMENT0000000316902557 with the block's recorded longitude and latitude. The Rust reader uses the native glTF library against the visual named by that manifest. Both check the three local axes against the east/north/up rotation. They check active scene nodes and include local height. The first point sits on the display ground and the second is at the building's 11.7 m extrusion height.
