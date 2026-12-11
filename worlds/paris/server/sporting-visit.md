@@ -65,3 +65,22 @@ With `--visit-spatial-interest`, the gate and the world marker are global. Local
 If a neighbour is still finishing the tick, the gateway can wait up to two nominal ticks for its poses. Once the neighbour has also missed the preceding tick, the gateway continues immediately. An unavailable frame produces `complete: false` and withdraws the remote display entities. A restarted neighbour must publish fresh objects under its new generation. Existing scores and committed receipts keep their normal recovery semantics.
 
 The SDK trial uses real loopback connections and a trusted shared filesystem. Its display checks cover cell membership, restart and a prolonged pause of the other process. The browser runner accepts `--regional --route-view` to exercise the same feature through the ordinary visit page. [SDK display checks](tests/support/tag_regional_display.rs) · [Browser runner](../../ville-paris/check-tag-wire.py)
+
+### Reading a shared score while both regions are running
+
+Each region refreshes its score once per tick. Periodic readers now take a shared lock on the existing transaction file. Actions, receipt lookups and journal replacement continue to use its exclusive lock. A writer keeps the lock through the directory sync. A reader that encounters a busy writer keeps the preceding validated score for that tick.
+
+Six S5 cells ran with six players and an observer on Grenelle. Each cell recorded 96 ordinary actions with 48 target points, plus a recovered point during the separate lost-reply check. Both regional processes traced their lock attempts on one Linux host. In the original implementation, 51 of 54 failed B attempts after a measured point fell strictly inside an interval in which A held the lock to read that same revision. The original writer and both readers used exclusive locks. The intermediate build reused unchanged validated bytes under the existing lock. The final build also let two periodic readers hold the lock together.
+
+| Reader | Transport | B attempts blocked after a point | Commit to B reading, p95 (ms) | Commit to last of three SDK readers, p95 (ms) |
+|---|---|---:|---:|---:|
+| Original | WebSocket | 29 | 95.16 | 173.68–175.68 |
+| Cached, exclusive | WebSocket | 3 | 57.19 | 114.24–116.24 |
+| Cached, shared | WebSocket | 0 | 31.30 | 89.77–91.77 |
+| Original | WebTransport | 25 | 118.40 | 224.98–226.98 |
+| Cached, exclusive | WebTransport | 1 | 32.53 | 172.71–174.71 |
+| Cached, shared | WebTransport | 0 | 31.20 | 180.41–182.41 |
+
+Across the full final runs, at least 298 successful read intervals on B overlapped a successful read on A over WebSocket, and 336 over WebTransport. The last-reader p95 on the final transport-quiet target points was 89.10–91.10 ms (30 WebSocket points) and 106.83–108.83 ms (25 WebTransport points). For the separate submission-to-reply measure, all 88 eligible WebSocket actions and 57 eligible WebTransport actions finished within their measured RTT plus two ticks. These distributions describe one local instrumented run per transport and build. A writer can still defer a periodic read. [Transport and clock definitions](../../../design/q15-sporting-network.md#journal-and-router-stages) · [Reader cost and durability checks](../../../knowledge/algorithms/paris-tag-history.md#oracle)
+
+To reproduce, use the regional bridge wire probe with `--score-stage-trace deferred --score-both-readers --quic-trace --score-background-players 4 --score-rounds 96`. The saved `score-stages.json` includes the failed ticks and any provable conflicting read. The six local receipts are in `bench/out/agent-roadmap/regional-score-stages/locks-*`; the comparison digest is `870c85db86c496cf8abf073edf49fc11ebc0baa535999c3b0cd63aa29cf182c3`.
