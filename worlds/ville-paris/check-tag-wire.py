@@ -228,6 +228,7 @@ def run(args, setup_inputs=inputs):
     if suspend_incoming:
         report['suspend_incoming_target'] = True
         report['process_probe_sha256'] = digest(HERE/'visit/route/tag-incoming-suspension.mjs')
+        report['stop_guard_sha256'] = digest(HERE/'visit/route/tag-stop-between-transactions.py')
     if stream_trace:
         report['score_browser_audit_sha256'] = digest(HERE/'check-score-browser.py')
         report['stream_audit_sha256'] = digest(HERE/'check-score-stream.py')

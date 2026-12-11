@@ -3,6 +3,8 @@
 
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {readFile,readlink} from 'node:fs/promises';
 import {setTimeout as pause} from 'node:timers/promises';
 
@@ -50,10 +52,18 @@ export async function suspendIncomingTarget({config,tab,actor,first,clock,cli,st
   const state=async pid=>(await readFile('/proc/'+pid+'/status','utf8')).match(/^State:\s+(\w)/m)[1];
   async function signal(region,sig) {
     const pid=config.suspendIncoming[region], stop=sig==='SIGSTOP';
-    process.kill(pid,sig);
-    if(stop)stopped.add(pid);else stopped.delete(pid);
+    let transaction;
+    if(stop) {
+      // A process stopped during save could keep the shared transaction locked.
+      // Take that same lock and observe SIGSTOP under it, then release it.
+      stopped.add(pid);
+      const guard=fileURLToPath(new URL('./tag-stop-between-transactions.py',import.meta.url));
+      transaction=JSON.parse(execFileSync('python3',[guard,config.journal,String(pid)],{encoding:'utf8',timeout:5000}));
+    } else {
+      process.kill(pid,sig);stopped.delete(pid);
+    }
     const observed=await until(()=>state(pid),v=>stop ? v==='T' : ['R','S','D'].includes(v),'kernel '+sig);
-    signals.push({region,pid,signal:sig,kernelState:observed,operatorMs:performance.now(),clock:await clock()});
+    signals.push({region,pid,signal:sig,kernelState:observed,transaction,operatorMs:performance.now(),clock:await clock()});
   }
   const owner=()=>JSON.parse(cli('walker-owner-at',actor,first));
   try {
