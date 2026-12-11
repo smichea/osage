@@ -185,14 +185,22 @@ struct Foot {
     target: Option<(GlobalTransform, Vec3)>,
 }
 
+/// Contact state of the current solved pose, in the foot rig binding order.
 #[derive(Component, Default)]
-struct Stance {
+pub struct Stance {
     feet: Vec<Foot>,
     band: Option<f32>,
     previous_root: Option<Vec3>,
     stride_yaw: f32,
     drop_m: f32,
     armature_rest: Option<(Entity, Vec3)>,
+}
+
+impl Stance {
+    /// The uncorrected toe is inside its authored support band and has a planted anchor.
+    pub fn is_planted(&self, limb: usize) -> bool {
+        self.feet.get(limb).is_some_and(|foot| foot.anchor.is_some())
+    }
 }
 
 /// Apply stance correction to model-defined limbs, independently of the human asset loader.

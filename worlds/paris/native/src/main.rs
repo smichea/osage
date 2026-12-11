@@ -32,6 +32,7 @@ mod hud;
 mod light;
 mod look;
 mod net;
+mod passer_trace;
 mod remote_motion;
 mod street;
 mod walk_clock;
@@ -110,6 +111,7 @@ fn main() -> anyhow::Result<()> {
     let mut tier = Tier::T2;
     let mut street: Option<PathBuf> = None;
     let mut trace_path: Option<PathBuf> = None;
+    let mut passer_trace_path: Option<PathBuf> = None;
     let mut trace_rate: Option<u32> = None;
     let (mut shot_file, mut at, mut heading) = (None, None, 0.0f32);
     let mut fov = 70.0f32;
@@ -123,6 +125,9 @@ fn main() -> anyhow::Result<()> {
             "--street" => street = Some(need(args.next(), "--street needs a folder")?.into()),
             "--walk-render-hz" => {
                 trace_rate = Some(need(args.next(), "--walk-render-hz needs frames per second")?.parse()?)
+            }
+            "--passer-trace" => {
+                passer_trace_path = Some(need(args.next(), "--passer-trace needs a JSONL file")?.into())
             }
             "--walk-trace" => trace_path = Some(need(args.next(), "--walk-trace needs a JSONL file")?.into()),
             "--offline" => server = None,
@@ -201,6 +206,11 @@ fn main() -> anyhow::Result<()> {
         );
         app.insert_resource(walk_trace::RenderPeriod(std::time::Duration::from_secs_f64(1. / f64::from(rate))))
             .add_systems(First, walk_trace::limit_render);
+    }
+    if let Some(path) = passer_trace_path {
+        anyhow::ensure!(online, "--passer-trace needs a gateway");
+        app.insert_resource(passer_trace::PasserTrace(walk_trace::WalkTrace::create(&path)?))
+            .add_systems(Last, passer_trace::record);
     }
     if let Some(path) = trace_path {
         anyhow::ensure!(online, "--walk-trace needs a gateway");
