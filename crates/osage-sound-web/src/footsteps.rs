@@ -10,7 +10,7 @@ use osage_sound_voices::{
 };
 
 #[derive(Default)]
-struct Footfalls {
+pub(crate) struct Footfalls {
     voices: [Option<Footsteps>; 8],
     started: Option<usize>,
     onset: Option<usize>,
@@ -39,16 +39,7 @@ pub extern "C" fn footsteps_strike(id_low: u32, speed: f32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn footsteps_strike_material(id_low: u32, speed: f32, material: u32) -> u32 {
     let surface = if material == 1 { FootstepSurface::LimestonePaving } else { FootstepSurface::Asphalt };
-    VOICES.with_borrow_mut(|bank| {
-        if bank.started.is_some() || !speed.is_finite() || speed <= 0. {
-            return 0;
-        }
-        let Some(slot) = bank.voices.iter().position(Option::is_none) else { return 0 };
-        let seed = (id_low / 2).wrapping_add(0x7629_6909);
-        bank.voices[slot] = Some(Footsteps::single_strike_on(seed, id_low & 1 != 0, speed, surface));
-        bank.started = Some(slot);
-        1
-    })
+    VOICES.with_borrow_mut(|bank| bank.strike(id_low, speed, surface))
 }
 
 /// Render a mono quantum at 48 kHz and measure the first nonzero sample of the new
@@ -57,29 +48,46 @@ pub extern "C" fn footsteps_strike_material(id_low: u32, speed: f32, material: u
 pub extern "C" fn footsteps_render() -> *const f32 {
     VOICES.with_borrow_mut(|bank| {
         OUTPUT.with_borrow_mut(|out| {
-            out.fill(0.);
-            let started = bank.started.take();
-            bank.onset = None;
-            let mut samples = [0.; BLOCK];
-            for (slot, voice) in bank.voices.iter_mut().enumerate() {
-                let Some(playing) = voice.as_mut() else { continue };
-                playing.render(&Drive::default(), &mut samples);
-                if Some(slot) == started {
-                    bank.onset = samples.iter().position(|&s| s != 0.);
-                }
-                for (sum, sample) in out.iter_mut().zip(samples) {
-                    *sum += sample;
-                }
-                if !playing.sounding() {
-                    *voice = None;
-                }
-            }
-            for sample in out.iter_mut() {
-                *sample = sample.clamp(-1., 1.);
-            }
+            bank.render(out);
             out.as_ptr()
         })
     })
+}
+
+impl Footfalls {
+    pub(crate) fn strike(&mut self, id_low: u32, speed: f32, surface: FootstepSurface) -> u32 {
+        if self.started.is_some() || !speed.is_finite() || speed <= 0. {
+            return 0;
+        }
+        let Some(slot) = self.voices.iter().position(Option::is_none) else { return 0 };
+        let seed = (id_low / 2).wrapping_add(0x7629_6909);
+        self.voices[slot] = Some(Footsteps::single_strike_on(seed, id_low & 1 != 0, speed, surface));
+        self.started = Some(slot);
+        1
+    }
+
+    pub(crate) fn render(&mut self, out: &mut [f32; BLOCK]) {
+        out.fill(0.);
+        let started = self.started.take();
+        self.onset = None;
+        let mut samples = [0.; BLOCK];
+        for (slot, voice) in self.voices.iter_mut().enumerate() {
+            let Some(playing) = voice.as_mut() else { continue };
+            playing.render(&Drive::default(), &mut samples);
+            if Some(slot) == started {
+                self.onset = samples.iter().position(|&s| s != 0.);
+            }
+            for (sum, sample) in out.iter_mut().zip(samples) {
+                *sum += sample;
+            }
+            if !playing.sounding() {
+                *voice = None;
+            }
+        }
+        for sample in out.iter_mut() {
+            *sample = sample.clamp(-1., 1.);
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

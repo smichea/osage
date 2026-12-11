@@ -29,6 +29,7 @@
 //! - `sound_rate()`, `sound_block()`: 48 000 and 128.
 
 mod footsteps;
+mod remote;
 pub use footsteps::{footsteps_onset, footsteps_render, footsteps_reset, footsteps_strike};
 
 use std::cell::RefCell;

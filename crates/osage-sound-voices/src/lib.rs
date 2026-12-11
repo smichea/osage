@@ -25,12 +25,12 @@
 pub mod ambient;
 pub mod contact;
 pub mod dsp;
-pub mod transmission;
 pub mod metro;
 pub mod recorded;
 pub mod reference;
 pub mod river;
 pub mod road;
+pub mod transmission;
 
 pub use dsp::{NOMINAL_RMS, RATE};
 
