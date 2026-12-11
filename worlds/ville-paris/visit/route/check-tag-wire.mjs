@@ -13,6 +13,14 @@ const tab = await openTab(debug);
 const credentials = JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
 const nft = (...args) => execFileSync('nft', args, {encoding: 'utf8'});
 
+async function tcpRetransmits() {
+  const snmp = await readFile('/proc/net/snmp', 'utf8');
+  const rows = snmp.split('\n').filter(line => line.startsWith('Tcp:')).map(line => line.trim().split(/\s+/));
+  const index = rows[0].indexOf('RetransSegs');
+  assert.ok(index > 0 && rows.length === 2);
+  return Number(rows[1][index]);
+}
+
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
 async function openClients(gateway, transport, credentials) {
   const {components, connect, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
@@ -98,6 +106,8 @@ async function openClients(gateway, transport, credentials) {
     return peer;
   };
   await open('a', credentials[0], v0.Role.PLAYER);
+  window.tagFirstConnected = true;
+  await timeout(() => window.tagContinueAdmission, 'identifying first transport socket');
   await open('b', credentials[1], v0.Role.PLAYER);
   await open('o', null, v0.Role.OBSERVER);
   await timeout(
@@ -288,18 +298,39 @@ try {
   await tab.call('Network.setBlockedURLs', {urls: ['*/route/client.js']});
   await tab.call('Page.navigate', {url: site + '/route.html'});
   await tab.waitFor('Boolean(document.querySelector(\'script[type=importmap]\'))');
-  await tab.evaluate(
+  const joining = tab.evaluate(
       '(async()=>{window.tag = await (' + openClients.toString() + ')(' +
       [gateway, transport, credentials].map(x => JSON.stringify(x)).join(',') + '); return true;})()');
+  await tab.waitFor('window.tagFirstConnected');
+  const wsPort = new URL(gateway).port;
+  let actorPort;
+  if (transport === 'websocket') {
+    const sockets = execFileSync('ss', ['-Htn', 'state', 'established', 'dport', '=', ':' + wsPort],
+                                 {encoding: 'utf8'}).trim().split('\n');
+    assert.equal(sockets.length, 1, 'only the first participant has connected to the game');
+    actorPort = sockets[0].match(/127\.0\.0\.1:(\d+)\s+127\.0\.0\.1:/)?.[1];
+    assert.ok(actorPort, 'the actor socket has a loopback source port');
+  }
+  await tab.evaluate('window.tagContinueAdmission=true');
+  await joining;
   const subjects = await tab.evaluate('tag.ids()');
   assert.ok(subjects.a && subjects.b && subjects.a !== subjects.b && subjects.o === null);
   const walk = await tab.evaluate('tag.walkTo(' + JSON.stringify(route.goal) + ')');
   const rounds = [];
   for (let i = 0; i < 24; i++) {
     const mode = i % 6 === 5 ? 'miss' : 'aim', desired = mode === 'miss' ? 0 : i % 2 === 0 ? 1 : 2;
+    const before = actorPort && await tcpRetransmits();
     const round = await tab.evaluate('tag.play(' + [
       JSON.stringify(mode), desired, i === 0, i === 2 || i === 3 || i === 8 || i === 9
     ].join(',') + ')');
+    if (actorPort) {
+      round.namespaceTcpRetransmits = await tcpRetransmits() - before;
+      const raw = execFileSync('ss', ['-Htni', 'sport', '=', ':' + actorPort, 'and', 'dport', '=', ':' + wsPort],
+                               {encoding: 'utf8'});
+      const m = raw.match(/\brtt:([\d.]+)\//);
+      assert.ok(m, 'Linux smoothed RTT for the connected actor socket');
+      round.socketSrttMs = Number(m[1]);
+    }
     if (round.status !== 1) throw Error('Unexpected refusal ' + JSON.stringify(round));
     assert.equal(round.decision, round.expected);
     if (round.decision === 1) assert.equal(round.target, subjects.b);

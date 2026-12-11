@@ -118,6 +118,16 @@ def run(args):
                                    historic_decision_differs_from_commit_geometry=sum(
                                        r['expected'] != r['expectedAtCommit'] for r in rows if 'expectedAtCommit' in r),
                                    samples_within_echo_plus_two_ticks=sum(r['actionMs']<=r['rttMs']+2*tick_ms for r in rows))
+                    if transport == 'websocket':
+                        clean = [r for r in rows if r['namespaceTcpRetransmits'] == 0]
+                        summary['tcp_no_retransmit_samples'] = len(clean)
+                        if clean:
+                            summary['socket_srtt_ms_p50_p95_max'] = [
+                                round(percentile([r['socketSrttMs'] for r in clean], f), 2) for f in (.5, .95, 1)]
+                            summary['tcp_action_minus_srtt_p95_ms'] = round(
+                                percentile([r['actionMs'] - r['socketSrttMs'] for r in clean], .95), 2)
+                            summary['within_socket_srtt_plus_two_ticks'] = sum(
+                                r['actionMs'] <= r['socketSrttMs'] + 2*tick_ms for r in clean)
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
