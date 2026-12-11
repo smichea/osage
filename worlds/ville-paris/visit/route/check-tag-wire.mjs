@@ -45,7 +45,7 @@ function socketWindow(actorPort, wsPort) {
 }
 
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
-async function openClients(gateway, transport, credentials, playground, peerGateway, traceFrames, readerFormat, walkToWaypoint) {
+async function openClients(gateway, transport, credentials, playground, peerGateway, traceFrames, readerFormat, scoreChannel, walkToWaypoint) {
   const {components, connect, frame, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
   const {create, createFileRegistry, fromBinary, toBinary} = await import('@bufbuild/protobuf');
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -76,6 +76,26 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       const options = {transport};
       const measured = ['a','b','o'].includes(name);
       let poseId;
+      if (scoreChannel) {
+        const component = 'paris.tag_player/1';
+        const offer = scoreChannel === 'independent' && ['a','b','load-0','load-1'].includes(name);
+        row.offeredChannel = offer ? [component] : [];
+        greeting.capabilities.independentComponents = row.offeredChannel;
+        row.laneEnds = {game:0, independent:0};
+        if (transport === 'webtransport') {
+          options.onReliableFrame = (message,timing) => {
+            const lane = timing.lane ?? 'game';
+            if (!(lane in row.laneEnds) || timing.start !== row.laneEnds[lane] || timing.end <= timing.start)
+              throw Error('Discontinuous application framing on ' + name + '/' + lane);
+            row.laneEnds[lane] = timing.end;
+            if (message.message.case === 'welcome') row.welcomeFrame = timing;
+            if (measured && ['entityEnter','componentChanged'].includes(message.message.case)) {
+              frameTimes.set(message,{lane,start:timing.start,end:timing.end,readUnixMs:timing.readUnixMs,
+                decodedUnixMs:timing.decodedUnixMs,wirePayload:timing.wirePayload});
+            }
+          };
+        }
+      }
       if (readerFormat) {
         row.offeredSuffix = readerFormat==='mixed' && compactReaders.has(name) ? [poseName] : [];
         greeting.capabilities.suffixComponents = row.offeredSuffix;
@@ -123,6 +143,12 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       }
       const session = await connect(url,greeting,options);
       if (options.onReliableFrame && row.welcomeFrame?.start !== 0) throw Error('Missing stream origin for ' + name);
+      if (scoreChannel) {
+        const id = session.welcome.schemas.types.find(t => t.name === 'paris.tag_player/1')?.id;
+        row.negotiatedChannel = session.welcome.independentComponents ?? [];
+        const expected = transport === 'webtransport' && row.offeredChannel.length ? [id] : [];
+        if (!id || !equal(row.negotiatedChannel,expected)) throw Error('Invalid score channel on ' + name);
+      }
       row.endMs = Date.now();
       row.sessionId = String(session.welcome.sessionId);
       row.perWorldId = session.welcome.identity?.perWorldId;
@@ -256,6 +282,13 @@ async function openClients(gateway, transport, credentials, playground, peerGate
               startOfCallbackMs: performance.timeOrigin + at, beforeApplyMs, afterReadMs,
               session:row.sessionId,entity:String(event.entity),scoreBytes:Array.from(component.value)
             };
+            if (scoreChannel && transport === 'webtransport') {
+              const timing = frameTimes.get(msg);
+              if (!timing) throw Error('Score has no stream frame: ' + receipt);
+              const raw = timing.wirePayload ?? toBinary(v0.ServerMessageSchema,msg);
+              stamp.channelFrame = {lane:timing.lane,start:timing.start,end:timing.end,
+                readUnixMs:timing.readUnixMs,decodedUnixMs:timing.decodedUnixMs,wirePayload:Array.from(raw)};
+            }
             if (traceFrames) {
               stamp.reliableFrame = frameTimes.get(msg);
               if (!stamp.reliableFrame) throw Error('Missing reliable frame for ' + receipt);
@@ -537,7 +570,7 @@ async function openClients(gateway, transport, credentials, playground, peerGate
     },
     admissions: () => admissions,
     traffic: () => ({unixMs:unixNow(),readers:Object.fromEntries(admissions.filter(r => r.sessionId)
-      .map(r => [r.name,{session:r.sessionId,end:r.wireEnd,counts:structuredClone(r.wireCounts)}]))}),
+      .map(r => [r.name,{session:r.sessionId,end:r.wireEnd,counts:structuredClone(r.wireCounts),laneEnds:structuredClone(r.laneEnds)}]))}),
     beginMotion,
     endMotion,
     observedPose,
@@ -619,7 +652,7 @@ try {
   await tab.waitFor('Boolean(document.querySelector(\'script[type=importmap]\'))');
   const joining = tab.evaluate(
       '(async()=>{window.tag = await (' + openClients.toString() + ')(' +
-      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null, process.env.OSAGE_SCORE_STREAM_TRACE === '1',process.env.OSAGE_SCORE_READER_FORMAT ?? null].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
+      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null, process.env.OSAGE_SCORE_STREAM_TRACE === '1',process.env.OSAGE_SCORE_READER_FORMAT ?? null,process.env.OSAGE_SCORE_CHANNEL ?? null].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
   await tab.waitFor('window.tagFirstConnected');
   const wsPort = new URL(gateway).port;
   const tcp = transport === 'websocket';
@@ -644,6 +677,8 @@ try {
   if (moving) await tab.evaluate('tag.beginMotion()');
   const rounds = [], expiredDuringPlay = [];
   const codecWindow = process.env.OSAGE_SCORE_READER_FORMAT && {mode:process.env.OSAGE_SCORE_READER_FORMAT,
+    before:await tab.evaluate('tag.traffic()')};
+  const channelWindow = process.env.OSAGE_SCORE_CHANNEL && {mode:process.env.OSAGE_SCORE_CHANNEL,
     before:await tab.evaluate('tag.traffic()')};
   const windowStart = actorPort && socketWindow(actorPort, wsPort);
   for (let i = 0; i < attempts; i++) {
@@ -692,6 +727,7 @@ try {
       decision:round.decision,revision:round.revision,commitTick:round.commitTick,replicas:round.displayReplicas}));
     await sleep(125);
   }
+  if (channelWindow) channelWindow.after = await tab.evaluate('tag.traffic()');
   if (codecWindow) codecWindow.after = await tab.evaluate('tag.traffic()');
   const windowEnd = actorPort && socketWindow(actorPort, wsPort);
   const backgroundPlayers = await tab.evaluate('tag.loadStats()');
@@ -810,7 +846,7 @@ ${proto} sport ${clientPort} ${proto} dport ${cutPort} counter drop
   console.log(JSON.stringify({
     transport,
     subjects,
-    backgroundPlayers,loadReceipts,codecWindow,
+    backgroundPlayers,loadReceipts,codecWindow,channelWindow,
     admissions:await tab.evaluate('tag.admissions()'),
     regionalEndpoints:route.peerGateway && {A:'127.0.0.1:'+route.wtPort,B:'127.0.0.1:'+route.wtPortB},
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},

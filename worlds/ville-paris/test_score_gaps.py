@@ -62,3 +62,24 @@ class MissingPrefix(unittest.TestCase):
             coverage(gaps,10,22,19)
         with self.assertRaisesRegex(ValueError,'overlapping'):
             coverage(gaps+[(18,19,'other')],10,14,19)
+
+    def test_independent_score_uses_its_own_header_and_framed_digest(self):
+        import hashlib
+        channel = runpy.run_path(str(Path(__file__).with_name('check-score-channel.py')))
+        payload = bytes(range(128))  # A two-byte protobuf length, distinct from the WT stream header.
+        raw = b'\x80\x01' + payload
+        frame = dict(lane='independent', start=0, end=len(raw), readUnixMs=107, wirePayload=payload)
+        score = dict(entity='51', channelFrame=frame, scoreBytes=b'component', beforeApplyMs=107, afterReadMs=107)
+        writer = dict(kind='change', accepted='true', before_us=100000, entity=51,
+                      frame_digest=hashlib.sha256(raw).hexdigest(), digest=hashlib.sha256(b'component').hexdigest())
+        # The final three bytes only become available at 107, after the preface and frame prefix.
+        ranges = STREAM['StreamRanges']([(104, [(0, len(raw))]), (107, [(len(raw), len(raw) + 3)])])
+        socket = dict(source=10, streams={'independent':15}, writes={('independent',0,len(raw)):writer},
+                      ranges={'independent':ranges})
+        record = channel['check_frame'](socket, score, 'independent', False, 98000)
+        self.assertEqual(record['write_to_contiguous_ms'], [4,10])
+        with self.assertRaisesRegex(ValueError, 'instead of'):
+            channel['check_frame'](socket, score, 'game', False, 98000)
+        frame['wirePayload'] = bytes(reversed(payload))
+        with self.assertRaisesRegex(ValueError, 'disagree'):
+            channel['check_frame'](socket, score, 'independent', False, 98000)

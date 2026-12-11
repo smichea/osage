@@ -81,7 +81,7 @@ def match_arrivals(sent, arrived, guard):
         arrival['ambiguous_copy'] = sum(y-x for x,y in ranges)>b-a
 
 
-def writers(text):
+def writer_records(text):
     records = defaultdict(list)
     for line in text.splitlines():
         if ' osage_stream_write: ' not in line:
@@ -93,6 +93,11 @@ def writers(text):
                 or not re.fullmatch('[0-9a-f]{64}',f['frame_digest'])):
             raise ValueError(f'invalid writer stamp: {f}')
         records[f['session']].append(f)
+    return records
+
+
+def writers(text):
+    records = writer_records(text)
     for items in records.values():
         if (items[0]['kind']!='welcome' or items[0]['start']!=0
                 or len({(r['stream'],r['peer']) for r in items})!=1
