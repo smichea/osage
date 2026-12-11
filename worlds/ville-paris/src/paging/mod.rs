@@ -26,6 +26,7 @@ use crate::{
     view,
 };
 use anyhow::{Context, Result, bail, ensure};
+use bevy::math::Vec3;
 use reader::{Change, Kind, Lane};
 use serde_json::{Value, json};
 use solver::World;
@@ -345,10 +346,6 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
         "both camera images and the receipt need separate paths"
     );
     ensure!(second_route.is_none() || visuals, "second camera requires visual paging");
-    ensure!(
-        second_route.is_none() || idx.tiles.iter().all(|t| t.visual.lods.is_empty()),
-        "two-camera streaming currently supports fixed-detail visual pages"
-    );
     ensure!(final_tick <= r.ticks, "tick outside route");
     let target =
         watch.map(|pos| idx.tiles.iter().position(|t| [t.x, t.z] == pos).context("unknown watch tile")).transpose()?;
@@ -459,16 +456,24 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
         let second_pose = second_route.map(|route| route.camera_at(n));
         let actor = world.foot().into();
         if !choices.is_empty() {
-            let view = osage_objects::DetailView::new(
-                eye.as_dvec3(),
-                (aim - eye).as_dvec3(),
-                f64::from(replay.vertical_fov_deg).to_radians(),
-                replay.viewport[1],
-                0.1,
-            )
-            .context("invalid district view")?;
+            let view = |(eye, aim): (Vec3, Vec3)| {
+                osage_objects::DetailView::new(
+                    eye.as_dvec3(),
+                    (aim - eye).as_dvec3(),
+                    f64::from(replay.vertical_fov_deg).to_radians(),
+                    replay.viewport[1],
+                    0.1,
+                )
+                .context("invalid district view")
+            };
+            let views = [Some(view((eye, aim))?), second_pose.map(view).transpose()?];
             let timing = gpu_trace.is_some().then(std::time::Instant::now);
-            choices.request(&idx, &mut lanes[1], detail::Frame { tick: n, actor, view, viewport: replay.viewport }, &o);
+            choices.request(
+                &idx,
+                &mut lanes[1],
+                detail::Frame { tick: n, actor, views, viewport: replay.viewport },
+                &o,
+            );
             selection.finish(timing);
         }
         world.part_bounds(&mut next_bounds);

@@ -35,15 +35,25 @@ struct Owner {
     tile: usize,
     pose: Mat4,
     geometry: VisualDetail,
-    history: usize,
+    history: [usize; 2],
+    wanted_by_view: [Option<usize>; 2],
     desired: Option<usize>,
     active: Option<usize>,
+}
+
+/// Both cameras draw one verified variant. The tighter geometric-error bound satisfies
+/// both views even when a source lists alternate levels out of triangle-count order.
+fn shared_level(levels: &[VisualLevel], demands: [Option<usize>; 2]) -> Option<usize> {
+    demands.into_iter().flatten().min_by(|&i, &j| {
+        let (a, b) = (&levels[i], &levels[j]);
+        a.error_m.total_cmp(&b.error_m).then(a.triangles.cmp(&b.triangles)).then(i.cmp(&j))
+    })
 }
 
 pub struct Frame {
     pub tick: u32,
     pub actor: Vec3,
-    pub view: DetailView,
+    pub views: [Option<DetailView>; 2],
     pub viewport: [u32; 2],
 }
 
@@ -51,7 +61,7 @@ struct Tile {
     ids: Vec<usize>,
     lo: DVec3,
     hi: DVec3,
-    close: Option<bool>,
+    close: Option<[bool; 2]>,
     has_desired: bool,
     resources_changed: bool,
     resolve_changed: bool,
@@ -166,7 +176,7 @@ pub(super) struct PublicationWork {
 pub struct Choices {
     owners: BTreeMap<usize, Owner>,
     tiles: BTreeMap<usize, Tile>,
-    camera: Option<Camera>,
+    cameras: [Option<Camera>; 2],
     preload_all: Option<bool>,
     pub(super) work: Work,
     pub(super) publication: PublicationWork,
@@ -233,7 +243,18 @@ impl Choices {
                 let geometry = VisualDetail { center, half_extents, levels: choices };
                 ensure!(
                     owners
-                        .insert(*owner, Owner { tile: t, pose, geometry, history: 0, desired: None, active: None })
+                        .insert(
+                            *owner,
+                            Owner {
+                                tile: t,
+                                pose,
+                                geometry,
+                                history: [0; 2],
+                                wanted_by_view: [None; 2],
+                                desired: None,
+                                active: None
+                            }
+                        )
                         .is_none(),
                     "LOD owner occurs in multiple cells"
                 );
@@ -297,45 +318,57 @@ impl Choices {
     }
 
     pub fn request(&mut self, index: &Index, lane: &mut Lane, frame: Frame, options: &super::Options) {
-        let Frame { tick, actor, view, viewport } = frame;
+        let Frame { tick, actor, views, viewport } = frame;
         let (radius, all) = (options.visual_radius, options.all);
-        let camera =
-            Camera { eye: view.eye, forward: view.forward, near: view.near, focal_pixels: view.focal_pixels, viewport };
-        let moved = self.camera.as_ref() != Some(&camera);
-        self.camera = Some(camera);
+        let cameras = views.map(|v| {
+            v.map(|v| Camera { eye: v.eye, forward: v.forward, near: v.near, focal_pixels: v.focal_pixels, viewport })
+        });
+        let moved = self.cameras != cameras;
+        self.cameras = cameras;
         let mode_changed = self.preload_all.replace(all) != Some(all);
-        let frustum = Frustum::new(view, viewport);
+        let frusta = views.map(|v| v.map(|v| Frustum::new(v, viewport)));
 
         for (&tile, group) in &mut self.tiles {
             let layer = &index.tiles[tile].visual;
             let range = radius + if lane.resident.contains(&tile) { index.edge_m * 0.5 } else { 0. };
-            let close = all || layer.distance(actor).min(layer.distance(view.eye.as_vec3())) <= range;
+            let actor_close = all || layer.distance(actor) <= range;
+            let close = views.map(|v| v.is_some_and(|v| actor_close || layer.distance(v.eye.as_vec3()) <= range));
             let previous_range = group.close.replace(close);
             if moved || previous_range != Some(close) {
-                let coverage = if close { frustum.coverage(view, group) } else { Coverage::Outside };
-                match coverage {
-                    Coverage::Outside => self.work.outside_tiles += 1,
-                    Coverage::Inside => self.work.inside_tiles += 1,
-                    Coverage::Boundary => self.work.boundary_tiles += 1,
-                }
-                if coverage != Coverage::Outside || group.has_desired {
+                let coverage: [_; 2] = std::array::from_fn(|i| {
+                    let Some((view, frustum)) = views[i].zip(frusta[i].as_ref()) else {
+                        return Coverage::Outside;
+                    };
+                    let coverage = if close[i] { frustum.coverage(view, group) } else { Coverage::Outside };
+                    match coverage {
+                        Coverage::Outside => self.work.outside_tiles += 1,
+                        Coverage::Inside => self.work.inside_tiles += 1,
+                        Coverage::Boundary => self.work.boundary_tiles += 1,
+                    }
+                    coverage
+                });
+                if coverage != [Coverage::Outside; 2] || group.has_desired {
                     group.has_desired = false;
                     for id in &group.ids {
                         let owner = self.owners.get_mut(id).expect("validated LOD owner");
                         let geometry = &owner.geometry;
-                        let visible = match coverage {
-                            Coverage::Outside => false,
-                            Coverage::Inside => true,
-                            Coverage::Boundary => {
-                                self.work.owner_bounds += 1;
-                                frustum.visible(geometry.center - view.eye, geometry.half_extents)
+                        owner.wanted_by_view = std::array::from_fn(|i| {
+                            let view = views[i]?;
+                            match coverage[i] {
+                                Coverage::Outside => return None,
+                                Coverage::Inside => (),
+                                Coverage::Boundary => {
+                                    self.work.owner_bounds += 1;
+                                    if !frusta[i].as_ref()?.visible(geometry.center - view.eye, geometry.half_extents) {
+                                        return None;
+                                    }
+                                }
                             }
-                        };
-                        let desired = visible.then(|| {
                             self.work.projected_owners += 1;
-                            owner.history = geometry.choose(owner.history, view);
-                            owner.history
+                            owner.history[i] = geometry.choose(owner.history[i], view);
+                            Some(owner.history[i])
                         });
+                        let desired = shared_level(&geometry.levels, owner.wanted_by_view);
                         if owner.desired != desired {
                             // A waiting owner can start or stop using the parent even
                             // when no verified fine model is ready in either state.
@@ -347,7 +380,7 @@ impl Choices {
                             self.requests
                                 .push(json!({"tick":tick,"owner":id,"level":desired.map(|i|geometry.levels[i].level)}));
                         }
-                        group.has_desired |= visible;
+                        group.has_desired |= desired.is_some();
                     }
                 }
             } else {
@@ -493,7 +526,11 @@ impl Choices {
                         json!({"level":l.level,"variant":l.mesh,"triangles":l.triangles})
                     })
                 };
-                json!({"owner":id,"tile":o.tile,"desired":info(o.desired),"published":info(o.active)})
+                let mut row = json!({"owner":id,"tile":o.tile,"desired":info(o.desired),"published":info(o.active)});
+                if self.cameras[1].is_some() {
+                    row["wanted_by_view"] = json!(o.wanted_by_view.map(info));
+                }
+                row
             })
             .collect::<Vec<_>>();
         json!({"owners":owners,"events":self.events,"requests":self.requests})
@@ -503,6 +540,27 @@ impl Choices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_variant_respects_both_error_bounds_independent_of_source_order() {
+        let level = |level, triangles, error_m| VisualLevel { level, mesh: 0, triangles, error_m };
+        let levels = [
+            level(VisualLod::High, 24, 0.),
+            level(VisualLod::Low, 4, 1.),
+            level(VisualLod::Medium, 8, 0.2),
+            level(VisualLod::VeryLow, 2, 1.),
+        ];
+        for (a, b, shared) in [
+            (Some(0), Some(1), Some(0)),
+            (Some(1), Some(2), Some(2)),
+            (Some(1), Some(3), Some(3)),
+            (Some(1), None, Some(1)),
+            (None, None, None),
+        ] {
+            assert_eq!(shared_level(&levels, [a, b]), shared);
+            assert_eq!(shared_level(&levels, [b, a]), shared);
+        }
+    }
 
     #[test]
     fn a_tile_certified_inside_or_outside_agrees_with_individual_camera_tests() {
