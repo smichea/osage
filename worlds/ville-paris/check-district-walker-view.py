@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Exercise the public replication of Grenelle patrols in the ordinary connected visit (local SwiftShader)."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+from bundle_district_walkers import build
+
+HERE = Path(__file__).resolve().parent
+TOOLS = runpy.run_path(str(HERE / "visit/route/check-s5.py"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("built_root", "quay", "empty", "output"):
+        parser.add_argument(name, type=lambda p: Path(p).resolve())
+    parser.add_argument("--browser", default="chromium")
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not args.inside:
+        subprocess.run(["unshare","--user","--map-root-user",sys.executable,__file__,*sys.argv[1:],"--inside"],check=True)
+        return
+    TOOLS["isolate_network"]()
+    subprocess.run(["ip","link","set","lo","up"],check=True)
+    args.output.mkdir(parents=True, exist_ok=True)
+    store = args.output / "store"
+    populated = build(args.quay, args.built_root / "assets", store)
+    empty_catalog = build(args.empty, args.built_root / "assets", store)
+    env = dict(os.environ, OSAGE_VISIT_BUILT_ROOT=str(args.built_root))
+    site, gateway = "http://127.0.0.1:18942", "ws://127.0.0.1:18943"
+    with ExitStack() as stack:
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        browser = TOOLS["start_browser"](stack, args, tmp, "walkers")
+        for name, manifest, count in [("quay", populated, 32), ("empty-catalog", empty_catalog, 0),
+                                      ("legacy", args.empty, 0)]:
+            with ExitStack() as services:
+                host = TOOLS["managed"](services, args.output / f"{name}-web.log", "python3", HERE / "serve-visit.py",
+                                        "--port", "18942", "--content-dir", manifest.parent.parent, env=env)
+                TOOLS["wait_http"](site + "/route.html", host)
+                server = TOOLS["managed"](services, args.output / f"{name}-server.log", args.built_root / "target/debug/paris-server",
+                                          "--visit-manifest", manifest, "--visit-fixed-walk", "--content-url", site + "/",
+                                          "--visit-door-store", tmp / f"{name}-door.json", "--listen", "127.0.0.1:18943")
+                with (args.output / f"{name}.json").open("w") as log:
+                    subprocess.run(["node", HERE / "visit/route/check-district-walkers.mjs", TOOLS["DEBUGGER"],
+                                    site, gateway, manifest.stem, str(count), args.output], stdout=log, check=True, timeout=130)
+                if server.poll() is not None:
+                    raise RuntimeError("Paris region exited")
+                result = json.loads((args.output / f"{name}.json").read_bytes())
+                files = json.loads(manifest.read_bytes())["files"]
+                models = {"/"+v["path"] for k,v in files.items() if k.startswith("district/") or k=="districtWalkers"}
+                requests = [p for p in result["requests"] if p in models]
+                if (count and (not requests or len(set(requests))!=len(requests))) or (not count and requests):
+                    raise ValueError(f"unexpected model requests for {name}: {requests}")
+                print(name, result["count"], result["changed"], result["pixels"], len(requests), flush=True)
+        TOOLS["stop_browser"](browser)
+
+
+if __name__ == "__main__":
+    main()

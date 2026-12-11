@@ -50,7 +50,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   const initial = Promise.withResolvers();
   let active, state, target, pending, confirmation, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
-  let tagListener;
+  let tagListener, passerListener;
   const tagView=()=>tagListener?.(active?.tag,Boolean(active));
   let actor, lastWalkPose, walkListener, supportsWalk = false;
   function setWalk(next, pose) {
@@ -160,6 +160,18 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
         let mine;
         supportsWalk = Boolean(stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId);
         active = {session, doorAvailable, setSchema, stepSchema, stepId, writable:false, journal:null};
+        const walkerSchema = type('paris.v1.Walker');
+        active.passers = new Map();
+        active.updatePasser = (id,tick) => {
+          const walker = walkerSchema && world.get(id,'paris.walker/1',walkerSchema);
+          const pose = walker?.passerBy && world.get(id,types.transform,components.TransformSchema);
+          if (pose?.translation) {
+            const row = {look:walker.look,pose,tick};
+            active.passers.set(id,row);
+            passerListener?.(id,row);
+          } else if (active.passers.delete(id)) passerListener?.(id);
+        };
+        active.passerSnapshot = () => {for (const id of world.entities()) active.updatePasser(id);};
         active.tag = sportingVisit(world,session,type,tagView);
         if (!doorAvailable && !active.tag) throw Error('Le monde ne fournit pas les composants de la visite.');
         tagView();
@@ -197,6 +209,12 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
             }
             const events = world.apply(envelope);
             active.tag?.update(events,envelope);
+            if (passerListener) {
+              const updated = new Set(events.filter(e=>e.kind!=='changed' || e.typeName==='paris.walker/1' ||
+                e.typeName===types.transform).map(e=>e.entity));
+              for (const id of updated) active.updatePasser(id,m.case==='state' ? m.value.tick : m.value?.snapshotTick);
+            }
+
             if (supportsWalk) {
               const membership = events.some(e => e.kind !== 'changed' || e.typeName === types.controller);
               if (membership) mine = world.controlledBy(identity.perWorldId);
@@ -275,6 +293,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       } finally {
         unsubscribe?.();
         if (stopped && session) { try {session.close();} catch {} }
+        for (const id of active?.passers.keys() ?? []) passerListener?.(id);
         active = state = target = confirmation = sessionDigest = undefined;
         setWalk(undefined, undefined);
         tagView();
@@ -286,6 +305,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   }
   run().catch(fail);
   return {descriptor:initial.promise, submit,
+    onPasser(listener) {passerListener=listener; if (listener) active?.passerSnapshot();},
     onTag(listener) {tagListener=listener; tagView();},
     get tagReady() {return Boolean(!stopped && active?.tag && sceneReady && digest && sessionDigest===digest);},
     tag(frame) {

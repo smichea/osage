@@ -145,6 +145,9 @@ async function start() {
     visitSession?.ready();
   }
   const drawTag=visitSession && installTagView(visitSession,scene,canvas,signal);
+  const district=visitSession && content?.has('districtWalkers') &&
+    (await import('./district-walkers.js')).installDistrictWalkers(visitSession,content,scene,signal,
+      error=>showSceneStatus('Affichage des piétons interrompu. '+error),audit);
   const camera=new THREE.PerspectiveCamera(64,1,.1,900);
   camera.rotation.order='YXZ';
   const forward=path.bridge_direction_xz;
@@ -162,6 +165,7 @@ async function start() {
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
     drawTag?.(camera);
+    district && district.draw();
     renderer.render(scene,camera);
     const metres=Math.round(distance);
     document.querySelector('#distance').value=metres+' m parcouru'+(metres>1?'s':'');
@@ -234,6 +238,23 @@ async function start() {
     let travelled=0;
     const end=path.route.at(-1).distance_m;
     window.routeAudit={
+      district:()=>{draw();return district ? district.sample() : [];},
+      districtPixels() {
+        if (!district) return 0;
+        draw();
+        const gl=renderer.getContext(), w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
+        const read=()=>{const bytes=new Uint8Array(w*h*4); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);return bytes;};
+        const withWalkers=read();
+        try {
+          district.visible(false);
+          renderer.render(scene,camera);
+          const empty=read();
+          let pixels=0;
+          for(let i=0;i<empty.length;i+=4) if(empty[i]!==withWalkers[i] || empty[i+1]!==withWalkers[i+1] ||
+            empty[i+2]!==withWalkers[i+2]) pixels++;
+          return pixels;
+        } finally {district.visible(true);renderer.render(scene,camera);}
+      },
       loaded:()=>visual,
       ready:()=>load.then(()=>true),
       fixture:{digest:path.scene_sha256, end, handoff:path.handoff_m, stops:path.stops,
