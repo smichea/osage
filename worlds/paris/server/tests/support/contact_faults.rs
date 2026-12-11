@@ -4,9 +4,12 @@
 //! Kill the elected solver on either side of the first contact decision and rejoin through a fresh SDK.
 use super::{ContactTrial, Peer, Region, launch, projection, proto};
 use osage_sdk::v0::Role;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
+#[cfg(target_os = "linux")]
 use tokio::time::{sleep, timeout};
 
+#[cfg(target_os = "linux")]
 fn status(c: &ContactTrial) -> serde_json::Value {
     serde_json::from_str(&c.site.run("contact-status", &[])).unwrap()
 }
@@ -96,12 +99,26 @@ async fn solver_loss_before_commit_recovers_sealed_frames_from_its_old_incarnati
     let waiting = status(&c);
     assert!(waiting["events"].as_array().unwrap().is_empty(), "{waiting}");
     assert_eq!(waiting["revisions"], serde_json::json!([0, 0]));
+    let proof = &waiting["observed_through"][0];
+    assert_eq!(proof["actor"], c.actors[0], "{waiting}");
+    assert_eq!(proof["tick"], entry_tick, "{waiting}");
+    assert_eq!(proof["substep"], 2, "{waiting}");
+    assert_eq!(proof["region"], "A", "{waiting}");
+    assert_eq!(proof["generation"], 1, "{waiting}");
+    assert_eq!(waiting["observed_through"][1]["tick"], entry_tick - 1, "{waiting}");
     assert_one_begin(&projection(&c.ra), entry_tick);
     stop_solver(&mut c.a_process);
     assert!(Command::new("kill").args(["-CONT", &pid]).status().unwrap().success());
     c.b.at(entry_tick).await;
     assert!(status(&c)["events"].as_array().unwrap().is_empty(), "B cannot take the solver's decision");
     recover_solver(&mut c).await;
+    timeout(Duration::from_secs(5), async {
+        while status(&c)["events"].as_array().unwrap().is_empty() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("new solver confirmed the old frames at the held clock");
     for _ in 0..3 {
         c.advance().await;
     }
