@@ -537,6 +537,32 @@ mod tests {
     }
 
     #[test]
+    fn source_pair_only_reaches_its_joined_route_in_order() {
+        let (a, mut rx) = unbounded_channel();
+        let (b, mut other) = unbounded_channel();
+        let mut router = Router::<ServerMessage>::default();
+        router.open(1, a);
+        router.open(2, b);
+        router.deliver(ToGateway::Joined { session: 2 });
+        let pair = ToGateway::SendPair {
+            session: 1,
+            tick: 19,
+            first: Box::new(server("action")),
+            second: Box::new(server("target")),
+        };
+        router.deliver(pair.clone());
+        assert!(rx.try_recv().is_err());
+        router.deliver(ToGateway::Joined { session: 1 });
+        router.deliver(pair.clone());
+        assert_eq!(rx.try_recv().unwrap(), server("action"));
+        assert_eq!(rx.try_recv().unwrap(), server("target"));
+        router.deliver(ToGateway::Left { session: 1 });
+        router.deliver(pair);
+        assert!(rx.try_recv().is_err());
+        assert!(other.try_recv().is_err());
+    }
+
+    #[test]
     fn what_is_not_a_message_is_refused() {
         assert!(ToRegion::decode(&[]).is_err(), "an empty message");
         assert!(ToGateway::decode(&[0xff, 0xff, 0xff]).is_err(), "garbage");
