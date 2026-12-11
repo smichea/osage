@@ -27,7 +27,7 @@ At the end of the tick, select candidates from authoritative world data and appl
 
 Index classified entities by the floor of their local X and Z coordinates divided by the cell width. Track owned entities and globals separately. The world can assign a session an anchor and publish its own audience for each entity. Combine the cells around an authorized anchor with eligible globals, owned entities and explicit subscriptions. An entity can opt into subscriptions using `NearbyOrSubscribed`. An absent classification hides the entire entity. A session can hold up to 64 subscription IDs, each naming one `entity/<id>`.
 
-For each new ID send a reliable full snapshot. Removing a volatile component from a visible entity sends a new complete snapshot covering that tick, even when the last volatile type disappears. For a departing ID send a leave indicating destruction, a permission change or departure from the area. Forward discrete and volatile changes only to continuing members. A legacy peer receives scoped volatile state on its reliable stream. A peer that negotiated the snapshot floor may use datagrams. [Region link](/modules/region-link.md)
+For each new ID send a reliable full snapshot. When a new ECS entity takes over the same stable ID in one tick, retire the old index entry before announcing its successor. Refresh its entire snapshot for continuing authorized readers, and revoke membership for readers excluded by the successor’s audience. Removing a volatile component from a visible entity sends a new complete snapshot covering that tick, even when the last volatile type disappears. For a departing ID send a leave indicating destruction, a permission change or departure from the area. Forward discrete and volatile changes only to continuing members. A legacy peer receives scoped volatile state on its reliable stream. A peer that negotiated the snapshot floor may use datagrams. [Region link](/modules/region-link.md)
 
 # Invariants
 
@@ -50,6 +50,8 @@ A single replicated entity exposes all its components to every member of its aud
 Small public worlds can use the default region-wide broadcast path.
 
 # Oracle
+
+A loopback SDK reader replaces an avatar's ECS backing in one update and sends a subsequent intent to its stable ID. It verifies the new snapshot tick and complete component set, public leave/enter ordering, the scoped replacement admission and permission revocation when its audience changes. [Replacement tests](https://github.com/smichea/osage/blob/main/crates/osage-server/src/region/replacement_tests.rs)
 
 The `region::spatial` server tests exercise negative cell coordinates, moving anchors and objects, opt-in subscriptions, an unclassified owned object, same-tick permission revocation and an oversized volatile refresh. The `outbox::tests` server oracle applies 512 state updates to two peers, drains one peer at every tick and drains the other after revocation. It records peak charged bytes, coalesced values, purged entries and age. An independent small-budget case checks the overload goodbye. The Paris server's `door` test starts the scoped visit with a player and an observer.
 

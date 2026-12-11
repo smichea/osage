@@ -8,6 +8,8 @@
 //! may opt into per-session spatial interest and audiences.
 
 mod independent;
+#[cfg(test)]
+mod replacement_tests;
 mod spatial;
 mod state_budget;
 use crate::world::InterestAnchors;
@@ -102,7 +104,7 @@ pub fn app(
         .add_systems(Update, (receive, expire_commands).chain().in_set(RegionSet::Receive))
         .add_systems(
             Update,
-            (despawn_orphans, announce, retire, spatial::update, publish_changes, broadcast_state)
+            (despawn_orphans, retire, announce, spatial::update, publish_changes, broadcast_state)
                 .chain()
                 .in_set(RegionSet::Replicate),
         )

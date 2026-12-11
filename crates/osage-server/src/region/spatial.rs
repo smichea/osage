@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 type Cell = (i64, i64);
 type SpatialEntity<'a> = (
-    &'a Replicated,
+    Ref<'a, Replicated>,
     &'a Transform,
     &'a ReplicatedVisibility,
     Option<&'a Owner>,
@@ -140,6 +140,10 @@ pub(super) fn update(
     }
     let mut refresh = BTreeSet::new();
     for (id, t, vis, owner, _, volatile) in &entities {
+        // A successor can retain the public ID and the same audience while changing every component.
+        if id.is_added() && scope.cells.locations.contains_key(&id.0) {
+            refresh.insert(id.0);
+        }
         match volatile {
             Some(v) if !v.0.is_empty() => {
                 let previous = scope.volatile_types.entry(id.0).or_default();
