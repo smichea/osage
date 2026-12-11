@@ -38,7 +38,7 @@ function writerJournal(gateway, identity, digest) {
   };
 }
 
-export function joinVisit(gateway, transport, credential, report, openSession=connect) {
+export function joinVisit(gateway, transport, credential, report, openSession=connect, {compactDisplay=false}={}) {
   const initial = Promise.withResolvers();
   let active, state, target, pending, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
@@ -103,6 +103,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
     let greeting = hello('grenelle-web', '0.1', v0.Role.PLAYER, v0.Tier.T1_MINIMAL);
     let duplicateDeadline;
     if (credential) greeting = withIdentity(greeting, credential);
+    if (compactDisplay) greeting.capabilities.suffixComponents=['paris.tag_display/1'];
     while (!stopped) {
       let session, unsubscribe;
       try {

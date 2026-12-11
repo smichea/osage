@@ -17,7 +17,8 @@ async function readCheckpoint(data) {
     const [field,type]=reader.tag();
     if(field===1 || field===2 || field===9)cp[{1:'tick',2:'actor',9:'applied'}[field]]=Number(reader.uint64());
     else if(field===5) {
-      const {translation:p}=fromBinary(components.TransformSchema,reader.bytes());
+      const {translation:p,rotation:q}=fromBinary(components.TransformSchema,reader.bytes());
+      cp.rotation=q ? [q.x,q.y,q.z,q.w] : [0,0,0,1];
       cp.feet=[p.x,p.y,p.z];
     } else reader.skip(type,field);
   }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import assert from 'node:assert/strict';
+import {installFormatProbe} from './tag-page-format.mjs';
 
 // Read the normal target page's own received messages and keyboard events.
 // This observer never issues a world intent or opens an extra SDK connection.
@@ -41,18 +42,19 @@ async function watchTarget() {
       }
       if(s)observer.score=[Number(s.timesTagged),Number(s.lastTagRevision)];
     }
-    return deliver.call(this,msg);
+    return deliver.apply(this,arguments);
   };
 }
 
-export async function walkTargetPage(tab,url,transport,credential,waypoint) {
+export async function walkTargetPage(tab,url,transport,credential,waypoint,inspectFormat=false) {
   const {evaluate,waitFor,call}=tab;
-  url.search=new URLSearchParams({world:url.searchParams.get('world'),transport});
+  url.searchParams.set('transport',transport);
   await evaluate(`(()=>{const f=document.createElement('iframe');f.id='target-route';f.title='Target route on gateway B';
     f.style.cssText='position:fixed;right:0;bottom:0;width:185px;height:140px;z-index:1000;';
     f.src=${JSON.stringify(url.href)};document.body.append(f);window.targetPage=f.contentWindow;})()`);
   await waitFor("targetPage.document.querySelector('#join-visit')?.hidden===false");
   await evaluate('targetPage.eval('+JSON.stringify('('+watchTarget.toString()+')()')+')');
+  if(inspectFormat)await evaluate('targetPage.eval('+JSON.stringify('('+installFormatProbe.toString()+')(true)')+')');
   await evaluate(`(()=>{const d=targetPage.document;d.querySelector('#credential').value=${JSON.stringify(credential)};
     d.querySelector('#join-visit').requestSubmit();
     window.remote={get session(){return targetPage.walkingTarget.session;},

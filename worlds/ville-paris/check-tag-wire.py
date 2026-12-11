@@ -215,6 +215,12 @@ def run(args, setup_inputs=inputs):
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
     suspend_incoming = getattr(args, 'suspend_incoming_target', False)
+    page_suffix = getattr(args, 'page_suffix_reader', None)
+    if page_suffix:
+        report['page_suffix_reader'] = page_suffix
+        report['page_format_probe_sha256'] = digest(HERE/'visit/route/tag-page-format.mjs')
+        report['page_sources_sha256'] = {name:digest(source/'worlds/ville-paris/visit/route'/name)
+                                         for name in ('client.js','shared.js','tag.js','tag-view.js')}
     if suspend_incoming:
         report['suspend_incoming_target'] = True
         report['process_probe_sha256'] = digest(HERE/'visit/route/tag-incoming-suspension.mjs')
@@ -271,7 +277,7 @@ def run(args, setup_inputs=inputs):
                     if target_handoff:
                         env['OSAGE_TAG_HANDOFF'] = json.dumps(dict(server=str(server),journal=str(state.with_suffix('.walker')),
                             clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff or target_boundary,targetBoundary=target_boundary,
-                            suspendIncoming=pids if suspend_incoming else None))
+                            suspendIncoming=pids if suspend_incoming else None,pageSuffix=page_suffix))
                     if trace:
                         env['OSAGE_TAG_QUIC_TRACE']='1'
                     if stream_trace:
@@ -380,6 +386,7 @@ if __name__=='__main__':
                         help='Additional moving SDK players, equally split between the two sporting gateways')
     parser.add_argument('--target-handoff',action='store_true',help='Transfer the rendered target from B to A across a real click')
     parser.add_argument('--target-boundary-handoff',action='store_true',help='Drive the target page across a bridge boundary while the shooter remains on A')
+    parser.add_argument('--page-suffix-reader',choices=['A','B'],help='Opt only this route page into reliable TagDisplay suffixes during the target suspension trial')
     parser.add_argument('--suspend-incoming-target',action='store_true',help='Suspend the incoming Paris process after the target-boundary decision, before its first confirmed step')
     parser.add_argument('--boundary-handoff',action='store_true',help='Walk the route player across a fixed bridge boundary and delay the ownership decision')
     parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
@@ -400,6 +407,8 @@ if __name__=='__main__':
         parser.error('--score-background-players must be a nonnegative even count')
     if (args.score_commit_trace or args.score_background_players or args.score_publication_trace or args.score_stage_trace) and (not args.regional or args.route_view):
         parser.error('score timing and extra sporting players require the regional score wire probe')
+    if args.page_suffix_reader and not args.suspend_incoming_target:
+        parser.error('--page-suffix-reader requires --suspend-incoming-target')
     if args.suspend_incoming_target and not args.target_boundary_handoff:
         parser.error('--suspend-incoming-target requires --target-boundary-handoff')
     if sum([args.boundary_handoff,args.target_handoff,args.target_boundary_handoff])>1:

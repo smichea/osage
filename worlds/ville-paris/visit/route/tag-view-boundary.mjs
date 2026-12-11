@@ -97,12 +97,16 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
     assert.equal(timed.last.target,'tag-player/'+before.targetActor);
     assert(timed.last.enabled && !timed.hidden.enabled && timed.hidden.visible===0,JSON.stringify(timed));
     assert(timed.hidden.ageMs>0 && timed.hidden.sceneStatus.includes('quartier chargés'));
-    const attempts=await evaluate('court.attempts.length');
+    const attempts=await evaluate(`(()=>{const canvas=document.querySelector('#walk');
+      canvas.addEventListener('keydown',e=>{court.blankKey={code:e.code,trusted:e.isTrusted,
+        focused:document.activeElement===canvas,disabled:document.querySelector('#tag-action').disabled,
+        visible:Boolean(court.frame)};},{once:true,capture:true});return court.attempts.length;})()`);
     await key('keyDown','Space',' ',32);
     await key('keyUp','Space',' ',32);
     await pause(120);
     assert.equal(await evaluate('court.attempts.length'),attempts,'a blank frame sent no action');
-    assert(await evaluate('court.trusted && !court.frame && document.querySelector("#tag-action").disabled'));
+    timed.key=await evaluate('court.blankKey');
+    assert.deepEqual(timed.key,{code:'Space',trusted:true,focused:true,disabled:true,visible:false});
     assert.deepEqual(await connections(),before);
     assert.deepEqual(await evaluate('remote.score()'),previousScore);
     return timed;
@@ -110,6 +114,7 @@ export async function crossBoundary(config,waypoint,tab,shoot,original) {
   let timed,beforeCommit,suspension;
   if(config.suspendIncoming) {
     await evaluate('court.firstTargetTick='+first);
+    if(config.pageSuffix)await evaluate('for(const page of [window,targetPage])page.formatProbe.arm('+JSON.stringify(actor)+','+first+')');
     suspension=await suspendIncomingTarget({config,tab,actor,first,clock,cli,status,testBlank});
     ({timed,beforeCommit}=suspension);
   } else {

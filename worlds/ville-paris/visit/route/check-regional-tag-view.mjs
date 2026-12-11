@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {openTab} from './browser-tab.mjs';
+import {installFormatProbe,verifyMixedPages} from './tag-page-format.mjs';
 import {walkTargetPage} from './tag-target-page.mjs';
 import {crossBoundary} from './tag-view-boundary.mjs';
 import {transferTarget} from './tag-view-handoff.mjs';
@@ -51,7 +52,7 @@ async function inspectRoute() {
         shot.answer={status:m.value.status,reason:m.value.reason,time:performance.now(),revision:r&&String(r.revision)};
       }
     }
-    return deliver.call(this,e);
+    return deliver.apply(this,arguments);
   };
   const dev=window.__THREE_DEVTOOLS__=new EventTarget();
   dev.addEventListener('observe',({detail:renderer})=>{
@@ -86,7 +87,7 @@ async function inspectRoute() {
       const delta=player.position.clone().sub(camera.position);
       a.frame={view:String(group.userData.viewTick),playerTick:String(player.userData.viewTick),gateTick:String(gate.userData.viewTick),
         player:player.name,gate:gate.name,distance:Math.hypot(delta.x,delta.z),feet:player.position.toArray(),
-        gatePosition:gate.position.toArray(),origin:camera.position.toArray(),direction:direction.toArray(),
+        rotation:player.quaternion.toArray(),gatePosition:gate.position.toArray(),origin:camera.position.toArray(),direction:direction.toArray(),
         pitch:camera.rotation.x,yaw:camera.rotation.y,
         aimPitch:Math.atan2(delta.y,Math.hypot(delta.x,delta.z)),aimYaw:Math.atan2(-delta.x,-delta.z),
         expected:gateHit<=100 && gateHit<=targetHit ? 2 : targetHit<=100 ? 1 : 3,at:performance.now()};
@@ -183,17 +184,20 @@ async function shoot(expected,keyboard,boundary,minDistance=99.8) {
 
 try {
   await call('Emulation.setDeviceMetricsOverride',{width:640,height:480,deviceScaleFactor:1,mobile:false});
+  const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
   const url=new URL('/route.html',site);
   url.search=new URLSearchParams({world:gatewayA,transport});
+  if(config?.pageSuffix==='A')url.searchParams.set('tag-display','suffix');
   await call('Page.navigate',{url:url.href});
   await waitFor("document.querySelector('#join-visit')?.hidden===false");
   await invoke(inspectRoute);
+  if(config?.pageSuffix)await invoke(installFormatProbe,false);
   await evaluate("document.querySelector('#credential').value="+JSON.stringify(credentialA)+";document.querySelector('#join-visit').requestSubmit()");
-  const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
   let walk;
   if(config?.targetBoundary) {
     const targetUrl=new URL('/route.html',site);targetUrl.searchParams.set('world',gatewayB);
-    walk=await walkTargetPage(tab,targetUrl,transport,credentialB,waypoint);
+    if(config.pageSuffix==='B')targetUrl.searchParams.set('tag-display','suffix');
+    walk=await walkTargetPage(tab,targetUrl,transport,credentialB,waypoint,Boolean(config.pageSuffix));
   } else await invoke(secondPlayer,gatewayB,transport,credentialB);
   await waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && remote.feet() && court.camera");
   if(!walk)walk=await evaluate('('+walkToWaypoint.toString()+')('+JSON.stringify(waypoint.goal)+','+
@@ -219,7 +223,8 @@ try {
   await waitFor('remote.score()?.[0]>=1');
   const handoff=config && (config.boundary ? await crossBoundary(config,waypoint,tab,shoot,clear) :
     await transferTarget(config,tab,shoot,clear));
-  console.log(JSON.stringify({transport,walk,clear,blocked,handoff,targetScore:await evaluate('remote.score()'),
+  const mixed=config?.pageSuffix && await verifyMixedPages(tab,config.pageSuffix,handoff);
+  console.log(JSON.stringify({transport,walk,clear,blocked,handoff,mixed,targetScore:await evaluate('remote.score()'),
     attempts:await evaluate("court.attempts.map(({view,frame,answer})=>({view,rendered:frame?.expected,answer}))")}));
 } catch(e) {
   console.error(await evaluate("JSON.stringify({status:document.querySelector('#status')?.textContent,tag:document.querySelector('#tag-status')?.textContent,target:window.court?.target,scene:window.court?.scene,frame:window.court?.frame,shots:window.court?.attempts?.slice(-2)})"));
