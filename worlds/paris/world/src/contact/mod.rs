@@ -1,0 +1,545 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Single-solver observation of one assigned pair of Paris walkers on a shared clock.
+pub(crate) mod runtime;
+#[cfg(test)]
+mod tests;
+
+use crate::journal::{JournalFile, lock_file};
+use bevy::prelude::Resource;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fs::File,
+    io,
+    path::PathBuf,
+    sync::Arc,
+};
+
+const MAX_PENDING: usize = 128;
+const MAX_EVENTS: usize = 32;
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+fn waiting() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, "contact awaiting both owners' observations")
+}
+fn named(name: &str) -> bool {
+    (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+enum Format {
+    #[serde(rename = "osage-paris-contact/1")]
+    Pair,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Binding {
+    path: PathBuf,
+    manifest: [u8; 32],
+    ledger: PathBuf,
+    clock: PathBuf,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Member {
+    generation: u64,
+    resumed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    format: Format,
+    binding: Binding,
+    members: BTreeMap<String, Member>,
+    pair: Option<Pair>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct Stamp {
+    tick: u64,
+    substep: u8,
+}
+impl Stamp {
+    fn new(tick: u64, substep: u8) -> io::Result<Self> {
+        if tick == 0 || !(1..=2).contains(&substep) {
+            return Err(invalid("invalid contact tick or substep"));
+        }
+        Ok(Self { tick, substep })
+    }
+    fn next(self) -> io::Result<Self> {
+        if self.substep == 1 {
+            Ok(Self { tick: self.tick, substep: 2 })
+        } else {
+            Self::new(self.tick.checked_add(1).ok_or_else(|| invalid("contact clock exhausted"))?, 1)
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+enum Evidence {
+    Pose { namespace: [u8; 16], body_epoch: u64, feet: [f32; 3], velocity: [f32; 3], radius: f32 },
+    Missing(String),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Observation {
+    from: Stamp,
+    through: Stamp,
+    owner: String,
+    generation: u64,
+    evidence: Evidence,
+}
+#[derive(Serialize, Deserialize)]
+struct Body {
+    id: u64,
+    owner: String,
+    body_epoch: u64,
+    pending: VecDeque<Observation>,
+    last: Option<Observation>,
+}
+impl Body {
+    fn new(id: u64, owner: &str) -> Self {
+        Self { id, owner: owner.into(), body_epoch: 0, pending: VecDeque::new(), last: None }
+    }
+    fn next(&self, first: Stamp) -> io::Result<Stamp> {
+        self.pending.back().or(self.last.as_ref()).map_or(Ok(first), |r| r.through.next())
+    }
+    fn append(&mut self, first: Stamp, row: Observation) -> io::Result<bool> {
+        let next = self.next(first)?;
+        if row.from < next {
+            let old =
+                self.pending.iter().chain(self.last.iter()).find(|r| r.from <= row.from && row.through <= r.through);
+            if old.is_some_and(|r| r.generation == row.generation && r.owner == row.owner && r.evidence == row.evidence)
+            {
+                return Ok(false);
+            }
+            return Err(invalid("stale or conflicting contact observation"));
+        }
+        if row.from != next || row.through < row.from {
+            return Err(invalid("gap in numbered contact observations"));
+        }
+        if let Evidence::Pose { body_epoch, .. } = &row.evidence {
+            if *body_epoch == 0 || *body_epoch < self.body_epoch {
+                return Err(invalid("stale walker owner epoch"));
+            }
+            self.body_epoch = *body_epoch;
+        } else if let Some(back) = self.pending.back_mut()
+            && back.generation == row.generation
+            && back.evidence == row.evidence
+        {
+            back.through = row.through;
+            return Ok(true);
+        }
+        if self.pending.len() >= MAX_PENDING && matches!(row.evidence, Evidence::Pose { .. }) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "contact sample window full"));
+        }
+        if self.pending.len() > MAX_PENDING {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "contact gap window full"));
+        }
+        self.pending.push_back(row);
+        Ok(true)
+    }
+    fn consume(&mut self, through: Stamp) -> io::Result<()> {
+        let mut row = self.pending.pop_front().unwrap();
+        if row.through > through {
+            let mut tail = row.clone();
+            tail.from = through.next()?;
+            self.pending.push_front(tail);
+        }
+        row.through = through;
+        self.last = Some(row);
+        Ok(())
+    }
+}
+
+pub(crate) struct Assignment {
+    pub actors: [u64; 2],
+    pub local: [bool; 2],
+    pub solver: bool,
+    pub first_tick: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ContactEvent {
+    pub event_id: String,
+    pub episode_id: String,
+    pub kind: String,
+    pub tick: u64,
+    pub substep: u8,
+    pub revisions: [u64; 2],
+    pub solver: String,
+    pub solver_generation: u64,
+    pub body_epochs: [u64; 2],
+    pub generations: [u64; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ContactView {
+    pub actors: [u64; 2],
+    pub revisions: [u64; 2],
+    pub phase: String,
+    pub reason: String,
+    pub inside: Option<bool>,
+    pub episode_id: Option<String>,
+    pub through_tick: u64,
+    pub through_substep: u8,
+    pub events: Vec<ContactEvent>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Pair {
+    first_tick: u64,
+    bodies: [Body; 2],
+    namespace: Option<[u8; 16]>,
+    view: ContactView,
+}
+impl Pair {
+    fn start(&self) -> Stamp {
+        Stamp { tick: self.first_tick, substep: 1 }
+    }
+    fn solved(&self) -> Option<Stamp> {
+        (self.view.through_tick != 0)
+            .then_some(Stamp { tick: self.view.through_tick, substep: self.view.through_substep })
+    }
+    fn local(&self, actor: u64, region: &str) -> io::Result<usize> {
+        self.bodies
+            .iter()
+            .position(|body| body.id == actor && body.owner == region)
+            .ok_or_else(|| invalid("contact observation from unassigned owner"))
+    }
+    fn solve(&mut self, target: Stamp, generation: u64) -> io::Result<bool> {
+        let mut changed = false;
+        while self.solved().is_none_or(|s| s < target) {
+            let [Some(low), Some(high)] = self.bodies.each_ref().map(|b| b.pending.front()) else { break };
+            let next = self.solved().map_or(Ok(self.start()), Stamp::next)?;
+            if low.from != next || high.from != next {
+                return Err(invalid("contact samples do not have the same next substep"));
+            }
+            let through = low.through.min(high.through).min(target);
+            let view = &mut self.view;
+            match (&low.evidence, &high.evidence) {
+                (
+                    Evidence::Pose { namespace, feet: a, radius: ra, body_epoch: ea, .. },
+                    Evidence::Pose { feet: b, radius: rb, body_epoch: eb, .. },
+                ) => {
+                    // Vertical centre segments run from feet + radius to feet + EYES - radius.
+                    // Their closest points have equal height wherever the two segments overlap.
+                    let vertical_gap = ((a[1] - b[1]).abs() - (crate::walk::EYES - ra - rb)).max(0.);
+                    let distance = bevy::math::Vec3::new(a[0] - b[0], vertical_gap, a[2] - b[2]).length();
+                    let inside = distance <= ra + rb;
+                    let transition = match (view.inside, inside) {
+                        (Some(false), true) => {
+                            let ns = namespace.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                            view.episode_id = Some(format!(
+                                "{ns}/{}/{}/{}/{}",
+                                view.actors[0], view.actors[1], next.tick, next.substep
+                            ));
+                            Some("begin")
+                        }
+                        (Some(true), false) if view.episode_id.is_some() => Some("end"),
+                        _ => None,
+                    };
+                    if let Some(kind) = transition {
+                        let revision =
+                            view.revisions[0].checked_add(1).ok_or_else(|| invalid("contact revision exhausted"))?;
+                        view.revisions = [revision; 2];
+                        let episode_id = view.episode_id.clone().unwrap();
+                        let event = ContactEvent {
+                            event_id: format!("{episode_id}/{kind}"),
+                            episode_id,
+                            kind: kind.into(),
+                            tick: next.tick,
+                            substep: next.substep,
+                            revisions: view.revisions,
+                            solver: low.owner.clone(),
+                            solver_generation: generation,
+                            body_epochs: [*ea, *eb],
+                            generations: [low.generation, high.generation],
+                        };
+                        if view.events.len() == MAX_EVENTS {
+                            view.events.remove(0);
+                        }
+                        view.events.push(event);
+                        if !inside {
+                            view.episode_id = None;
+                        }
+                    }
+                    view.phase = "resolved".into();
+                    view.reason.clear();
+                    view.inside = Some(inside);
+                }
+                (Evidence::Missing(reason), _) | (_, Evidence::Missing(reason)) => {
+                    view.phase = "unresolved".into();
+                    view.reason = reason.clone();
+                    view.inside = None;
+                    view.episode_id = None;
+                }
+            }
+            view.through_tick = through.tick;
+            view.through_substep = through.substep;
+            for body in &mut self.bodies {
+                body.consume(through)?;
+            }
+            changed = true;
+        }
+        Ok(changed)
+    }
+}
+
+#[derive(Clone, Resource)]
+pub struct ContactStore {
+    file: JournalFile,
+    binding: Binding,
+    region: String,
+    generation: u64,
+    _lease: Arc<File>,
+}
+fn read(file: &JournalFile) -> io::Result<Record> {
+    let r: Record = file.read()?.ok_or_else(|| invalid("contact journal has not been initialized"))?;
+    if r.binding.path != file.path() {
+        return Err(invalid("contact journal was moved or copied"));
+    }
+    Ok(r)
+}
+impl ContactStore {
+    pub fn open(
+        path: PathBuf,
+        region: String,
+        manifest: [u8; 32],
+        ledger: PathBuf,
+        clock: PathBuf,
+    ) -> io::Result<Self> {
+        if !named(&region) {
+            return Err(invalid("invalid contact region name"));
+        }
+        let file = JournalFile::shared(path)?;
+        let binding = Binding {
+            path: file.path().to_owned(),
+            manifest,
+            ledger: ledger.canonicalize()?,
+            clock: clock.canonicalize()?,
+        };
+        let _txn = file.transaction()?;
+        let mut r = file.read::<Record>()?.unwrap_or_else(|| Record {
+            format: Format::Pair,
+            binding: binding.clone(),
+            members: BTreeMap::new(),
+            pair: None,
+        });
+        if r.binding != binding {
+            return Err(invalid("contact journal manifest, clock, ledger or location mismatch"));
+        }
+        let lease = lock_file(&file.member_path(&region))?;
+        lease.try_lock().map_err(|e| io::Error::other(format!("contact region membership in use: {e}")))?;
+        let m = r.members.entry(region.clone()).or_default();
+        m.generation = m.generation.checked_add(1).ok_or_else(|| invalid("contact lease exhausted"))?;
+        m.resumed = false;
+        let generation = m.generation;
+        file.save(&r)?;
+        Ok(Self { file, binding, region, generation, _lease: Arc::new(lease) })
+    }
+    pub fn pair(
+        path: PathBuf,
+        actor_a: u64,
+        region_a: &str,
+        actor_b: u64,
+        region_b: &str,
+        first_tick: u64,
+    ) -> io::Result<()> {
+        if actor_a == actor_b || actor_a == 0 || actor_b == 0 || !named(region_a) || !named(region_b) || first_tick == 0
+        {
+            return Err(invalid("invalid contact pair"));
+        }
+        let mut selected = [(actor_a, region_a), (actor_b, region_b)];
+        selected.sort_unstable_by_key(|v| v.0);
+        let file = JournalFile::shared(path)?;
+        let _txn = file.transaction()?;
+        let mut r = read(&file)?;
+        if let Some(p) = &r.pair {
+            if p.first_tick == first_tick && p.bodies.each_ref().map(|b| (b.id, b.owner.as_str())) == selected {
+                return file.sync_directory();
+            }
+            return Err(invalid("different contact pair already assigned"));
+        }
+        let clock = std::fs::read_to_string(&r.binding.clock)?
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| invalid("invalid contact clock"))?;
+        if first_tick <= clock {
+            return Err(invalid("contact pair must start at a future tick"));
+        }
+        if selected.iter().any(|(_, region)| !r.members.contains_key(*region)) {
+            return Err(invalid("unknown contact region"));
+        }
+        let actors = selected.map(|(id, _)| id);
+        r.pair = Some(Pair {
+            first_tick,
+            bodies: selected.map(|(id, owner)| Body::new(id, owner)),
+            namespace: None,
+            view: ContactView {
+                actors,
+                revisions: [0; 2],
+                phase: "waiting".into(),
+                reason: String::new(),
+                inside: None,
+                episode_id: None,
+                through_tick: 0,
+                through_substep: 0,
+                events: vec![],
+            },
+        });
+        file.save(&r)
+    }
+    pub fn status(path: PathBuf) -> io::Result<Value> {
+        let f = JournalFile::shared(path)?;
+        let _txn = f.transaction()?;
+        let r = read(&f)?;
+        let Some(p) = r.pair else {
+            return Ok(json!({"phase":"idle"}));
+        };
+        let mut v = serde_json::to_value(&p.view)?;
+        v["observed_through"] = json!(p.bodies.each_ref().map(|b| b.pending.back().or(b.last.as_ref()).map(|row| {
+            let epoch = if let Evidence::Pose { body_epoch, .. } = &row.evidence { Some(*body_epoch) } else { None };
+            json!({"actor":b.id,"tick":row.through.tick,"substep":row.through.substep,
+                "region":row.owner,"generation":row.generation,"body_epoch":epoch})
+        })));
+        v["first_tick"] = json!(p.first_tick);
+        v["regions"] = json!(p.bodies.each_ref().map(|b| &b.owner));
+        v["solver"] = json!(&p.bodies[0].owner);
+        v["solver_generation"] = json!(r.members[&p.bodies[0].owner].generation);
+        Ok(v)
+    }
+    fn fenced(&self) -> io::Result<Record> {
+        let r = read(&self.file)?;
+        if r.binding != self.binding || r.members.get(&self.region).is_none_or(|m| m.generation != self.generation) {
+            return Err(invalid("retired contact region or changed journal binding"));
+        }
+        Ok(r)
+    }
+    pub(crate) fn assignment(&self, tick: u64) -> io::Result<Option<Assignment>> {
+        Ok(self.fenced()?.pair.filter(|p| tick >= p.first_tick).map(|p| Assignment {
+            actors: p.view.actors,
+            local: p.bodies.each_ref().map(|b| b.owner == self.region),
+            solver: p.bodies[0].owner == self.region,
+            first_tick: p.first_tick,
+        }))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn observe(
+        &self,
+        actor: u64,
+        tick: u64,
+        substep: u8,
+        namespace: [u8; 16],
+        body_epoch: u64,
+        feet: [f32; 3],
+        velocity: [f32; 3],
+        radius: f32,
+    ) -> io::Result<()> {
+        if !radius.is_finite()
+            || radius <= 0.0
+            || radius * 2. > crate::walk::EYES
+            || feet.iter().chain(velocity.iter()).any(|v| !v.is_finite())
+        {
+            return Err(invalid("invalid contact body pose"));
+        }
+        self.publish(
+            actor,
+            Stamp::new(tick, substep)?,
+            Evidence::Pose { namespace, body_epoch, feet, velocity, radius },
+        )
+    }
+    pub(crate) fn missing(&self, actor: u64, tick: u64, substep: u8, reason: &str) -> io::Result<()> {
+        if reason.is_empty() || reason.len() > 256 {
+            return Err(invalid("invalid unavailable contact observation reason"));
+        }
+        self.publish(actor, Stamp::new(tick, substep)?, Evidence::Missing(reason.into()))
+    }
+    fn publish(&self, actor: u64, stamp: Stamp, evidence: Evidence) -> io::Result<()> {
+        let _txn = self.file.transaction()?;
+        let mut r = self.fenced()?;
+        let p = r.pair.as_mut().ok_or_else(|| invalid("no assigned contact pair"))?;
+        let index = p.local(actor, &self.region)?;
+        if let Evidence::Pose { namespace, .. } = &evidence {
+            if p.namespace.is_some_and(|n| n != *namespace) {
+                return Err(invalid("different contact entity namespace"));
+            }
+            p.namespace = Some(*namespace);
+        }
+        let first = p.start();
+        if p.bodies[index].append(
+            first,
+            Observation {
+                from: stamp,
+                through: stamp,
+                owner: self.region.clone(),
+                generation: self.generation,
+                evidence,
+            },
+        )? {
+            self.file.save(&r)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn resolve(&self, tick: u64) -> io::Result<()> {
+        let target = Stamp::new(tick, 2)?;
+        let _txn = self.file.transaction()?;
+        let mut r = self.fenced()?;
+        let p = r.pair.as_mut().ok_or_else(|| invalid("no assigned contact pair"))?;
+        if tick < p.first_tick {
+            return Err(invalid("contact query precedes first tick"));
+        }
+        if p.bodies[0].owner != self.region {
+            return Err(invalid("contact solve from non-owner of smaller actor"));
+        }
+        let changed = p.solve(target, self.generation)?;
+        let done = p.solved().is_some_and(|s| s >= target);
+        if changed {
+            self.file.save(&r)?;
+        }
+        if done { Ok(()) } else { Err(waiting()) }
+    }
+    pub(crate) fn view(&self) -> io::Result<Option<ContactView>> {
+        let _txn = self.file.transaction()?;
+        Ok(self.fenced()?.pair.map(|p| p.view))
+    }
+    pub(crate) fn resume(&self, tick: u64) -> io::Result<()> {
+        let _txn = self.file.transaction()?;
+        let mut r = self.fenced()?;
+        let m = r.members.get_mut(&self.region).unwrap();
+        if m.resumed {
+            return Ok(());
+        }
+        m.resumed = true;
+        if let Some(p) = &mut r.pair
+            && tick >= p.first_tick
+        {
+            let first = p.start();
+            let through = Stamp::new(tick, 2)?;
+            for b in &mut p.bodies {
+                if b.owner != self.region {
+                    continue;
+                }
+                let from = b.next(first)?;
+                if from <= through {
+                    b.append(
+                        first,
+                        Observation {
+                            from,
+                            through,
+                            owner: self.region.clone(),
+                            generation: self.generation,
+                            evidence: Evidence::Missing("regional restart has no observation for this interval".into()),
+                        },
+                    )?;
+                }
+            }
+        }
+        self.file.save(&r)
+    }
+}
