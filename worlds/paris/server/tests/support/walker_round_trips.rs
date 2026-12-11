@@ -1,0 +1,149 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Repeated ownership changes at the same line, with the traveller's real socket fixed on A.
+use super::{Peer, Trial, proto};
+use osage_sdk::{components, types};
+use std::fs;
+
+fn reverse(command: proto::Stroll) -> proto::Stroll {
+    proto::Stroll { forward: -command.forward, right: -command.right, ..command }
+}
+
+fn coordinate(peer: &Peer, actor: u64, direction: proto::Stroll) -> f32 {
+    let at = peer.world.get::<components::Transform>(actor, types::TRANSFORM).unwrap().translation.unwrap();
+    // With zero heading the right axis points to +x and the forward axis to -z.
+    at.x * direction.right - at.z * direction.forward
+}
+
+async fn crossing_line(site: &mut Trial, a: &mut Peer, reference: &mut Peer, actor: u64) -> (proto::Stroll, f32, u64) {
+    let right = proto::Stroll { right: 1., ..Default::default() };
+    let forward = proto::Stroll { forward: 1., ..Default::default() };
+    let mut applied = 0;
+    for direction in [right, reverse(right), forward, reverse(forward)] {
+        let origin = coordinate(reference, actor, direction);
+        let mut far = origin;
+        for command in [direction, reverse(direction)] {
+            let steps = [command; 2];
+            tokio::join!(a.steps(actor, applied + 1, &steps), reference.steps(actor, applied + 1, &steps));
+            site.release();
+            tokio::join!(a.at(site.tick), reference.at(site.tick));
+            applied += 2;
+            assert_eq!(a.pose(actor), reference.pose(actor));
+            assert_eq!(a.pose(actor).0.applied, applied);
+            if command == direction {
+                far = coordinate(reference, actor, direction);
+            }
+        }
+        let home = coordinate(reference, actor, direction);
+        if far - origin > 0.04 && (home - origin).abs() < 0.001 {
+            return (direction, (home + far) / 2., applied);
+        }
+    }
+    panic!("could not measure a reversible 4 cm crossing from the public Paris spawn");
+}
+
+#[tokio::test]
+async fn alternating_walker_crossings_preserve_one_home_session_and_match_every_tick() {
+    let count = std::env::var("OSAGE_WALKER_TRANSFERS").map(|value| value.parse::<u64>().unwrap()).unwrap_or(4);
+    assert!(count >= 2, "the short trial includes a complete A-B-A round trip");
+    let mut site = Trial::new();
+    let ((_source, mut a), (_single_region, mut reference)) =
+        tokio::join!(site.start(Some("A"), "traveller"), site.start(None, "traveller"));
+    site.release();
+    tokio::join!(a.at(site.tick), reference.at(site.tick));
+    let who = a.identity.clone();
+    let actor = a.actor(&who);
+    assert_eq!(reference.actor(&who), actor);
+    a.check_manifest(&site.manifest);
+    let (direction, line, mut applied) = crossing_line(&mut site, &mut a, &mut reference, actor).await;
+    let (_destination, mut b) = site.start(Some("B"), "resident").await;
+    let local_session = a.session.welcome().session_id;
+    assert_eq!(local_session, b.session.welcome().session_id);
+    let mut resident = None;
+    let stop = proto::Stroll::default();
+    let first_capture = site.tick + 1;
+    let actor_id = actor.to_string();
+    let mut closest = f32::INFINITY;
+
+    for epoch in 1..=count {
+        let outbound = epoch % 2 == 1;
+        let (from, to, movement, sign) =
+            if outbound { ("A", "B", direction, 1.) } else { ("B", "A", reverse(direction), -1.) };
+        let capture = site.tick + 1;
+        let capture_text = capture.to_string();
+        let epoch_text = epoch.to_string();
+        let request = [from, to, &actor_id, &who, &capture_text, &epoch_text];
+        site.run("transfer-walker", if epoch == 1 { &request[..5] } else { &request });
+
+        // Replay the original A→B request and decision amid the inverse leg and again after returning home.
+        if epoch == 2 || epoch == 3 {
+            let previous = fs::read(&site.record).unwrap();
+            let original = first_capture.to_string();
+            let old_first = (first_capture + 2).to_string();
+            site.run("transfer-walker", &["A", "B", &actor_id, &who, &original, "1"]);
+            assert_eq!(site.run("commit-walker", &[&old_first, "1"]), "2");
+            assert!(!site.admin("transfer-walker", &[from, to, &actor_id, &who, &capture_text, "1"]).status.success());
+            assert!(!site.admin("commit-walker", &[&old_first, &epoch_text]).status.success());
+            assert_eq!(fs::read(&site.record).unwrap(), previous, "historical retry changed the live handoff");
+        }
+
+        // Four stationary substeps on the source; the fifth command, that starts to cross, is already in its FIFO.
+        let prefix = [stop, stop, stop, stop, movement];
+        tokio::join!(a.steps(actor, applied + 1, &prefix), reference.steps(actor, applied + 1, &prefix));
+        if let Some(id) = resident {
+            let commands = [stop; 6];
+            b.steps(id, 6 * (epoch - 2) + 1, &commands).await;
+        }
+        for offset in [0, 1, 2] {
+            if offset == 2 {
+                let first = (capture + 2).to_string();
+                let decision = [first.as_str(), epoch_text.as_str()];
+                let result = site.run("commit-walker", if epoch == 1 { &decision[..1] } else { &decision });
+                assert_eq!(result, (epoch + 1).to_string());
+
+                // Attempt to replace pending input 5. Only input 6 is new. Repeat the exact envelope on the home socket.
+                let overlap = [reverse(movement), movement];
+                let last = [movement];
+                a.queue_steps(actor, applied + 5, &overlap).await;
+                tokio::join!(a.steps(actor, applied + 5, &overlap), reference.steps(actor, applied + 6, &last));
+            }
+            site.release();
+            tokio::join!(a.at(site.tick), b.at(site.tick), reference.at(site.tick));
+            let other = b.actor(&b.identity);
+            assert_ne!(other, actor);
+            assert_eq!(*resident.get_or_insert(other), other);
+            let control = reference.pose(actor);
+            assert_eq!(control.0.applied, applied + 2 * (offset + 1));
+            assert_eq!(a.actor(&who), actor);
+            assert_eq!(b.actor(&who), actor);
+            assert_eq!(a.pose(actor), control, "home at epoch {epoch}, tick {}", site.tick);
+            assert_eq!(b.pose(actor), control, "destination at epoch {epoch}, tick {}", site.tick);
+            if epoch > 1 {
+                assert_eq!(b.pose(other).0.applied, 6 * (epoch - 2) + 2 * (offset + 1), "resident input");
+            }
+            let distance = (coordinate(reference, actor, direction) - line) * sign;
+            let side = if offset == 2 { distance } else { -distance };
+            closest = closest.min(side);
+            assert!(side > 0.01, "wrong side of crossing at epoch {epoch}, tick {}: {distance} m", site.tick);
+        }
+        applied += 6;
+        let status = site.status();
+        assert_eq!(status["epoch"].as_u64(), Some(epoch + 1), "{status}");
+        assert_eq!(status["confirmed_tick"].as_u64(), Some(site.tick), "{status}");
+        if epoch >= 2 {
+            assert_eq!(status["home"], "A", "{status}");
+            assert_eq!(status["owner"], to, "{status}");
+            assert_eq!(status["source_epoch"].as_u64(), Some(epoch), "{status}");
+        }
+        if epoch % 100 == 0 {
+            println!("completed {epoch}/{count} crossings, tick {}, input {applied}", site.tick);
+        }
+    }
+    println!(
+        "{count} physical crossings and ownership decisions, {} ticks compared, actor {actor}, original session {local_session}, resident {}, final tick {}, last input {applied}, minimum signed side margin {closest:.6} m",
+        count * 3,
+        resident.unwrap(),
+        site.tick
+    );
+}

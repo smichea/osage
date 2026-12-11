@@ -150,10 +150,14 @@ impl Peer {
         assert_eq!(self.world.tick(), tick, "region skipped the observed tick");
     }
 
-    async fn steps(&mut self, id: u64, first: u64, inputs: &[proto::Stroll]) {
+    async fn queue_steps(&mut self, id: u64, first: u64, inputs: &[proto::Stroll]) {
         let key = self.world.types().id(types::WALK_STEPS).unwrap();
         let batch = proto::WalkSteps { first, steps: inputs.to_vec() };
         self.session.send(intent(first + inputs.len() as u64 - 1, id, key, &batch)).await.unwrap();
+    }
+
+    async fn steps(&mut self, id: u64, first: u64, inputs: &[proto::Stroll]) {
+        self.queue_steps(id, first, inputs).await;
         self.ingress_barrier().await;
     }
 
@@ -320,3 +324,6 @@ mod source_crash;
 
 #[path = "walker_clock_boundary.rs"]
 mod clock_boundary;
+
+#[path = "walker_round_trips.rs"]
+mod round_trips;
