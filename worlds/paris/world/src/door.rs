@@ -433,6 +433,11 @@ impl DoorStore {
         } else {
             self.file.save(&next).map_err(persistence_error)?;
         }
+        if self.journal.revision != next.revision {
+            tracing::trace!(
+                target: "osage_door_motion", stage = "decision", revision = next.revision, open = next.open,
+            );
+        }
         self.journal = next;
         answer
     }

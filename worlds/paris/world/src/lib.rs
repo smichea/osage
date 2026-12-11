@@ -298,17 +298,17 @@ fn step(
         let from = transform.translation;
         if striding.sequenced {
             let batch_grid = striding.batch_grid.clone();
+            let walk = batch_grid.as_deref().unwrap_or(&grid.0);
             let steps = &mut striding.steps;
             let before = steps.applied;
-            move_numbered(
-                steps,
-                batch_grid.as_deref().unwrap_or(&grid.0),
-                &mut transform,
-                &mut volatile,
-                ids.walk_pose,
-                dt,
-                fixed.is_some(),
-            );
+            move_numbered(steps, walk, &mut transform, &mut volatile, ids.walk_pose, dt, fixed.is_some());
+            if fixed.is_some() && steps.applied > before {
+                tracing::trace!(
+                    target: "osage_door_motion", stage = "step", tick = tick.as_ref().map(|t| t.0),
+                    actor = id.map(|id| id.0), seq = steps.applied, panel = ?walk.panel_pose(),
+                    x = transform.translation.x, y = transform.translation.y, z = transform.translation.z,
+                );
+            }
             tracing::trace!(
                 target: "osage_input_timing", stage = "applied", tick = tick.as_ref().map(|t| t.0),
                 actor = id.map(|id| id.0), first = before.saturating_add(1), last = steps.applied,
