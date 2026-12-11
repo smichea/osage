@@ -85,5 +85,24 @@ assert.equal(sent.length,2,'restored authority cannot revive a previous draw wit
 draw(camera); space();
 assert.equal(sent.length,3);
 assert.equal(args(sent[2]).viewTick,6n);
+reply(v0.ActionStatus.REJECTED);
+
+now=1020;
+// A native body can lose its stamped pose while its player score and controller
+// remain present, before the world marker or a remote leave reaches this socket.
+delete rows.get(mine)[display];
+game.update([{kind:'changed',entity:mine,typeName:display}],{message:{case:'componentChanged',
+  value:{entity:mine,component:{type:1},removed:true}}});
+space();
+assert.equal(sent.length,3,'a received pose removal immediately retires the drawn image');
+assert.equal(game.displayed(),undefined);
+now=1030; assemble(7n);
+space();
+assert.equal(sent.length,3,'recovering the pose cannot reactivate the old draw');
+draw(camera);
+nodes.get('#tag-action').dispatchEvent(new Event('click'));
+assert.equal(sent.length,4,'the button can use the freshly drawn recovered pose');
+assert.equal(args(sent[3]).viewTick,7n);
+assert.equal(args(sent[3]).origin.x,7);
 lifetime.abort();
 console.log('Draw/Space enforces the drawn image age and authority generation, with byte-exact pending replay.');

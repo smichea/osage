@@ -23,7 +23,7 @@ export function displayFrames() {
     forget(id) { poses.delete(id); },
     pose(id, value) {
       if (value?.complete && value.pose?.translation) poses.set(id, value);
-      else poses.delete(id);
+      else if (poses.delete(id)) invalidate();
     },
     mark(value) { if (value?.complete) marker=value; else invalidate(); },
     assemble(members, now) {
