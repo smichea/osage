@@ -82,7 +82,7 @@ def trial(args, label, mode, replay, poses, size, source_sha, replay_sha):
         gpu["viewport"] == size
         and gpu["route"] == route
         and gpu["frame_stride_ticks"] == 1
-        and gpu["second_camera_route"] == ("depart" if mode == "pair" else None),
+        and gpu.get("second_camera_route") == ("depart" if mode == "pair" else None),
         "wrong render setup",
     )
     for f in frames:
