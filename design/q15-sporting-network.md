@@ -392,6 +392,37 @@ The historical window begins at the end of the last ordinary action and includes
 
 Run the regional score-stream command with `--score-reader-format off` or `mixed`. Use `python3 worlds/ville-paris/check-score-codec.py --compare ROOT` to verify the four named subdirectories and rebuild the comparison. Raw evidence is in `bench/out/agent-roadmap/regional-mixed-transport`. The four-cell comparison SHA-256 is `353ebe28bcd29148e173d6414cbbe0101894efbb5045843bf3ac83f424a2746b`. The server SHA-256 is `b94e45ea3bc0a92f9caf064095d114f4c75f4629725c0c596b8d9050a4eed0e2` and `session.js` is `7d6f86f61310f141d07a3153cc13440fb3a2e6fb982f4bc696cffb259b393812`. [Comparison and validation](../worlds/ville-paris/check-score-codec.py)
 
+#### Received volatile traffic alongside reliable poses
+
+The same four Chromium NetLogs captured incoming QUIC DATAGRAM payload lengths on all seven original connections. The probe supplied the boundaries of the 96-action window. The audit identifies each original socket by its SDK admission, region endpoint and Chromium connection source. It moves each time boundary inward by 3 ms for the lower count and outward by 3 ms for the upper count. Rates use the measured duration of that cell's SDK window. The comparison is receive-side and excludes QUIC/UDP/IP headers, ACKs, control streams and uplink traffic. [Independent datagram audit](../worlds/ville-paris/check-score-datagrams.py)
+
+For this executable, Paris sends a protobuf `ServerMessage` containing a `StateDatagram` without a game length prefix. The pinned wtransport 0.7.2 writer passes the session ID and payload to wtransport-proto 0.7.2. Its HTTP/3 encoder writes a single variable-length quarter stream ID followed by the payload. The captures show RFC HTTP datagrams and only client bidirectional streams 0 (the single extended CONNECT) and 4 (the game) on each measured connection. The quarter stream ID is zero and occupies one byte. Subtracting that byte from each received MESSAGE frame length gives the inferred protobuf size. The remaining bytes can describe multiple volatile component values. [Paris datagram writer](../crates/osage-server/src/webtransport.rs) · [wtransport wrapper](https://docs.rs/crate/wtransport/0.7.2/source/src/datagram.rs) · [HTTP/3 encoder](https://docs.rs/crate/wtransport-proto/0.7.2/source/src/datagram.rs)
+
+Each entry gives reliable game bytes/s observed at the SDK frame boundary, followed by the NetLog-derived bounds for volatile protobuf bytes/s. Reliable game bytes include the framing varint. The volatile measure ends in Chromium’s transport layer.
+
+| Reader | off-1 | mixed-1 | mixed-2 | off-2 |
+|---|---:|---:|---:|---:|
+| a | 10,217 / 11,767–11,768 | 10,215 / 11,810–11,811 | 10,220 / 11,757–11,758 | 10,217 / 11,744–11,745 |
+| b | 10,172 / 11,815–11,816 | 6,498 / 11,768–11,769 | 6,509 / 11,790–11,791 | 10,171 / 11,813–11,814 |
+| o | 10,172 / 11,747–11,753 | 10,172 / 11,789–11,795 | 10,173 / 11,785–11,786 | 10,175 / 11,830–11,831 |
+| load-0 | 10,172 / 11,757–11,763 | 6,506 / 11,826–11,832 | 6,522 / 11,828–11,829 | 10,171 / 11,798–11,799 |
+| load-1 | 10,177 / 11,799–11,800 | 6,509 / 11,746–11,753 | 6,509 / 11,769–11,770 | 10,171 / 11,712–11,713 |
+| load-2 | 10,172 / 11,732–11,733 | 10,172 / 11,725–11,726 | 10,177 / 11,762–11,763 | 10,171 / 11,792–11,799 |
+| load-3 | 10,172 / 11,784–11,790 | 10,168 / 11,731–11,732 | 10,173 / 11,746–11,747 | 10,171 / 11,781–11,782 |
+
+Across seven readers, the volatile protobuf rate stayed within 82.399–82.480 kB/s. Reliable SDK traffic fell by about 11.0 kB/s in both mixed runs. The sum of received game STREAM and DATAGRAM payload lengths, including STREAM byte overlaps and the HTTP/3 datagram prefix, was about 155.8 kB/s in the two absolute cells and 144.3–144.5 kB/s in the two mixed cells. All rates below use decimal kB/s.
+
+| Cell | Received DATAGRAM frames | QUIC DATAGRAM payload | Volatile protobuf | Reliable SDK | STREAM offsets first seen | Previously seen STREAM offsets |
+|---|---:|---:|---:|---:|---:|---:|
+| off-1 | 15,797–15,800 | 82.610–82.626 | 82.404–82.421 | 71.256 | 71.238–71.252 | 1.949–1.950 |
+| mixed-1 | 15,789–15,792 | 82.605–82.621 | 82.399–82.415 | 60.241 | 60.238–60.253 | 1.605–1.606 |
+| mixed-2 | 14,921 | 82.646–82.647 | 82.440–82.441 | 60.282 | 60.271–60.272 | 1.393–1.394 |
+| off-2 | 15,491–15,492 | 82.679–82.686 | 82.473–82.480 | 71.246 | 71.245–71.246 | 1.935–1.936 |
+
+STREAM overlap is counted against the complete earlier receive history on that connection. A retransmission whose first copy was lost can be the browser's first observation of that offset. The DATAGRAM events contain lengths and connection identities, with no application sequence, payload or corresponding sender DATAGRAM ledger. They establish observed bytes within the stated bounds. Datagrams lost en route or discarded after transport observation cannot be counted from this evidence. The absent historical repeat witness in off-2 leaves its quiet score classification unknown. Its DATAGRAM observations and original-session identities remain available.
+
+Run `python3 worlds/ville-paris/check-score-datagrams.py ROOT` on the original comparison directory. The separate `datagram-comparison.json` has SHA-256 `5218588cb2500895f4d0ffa9b8f5ff373908b505e5dbb6c4294ecdd330757a02` and binds to the existing `comparison.json` and its saved probe and NetLog hashes.
+
 ## Reliable pose traffic at two and eight players
 
 Two local simulators each admitted half the moving players and one unanchored observer. The oracle warmed up each population, sent two numbered walking steps per player per tick and read 48 ticks on every socket, first under public visibility and then with the ordinary spatial policy. All players remained close enough to see one another. The public observers saw the players, while each spatial observer saw the global objects. The measurements are serialized protobuf envelope bytes at the SDK. [Reproduction and timing scope](../knowledge/algorithms/shared-region-tick.md#oracle)

@@ -12,7 +12,7 @@ executor:
   receipt: [trace_sha256, transport, summary, rows, rejected_enqueues]
 attester:
   resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-tag-wire.py
-generated: { by: "codex/gpt-6", at: "2026-12-11T12:37:35Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-11T12:51:25Z" }
 ---
 
 # Computation
@@ -63,3 +63,5 @@ Four S5 WebTransport runs used one server binary and SDK. In the mixed runs the 
 | Absolute 2 | 55 | 10 | 20 | 25 | 1 | 1 |
 
 In 24 of the 209 delayed reads all of the final missing bytes were already framed at least 3 ms before the score committed. Across all delayed reads these pre-commit ranges accounted for 7,293 of 17,917 final missing bytes, counted separately for each scored read. The second absolute run lacks the historical retransmission witness. Its authenticated retry, score bytes and exact receiver stream offsets support the ordinary timing and byte analysis. It contributes no evidence for a quiet-window comparison. The four directories under `bench/out/agent-roadmap/regional-mixed-transport/` contain each cell's `score-gaps` and `score-prefix-priority` JSON receipts, with the `-unconfirmed` suffix on the second absolute run.
+
+The same raw NetLogs also support `python3 worlds/ville-paris/check-score-datagrams.py ROOT`. This independent replay verifies the original comparison, admissions, endpoints and probe hashes. For each reader’s ordinary window it counts received QUIC MESSAGE payloads and received game STREAM byte ranges. It bounds the inclusion of events near the two time edges and identifies previously seen STREAM offsets on the same connection. For the audited sporting executable, HTTP/3 CONNECT stream and pinned wtransport stack it also reports inferred volatile protobuf bytes after removing the one-byte datagram header. The DATAGRAM traces do not identify sender losses or prove SDK consumption.
