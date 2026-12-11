@@ -52,6 +52,9 @@ The local IGN road axes identify both the upper Quai de Grenelle and the lower P
 
 For Q02 acquisition, four narrow polygons cover the two floor searches and their connections to the published walk. The worksheet joins 202 transects to archived terrain catalogue coverage; no local height falls within a metre of either set of transects. The offline delivery check distinguishes a pair of pavement edges, individual floor observations and an estimated three-point cross-section. The under-deck stations require separate level evidence. [Search windows, evidence and reception procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md#offline-acquisition-package-for-the-two-proposed-levels)
 
+The offline MNT tool prepares the four native-grid WMS windows from the archived catalogue and samples local GeoTIFFs by source cell. A missing value stays missing. The record distinguishes the vertical datum named by the catalogue from a CRS actually encoded in the file and carries separate authority for field observations of a pedestrian surface. [Raster request and receiving procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md#preparing-and-checking-the-mnt-raster-locally)
+
+
 
 The shared browser can run its authenticated session, Rapier walker and 60 Hz numbered-input producer in a dedicated worker. The page forwards keyboard state, heading and visibility and reads the latest corrected display pose. The S5 comparison checks the physical capsule, SDK sends, gateway queue and historical server position on the same clock. [Worker and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/worker.md)
 

@@ -85,3 +85,31 @@ For the receiving command, prepare local GeoJSON FeatureCollections with 2D CRS8
 - **Height.** Supply a Point with a stable string ID, `alignment`, `surface_id`, `surface_sha256` (the referenced pavement dataset), `height_m` and `method` (`surveyed-floor`, `classified-floor` or `raster-MNT`). On the seven projected deck crossings, only surveyed or classified floor observations with a nonempty `level_reference` are counted. Preserve the return/class or surveyed level record behind that reference for inspection. A catalogue polygon or a height on the bridge above cannot fill a gap.
 - **Section.** The report retains both source-polygon edges, their midpoint, qualified observation IDs, normal heights and distances. The default 0.5 m search radius is a matching radius and may be set with `--radius-m`. A single height gives partial floor evidence. A crossfall estimate requires distinct measured positions in transect order near the first edge, midpoint and second edge. Its sign follows the transect from first to second edge; it uses the measured projected separation. Disagreeing heights at identical XY prevent that estimate. Geometric matches alone do not validate a dataset's quality or its declared access rights.
 - **Access.** Check all 101 station outcomes for each proposed alignment. Inspect source accuracy, dates, continuity between stations, kerbs, stairs, changes of level and the connection back to the cooked visit. The upper start lies 28.18 m from existing quay support; the lower start lies 16.47 m away. Certify this intervening path at the correct level with its own source IDs before changing collision, navigation or the 100 m sporting target. The station checker does not certify a longitudinal slope or an access transition.
+
+### Preparing and checking the MNT raster locally
+
+`quay_mnt.py` reads the MNT GetMap template from the archived IGN catalogue. Its preparation mode writes four URLs and their native tile offsets without opening a connection. It retains the WMS 1.3.0 layer, EPSG:2154 and GeoTIFF format and snaps each box outward on the catalogue's 0.5 m grid. The tile's northwest pixel **corner** is E 646999.75, N 6862000.25 m. A point exactly on an east or south cell boundary belongs to the following cell. Four small rectangular cuts suffice.
+
+| Window | Width × height (pixels) |
+| --- | ---: |
+| Upper pavement and floor | 210 × 215 |
+| Upper access | 78 × 106 |
+| Lower pavement and floor | 208 × 218 |
+| Lower access | 80 × 71 |
+
+```sh
+python3 worlds/ville-paris/quay_mnt.py "$out/acquisition.json" --requests "$out/mnt-requests.json"
+python3 worlds/ville-paris/quay_mnt.py "$out/acquisition.json" \
+  --responses local/response-index.json --out "$out/terrain-observations.json"
+```
+
+The second command uses Pillow from the existing imagery environment and reads local files only. Its index records `data_kind` (`provider-response` or `georeferenced-fixture`) and a `responses` array. For each response supply the exact prepared `window` and `requested_url`, the local `file` relative to the index, and the SHA-256 of those bytes in `sha256`. Keep the original acquisition receipt and applicable licence with any provider response. The verifier compares the URL and digest, band, CRS, units, dimensions, tiepoint, pixel scale, raster registration and outer bounds. It reports any missing window. It supports unrotated single-band signed or float GeoTIFFs with explicit NoData and metre-valued samples. An RGB rendering, contradictory declared vertical CRS, unknown NoData or unexpected georeferencing requires investigation.
+
+For each station the output retains the containing cell for the BD TOPO road centre and both **search** endpoints. It also samples the two anchors in each access window. Each result includes raw pixel value, pixel centre, source column and row within the clip and catalogue tile, and the raster's digest. No neighbour enters the computation. Non-finite or explicitly missing values have no sample height. The catalogue's IGN69 attribution is recorded separately from a vertical CRS encoded in the TIFF; the latter can be absent. Matching the requested grid does not reveal the provider's upstream interpolation or supply evidence of the lower floor beneath the bridge.
+
+The offline control writes four actual DEFLATE-compressed, georeferenced float TIFFs on the requested extents, using synthetic values and both PixelIsArea and PixelIsPoint registration. There are 610 probes; the station-0 road-axis cell in each floor window is marked NoData, and both stay missing. Separate pixel controls exercise a NaN, an exact cell edge and a valid zero. No IGN raster was acquired for this control.
+
+```sh
+OSAGE_QUAY_PLAN="$out/acquisition.json" OSAGE_QUAY_MNT_FIXTURE_OUT="$out/geotiff-fixture" \
+  python3 -m unittest discover -s worlds/ville-paris -p test_quay_mnt.py -v
+```
