@@ -145,6 +145,8 @@ The floor’s collision face still covers the area removed by the single-triangl
 
 The mapped Grenelle bridge and roof replay keeps each compact legacy collision owner in every visual tile containing its physical faces. If the collision partition spans more tiles than the compact visual placement, the cooker clips the visual triangles and retains their source node. This reproduces the two bridge levels and stepped roof under actual file paging. [Local S1 replay and seam oracle](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/s1-local.md)
 
+The mapped camera-cut check moves the eye from the bridge to the MCJP roof across adjacent 60 Hz ticks during the existing rail descent. Compare the rendered camera candidate count, fine-page residency, obsolete queued and in-flight events and 1280 × 720 captures against both the original GLB and the all-resident reader. At the cut, coarse geometry supplies the new view immediately. Four newly requested files publish over 25 simulated ticks. The physical page trace, contact and final foot position match the descent without the cut. [Camera-cut oracle](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-s1-camera-cut.py) · [Results and capture limits](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/s1-local.md#one-tick-camera-cut-from-the-bridge-to-the-mcjp-roof)
+
 # Reuse
 
 The experiment can run with any compatible cooked district and replay. Change the geometry, transfer profile, initial pose or speed and rerun the oracles. The optional offscreen image sends the resident meshes for one tick through the normal Bevy renderer. [Ville-Paris](/modules/ville-paris.md)
