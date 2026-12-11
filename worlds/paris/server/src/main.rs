@@ -6,6 +6,10 @@
 //!
 //!     paris-server [--street DIR] [--light-listen ADDR] [--horizon SECONDS] [osage-server options]
 //!
+//! Shared visits also accept `--entity-id-ledger PATH` on each region process.
+//! The ledger is bound to the visit world name (`osage-paris` by default).
+//! See `worlds/ville-paris/visit/region-ids.md` for initialization and the two-region check.
+//!
 //! DIR holds what `tools/bistro/export.py`, `tools/bistro/cube-probes.py`
 //! and `tools/bistro/tiles.py` made of the street (default:
 //! `orca/bistro/out` under the asset manifest's content): its walk grid

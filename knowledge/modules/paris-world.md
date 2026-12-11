@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/paris/world
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, streaming, light]
-generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:22:36Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T06:17:00Z" }
 ---
 
 # Purpose
@@ -50,6 +50,8 @@ Run `cargo test -p osage-paris-server --test door` to exercise lost replies, rec
 The optional [tag geometry plugin](/algorithms/paris-tag-history.md) records authoritative eyes, ownership and course obstacles on each completed region tick. A world action can resolve a selection against that tick for up to 200 ms.
 
 # Interfaces
+
+A Paris visit can reserve numeric entity IDs from the same ledger as a second visit. Its normal or spatial/fixed region uses the shared server allocator for the world descriptor, shared door and controlled walkers. The two processes retain their own door journals. [Operator procedure and SDK check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/region-ids.md)
 
 `ParisWorld { walk, walkers, light_port, horizon, manifest_sha256, door }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.
 

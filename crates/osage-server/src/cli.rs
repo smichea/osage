@@ -110,7 +110,8 @@ pub fn run_with(
         config.webtransport = Some(WebTransportConfig { address, certificate });
     }
     let allocate = || match entity_id_ledger {
-        Some(path) => crate::entity_ids::allocator(path, config.world_name.clone()),
+        Some(path) => crate::entity_ids::allocator(path.clone(), config.world_name.clone())
+            .with_context(|| format!("opening entity ID ledger {}", path.display())),
         None => Ok(crate::world::EntityIds::default()),
     };
     match (region_only, region_at) {
