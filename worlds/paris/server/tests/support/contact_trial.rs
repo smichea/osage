@@ -41,8 +41,21 @@ struct ContactTrial {
 }
 
 fn launch(site: &Trial, region: &str, journal: &Path, ledger: &Path) -> (Region, SocketAddr) {
+    launch_config(site, region, journal, ledger, None)
+}
+
+fn launch_config(
+    site: &Trial,
+    region: &str,
+    journal: &Path,
+    ledger: &Path,
+    walker_store: Option<&Path>,
+) -> (Region, SocketAddr) {
     let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let mut cmd = visit(&site.manifest);
+    if let Some(store) = walker_store {
+        cmd.args(["--visit-walker-region", region, "--visit-walker-store"]).arg(store);
+    }
     cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
         .arg(&site.clock)
         .arg("--entity-id-ledger")
@@ -67,16 +80,22 @@ fn projection(peer: &Peer) -> proto::ContactState {
 
 impl ContactTrial {
     async fn new() -> Self {
+        Self::configured(false).await
+    }
+
+    async fn configured(handoff: bool) -> Self {
         let site = Trial::new();
+        let walker_file = site.record.with_file_name("mobility.json");
+        let walker_store = handoff.then_some(walker_file.as_path());
         let reference_journal = site.record.with_file_name("reference-contact.json");
-        let (mut a_process, address_a) = launch(&site, "A", &site.record, &site.ledger);
+        let (mut a_process, address_a) = launch_config(&site, "A", &site.record, &site.ledger, walker_store);
         let (mut r_process, address_r) = launch(&site, "R", &reference_journal, &site.control_ledger);
         let (a, ra) = tokio::join!(
             Peer::connect(&mut a_process, address_a, Role::Player, "left"),
             Peer::connect(&mut r_process, address_r, Role::Player, "left")
         );
         // Reserve B session 1 without spawning another body. The right player then matches R's session 2 spawn.
-        let (mut b_process, address_b) = launch(&site, "B", &site.record, &site.ledger);
+        let (mut b_process, address_b) = launch_config(&site, "B", &site.record, &site.ledger, walker_store);
         let b_observer = Peer::connect(&mut b_process, address_b, Role::Observer, "watch").await;
         let (b, rb) = tokio::join!(
             Peer::connect(&mut b_process, address_b, Role::Player, "right"),
@@ -337,3 +356,6 @@ mod faults;
 #[cfg(target_os = "linux")]
 #[path = "contact_saturation.rs"]
 mod saturation;
+
+#[path = "contact_migration.rs"]
+mod migration;
