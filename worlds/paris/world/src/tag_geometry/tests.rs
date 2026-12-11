@@ -143,3 +143,193 @@ fn invalid_course_volume_makes_only_its_sample_unavailable() {
     assert_eq!(c.resolve(2, 0.), Err(TagError::Geometry));
     assert_eq!(c.resolve(3, 0.), Ok(TagFocus::Avatar(22)));
 }
+
+mod regional_frames {
+    use super::*;
+    use crate::{FixedParisWalk, ParisWorld, Walkers};
+    use osage_world_module_api::{IntentReceived, Joined};
+    use std::{
+        fs, io,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    struct Site(PathBuf);
+    impl Site {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "osage-tag-history-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("clock"), "0").unwrap();
+            fs::write(path.join("ledger"), []).unwrap();
+            Self(path)
+        }
+        fn open(&self, name: &str, peer: &str, course: [u8; 32]) -> io::Result<RegionalTagHistory> {
+            RegionalTagHistory::open(
+                self.0.join("geometry"),
+                name.into(),
+                peer.into(),
+                course,
+                self.0.join("ledger"),
+                self.0.join("clock"),
+                self.0.join("score"),
+            )
+        }
+    }
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn region(store: RegionalTagHistory) -> App {
+        let mut grid = walk::Walk::new(0.25, 16, 16, Vec2::splat(-2.), vec![0.; 256], Vec3::ZERO);
+        grid.patrols = Some(vec![]);
+        let module = FixedParisWalk(ParisWorld {
+            door: None,
+            walk: grid.into(),
+            walkers: Walkers::default(),
+            light_port: 0,
+            horizon: 2.,
+            manifest_sha256: Some([9; 32]),
+        });
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(store)
+            .insert_resource(Schema::new(&module))
+            .insert_resource(EntityIds::with_durable_reservations([77; 16], || Ok(100..=199)).unwrap())
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(40)))
+            .add_message::<Left>()
+            .add_message::<Joined>()
+            .add_message::<IntentReceived>()
+            .insert_resource(Tick(10))
+            .add_plugins((module, TagGeometry));
+        app
+    }
+
+    fn player(app: &mut App, id: u64, principal: &str, z: f32) -> Entity {
+        let ty = app.world().resource::<Schema>().id(types::CONTROLLER).unwrap();
+        let controller = Controller { kind: ControllerKind::Human.into(), per_world_id: principal.into(), ..default() };
+        app.world_mut()
+            .spawn((
+                Replicated(id),
+                Striding::default(),
+                Transform::from_xyz(0., 0., z),
+                Discrete::default().with(ty, &controller),
+            ))
+            .id()
+    }
+
+    #[test]
+    fn two_regions_resolve_the_authoritative_walker_and_remote_gate_at_one_tick() {
+        let site = Site::new();
+        let a = site.open("A", "B", [9; 32]).unwrap();
+        let wrong = RegionalTagHistory::open(
+            site.0.join("geometry"),
+            "B".into(),
+            "A".into(),
+            [9; 32],
+            site.0.join("ledger"),
+            site.0.join("clock"),
+            site.0.join("other-score"),
+        );
+        assert!(wrong.is_err());
+        assert_eq!(a.score_path(), site.0.join("score"));
+        let b = site.open("B", "A", [9; 32]).unwrap();
+        assert!(site.open("B", "A", [9; 32]).is_err());
+        assert!(site.open("C", "A", [9; 32]).is_err());
+        assert!(site.open("B", "A", [8; 32]).is_err());
+        let mut home = region(a.clone());
+        let mut remote = region(b);
+        let shooter = player(&mut home, 11, "alice", 0.);
+        home.world_mut().entity_mut(shooter).insert(Owner(1));
+        let proxy = player(&mut home, 22, "bob", 2.);
+        home.world_mut().entity_mut(proxy).insert((Owner(2), WalkerProxy));
+        // Imported actor on B: no local socket or Owner.
+        let imported = player(&mut remote, 22, "bob", 60.);
+        // Movement permission is released before the steps and frozen by the
+        // coordinator immediately after it has confirmed their final pose.
+        remote
+            .add_systems(
+                Update,
+                (move |mut commands: Commands| {
+                    commands.entity(imported).remove::<WalkerProxy>();
+                })
+                .in_set(crate::checkpoint::BeforeWalk),
+            )
+            .add_systems(
+                Update,
+                (move |mut commands: Commands| {
+                    commands.entity(imported).insert(WalkerProxy);
+                })
+                .in_set(AfterWalk),
+            );
+        let resolve = |app: &App, tick, elapsed, principal: &str| {
+            app.world().resource::<TagHistory>().resolve_regional(
+                &a,
+                elapsed,
+                principal,
+                11,
+                tick,
+                Vec3::Y * walk::EYES,
+                Vec3::Z,
+            )
+        };
+        home.update();
+        assert_eq!(resolve(&home, 10, Duration::ZERO, "alice"), Err(TagError::UnknownTick));
+        remote.update();
+        assert_eq!(resolve(&home, 10, WINDOW, "alice"), Ok((TagFocus::Avatar(22), Some("bob".into()))));
+        assert_eq!(resolve(&home, 10, WINDOW + Duration::from_nanos(1), "alice"), Err(TagError::Expired));
+        assert_eq!(resolve(&home, 10, Duration::ZERO, "bob"), Err(TagError::Actor));
+        remote.world_mut().spawn((Transform::from_xyz(0., 1., 20.), TagBlocker { half_extents: Vec3::ONE }));
+        home.insert_resource(Tick(11)).update();
+        assert_eq!(resolve(&home, 11, Duration::from_millis(40), "alice"), Err(TagError::UnknownTick));
+        remote.insert_resource(Tick(11)).update();
+        assert_eq!(resolve(&home, 11, Duration::from_millis(40), "alice"), Ok((TagFocus::Blocked, None)));
+        assert_eq!(
+            resolve(&home, 10, Duration::from_millis(40), "alice"),
+            Ok((TagFocus::Avatar(22), Some("bob".into())))
+        );
+        drop(remote);
+        assert_eq!(resolve(&home, 10, Duration::from_millis(40), "alice"), Err(TagError::UnknownTick));
+        let restarted = site.open("B", "A", [9; 32]).unwrap();
+        assert_eq!(resolve(&home, 10, Duration::from_millis(40), "alice"), Err(TagError::UnknownTick));
+        let mut remote = region(restarted);
+        let copied = player(&mut remote, 11, "alice", 44.);
+        remote.insert_resource(Tick(12)).update();
+        home.insert_resource(Tick(12)).update();
+        assert_eq!(resolve(&home, 12, Duration::from_millis(80), "alice"), Err(TagError::Geometry));
+        remote.world_mut().despawn(copied);
+        remote.insert_resource(Tick(13)).update();
+        home.insert_resource(Tick(13)).update();
+        assert_eq!(resolve(&home, 13, Duration::from_millis(120), "alice"), Ok((TagFocus::Miss, None)));
+    }
+
+    #[test]
+    fn retained_ticks_are_immutable_and_reused_slots_do_not_recreate_an_old_view() {
+        let site = Site::new();
+        let a = site.open("A", "B", [9; 32]).unwrap();
+        let b = site.open("B", "A", [9; 32]).unwrap();
+        let empty = Geometry { avatars: Vec::new(), blockers: Some(Vec::new()) };
+        for writer in [&a, &b] {
+            writer.record(5, [1; 16], &empty).unwrap();
+        }
+        assert!(a.assemble(5).is_ok());
+        let frame0 = site.0.join("geometry.member-frames-0-5");
+        let frame1 = site.0.join("geometry.member-frames-1-5");
+        let original = fs::read(&frame1).unwrap();
+        fs::copy(&frame0, &frame1).unwrap();
+        assert!(matches!(a.assemble(5), Err(TagError::Geometry)));
+        fs::write(&frame1, original).unwrap();
+        assert!(a.record(5, [1; 16], &empty).is_err());
+        assert!(b.record(6, [2; 16], &empty).is_err());
+        a.record(5 + MAX_FRAMES as u64, [1; 16], &empty).unwrap();
+        assert!(matches!(a.assemble(5), Err(TagError::UnknownTick)));
+        assert!(matches!(a.assemble(5 + MAX_FRAMES as u64), Err(TagError::UnknownTick)));
+        assert!(a.record(5, [1; 16], &empty).is_err());
+    }
+}
