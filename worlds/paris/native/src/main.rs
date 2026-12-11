@@ -108,6 +108,7 @@ fn main() -> anyhow::Result<()> {
     let mut tier = Tier::T2;
     let mut street: Option<PathBuf> = None;
     let mut trace_path: Option<PathBuf> = None;
+    let mut trace_rate: Option<u32> = None;
     let (mut shot_file, mut at, mut heading) = (None, None, 0.0f32);
     let mut fov = 70.0f32;
     let (mut plain, mut whole, mut cube_probes, mut run) = (false, false, osage_world_paris::tiles::PROBES, false);
@@ -118,6 +119,9 @@ fn main() -> anyhow::Result<()> {
         match arg.as_str() {
             "--tier" => tier = need(args.next(), "--tier T1..T4")?.parse().map_err(anyhow::Error::msg)?,
             "--street" => street = Some(need(args.next(), "--street needs a folder")?.into()),
+            "--walk-render-hz" => {
+                trace_rate = Some(need(args.next(), "--walk-render-hz needs frames per second")?.parse()?)
+            }
             "--walk-trace" => trace_path = Some(need(args.next(), "--walk-trace needs a JSONL file")?.into()),
             "--offline" => server = None,
             "--shot" => shot_file = Some(PathBuf::from(need(args.next(), "--shot needs a file")?)),
@@ -188,6 +192,14 @@ fn main() -> anyhow::Result<()> {
         "street",
         bevy::asset::io::AssetSourceBuilder::platform_default(&street_path.to_string_lossy(), None),
     );
+    if let Some(rate) = trace_rate {
+        anyhow::ensure!(
+            trace_path.is_some() && (1..=240).contains(&rate),
+            "--walk-render-hz requires --walk-trace and a rate between 1 and 240"
+        );
+        app.insert_resource(walk_trace::RenderPeriod(std::time::Duration::from_secs_f64(1. / f64::from(rate))))
+            .add_systems(First, walk_trace::limit_render);
+    }
     if let Some(path) = trace_path {
         anyhow::ensure!(online, "--walk-trace needs a gateway");
         app.insert_resource(walk_trace::WalkTrace::create(&path)?)

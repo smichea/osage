@@ -104,6 +104,8 @@ def sample(args):
         if native
         else [args.client, street, str(heading), input_file]
     )
+    if native and args.render_hz:
+        client += ["--walk-render-hz", str(args.render_hz)]
     with child(server, out / "server.log") as gateway:
         for i in range(150):
             if "127.0.0.1:7878" in (out / "server.log").read_text():
@@ -256,6 +258,7 @@ if __name__ == "__main__":
         "--key", type=Path, help="window mode needs walk-key compiled with -lX11 -lXtst on a private display"
     )
     parser.add_argument("--screenshot", action="store_true")
+    parser.add_argument("--render-hz", type=int, help="limit the native render loop to this frame rate")
     parser.add_argument("--transport", choices=["ws", "wt"], required=True)
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
