@@ -69,9 +69,10 @@ async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
     assert!(!present(&t.a, target), "subscription respects spatial visibility");
     let back = proto::Stroll { forward: t.axis.y, right: -t.axis.x, run: true, heading: 0. };
     let mut first = t.b.pose(target).0.applied + 1;
+    let moves = [back; 24];
     let mut crossed = false;
     for _ in 0..66 {
-        tokio::join!(t.b.steps(target, first, &[back; 24]), t.rb.steps(reference_target, first, &[back; 24]));
+        tokio::join!(t.b.steps(target, first, &moves), t.rb.steps(reference_target, first, &moves));
         first += 24;
         t.advance(12).await;
         assert_eq!(present(&t.a, target), present(&t.ra, reference_target), "ordinary scope at {}", t.site.tick);
