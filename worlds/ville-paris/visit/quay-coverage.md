@@ -40,3 +40,48 @@ Add `--survey-window quay-survey-window.geojson` to the command above to generat
 These distances measure the gap to the current collision geometry. Connecting either axis to the existing route also requires evidence of a walkable transition at the correct level. Seven lower-axis stations project onto the road deck at the crossing. A level observation or a classified 3D point is necessary to distinguish the floor below the deck there.
 
 The City of Paris pavement polygons are a candidate source for the two horizontal edges. The City describes the open extract as a reprojected planning map with incomplete updates. Each matched polygon still needs checking against its level and continuity. The IGN classified point cloud is a candidate for height at crossings. Its gridded terrain product derives from ground, water and virtual points. Record which heights have direct support, the vertical datum and any gaps under the deck. [City pavement footprints and source limitations](https://www.data.gouv.fr/datasets/plan-de-voirie-trottoirs-emprises) · [IGN classified points](https://www.data.gouv.fr/datasets/nuages-de-points-lidar-hd) · [IGN terrain model](https://www.data.gouv.fr/datasets/mnt-lidar-hd)
+
+## Offline acquisition package for the two proposed levels
+
+The four [search polygons](reference/quay-search.geojson) can be supplied directly to a GIS. Each includes EPSG:2154 WKT and an easting/northing bounding box in metres. The GeoJSON geometry itself uses longitude and latitude. The two floor windows enclose all 101 existing 50 m search transects on their respective road axes. The two access windows connect the initial transect with the nearest horizontal point of the existing `collider/quay` footprint and the nearest point of the published walking polyline. A 5 m search margin surrounds each of those last two points. The convex hulls and margin define requested survey coverage, not a path, a sidewalk width, or ownership of a strip.
+
+| Alignment and acquisition | EPSG:2154 bbox (min E, min N, max E, max N), rounded metres | Polygon area |
+| --- | --- | ---: |
+| Upper Quai de Grenelle, two edges and floor | 647721.29, 6861743.00, 647825.82, 6861850.18 | 5,042 m² |
+| Upper access to cooked quay and published walk | 647787.38, 6861818.22, 647825.82, 6861870.61 | 895 m² |
+| Lower Port de Grenelle, two edges and floor | 647701.93, 6861776.73, 647805.71, 6861884.83 | 5,019 m² |
+| Lower access to cooked quay and published walk | 647769.69, 6861850.17, 647809.12, 6861884.83 | 624 m² |
+
+Every upper station references `TRONROUT0000000000194810`; the second named upper road segment starts beyond the first 100 m. Every lower station references `TRONROUT0000000230101731`. All 202 stations and their 404 transect endpoints lie inside the polygon of catalogue feature `metadata.11258`, mission `22LHDKE`, acquired 2023-03-03 and published 2025-06-06. Its archived record gives the classified cloud `LHD_FXX_0647_6862_PTS_LAMB93_IGN69.copc.laz` and a 0.5 m MNT raster for tile 0647-6862, in LAMB93/IGN69. The record contains the original locations for acquiring both products. Within the cache, the closest **terrain sample to any point of a finite transect** is still 23.62 m away on the upper alignment and 11.24 m away on the lower one. The local ground data do not establish a floor on either alignment. Lower stations 0–6 fall beneath the cooked road in plan. [Original candidate layers and licences](#locating-the-bank-survey)
+
+### Local material checked
+
+The 11 December 2026 inventory compared content hashes in the tracked reference extract, the local Osage workspaces and likely off-repository source locations. No new source was fetched.
+
+| Material inspected | Evidence and scope |
+| --- | --- |
+| IGN BD TOPO block, regional bridge footprint, generated survey and district layers | The named southern axes have two coordinates per vertex. Building heights, the bridge footprint and the diagram of transects supply no southern pavement edges. The regional bridge source and IGN extract are separately attributed. |
+| Four observation-cache directories of the canonical checkout | 1,198 distinct MNT locations, the same query locations for MNS, two 3D road-axis vertices on the bridge, municipal level labels and separate pavement mark locations. An MNS return measures the uppermost surface. The original datum/date of individual municipal marks is unspecified. The orthophoto footprint misses the southern stations. |
+| 89 registered Osage workspaces, including 45 existing bench output trees | Checked source/reference, data, asset and output directories. Matched five distinct vector/GIS file digests, including this generated search layer, and 41 distinct recognized height/orthophoto JSON digests. No matching classified .laz/.las, terrain TIFF or municipal pavement GeoPackage/Shapefile was located. |
+| Project-named temporary directories near the workspace | Two distinct vector digests and 19 recognized height/orthophoto JSON digests, all duplicates of the workspace inputs. This includes the before-fill and Voronoi roof caches. |
+| Local Downloads, Documents and the two locally mounted candidate directories | No matching standalone GIS source. The 18 ZIP directories listed in the two inboxes held no recognized geographic layer; none of the 17 decoded small JSON documents there had GeoJSON or elevation-response structure. Only source-type matches were retained. |
+
+This was a bounded search by file type, usual source/cache names and common archive member extensions. It cannot identify an arbitrary renamed dataset, an opaque archive with unrecognized members or a source elsewhere on the host. Presence in a cache does not convey publication rights. Retain original source URI, edition, acquisition date, licence/attribution, source identifiers, horizontal realization and normal-height datum before accepting a new source.
+
+### Station delivery and acceptance
+
+Generate the request geometry and station worksheet from the same immutable visit used by the coverage oracle. The command requires the existing local caches and writes `acquisition.json`, `search.geojson` and `transects.geojson`. The station worksheet records both transect endpoints, the road-axis centre, source-axis and catalogue identifiers, deck overlap, the nearest cached terrain reading with its digest, and separate access anchors. The direct source locations in the metadata are retained for later acquisition.
+
+```sh
+python3 worlds/ville-paris/quay_acquisition.py "$manifest" "$cache" "$out"
+python3 worlds/ville-paris/quay_delivery.py "$out/acquisition.json" delivery/index.json "$out/station-result.json"
+OSAGE_QUAY_MANIFEST="$manifest" OSAGE_QUAY_CACHE="$cache" python3 -m unittest discover \
+  -s worlds/ville-paris -p test_quay_acquisition.py -v
+```
+
+For the receiving command, prepare local GeoJSON FeatureCollections with 2D CRS84 coordinates. Keep geometry and original survey records together as provenance. The index contains `visit_manifest_sha256` and a `datasets` array. Each entry gives `file` relative to the index, its `sha256`, `role` (`pavement` or `height`), `source`, `edition`, `licence` and `horizontal: "OGC:CRS84"`. Height datasets also need `vertical: "NGF-IGN69"`. The operator must verify the provider's declared datum and transformations before setting these labels. Use an empty array to obtain a missing-evidence report.
+
+- **Pavement.** Supply a stable string feature ID, a Polygon or MultiPolygon including any holes, a source-supported `pedestrian_access: true`, and the appropriate `alignment` (`upper_quai_de_grenelle` or `lower_port_de_grenelle`). The finite transect must actually cross both edges. More than one eligible interval, including one split by a hole, requires resolution before choosing a walkway.
+- **Height.** Supply a Point with a stable string ID, `alignment`, `surface_id`, `surface_sha256` (the referenced pavement dataset), `height_m` and `method` (`surveyed-floor`, `classified-floor` or `raster-MNT`). On the seven projected deck crossings, only surveyed or classified floor observations with a nonempty `level_reference` are counted. Preserve the return/class or surveyed level record behind that reference for inspection. A catalogue polygon or a height on the bridge above cannot fill a gap.
+- **Section.** The report retains both source-polygon edges, their midpoint, qualified observation IDs, normal heights and distances. The default 0.5 m search radius is a matching radius and may be set with `--radius-m`. A single height gives partial floor evidence. A crossfall estimate requires distinct measured positions in transect order near the first edge, midpoint and second edge. Its sign follows the transect from first to second edge; it uses the measured projected separation. Disagreeing heights at identical XY prevent that estimate. Geometric matches alone do not validate a dataset's quality or its declared access rights.
+- **Access.** Check all 101 station outcomes for each proposed alignment. Inspect source accuracy, dates, continuity between stations, kerbs, stairs, changes of level and the connection back to the cooked visit. The upper start lies 28.18 m from existing quay support; the lower start lies 16.47 m away. Certify this intervening path at the correct level with its own source IDs before changing collision, navigation or the 100 m sporting target. The station checker does not certify a longitudinal slope or an access transition.
