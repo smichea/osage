@@ -4,6 +4,7 @@
 """Run the shared route oracle on impaired loopback in a disposable Linux network namespace."""
 
 import argparse
+import asyncio
 import ctypes
 import hashlib
 import json
@@ -117,7 +118,7 @@ def trial(args, world_state, credential, transport, cache):
     cut = None
     start_queues = qdiscs()
     with ExitStack() as stack:
-        proc = managed(stack, log, "node", str(args.source / "worlds/ville-paris/visit/route/check-shared-live.mjs"),
+        proc = managed(stack, log, "node", args.source / "worlds/ville-paris/visit/route/check-shared-live.mjs",
                        DEBUGGER, SITE, GATEWAY, transport,
                        env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache})
         while proc.poll() is None:
@@ -193,6 +194,20 @@ def measure(args):
             wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
             credential = run(args.bin_dir / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
                              capture_output=True).stdout.strip()
+            compare = None
+            if args.observers:
+                report["observer_binary_sha256"] = {name: file_digest(args.bin_dir / name)
+                                                    for name in ("ville-paris", "osage-agent-mcp")}
+                grant = subprocess.run([args.bin_dir / "osage-agent-mcp", "delegate", "--world", GATEWAY,
+                                        "--credential", credential], capture_output=True, text=True, timeout=30)
+                if grant.returncode or not grant.stdout.strip():
+                    raise RuntimeError("The S5 gateway did not issue an observer delegation")
+                sys.path.insert(0, str(args.source / "worlds/ville-paris"))
+                from visit_observers import observe
+                runner = stack.enter_context(asyncio.Runner())
+                observers = observe(args.bin_dir, GATEWAY, grant.stdout.strip())
+                compare = runner.run(observers.__aenter__())
+                stack.callback(lambda: runner.run(observers.__aexit__(None, None, None)))
             values = handshake_samples()
             report["tcp_handshake_ms"] = {"samples": values, "median": statistics.median(values)}
             for transport in ("websocket", "webtransport"):
@@ -216,6 +231,8 @@ def measure(args):
                         continue
                     for cache in ("cold", "warm"):
                         row = trial(args, world_state, credential, transport, cache)
+                        if compare:
+                            row.update(runner.run(compare(row["oracle"])))
                         report["runs"].append(row)
                         receipt.write_text(json.dumps(report, indent=2) + "\n")
             report["complete"] = True
@@ -233,7 +250,9 @@ if __name__ == "__main__":
     for name in ("source", "manifest", "bin-dir", "output"):
         parser.add_argument("--"+name, required=True, type=lambda path: Path(path).resolve())
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
-    parser.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    mode.add_argument("--observers", action="store_true", help="Compare each browser visit with native and MCP observers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
