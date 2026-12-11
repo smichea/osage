@@ -47,6 +47,8 @@ With `--visit-door-store FILE`, the shared-visit world replicates an ownerless `
 
 Run `cargo test -p osage-paris-server --test door` to exercise lost replies, reconnect and restart, observer permissions, and a conflicting reuse of the request ID.
 
+The optional [tag geometry plugin](/algorithms/paris-tag-history.md) records authoritative eyes, ownership and course obstacles on each completed region tick. A world action can resolve a selection against that tick for up to 200 ms.
+
 # Interfaces
 
 `ParisWorld { walk, walkers, light_port, horizon, manifest_sha256, door }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.

@@ -2,6 +2,8 @@
 
 ## 2026-12-11
 
+* The [Paris virtual tag game](/algorithms/paris-tag-history.md) samples player and course poses together for its 200 ms historical visibility query.
+
 * [Spatial replication membership](/algorithms/spatial-membership.md) documents the opt-in region policy and its scoped Paris visit.
 
 * [Ville-Paris](/modules/ville-paris.md) now runs the same walking pedestrian and bridge geometry in the viewer and in its fixed-rate joint trace (D-256).

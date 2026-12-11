@@ -20,6 +20,7 @@ pub mod door;
 mod passers;
 mod spatial;
 pub use spatial::SpatialParis;
+pub mod tag_geometry;
 pub mod tiles;
 pub mod walk;
 pub mod walk_steps;
