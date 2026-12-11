@@ -23,6 +23,7 @@ let who = 'browser-fixture', level = v0.AssuranceLevel.A1;
 let digest = new Uint8Array(32).fill(0x11);
 const base = 'http://localhost:8000/';
 let view;
+let nextRefusal;
 
 class TestSocket extends EventTarget {
   constructor() {
@@ -39,6 +40,11 @@ class TestSocket extends EventTarget {
     if (message.case === 'actionRequest') writes.push(message.value);
     if (message.case !== 'hello') return;
     queueMicrotask(() => {
+      if (nextRefusal !== undefined) {
+        this.deliver('goodbye', {reason:nextRefusal});
+        nextRefusal = undefined;
+        return;
+      }
       this.deliver('welcome', {identity:{level,perWorldId:who}, world:{contentBaseUrl:base},
         schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'}]}});
       this.deliver('entityEnter', {entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]});
@@ -63,24 +69,25 @@ try {
   assert.equal(args.id, id);
   assert.equal(args.expectedRevision, 2n);
   assert.equal(args.open, true);
+  nextRefusal = v0.GoodbyeReason.DUPLICATE_SESSION;
   sockets[0].close();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(view.state, undefined);
   assert.equal(view.entity, undefined);
   const timeout = Date.now() + 5000;
-  while (sockets.length < 2 && Date.now() < timeout) await new Promise(resolve => setTimeout(resolve, 30));
-  assert.equal(sockets.length, 2);
+  while (!view.receipt && Date.now() < timeout) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(sockets.length, 3);
   assert.equal(writes.length, 1);
   assert.equal(view.receipt, true);
-  sockets[1].deliver('componentChanged', {entity:4n,component:{type:2,value:encode(door,{id,open:false,revision:4n})}});
+  sockets.at(-1).deliver('componentChanged', {entity:4n,component:{type:2,value:encode(door,{id,open:false,revision:4n})}});
   visit.submit();
   assert.deepEqual(writes[1], initial);
-  sockets[1].deliver('actionResult',{requestId:initial.requestId,status:v0.ActionStatus.OK,result:encode(door,{id,open:true,revision:3n})});
+  sockets.at(-1).deliver('actionResult',{requestId:initial.requestId,status:v0.ActionStatus.OK,result:encode(door,{id,open:true,revision:3n})});
   assert.equal(view.state.revision, 4n);
   assert.equal(view.state.open, false);
   assert.equal(view.pending,false);
   digest = new Uint8Array(32).fill(0x22);
-  sockets[1].deliver('componentChanged', {entity:3n,component:{type:1,value:encode(world,{manifestSha256:digest})}});
+  sockets.at(-1).deliver('componentChanged', {entity:3n,component:{type:1,value:encode(world,{manifestSha256:digest})}});
   assert.equal(view.enabled, false);
   assert.equal(view.state, undefined);
   assert.equal(view.digest, undefined);
@@ -96,6 +103,12 @@ try {
   assert.equal(view.state.id, id);
   assert.equal(view.enabled, true);
 } finally { fresh.stop(); }
+
+nextRefusal = v0.GoodbyeReason.UNAUTHENTICATED;
+const refused = joinVisit('ws://localhost', 'websocket', 'fixture', () => {});
+try {
+  await assert.rejects(refused.descriptor, error => error.reason === v0.GoodbyeReason.UNAUTHENTICATED);
+} finally { refused.stop(); }
 
 // A full tab reload creates a fresh SDK while retaining this tab's action journal.
 async function reopen(url = 'ws://localhost') {
