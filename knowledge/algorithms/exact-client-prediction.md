@@ -16,7 +16,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-09 and 2026-11-10"
     title: osage design
-generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:53:39Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T04:07:27Z" }
 ---
 
 # Problem
@@ -90,3 +90,8 @@ Any server-authoritative game with a deterministic simulation can use it. The ru
 
 
 The Paris browser offers a measured opt-in policy for a confirmed standstill. It numbers the stop and each new heading. Once the stop is acknowledged and a Rapier support sweep shows grounded movement under 1 mm, the producer suspends identical neutral commands and keeps retransmitting the outstanding suffix. An authoritative correction rechecks support. Resumed movement takes the next contiguous number. The measured benefit concerns starting from rest on the fixed clock. [Start, stop and restart trial](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/prediction.md#numbering-input-at-a-confirmed-standstill)
+
+
+A paired S5 trial tested a deadline-based browser input clock during continuous Paris walking. Even at 1.4 m/s with only 2–4% batched callbacks, the first WT trial retained 67–101 ms median server queue wait. The region applied all 7,912 observed pre-cut commands at their earliest FIFO-compatible tick. The study records the service bound, real speeds and the producer prototype used for reproduction. [Fixed-clock measurements](https://github.com/smichea/osage/blob/main/design/q14-region-interest.md#browser-input-deadlines-during-continuous-fixed-clock-walking)
+
+Two reversed S5 pairs compared the same browser on relative and absolute server deadlines. Absolute pacing sustained 29.97–30.04 Hz across the eight continuous walking windows. At 59.6 and 59.8 numbered inputs/s, two WT windows still waited 68 and 131 ms at the median inside the server queue. All eight sessions acknowledged their final input. The 10 cm simultaneous p95 target remains open before and after the network interruption. [Server pacing and recovery trial](https://github.com/smichea/osage/blob/main/design/q14-region-interest.md#region-deadlines-during-continuous-fixed-clock-walking)

@@ -97,6 +97,7 @@ struct Tile {
 pub struct Live {
     app: App,
     camera: Entity,
+    second: Option<(Entity, Handle<Image>)>,
     actor: Vec<(usize, Entity)>,
     moving_box: Option<(Entity, [f32; 3])>,
     source_nodes: Vec<Entity>,
@@ -138,13 +139,13 @@ impl Live {
     }
 
     pub fn new(
-        size: [u32; 2],
-        fov: f32,
+        replay: &crate::replay::Replay,
         compact_indices: bool,
         reuse_bindings: bool,
         index: &Index,
         groups: visibility::Settings,
         model: &Model,
+        two_views: bool,
     ) -> Result<Self> {
         let mut app = App::new();
         app.add_plugins(
@@ -154,7 +155,7 @@ impl Live {
                 .disable::<WinitPlugin>()
                 .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
         )
-        .insert_resource(Output(Some(UVec2::from_array(size))))
+        .insert_resource(Output(Some(UVec2::from_array(replay.viewport))))
         .add_plugins(OsageRenderPlugin { tier: Tier::T2, without: vec![Technique::Upscaling] })
         .add_systems(
             PostUpdate,
@@ -165,13 +166,10 @@ impl Live {
         if groups.watch.is_some() || groups.withhold.is_some() {
             app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
         }
-        app.insert_resource(groups)
-            .init_resource::<visibility::Scene>()
-            .init_resource::<visibility::Stats>()
-            .add_systems(
-                PostUpdate,
-                visibility::cull.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
-            );
+        app.insert_resource(groups).init_resource::<visibility::Scene>().add_systems(
+            PostUpdate,
+            visibility::cull.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        );
         let deadline = Instant::now() + Duration::from_secs(60);
         while app.plugins_state() == PluginsState::Adding {
             bevy::tasks::tick_global_task_pools_on_main_thread();
@@ -196,19 +194,24 @@ impl Live {
                 w.entity_mut(source_nodes[node]).insert(ChildOf(source_nodes[*parent]));
             }
         }
-        let camera = w
-            .spawn((
+        let mut spawn_camera = |order| {
+            w.spawn((
                 OsageCamera,
+                Camera { order, ..default() },
+                visibility::Stats::default(),
                 Camera3d::default(),
                 Projection::Perspective(PerspectiveProjection {
-                    fov: fov.to_radians(),
+                    fov: replay.vertical_fov_deg.to_radians(),
                     near: 0.1,
                     far: 5000.,
                     ..default()
                 }),
                 Transform::from_xyz(0., 100., 10.).looking_at(Vec3::ZERO, Vec3::Y),
             ))
-            .id();
+            .id()
+        };
+        let camera = spawn_camera(0);
+        let second_camera = two_views.then(|| spawn_camera(1));
         w.spawn((
             Sun,
             DirectionalLight { shadow_maps_enabled: true, ..default() },
@@ -233,10 +236,22 @@ impl Live {
         for _ in 0..4 {
             app.update();
         }
+        // The tier configures Osage cameras on their first update. Give the second view
+        // its own equal-sized colour target after that initialization.
+        let second = second_camera.map(|entity| {
+            let w = app.world_mut();
+            let primary = w.resource::<Picture>().image.clone();
+            let mut images = w.resource_mut::<Assets<Image>>();
+            let image = images.get(&primary).expect("initialized primary target").clone();
+            let target = images.add(image);
+            w.entity_mut(entity).insert(bevy::camera::RenderTarget::Image(target.clone().into()));
+            (entity, target)
+        });
         let initial_memory = memory(app.sub_app(RenderApp).world());
         Ok(Self {
             app,
             camera,
+            second,
             actor,
             moving_box: None,
             source_nodes,
@@ -484,11 +499,15 @@ impl Live {
         tick: u32,
         eye: Vec3,
         aim: Vec3,
+        second_pose: Option<(Vec3, Vec3)>,
         poses: &[osage_dynamics::Pose],
         box_pose: Option<&osage_dynamics::Pose>,
     ) -> Result<()> {
         let w = self.app.world_mut();
         w.entity_mut(self.camera).insert(Transform::from_translation(eye).looking_at(aim, Vec3::Y));
+        if let (Some((camera, _)), Some((eye, aim))) = (&self.second, second_pose) {
+            w.entity_mut(*camera).insert(Transform::from_translation(eye).looking_at(aim, Vec3::Y));
+        }
         for &(part, entity) in &self.actor {
             let p = poses.get(part).ok_or_else(|| anyhow::anyhow!("actor drawable references missing body {part}"))?;
             w.entity_mut(entity)
@@ -505,14 +524,30 @@ impl Live {
         dev.poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
         let elapsed = start.elapsed().as_nanos() as u64;
         let app = self.app.world();
-        let cam = app.get::<bevy::render::sync_world::RenderEntity>(self.camera);
-        let extracted = cam
-            .and_then(|id| w.get::<bevy::render::view::RenderVisibleEntities>(id.id()))
-            .and_then(|v| v.get::<Mesh3d>())
-            .map(|c| c.iter_visible().count());
+        let visible_count = |camera| {
+            app.get::<bevy::render::sync_world::RenderEntity>(camera)
+                .and_then(|id| w.get::<bevy::render::view::RenderVisibleEntities>(id.id()))
+                .and_then(|v| v.get::<Mesh3d>())
+                .map(|c| c.iter_visible().count())
+        };
+        let extracted = visible_count(self.camera);
+        let extracted_pose = |camera| {
+            let entity = app.get::<bevy::render::sync_world::RenderEntity>(camera)?.id();
+            let view = w.get::<bevy::render::view::ExtractedView>(entity)?;
+            Some(json!({"eye":view.world_from_view.translation().to_array(),
+                        "forward":view.world_from_view.forward().to_array(), "viewport":view.viewport.to_array()}))
+        };
+        let both_views = self.second.as_ref().zip(second_pose).map(|((camera, target), (eye, aim))| {
+            let primary = extracted_pose(self.camera);
+            let secondary = json!({"camera_eye":eye.to_array(),"camera_aim":aim.to_array(),
+                      "extracted_pose":extracted_pose(*camera),
+                      "render_world_camera_meshes":visible_count(*camera),
+                      "group_visibility":app.get::<visibility::Stats>(*camera).expect("camera visibility").last});
+            (primary, secondary, *target != app.resource::<Picture>().image)
+        });
         let frustum = app.get::<bevy::camera::primitives::Frustum>(self.camera).is_some();
         let hierarchical_z = app.get::<bevy::render::occlusion_culling::OcclusionCulling>(self.camera).is_some();
-        let visibility = &app.resource::<visibility::Stats>().last;
+        let visibility = &app.get::<visibility::Stats>(self.camera).expect("camera visibility").last;
         // Hardware counters are returned asynchronously by Bevy. The matched measurements
         // hold each camera still for several frames before reading the latest completed pass.
         let opaque: BTreeMap<_, _> = app
@@ -605,33 +640,49 @@ impl Live {
             "placement_entities_reused":self.reused_bindings,"placement_publication_ns":self.publication_ns,
             "mesh_uploads":self.uploads,"mesh_payload_uploaded":self.uploaded_bytes,"evicted_assets":self.freed,
             "memory":memory(w),"wall_to_finished_gpu_frame_ns":elapsed}));
+        if let Some((primary, second, distinct)) = both_views {
+            let current = self.samples.last_mut().expect("current frame");
+            current["extracted_pose"] = json!(primary);
+            current["second_view"] = second;
+            current["distinct_colour_targets"] = json!(distinct);
+        }
         Ok(())
     }
 
-    pub fn capture(&mut self, path: &Path) -> Result<()> {
-        let target = self.app.world().resource::<Picture>().image.clone();
-        let path = path.to_owned();
-        if let Some(p) = path.parent() {
-            std::fs::create_dir_all(p)?;
-        }
+    pub fn capture(&mut self, primary: Option<&Path>, secondary: Option<&Path>) -> Result<()> {
+        let main_image = self.app.world().resource::<Picture>().image.clone();
+        let second_image = self.second.as_ref().map(|(_, image)| image.clone());
         let (tx, rx) = std::sync::mpsc::channel();
-        self.app.world_mut().spawn(Screenshot::image(target)).observe(move |frame: On<ScreenshotCaptured>| {
-            let r = frame
-                .image
-                .clone()
-                .try_into_dynamic()
-                .map_err(|e| e.to_string())
-                .and_then(|img| img.save(&path).map_err(|e| e.to_string()));
-            let _ = tx.send(r);
-        });
+        let mut waiting = 0;
+        for (path, target) in [(primary, Some(main_image)), (secondary, second_image)] {
+            let Some(path) = path else { continue };
+            let target = target.ok_or_else(|| anyhow::anyhow!("missing capture camera"))?;
+            let path = path.to_owned();
+            if let Some(p) = path.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            let tx = tx.clone();
+            self.app.world_mut().spawn(Screenshot::image(target)).observe(move |frame: On<ScreenshotCaptured>| {
+                let r = frame
+                    .image
+                    .clone()
+                    .try_into_dynamic()
+                    .map_err(|e| e.to_string())
+                    .and_then(|img| img.save(&path).map_err(|e| e.to_string()));
+                let _ = tx.send(r);
+            });
+            waiting += 1;
+        }
         let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
+        while waiting > 0 && Instant::now() < deadline {
             self.app.update();
-            if let Ok(r) = rx.try_recv() {
-                return r.map_err(anyhow::Error::msg);
+            for result in rx.try_iter() {
+                result.map_err(anyhow::Error::msg)?;
+                waiting -= 1;
             }
         }
-        anyhow::bail!("timed out waiting for the rendered frame")
+        ensure!(waiting == 0, "timed out waiting for the rendered frame");
+        Ok(())
     }
 
     pub fn report(&self) -> Value {

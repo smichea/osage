@@ -141,6 +141,7 @@ const p95=values=>values.sort((a,b)=>a-b)[Math.ceil(.95*values.length)-1];
 try {
   const url=new URL('/route.html',site);
   url.search=new URLSearchParams({world:gateway,transport});
+  if (options.includes('--deadline-clock')) url.searchParams.set('walk-clock','deadline');
   if (options.includes('--confirmed-idle')) url.searchParams.set('confirmed-idle','1');
   await tab.call('Page.navigate',{url:url.href});
   await tab.waitFor("document.querySelector('#join-visit')?.hidden === false");
@@ -173,7 +174,7 @@ try {
   await key('keyDown');
   if (options.includes('--start-stop')) {
     const started=await tab.evaluate('performance.now()');
-    await pause(1800);
+    await pause(options.includes('--long-walk') ? 8000 : 1800);
     await key('keyUp');
     const stopped=await tab.evaluate('performance.now()');
     await pause(800);
@@ -188,7 +189,7 @@ try {
     const restarted=await tab.evaluate('performance.now()');
     starts.push({started,stopped,turned,restarted});
   }
-  await pause(2600);
+  await pause(options.includes('--long-walk') ? 8000 : 2600);
   const beforeCut=await tab.evaluate('performance.now()');
   await writeFile(marker,'start');
   // The runner drops all traffic for two seconds; wait for its explicit completion.

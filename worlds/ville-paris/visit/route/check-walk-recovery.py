@@ -61,15 +61,18 @@ def measure(directory, row, require_drain):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("before", type=Path)
-    parser.add_argument("after", type=Path)
+    parser.add_argument("before", type=Path, help="Single drained run or the baseline of a pair")
+    parser.add_argument("after", type=Path, nargs="?", help="Drained run for a matched before/after comparison")
     args = parser.parse_args()
-    receipts = [json.loads((path / "receipt.json").read_text()) for path in (args.before, args.after)]
-    for key in ("server_binary_sha256", "manifest_sha256", "seed", "browser", "scope"):
-        assert receipts[0][key] == receipts[1][key], key
-    assert all(r["complete"] and len(r["runs"]) == 2 for r in receipts)
+    directories = {"after": args.before} if args.after is None else {"before": args.before, "after": args.after}
+    receipts = {name: json.loads((path / "receipt.json").read_bytes()) for name, path in directories.items()}
+    if args.after is not None:
+        for key in ("server_binary_sha256", "manifest_sha256", "seed", "browser", "scope"):
+            assert receipts["before"][key] == receipts["after"][key], key
     comparison = {}
-    for name, directory, receipt in zip(("before", "after"), (args.before, args.after), receipts):
+    for name, directory in directories.items():
+        receipt = receipts[name]
+        assert receipt["complete"] and len(receipt["runs"]) == 2
         rows = [measure(directory, row, name == "after") for row in receipt["runs"]]
         assert {row["transport"] for row in rows} == {"websocket", "webtransport"}
         comparison[name] = rows

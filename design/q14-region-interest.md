@@ -238,6 +238,83 @@ Set `RUST_LOG=info,osage_input_timing=trace` when running the browser `check-s5.
 
 Measured source `c72597c`, release server SHA-256 `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`. Raw receipt SHA-256 in run order: ordinary 1 `14a527d2cd4802a9a9ee57237484ba70d22f6d0417669b04d1997c68e4f67d18`, fixed 1 `8613a863e72d6301dd4af233c76692c48028c7372335f19668452a31b3958803`, fixed 2 `2918ed6374510291d9fcc0125e5ebe5120d063db1905c8141ae2841efba5cccc`, ordinary 2 `00bfb44adccb4ce2c438be1127c7bfdab26e62c42373877332b50c0e9ab5c6bb`.
 
+### Browser input deadlines during continuous fixed-clock walking
+
+One producer hypothesis was tested: wake at the next 1/60 s deadline, preserving elapsed simulation time after late callbacks. The ordinary browser uses a repeating timer and caps an individual elapsed interval at 100 ms. The candidate scheduled its next timeout from the clock's remaining fraction and sampled any due steps before a control change. Both used confirmed idle, the same bounded sequenced input history, identical collision/replication and two real server substeps per tick. They used the same instrumented release region, manifest, split content origin and S5 traffic configuration. Each trial included two eight-second walks, separated by a stop and stationary turn, then a network outage, sustained recovery and final release. The experiment ran control, candidate, candidate, control on the shared host.
+
+Each pair of values gives the first / second walk. Statistics use an interior wall-time window starting 0.5 s into each walk and ending 0.3 s before its end. A batch is the number of newly numbered steps submitted on one browser clock callback. Horizontal speeds below derive from physical coordinates, including the effect of corrections.
+
+| Timer trial | Link | Numbered steps/s | Multi-step callbacks | Local speed (m/s) | Region speed (m/s) | Input queue p50 (ms) | Submission to region state p50 (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Interval 1 | WS | 60.20 / 59.45 | 25% / 32% | 1.418 / 1.390 | 1.374 / 1.372 | 138 / 112 | 197 / 171 |
+| Interval 1 | WT | 58.01 / 56.91 | 37% / 37% | 1.359 / 1.328 | 1.332 / 1.326 | 132 / 101 | 177 / 158 |
+| Deadline 1 | WS | 54.21 / 60.11 | 23% / 27% | 1.295 / 1.400 | 1.236 / 1.367 | 104 / 124 | 161 / 175 |
+| Deadline 1 | WT | 59.93 / 60.04 | 2% / 4% | 1.404 / 1.400 | 1.389 / 1.379 | 67 / 101 | 120 / 152 |
+| Deadline 2 | WS | 60.11 / 60.12 | 32% / 22% | 1.400 / 1.401 | 1.333 / 1.361 | 201 / 166 | 252 / 213 |
+| Deadline 2 | WT | 59.95 / 59.92 | 17% / 5% | 1.399 / 1.401 | 1.368 / 1.383 | 100 / 100 | 155 / 143 |
+| Interval 2 | WS | 59.28 / 60.46 | 32% / 21% | 1.389 / 1.412 | 1.370 / 1.386 | 101 / 69 | 159 / 126 |
+| Interval 2 | WT | 60.56 / 59.95 | 16% / 14% | 1.417 / 1.400 | 1.377 / 1.388 | 103 / 67 | 162 / 118 |
+
+The candidate demonstrably smoothed the first WT trial at full walking speed. Its queue still waited 67–101 ms at p50. The first deadline WS walk saturated the 48-command history before the outage. Its next 48 moving samples went unnumbered while draining. The resulting 54.21 commands/s and 1.295 m/s exclude that walk as evidence of an improvement at normal speed. Three submitted commands across the two deadline WS trials were still unobserved at the pre-cut boundary at ages of at least 302 ms. The queue percentiles omit those three right-censored commands. Every trial ultimately acknowledged its last numbered command, preserved contiguous numbering and replicated the stationary turn. One deadline WS repeat was still retransmitting an outstanding prefix during the final half-second before restart (29 sends, no new numbers). No steady walking window met the 10 cm simultaneous p95 target. The timer change was reverted in `bfc39a0`.
+
+**Observed service bound.** For an accepted sequence number `n`, let `A(n)` be the region tick that first queued it and `T(n)` the earliest tick that can apply it in order on the two-slot FIFO. With no predecessor constraint for the first two inputs, `T(n) = max(A(n), T(n−2) + 1)`. The predicted tick equalled the actual application tick for all **7,912** inputs observed in complete pre-cut ticks. The trace also checked that every included tick ran both walker substeps. A cut between two substeps excludes that boundary tick.
+
+In the first 7.187 s measurement window of the second deadline WS trial, the client numbered 432 moving inputs while maintaining 1.400 m/s. The region completed 209 ticks. Even with every slot occupied, it could apply at most 418 inputs, so the total number issued but not yet applied had to grow by at least 14. It grew by 22 as eight slots went unused. The authority advanced at 1.333 m/s. The first deadline WT window used all 430 available slots and still produced 432 inputs. Delaying submission can relocate outstanding work to the client. It cannot recover service slots under the same arrival and tick history. This bound concerns the observed host schedule and leaves the dedicated 30 Hz reference measurement open.
+
+To repeat the experiment, select a browser checkout at `16cd4f3` with the usual local SDK and Chromium dependencies. Run the browser S5 driver with `RUST_LOG=info,osage_input_timing=trace`, that checkout in `--source`, the local manifest and instrumented server, plus `--prediction --sustained-recovery --walk-start-stop --long-walk --confirmed-idle --fixed-walk --split-content-origin --spatial-interest`. Add `--deadline-clock` for the candidate. Run `python3 worlds/ville-paris/visit/route/check-walk-clock.py OUTPUT` on each completed receipt. The release server SHA-256 was `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`.
+
+| Matched receipt | SHA-256 |
+|---|---|
+| Interval 1 | `69cb93211bfcbd80e4232f6eef60ce3f5d28b3aac89c2bc161500ede1abe1c94` |
+| Deadline 1 | `6504e0813562f650d9f91e383a091964f4328870cd63b67252e73f0bd189bbc2` |
+| Deadline 2 | `93246f450954911915d69a82b17c39e60b0079e0d59ef7f99b7199cafe346e43` |
+| Interval 2 | `69ef56c0cba13c318b6b9aa6c0265cdaaab330c0bddf5281c33334720b571209` |
+
+### Region deadlines during continuous fixed-clock walking
+
+This comparison changes the server's wall-clock pacing and keeps the browser's ordinary interval timer. The release executable and browser checkout were identical across all cells. Both region modes used two real 1/60 s walker substeps per update. The existing runner targeted each iteration separately. The experimental runner targeted a monotonic series of deadlines, repaying sub-period lateness and resetting its schedule after a full missed period. Both received the same S5 traffic rules, manifest, confirmed-idle browser mode, stop/turn/restart script and sustained recovery after a two-second cut. Trials ran serially in relative, absolute, absolute, relative order. Each ran WS then WT. The local host was shared, and build activity could overlap the experiment.
+
+Intervals below use the end of the controlled actor's second physics substep. They include scheduler, logging and application timing variation. For each walking leg we measured from 500 ms after movement started until 300 ms before its stop or cut. The server cadence window starts from the input key marker, and the pre-cut command latency window starts from the first forward physics sample. Queue time begins with the first acceptance into the region FIFO. State latency runs from first browser submission to the region timestamp of a returned state bearing that number. Post-cut timings use the browser's explicit restore marker and group moving commands by when they were first numbered locally. Commands applied after a phase boundary still contribute to the latency of their issuance phase.
+
+In this table each cell gives the first / second walking leg. Region speed is horizontal displacement per wall second.
+
+| Region trial | Link | Region Hz | Tick interval p99 (ms) | Issued inputs/s | Region speed (m/s) | Queue p50 (ms) | Send to region state p50 (ms) | Simultaneous error p95 (cm) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| relative-1 | WS | 29.36 / 29.56 | 44.1 / 46.2 | 59.8 / 60.2 | 1.371 / 1.373 | 104 / 112 | 164 / 169 | 30 / 30 |
+| relative-1 | WT | 29.69 / 29.66 | 40.6 / 46.1 | 59.7 / 59.9 | 1.372 / 1.374 | 200 / 101 | 240 / 152 | 37 / 28 |
+| absolute-1 | WS | 29.98 / 30.00 | 47.2 / 51.6 | 58.8 / 52.0 | 1.369 / 1.213 | 67 / 67 | 122 / 116 | 23 / 21 |
+| absolute-1 | WT | 30.00 / 30.04 | 45.5 / 44.5 | 59.6 / 48.6 | 1.394 / 1.102 | 68 / 67 | 135 / 141 | 19 / 28 |
+| absolute-2 | WS | 30.01 / 30.00 | 44.0 / 47.1 | 49.5 / 58.8 | 1.142 / 1.361 | 67 / 67 | 132 / 124 | 19 / 21 |
+| absolute-2 | WT | 29.97 / 30.00 | 46.5 / 40.5 | 55.8 / 59.8 | 1.286 / 1.377 | 134 / 131 | 190 / 177 | 33 / 28 |
+| relative-2 | WS | 28.62 / 29.64 | 71.5 / 53.0 | 43.4 / 57.6 | 1.018 / 1.325 | 68 / 71 | 129 / 134 | 28 / 23 |
+| relative-2 | WT | 29.60 / 29.43 | 50.7 / 48.5 | 54.0 / 54.5 | 1.238 / 1.283 | 101 / 134 | 158 / 195 | 39 / 30 |
+
+Absolute pacing maintained 29.97–30.04 Hz across eight walking windows, compared with 28.62–29.69 Hz for the relative runner. Individual absolute intervals still reached 40.5–51.6 ms at p99. First browser submission to gateway dispatch took 41–46 ms at p50 across both modes. From gateway dispatch to the region's input poll took 16–19 ms. Median depth at admission ranged from four to nine preceding commands with absolute pacing and from five to twelve with relative pacing. In the first WT walk, nearly equal browser production (59.6 versus 59.7/s) accompanied 68 versus 200 ms of median queue wait. In the other absolute WT trial's second walk, a 59.8/s producer still encountered 131 ms of median queue wait. Several windows fell below the nominal production rate in both modes. Their actual walking speeds are reported alongside latency because slower movement changes the queue and pose error.
+
+| Region trial | Link | Recovery Hz | Restore to newly numbered movement (ms) | Recovery queue p50 (ms) | Recovery simultaneous error p95 (cm) | Final acknowledged input |
+|---|---|---:|---:|---:|---:|---:|
+| relative-1 | WS | 29.78 | 1096 | 33 | 56 | 1202 |
+| relative-1 | WT | 29.22 | 1898 | 68 | 60 | 1186 |
+| absolute-1 | WS | 29.50 | 1147 | 48 | 65 | 1145 |
+| absolute-1 | WT | 29.87 | 2058 | 42 | 67 | 1098 |
+| absolute-2 | WS | 30.00 | 1297 | 67 | 67 | 1111 |
+| absolute-2 | WT | 29.98 | 1512 | 67 | 60 | 1156 |
+| relative-2 | WS | 29.30 | 1137 | 79 | 58 | 1034 |
+| relative-2 | WT | 29.78 | 1401 | 33 | 74 | 1111 |
+
+Across the eight sessions, the server applied all 9,043 numbered inputs in order (4,533 relative, 4,510 absolute), and the browser received the final cumulative acknowledgement in every session. Every logged walker tick ran both real substeps. Every stationary turn replicated, the stopped body remained within 1 mm and the final capsule error was below 1 μm. During the network cut itself, relative pacing delivered 28.58–29.72 Hz and absolute pacing 30.00–30.06 Hz. After link restoration, the full-history drain still took 1.15–2.06 s before the first fresh moving input on absolute pacing and 1.10–1.90 s on relative pacing. The absolute runner's p95 simultaneous error was 19–33 cm on the walking windows and 60–67 cm during recovery. Neither pacing mode met the 10 cm target on any measured walking window. The results support the experimental cadence control on this machine. Calibration on a dedicated host and improvement in post-cut movement remain open.
+
+The recovery interval above starts at link restoration, while the browser can still be holding its last numbered input. Restricting the same trace to moving server poses after numbering actually resumed gives p95 of 23.2 / 23.2 cm (WS / WT, 72 / 67 samples) in absolute run 1 and 18.5 / 18.6 cm (65 / 64) in absolute run 2. The relative controls measured 11.5 / 23.2 cm (63 / 64) and 20.8 / 13.9 cm (64 / 66). All eight resumed-motion windows still exceeded 10 cm. Use `python3 worlds/ville-paris/visit/route/check-walk-recovery.py OUTPUT` for the two transports of one drained run.
+
+Use the S5 prediction command from the browser-clock trial with the ordinary browser at `2d8a808` and server `f5d8977`, SHA-256 `23865fdce30f9c66143e76191cd0199d0c119ad7a814ed0cf06fb2ac28b0c8d4`. Retain `--confirmed-idle`, `--long-walk` and `--fixed-walk` for both runs. Add only `--absolute-region-deadlines` to select the candidate. Run `check-walk-clock.py OUTPUT` and `check-region-clock.py OUTPUT` on each receipt for the walking windows and complete server/cut traces, respectively. The receipt carries route and browser trace hashes. The phase report also hashes the gateway log used to reconstruct every substep.
+
+| Region trial | Receipt SHA-256 |
+|---|---|
+| relative-1 | `9334d98ca9c9e11f67a7a7c254cee5a1fc8c6f0b62baa12310d76c3cf99083c0` |
+| absolute-1 | `d7e5d3837e7dd00ee328aa7b08dc33844e970eede576b52081002917a1dfd9fe` |
+| absolute-2 | `5d7900922ffa9d9a4fc4bc0376728341ae2c668de2c11ed1b15556df91223689` |
+| relative-2 | `3fda655cfa3552572aa34fa3019ab7eaff8ecdd58234c7c0164aa2702cd1420b` |
+
 ### Absolute deadlines on the fixed Paris region
 
 Use `--visit-fixed-walk --visit-absolute-deadlines` to select the experimental server clock. The CLI rejects this clock for a non-fixed visit and rejects a fixed tick rate other than 30 Hz. The existing relative clock remains the default. Both modes use Bevy's standard ScheduleRunnerPlugin to complete plugin loading, perform startup, update the region and return its requested exit status. The absolute mode disables the runner's relative wait and sleeps on the region thread before `First`. The First-through-Last timers therefore measure the region work with the same boundaries in either mode.
