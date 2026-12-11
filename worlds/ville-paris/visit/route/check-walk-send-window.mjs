@@ -80,3 +80,35 @@ test('paced suffix retries identical ranges after 100 ms and changed ranges imme
     assert.deepEqual(packets(next),[window(1,24)]);
   }
 });
+
+test('only a stalled full window spaces retries of its oldest 24 inputs', t=>{
+  let ms=500;
+  t.mock.method(performance,'now',()=>ms);
+  const p=predictor({pacedFullPrefix:true});
+  for(const input of commands.slice(0,47)) p.step(input);
+  const head=[[base+1n,commands.slice(0,24)]];
+  assert.deepEqual(packets(p),head);
+  assert.deepEqual(packets(p),head);
+  p.step(commands[47]);
+  assert.deepEqual(packets(p),head,'entering the full window sends immediately');
+  p.step(commands[48]);
+  assert.equal(p.pending.length,48);
+  ms+=49.99;
+  assert.deepEqual(packets(p),[]);
+  ms=550;
+  assert.deepEqual(packets(p),head,'a lost full prefix is offered again');
+  p.reconcile({...spawn,applied:base});
+  p.reconcile({...spawn,applied:base-1n});
+  p.reconcile({...spawn,applied:base+49n});
+  assert.deepEqual(packets(p),[],'duplicate, stale and impossible ACKs leave the retry deadline intact');
+  ms+=500;
+  assert.deepEqual(packets(p),head);
+  assert.deepEqual(packets(p),[],'a late call offers one retry');
+  p.reconcile({...spawn,applied:base+1n});
+  const shifted=[[base+2n,commands.slice(1,25)]];
+  assert.deepEqual(packets(p),shifted,'a genuine ACK offers the new head at once');
+  assert.deepEqual(packets(p),shifted,'partial windows always retry');
+  const reconnected=predictor({pacedFullPrefix:true});
+  for(const cmd of commands.slice(0,48)) reconnected.step(cmd);
+  assert.deepEqual(packets(reconnected),head,'a new connection has its own deadline');
+});

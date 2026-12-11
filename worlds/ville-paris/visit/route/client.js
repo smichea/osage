@@ -12,7 +12,12 @@ const canvas=document.querySelector('#walk');
 const status=document.querySelector('#status');
 const query=new URLSearchParams(location.search);
 const walkSend=query.get('walk-send');
-const walkOptions={confirmedIdle:query.get('confirmed-idle')==='1',twoPackets:walkSend==='two-packets',pacedSuffix:walkSend==='paced-suffix'};
+const walkOptions={
+  confirmedIdle:query.get('confirmed-idle')==='1',
+  twoPackets:walkSend==='two-packets',
+  pacedSuffix:walkSend==='paced-suffix',
+  pacedFullPrefix:walkSend==='paced-full-prefix',
+};
 const audit=query.has('audit');
 let visitSession, thread;
 const keys=new Set();

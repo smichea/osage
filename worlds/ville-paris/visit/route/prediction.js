@@ -25,7 +25,7 @@ export class FootstepCadence {
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
 export class WalkPrediction {
-  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false, pacedSuffix = false} = {}) {
+  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false, pacedSuffix = false, pacedFullPrefix = false} = {}) {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
@@ -35,6 +35,8 @@ export class WalkPrediction {
     this.twoPackets = twoPackets;
     this.pacedSuffix = pacedSuffix;
     this.lastSuffix = undefined;
+    this.pacedFullPrefix = pacedFullPrefix;
+    this.lastFullPrefix = undefined;
     this.idle = null;
     this.applied = pose.applied;
     this.lastPose = pose;
@@ -88,6 +90,15 @@ export class WalkPrediction {
   send(session) {
     if (!this.pending.length) return;
     const first=this.applied+1n;
+    if (this.pacedFullPrefix && this.pending.length === 48) {
+      // A full history holds the capsule until an ACK advances the window.
+      // The first offer and every new prefix stay eligible immediately.
+      const now = performance.now();
+      if (this.lastFullPrefix?.first === first && now - this.lastFullPrefix.at < 50) return;
+      session.sendWalk(this.entity, first, this.pending.slice(0,24));
+      this.lastFullPrefix = {first, at:now};
+      return;
+    }
     session.sendWalk(this.entity, first, this.pending.slice(0,24));
     // The region accepts consecutive packets of at most 24 steps within its
     // 48-step history. Always repeat the prefix first, including after loss.
