@@ -92,6 +92,7 @@ class TestSocket extends EventTarget {
     const {message} = fromBinary(v0.ClientMessageSchema, bytes);
     if (message.case === 'actionRequest') writes.push(message.value);
     if (message.case !== 'hello') return;
+    this.displayOffer=message.value.capabilities.suffixComponents;
     queueMicrotask(() => {
       if (nextRefusal !== undefined) {
         this.deliver('goodbye', {reason:nextRefusal});
@@ -123,6 +124,7 @@ try {
   const controller = {type:3,value:encode(components.ControllerSchema,{perWorldId:who})};
   const transform = {type:4,value:encode(components.TransformSchema,{translation:{x:10,y:2,z:3}})};
   const grantSocket=sockets[0];
+  assert.deepEqual(grantSocket.displayOffer,[]);
   grantSocket.deliver('entityEnter',{entity:8n,components:[controller]});
   assert.equal(grants.at(-1)[0],undefined);
   grantSocket.deliver('state',{tick:12n,values:[{entity:8n,component:transform}]});
@@ -172,9 +174,11 @@ try {
   assert.equal(view.reloadRequired, true);
 } finally { visit.stop(); }
 
-const fresh = joinVisit('ws://localhost', 'websocket', 'fixture', snapshot => { view=snapshot; });
+// A gateway that does not select the offered encoding continues to serve the ordinary visit.
+const fresh = joinVisit('ws://localhost', 'websocket', 'fixture', snapshot => { view=snapshot; },undefined,{compactDisplay:true});
 try {
   assert.equal((await fresh.descriptor).digest, '22'.repeat(32));
+  assert.deepEqual(sockets.at(-1).displayOffer,['paris.tag_display/1']);
   assert.equal(view.state, undefined);
   fresh.ready();
   assert.equal(view.digest, '22'.repeat(32));
