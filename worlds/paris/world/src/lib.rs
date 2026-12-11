@@ -18,6 +18,7 @@ pub mod door;
 mod passers;
 pub mod tiles;
 pub mod walk;
+pub mod walk_steps;
 
 use std::{
     collections::HashMap,
@@ -27,7 +28,7 @@ use std::{
 
 use bevy::prelude::*;
 use osage_world_module_api::{
-    Discrete, EntityIds, IntentReceived, RegionSet, Replicated, Schema, TypeSpec, WorldModule,
+    Discrete, EntityIds, IntentReceived, RegionSet, Replicated, Schema, TypeSpec, Volatile, WorldModule,
     osage_proto::types as core,
 };
 use prost::Message as _;
@@ -43,6 +44,8 @@ pub const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paris_d
 /// Names of the Paris world's component types.
 pub mod types {
     pub const STROLL: &str = "paris.stroll/1";
+    pub const WALK_STEPS: &str = "paris.walk_steps/1";
+    pub const WALK_POSE: &str = "paris.walk_pose/1";
     pub const WALKER: &str = "paris.walker/1";
     pub const DOOR: &str = "paris.door/1";
     pub const WORLD: &str = "paris.world/1";
@@ -85,6 +88,8 @@ struct Grid(Arc<walk::Walk>);
 #[derive(Resource, Clone, Copy)]
 struct Ids {
     stroll: u32,
+    walk_steps: u32,
+    walk_pose: u32,
     walker: u32,
     content_ref: u32,
     controller: u32,
@@ -99,8 +104,11 @@ struct Light {
 
 /// A walker's latest stride, and when it came.
 #[derive(Component, Default)]
+#[require(Volatile)]
 struct Striding {
     stride: walk::Stride,
+    steps: walk_steps::Authority,
+    sequenced: bool,
     sequence: u64,
     received: Duration,
     velocity: Vec3,
@@ -169,6 +177,20 @@ impl WorldModule for ParisWorld {
                         .into(),
             });
         }
+        types.extend([
+            TypeSpec {
+                name: types::WALK_STEPS.into(),
+                message_type: "paris.v1.WalkSteps".into(),
+                volatile: false,
+                description: "Consecutive 30 Hz strolls for your walker, repeated until acknowledged.".into(),
+            },
+            TypeSpec {
+                name: types::WALK_POSE.into(),
+                message_type: "paris.v1.WalkPose".into(),
+                volatile: true,
+                description: "Authoritative walker feet and last applied input sequence.".into(),
+            },
+        ]);
         types
     }
 
@@ -181,6 +203,8 @@ fn ids(mut commands: Commands, schema: Res<Schema>, mut entity_ids: ResMut<Entit
     let id = |name| schema.id(name).unwrap_or_else(|| panic!("{name} is announced"));
     commands.insert_resource(Ids {
         stroll: id(types::STROLL),
+        walk_steps: id(types::WALK_STEPS),
+        walk_pose: id(types::WALK_POSE),
         walker: id(types::WALKER),
         content_ref: id(core::CONTENT_REF),
         controller: id(core::CONTROLLER),
@@ -200,8 +224,19 @@ fn stroll(
     mut intents: MessageReader<IntentReceived>,
     mut walkers: Query<&mut Striding>,
 ) {
-    for intent in intents.read().filter(|i| i.type_id == ids.stroll) {
+    for intent in intents.read() {
         let Ok(mut striding) = walkers.get_mut(intent.entity) else { continue };
+        if intent.type_id == ids.walk_steps {
+            if let Ok(packet) = proto::WalkSteps::decode(intent.value.as_slice())
+                && striding.steps.receive(packet, intent.sequence)
+            {
+                striding.sequenced = true;
+            }
+            continue;
+        }
+        if intent.type_id != ids.stroll || striding.sequenced {
+            continue;
+        }
         let Ok(stroll) = proto::Stroll::decode(intent.value.as_slice()) else { continue };
         if intent.sequence > striding.sequence {
             striding.stride = walk::Stride {
@@ -217,9 +252,27 @@ fn stroll(
 }
 
 /// Moves each walker one tick on the walk grid.
-fn step(time: Res<Time>, grid: Res<Grid>, mut walkers: Query<(&mut Striding, &mut Transform)>) {
+fn step(
+    time: Res<Time>,
+    grid: Res<Grid>,
+    ids: Res<Ids>,
+    mut walkers: Query<(&mut Striding, &mut Transform, &mut Volatile)>,
+) {
     let dt = time.delta_secs();
-    for (mut striding, mut transform) in &mut walkers {
+    for (mut striding, mut transform, mut volatile) in &mut walkers {
+        if striding.sequenced {
+            let steps = &mut striding.steps;
+            let from = transform.translation;
+            let before = steps.applied;
+            let mut heading = 0.;
+            steps.advance(&grid.0, &mut transform.translation, &mut heading, dt);
+            if steps.applied != before {
+                transform.rotation = Quat::from_rotation_y(heading);
+                volatile.set(ids.walk_pose, &walk_steps::pose(steps.applied, transform.translation));
+            }
+            striding.velocity = if dt > 0. { (transform.translation - from) / dt } else { Vec3::ZERO };
+            continue;
+        }
         let fresh = time.elapsed().saturating_sub(striding.received) < INTENT_LIFETIME;
         let stride = if fresh { striding.stride } else { walk::Stride { forward: 0.0, right: 0.0, ..striding.stride } };
         let from = transform.translation;

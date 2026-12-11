@@ -43,6 +43,8 @@ Run `cargo test -p osage-paris-server --test door` to exercise lost replies, rec
 
 # Invariants
 
+Paris advertises `paris.walk_steps/1` for clients that send numbered fixed steps. The region admits contiguous inputs inside a bounded window, spends one 30 Hz step of simulation credit for each accepted movement and publishes its feet and sequence together in `paris.walk_pose/1`. A walker selects this mode on its first valid batch. The original `paris.stroll/1` velocity input continues to work for other walkers.
+
 - Each step sweeps the full horizontal disc against unsupported cells, including their corners. A walker goes where it faces at its pace; walls and bollards stop it and it slides along them; the ground is smooth and a kerb a step; a grid round-trips through its files. Tested.
 - A block has 30 tiles on its surface, each looking out; neighbouring blocks share most of theirs; a walker needs more ahead when it goes faster; a cube with its probes baked sends them, one without its block's tiles. Tested.
 
