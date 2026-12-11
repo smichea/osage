@@ -800,7 +800,8 @@ impl WalkerCoordinator {
     }
 
     fn update<T>(&self, f: impl FnOnce(&mut Record) -> io::Result<T>) -> io::Result<T> {
-        let _txn = if self.cancel.is_some() {
+        let opening = tracing::enabled!(target: "osage_walker_io", tracing::Level::DEBUG).then(std::time::Instant::now);
+        let txn = if self.cancel.is_some() {
             loop {
                 self.check_running()?;
                 match self.file.try_transaction() {
@@ -813,12 +814,26 @@ impl WalkerCoordinator {
         } else {
             self.file.transaction()?
         };
+        let acquired = opening.map(|_| std::time::Instant::now());
         let mut r = read(&self.file)?;
         if r.context != self.context || r.regions.get(&self.region).map(|v| v.generation) != Some(self.generation) {
             return Err(invalid("retired walker membership or journal binding"));
         }
+        let old = opening.map(|_| (r.regions[&self.region].started, r.regions[&self.region].finished));
         let result = f(&mut r)?;
+        let changed = opening.map(|_| std::time::Instant::now());
         self.file.save(&r)?;
+        let saved = changed.map(|time| time.elapsed());
+        drop(txn);
+        if let (Some(start), Some(acquired), Some(changed), Some((old_start, old_finish)), Some(saved)) =
+            (opening, acquired, changed, old, saved)
+        {
+            let mark = &r.regions[&self.region];
+            tracing::debug!(target: "osage_walker_io", region=%self.region, old_start, old_finish,
+                started=mark.started, finished=mark.finished, lock_us=(acquired-start).as_micros() as u64,
+                change_us=(changed-acquired).as_micros() as u64, save_us=saved.as_micros() as u64,
+                "durable walker transaction");
+        }
         Ok(result)
     }
 

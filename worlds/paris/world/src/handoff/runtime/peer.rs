@@ -156,14 +156,20 @@ fn run(mut world: World, cfg: &WalkerCoordinator, shared: &Shared, actor: u64) -
         if op.actor != actor || op.home == cfg.region {
             return Err(invalid("independent peer identity changed"));
         }
-        cfg.update(|r| {
-            let m = r.regions.get_mut(&cfg.region).unwrap();
-            if m.finished.checked_add(1) != Some(tick) {
-                return Err(invalid("independent peer missed a walker tick"));
-            }
-            m.started = tick;
-            Ok(())
-        })?;
+        // A settled mirror receives an immutable pose from the home authority. It can
+        // atomically record both regional marks after validating the exact successor.
+        // The preparation and simulation paths still persist their start before doing work.
+        let settled_mirror = op.ended.is_none() && op.first_target_tick.is_some() && op.owner() == op.home;
+        if !settled_mirror {
+            cfg.update(|r| {
+                let m = r.regions.get_mut(&cfg.region).unwrap();
+                if m.finished.checked_add(1) != Some(tick) {
+                    return Err(invalid("independent peer missed a walker tick"));
+                }
+                m.started = tick;
+                Ok(())
+            })?;
+        }
         if op.ended.is_some() {
             remove_remote(&mut world, actor)?;
             shared.observe(tick, None);
@@ -178,7 +184,17 @@ fn run(mut world: World, cfg: &WalkerCoordinator, shared: &Shared, actor: u64) -
             // acknowledgement may wait for the transaction without withholding the pose.
             let image = receive_mirror(&mut world, cfg, tick)?;
             shared.observe(tick, image);
-            finish_peer(cfg, tick)?;
+            if settled_mirror {
+                cfg.update(|r| {
+                    let mark = &r.regions[&cfg.region];
+                    if mark.started != mark.finished || mark.finished.checked_add(1) != Some(tick) {
+                        return Err(invalid("settled walker mirror missed or repeated a tick"));
+                    }
+                    record_peer_confirmation(cfg, r, tick)
+                })?;
+            } else {
+                finish_peer(cfg, tick)?;
+            }
         }
         let mut p = shared.progress.lock().unwrap();
         tracing::debug!(target: "osage_walker_peer", worker_tick=tick, released_tick=p.released, actor, present=p.image.is_some(), "walker checkpoint finished");

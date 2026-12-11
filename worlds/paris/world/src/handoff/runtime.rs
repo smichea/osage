@@ -428,22 +428,24 @@ fn finish_owner(
 }
 
 fn finish_peer(cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {
-    cfg.update(|r| {
-        let op = r.operation.as_mut().unwrap();
-        if op.ended.is_none()
-            && op.target == cfg.region
-            && let Some(boundary) = &op.boundary
-            && boundary.tick <= tick
-            && op.ack_generation != Some(cfg.generation)
-        {
-            cfg.acknowledge(op.source_epoch, boundary)?;
-            op.ack_generation = Some(cfg.generation);
-        }
-        let m = r.regions.get_mut(&cfg.region).unwrap();
-        m.started = m.started.max(tick);
-        m.finished = m.finished.max(tick);
-        Ok(())
-    })
+    cfg.update(|r| record_peer_confirmation(cfg, r, tick))
+}
+
+fn record_peer_confirmation(cfg: &WalkerCoordinator, r: &mut Record, tick: u64) -> io::Result<()> {
+    let op = r.operation.as_mut().unwrap();
+    if op.ended.is_none()
+        && op.target == cfg.region
+        && let Some(boundary) = &op.boundary
+        && boundary.tick <= tick
+        && op.ack_generation != Some(cfg.generation)
+    {
+        cfg.acknowledge(op.source_epoch, boundary)?;
+        op.ack_generation = Some(cfg.generation);
+    }
+    let m = r.regions.get_mut(&cfg.region).unwrap();
+    m.started = m.started.max(tick);
+    m.finished = m.finished.max(tick);
+    Ok(())
 }
 
 fn receive_mirror(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<Option<WalkerCheckpoint>> {

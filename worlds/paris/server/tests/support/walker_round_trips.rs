@@ -234,6 +234,11 @@ async fn crossings(count: u64, independent: bool) {
         tokio::join!(release, read);
         site.tick = last;
         assert_eq!(a.pose(actor).0.applied, applied + 6);
+        #[cfg(target_os = "linux")]
+        if count.is_multiple_of(2) {
+            mirror_waits_for_a_real_confirmation(&mut site, _source.0.id(), &mut a, &mut b, &mut reference, actor)
+                .await;
+        }
         drop(a);
         let local = resident.unwrap();
         let before = b.pose(local).0.applied;
@@ -247,4 +252,102 @@ async fn crossings(count: u64, independent: bool) {
         assert!(!b.world.entities().any(|id| id == actor));
         assert_eq!(b.actor(&b.identity), local);
     }
+}
+
+/// A live mirror waiting on its home has no simulation start to persist. Inspect the
+/// durable file while home cannot take a step, then compare every resumed input/pose.
+#[cfg(target_os = "linux")]
+async fn mirror_waits_for_a_real_confirmation(
+    site: &mut Trial,
+    pid: u32,
+    a: &mut Peer,
+    b: &mut Peer,
+    control: &mut Peer,
+    actor: u64,
+) {
+    use std::process::Command;
+    let flat = site.tick;
+    timeout(Duration::from_secs(5), async {
+        while site.status()["regions"]["B"] != flat {
+            sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let resident = b.actor(&b.identity);
+    let resident_before = b.pose(resident).0.applied;
+    let before = a.pose(actor).0.applied;
+    let inputs = [proto::Stroll { right: 1., ..Default::default() }; 12];
+    tokio::join!(
+        a.steps(actor, before + 1, &inputs),
+        control.steps(actor, before + 1, &inputs),
+        b.steps(resident, resident_before + 1, &inputs)
+    );
+    assert!(Command::new("kill").args(["-STOP", &pid.to_string()]).status().unwrap().success());
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if fs::read_to_string(format!("/proc/{pid}/status"))
+                .unwrap()
+                .lines()
+                .any(|l| l.starts_with("State:") && l.split_whitespace().nth(1) == Some("T"))
+            {
+                break;
+            }
+            sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let original = fs::read(&site.record).unwrap();
+    site.release_through(flat + 6);
+    let mut trajectory = Vec::new();
+    for t in flat + 1..=flat + 6 {
+        tokio::join!(b.at(t), control.at(t));
+        assert!(!b.world.entities().any(|id| id == actor), "peer exposed an unconfirmed walker");
+        assert_eq!(b.pose(resident).0.applied, resident_before + 2 * (t - flat));
+        trajectory.push(control.pose(actor));
+    }
+    assert_eq!(
+        fs::read(&site.record).unwrap(),
+        original,
+        "a mirror waiting for home must not persist a speculative start"
+    );
+    // The peer is waiting for the first image on the previous leg. Both actual
+    // walker cursors still precede that tick, so a new request can legally win now.
+    let capture = flat + 1;
+    let first_target = flat + 3;
+    site.run("transfer-walker", &["A", "B", &actor.to_string(), &a.identity, &capture.to_string(), "3"]);
+    assert!(!site.admin("commit-walker", &[&first_target.to_string(), "3"]).status.success());
+    assert!(Command::new("kill").args(["-CONT", &pid.to_string()]).status().unwrap().success());
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let status = site.status();
+            if status["ack_tick"] == flat + 2
+                && status["regions"]["A"] == flat + 2
+                && status["regions"]["B"] == flat + 2
+                && status["target_ready"] == true
+            {
+                break;
+            }
+            sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("peer acknowledged the newly requested boundary at its exact tick");
+    assert!(!site.admin("commit-walker", &[&(first_target + 1).to_string(), "3"]).status.success());
+    assert_eq!(site.run("commit-walker", &[&first_target.to_string(), "3"]), "4");
+    for (offset, want) in trajectory.iter().enumerate() {
+        a.at(flat + offset as u64 + 1).await;
+        assert_eq!(&a.pose(actor), want);
+    }
+    timeout(Duration::from_secs(5), async {
+        while site.status()["regions"]["B"] != flat + 6 {
+            sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    site.release();
+    tokio::join!(a.at(site.tick), b.at(site.tick), control.at(site.tick));
+    assert_eq!(b.pose(actor), control.pose(actor));
 }
