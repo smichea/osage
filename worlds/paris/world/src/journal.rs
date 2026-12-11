@@ -64,8 +64,18 @@ impl JournalFile {
     }
 
     pub(super) fn try_transaction(&self) -> io::Result<File> {
+        self.try_guard(File::try_lock)
+    }
+
+    /// Periodic score readers share the transaction file. Writers keep their exclusive lock
+    /// through the data and directory sync, so every successful reader sees a completed save.
+    pub(super) fn try_read_transaction(&self) -> io::Result<File> {
+        self.try_guard(File::try_lock_shared)
+    }
+
+    fn try_guard(&self, lock: fn(&File) -> Result<(), fs::TryLockError>) -> io::Result<File> {
         let guard = lock_file(&sibling(&self.path, ".transaction.lock"))?;
-        guard.try_lock().map_err(|e| match e {
+        lock(&guard).map_err(|e| match e {
             fs::TryLockError::WouldBlock => io::Error::from(ErrorKind::WouldBlock),
             fs::TryLockError::Error(e) => e,
         })?;

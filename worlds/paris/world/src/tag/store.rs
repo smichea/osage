@@ -233,10 +233,10 @@ impl TagStore {
     pub(super) fn refresh(&mut self, tick: u64) -> io::Result<()> {
         if self.regional.is_some() {
             let start = super::timing::start();
-            let txn = self.file.try_transaction();
+            let txn = self.file.try_read_transaction();
             if let (Some(before_us), Err(err)) = (start, &txn) {
                 let after_us = super::timing::now();
-                tracing::trace!(target:"osage_score_read", tick, before_us, after_us, outcome=?err.kind());
+                tracing::trace!(target:"osage_score_read", lock="shared", tick, before_us, after_us, outcome=?err.kind());
             }
             let txn = txn?;
             let begin = start.map(|_| super::timing::now());
@@ -244,7 +244,7 @@ impl TagStore {
             let end = begin.map(|_| super::timing::now());
             drop(txn);
             if let (Some(before_us), Some(read_us), Some(after_us)) = (start, begin, end) {
-                tracing::trace!(target:"osage_score_read", tick, before_us, read_us, after_us,
+                tracing::trace!(target:"osage_score_read", lock="shared", tick, before_us, read_us, after_us,
                     epoch=self.data.epoch, revision=self.data.revision, outcome="ok");
             }
         }

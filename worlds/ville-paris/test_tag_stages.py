@@ -65,6 +65,25 @@ class TestReaderOwnership(unittest.TestCase):
         b[0]['after_us']=27
         self.assertEqual(stage['competing_reader'](a,b),{})
 
+    def test_shared_readers_overlap_without_attributing_a_busy_attempt_to_a_peer_reader(self):
+        source = [dict(tick=1, lock='shared', before_us=1, read_us=2, after_us=40, outcome='ok', revision=7)]
+        target = [dict(tick=2, lock='shared', before_us=3, read_us=4, after_us=6, outcome='ok', revision=7),
+                  dict(tick=3, lock='shared', before_us=8, after_us=12, outcome='WouldBlock')]
+        self.assertEqual(stage['competing_reader'](source,target), {3: {'classification':'unattributed'}})
+        # Mixed deployments still conflict when either side uses the exclusive sidecar protocol.
+        target[1].pop('lock')
+        self.assertEqual(stage['competing_reader'](source,target)[3]['classification'], 'A_refresh')
+        target[1]['lock'] = 'shared'
+        source[0].pop('lock')
+        with self.assertRaisesRegex(ValueError, 'simultaneous ownership'):
+            stage['competing_reader'](source,target)
+        self.assertEqual(stage['competing_reader'](source,target[1:])[3]['classification'], 'A_refresh')
+
+    def test_unknown_reader_mode_is_rejected(self):
+        invalid = dict(tick=1, lock='unlocked', before_us=1, read_us=2, after_us=3, outcome='ok', revision=4)
+        with self.assertRaisesRegex(ValueError, 'unknown regional transaction lock mode'):
+            stage['competing_reader']([invalid],[invalid])
+
 
 if __name__=='__main__':
     unittest.main()

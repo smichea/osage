@@ -89,6 +89,64 @@ fn simultaneous_gateways_share_cooldown_score_and_exact_outcomes() {
 }
 
 #[test]
+fn periodic_readers_share_one_transaction_and_actions_wait_for_both_to_leave() {
+    let f = Fixture::new();
+    let mut a = f.join("A").unwrap();
+    let mut b = f.join("B").unwrap();
+    let first = a.file.try_read_transaction().unwrap();
+    b.refresh(1).unwrap(); // Real refresh remains available while A holds its read guard.
+    let second = b.file.try_read_transaction().unwrap();
+    let op = attempt(10, 1);
+    let tag = Ok((Decision::Tagged, 20, Some("recipient")));
+    assert_eq!(a.previous(&op).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(a.commit(&op, 10, tag).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    drop(first);
+    assert_eq!(a.file.try_transaction().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    drop(second);
+
+    let writer = a.file.try_transaction().unwrap(); // Same sidecar as an existing exclusive reader or writer.
+    assert_eq!(a.file.try_read_transaction().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(b.refresh(2).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(b.state("recipient").times_tagged, 0);
+    drop(writer);
+
+    let original = a.commit(&op, 10, tag).unwrap();
+    b.refresh(3).unwrap();
+    assert_eq!(b.state("recipient").times_tagged, 1);
+    assert_eq!(b.state("recipient").last_tag_revision, 1);
+    assert_eq!(b.previous(&op).unwrap(), Some(original));
+}
+
+#[test]
+fn refresh_cannot_observe_the_renamed_score_before_directory_sync() {
+    let f = Fixture::new();
+    let a = f.join("A").unwrap();
+    let mut b = f.join("B").unwrap();
+    b.refresh(1).unwrap();
+    let writer = a.file.transaction().unwrap();
+    let mut replacement = a.file.read::<RegionalRecord>().unwrap().unwrap();
+    let op = attempt(10, 1);
+    let original = replacement.score.record(&op, 12, Ok((Decision::Tagged, 20, Some("recipient")))).unwrap();
+    let pending = f.0.join("score.pending");
+    let data = File::create_new(&pending).unwrap();
+    serde_json::to_writer(&data, &replacement).unwrap();
+    data.sync_all().unwrap();
+    drop(data);
+    fs::rename(pending, a.file.path()).unwrap();
+
+    // The new revision is visible by filename. The directory has not been synchronized.
+    assert_eq!(a.file.read::<RegionalRecord>().unwrap().unwrap().score.revision, 1);
+    assert_eq!(b.refresh(2).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(b.state("recipient").times_tagged, 0);
+    a.file.sync_directory().unwrap();
+    drop(writer);
+
+    b.refresh(3).unwrap();
+    assert_eq!(b.state("recipient").times_tagged, 1);
+    assert_eq!(b.previous(&op).unwrap(), Some(original));
+}
+
+#[test]
 fn failed_prepare_and_member_replacement_preserve_operation_keys_and_score() {
     let f = Fixture::new();
     let mut old = f.join("A").unwrap();

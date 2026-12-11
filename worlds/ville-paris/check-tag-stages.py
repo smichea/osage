@@ -63,7 +63,7 @@ def read_events(path, mode):
 
 
 def competing_reader(source, target):
-    """Match a failed B lock attempt only inside a proven A critical section."""
+    """Attribute a failed B attempt only inside an incompatible A lock. Old traces held exclusive locks."""
     if not source or not target:
         raise ValueError('both regional reader traces are required')
     for reads in (source, target):
@@ -72,6 +72,8 @@ def competing_reader(source, target):
                 raise ValueError('nonconsecutive regional reader ticks')
             ordered(previous['after_us'], current['before_us'])
         for read in reads:
+            if read.get('lock', 'exclusive') not in ('exclusive', 'shared'):
+                raise ValueError('unknown regional transaction lock mode')
             if read['outcome'] == 'ok':
                 ordered(read['before_us'], read['read_us'], read['after_us'])
             elif read['outcome'] == 'WouldBlock':
@@ -79,17 +81,21 @@ def competing_reader(source, target):
             else:
                 raise ValueError('unexpected reader result')
     held = [r for r in source if r['outcome'] == 'ok' and r['after_us'] > r['read_us']]
-    ends = [r['after_us'] for r in held]
+    exclusive = [r for r in held if r.get('lock', 'exclusive') == 'exclusive']
+    # A shared B attempt is compatible with every successful shared A refresh.
+    blockers = {'exclusive': (held, [r['after_us'] for r in held]),
+                'shared': (exclusive, [r['after_us'] for r in exclusive])}
     result = {}
     for r in target:
+        candidates, ends = blockers[r.get('lock', 'exclusive')]
         begin = r['read_us'] if r['outcome'] == 'ok' else r['before_us']
         end = r['after_us']
         i = bisect_right(ends, begin)
-        if i == len(held) or held[i]['read_us'] > end:
+        if i == len(candidates) or candidates[i]['read_us'] > end:
             if r['outcome'] == 'WouldBlock':
                 result[r['tick']] = dict(classification='unattributed')
             continue
-        a = held[i]
+        a = candidates[i]
         if r['outcome'] == 'ok':
             # Both samples have microsecond precision. Equal edges can belong to either interval.
             if max(a['read_us'], begin) < min(a['after_us'], end):
