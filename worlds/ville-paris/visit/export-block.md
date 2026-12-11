@@ -143,6 +143,7 @@ On Linux with Chromium, iproute2 (netem with seeded loss), nftables and unprivil
 
 ```sh
 python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --output bench/out/s5
+python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --spatial-interest --output bench/out/s5-spatial
 python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --content-only --output bench/out/s5-content
 python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --observers --output bench/out/s5-observers
 ```
