@@ -79,10 +79,15 @@ impl Trial {
     }
 
     fn release(&mut self) {
-        self.tick += 1;
+        self.release_through(self.tick + 1);
+    }
+
+    fn release_through(&mut self, tick: u64) {
+        assert!(tick > self.tick);
         let staged = self.clock.with_extension("next");
-        fs::write(&staged, self.tick.to_string()).unwrap();
+        fs::write(&staged, tick.to_string()).unwrap();
         fs::rename(staged, &self.clock).unwrap();
+        self.tick = tick;
     }
 
     fn admin(&self, command: &str, args: &[&str]) -> std::process::Output {
@@ -312,3 +317,6 @@ mod recovery_trial;
 
 #[path = "walker_source_crash.rs"]
 mod source_crash;
+
+#[path = "walker_clock_boundary.rs"]
+mod clock_boundary;
