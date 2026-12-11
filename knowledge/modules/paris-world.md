@@ -15,7 +15,7 @@ A small world to show a street as real as a photograph, walked on foot, where a 
 
 With `paris-server --visit-manifest PATH --visit-spatial-interest`, the shared visit exposes its descriptor and door globally. An admitted player anchors a three-by-three neighbourhood of 32 m cells on its authoritative walker. A headless observer without a walker still sees the shared door. An explicit entity subscription cannot follow an out-of-range Paris walker. [Spatial membership](/algorithms/spatial-membership.md)
 
-With a populated Grenelle passage and its door store enabled, movement sweeps the visitor capsule against the finite leaf at the region’s selected pose. The two walk substeps share that pose. The independent peer resolves the pose for its own replay tick. [Capsule and door geometry](/algorithms/hinged-door-contact.md)
+With a populated Grenelle passage and its door store enabled, movement sweeps the visitor capsule against the finite leaf at the region’s selected pose. The two walk substeps share that pose. When ownership moves, the home region records its selected constraint with the numbered inputs for each tick. The peer replays those inputs against that constraint, including a tick when a busy clocked journal required testing both possible leaf positions. [Capsule and door geometry](/algorithms/hinged-door-contact.md)
 
 # Concepts
 

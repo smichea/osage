@@ -80,3 +80,87 @@ async fn an_ahead_clock_holds_both_regions_at_the_acknowledged_boundary() {
         "clock released through 106, both regions held at ACK 104, refused 106, committed 105, both SDK views matched through 107 / input 12"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_new_walker_owner_applies_the_door_revision_at_its_original_tick() {
+    use super::{fixture, put};
+    use osage_sdk::v0::client_message;
+    use osage_world_paris::types;
+    use serde_json::{Value, json};
+
+    let mut site = Trial::with_manifest(|root| {
+        let mut manifest: Value = serde_json::from_slice(&std::fs::read(fixture(root)).unwrap()).unwrap();
+        let hinge = [-2.5, 0., 0.2];
+        let id = "grenelle-door";
+        let door = json!({"id":id,"hinge":hinge,"size":[4.,2.7,0.045],"frame_yaw_deg":0.,"angle_deg":-90.});
+        let leaf = put(root, "objects", &door);
+        let physical = json!({"version":1,"door_id":id,"door_sha256":leaf["sha256"],
+            "source_contact_sha256":manifest["files"]["contact"]["sha256"],"hinge_m":hinge,
+            "closed_yaw_deg":0.,"open_angle_deg":-90.});
+        manifest["files"]["door"] = leaf;
+        manifest["files"]["doorAcoustics"] = put(root, "objects", &physical);
+        root.join(put(root, "manifests", &manifest)["path"].as_str().unwrap())
+    });
+    let journal = site.clock.with_file_name("door.json");
+    let configure = |cmd: &mut std::process::Command, region: &str| {
+        cmd.arg("--visit-door-store").arg(&journal).args([
+            "--door-region",
+            region,
+            "--visit-route-door-actions",
+            "--visit-walker-independent-peer",
+        ]);
+    };
+    let (_home, mut a, _) = site.start_with(Some("A"), "traveller", |cmd| configure(cmd, "A")).await;
+    site.release();
+    a.at(101).await;
+    let who = a.identity.clone();
+    let actor = a.actor(&who);
+    let door =
+        a.world.entities().find(|&entity| a.world.get::<proto::DoorState>(entity, types::DOOR).is_some()).unwrap();
+    let initial = a
+        .world
+        .get::<osage_sdk::components::Transform>(actor, osage_sdk::types::TRANSFORM)
+        .unwrap()
+        .translation
+        .unwrap();
+    let commands = [proto::Stroll { forward: 1., ..Default::default() }; 14];
+    a.steps(actor, 1, &commands).await;
+    let (_target, mut b, _) = site.start_with(Some("B"), "resident", |cmd| configure(cmd, "B")).await;
+    site.release();
+    tokio::join!(a.at(102), b.at(102));
+    site.run("transfer-walker", &["A", "B", &actor.to_string(), &who, "103"]);
+    site.release_through(106);
+    for tick in [103, 104] {
+        tokio::join!(a.at(tick), b.at(tick));
+    }
+    let closed = a.pose(actor).0;
+    assert_eq!(closed.applied, 6);
+    assert!(
+        (closed.z - 0.5225).abs() < 0.001 && initial.z > closed.z,
+        "closed face, start {initial:?}, contact {closed:?}"
+    );
+    // Both regions are held at 104, although the operator clock permits 106.
+    // An action on the real home socket commits the open pose for tick 107.
+    let request = super::super::door_request(door, 41, 0, true, Some(1));
+    a.session.send(client_message::Message::ActionRequest(request)).await.unwrap();
+    let ack = super::super::accepted(super::super::reply(&mut a.session, 41).await);
+    assert!(ack.open && ack.revision == 1);
+    assert_eq!(site.run("commit-walker", &["105"]), "2");
+    for tick in [105, 106] {
+        tokio::join!(a.at(tick), b.at(tick));
+        assert_eq!(a.pose(actor), b.pose(actor));
+        let p = b.pose(actor).0;
+        assert_eq!((p.applied, p.z), ((tick - 101) * 2, closed.z), "historical contact at tick {tick}");
+    }
+    site.release();
+    tokio::join!(a.at(107), b.at(107));
+    let opened = b.pose(actor).0;
+    assert_eq!(a.pose(actor), b.pose(actor));
+    assert_eq!(opened.applied, 12);
+    assert!((closed.z - opened.z - 2. * osage_world_paris::walk::WALK / 60.).abs() < 0.001);
+    println!(
+        "post-transfer ticks 105,106 stayed closed at z={:.6}; tick 107 used both open substeps to z={:.6}",
+        closed.z, opened.z
+    );
+}

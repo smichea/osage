@@ -6,14 +6,6 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-fn put(root: &Path, folder: &str, value: &Value) -> Value {
-    let bytes = serde_json::to_vec(value).unwrap();
-    let hash = super::super::digest_hex(&bytes);
-    let path = format!("{folder}/{hash}.json");
-    fs::write(root.join(&path), &bytes).unwrap();
-    json!({"path":path,"bytes":bytes.len(),"sha256":hash})
-}
-
 fn fixtures(root: &Path) -> (PathBuf, PathBuf) {
     let original = fixture(root);
     let mut manifest: Value = serde_json::from_slice(&fs::read(&original).unwrap()).unwrap();

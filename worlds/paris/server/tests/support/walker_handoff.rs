@@ -22,6 +22,15 @@ use tokio::time::{sleep, timeout};
 #[path = "../../src/visit.rs"]
 mod mapped;
 
+/// Write a content-addressed JSON object or manifest in the local visit fixture.
+fn put(root: &Path, folder: &str, value: &serde_json::Value) -> serde_json::Value {
+    let bytes = serde_json::to_vec(value).unwrap();
+    let hash = super::digest_hex(&bytes);
+    let path = format!("{folder}/{hash}.json");
+    fs::write(root.join(&path), &bytes).unwrap();
+    serde_json::json!({"path":path,"bytes":bytes.len(),"sha256":hash})
+}
+
 struct Trial {
     _directory: tempfile::TempDir,
     manifest: PathBuf,
