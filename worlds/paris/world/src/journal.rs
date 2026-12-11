@@ -72,6 +72,21 @@ impl JournalFile {
         Ok(guard)
     }
 
+    /// Used only by the background door worker. Most competing shared reads end
+    /// before the next retry. An unresponsive lock holder cannot tie up the worker.
+    pub(super) fn routed_transaction(&self) -> io::Result<File> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_millis(100);
+        loop {
+            match self.try_transaction() {
+                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                result => return result,
+            }
+        }
+    }
+
     pub(super) fn member_path(&self, region: &str) -> PathBuf {
         sibling(&self.path, &format!(".member-{region}"))
     }

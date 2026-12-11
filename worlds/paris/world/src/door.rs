@@ -316,14 +316,24 @@ impl DoorStore {
         let _txn = if self.member.is_some() {
             let guard = if delivery_epoch.is_some() {
                 self.file
-                    .try_transaction()
+                    .routed_transaction()
                     .map_err(|_| (ActionStatus::Unknown, "door authority is busy or unavailable"))?
             } else {
                 self.file.transaction().map_err(persistence_error)?
             };
-            self.refresh_locked().map_err(persistence_error)?;
+            self.refresh_locked().map_err(|error| {
+                if delivery_epoch.is_some() {
+                    tracing::error!(%error, "could not verify routed door journal");
+                    (ActionStatus::Unknown, "door authority is unavailable")
+                } else {
+                    persistence_error(error)
+                }
+            })?;
             let authority = self.authority.as_ref().expect("activated door");
             let local = self.member.as_ref().expect("shared region");
+            if !local.live() {
+                return Err((ActionStatus::Unknown, "door region incarnation retired"));
+            }
             if delivery_epoch.is_some_and(|epoch| epoch != authority.epoch.get() || authority.owner != local.name) {
                 return Err((ActionStatus::Unknown, "door routing changed before delivery"));
             }

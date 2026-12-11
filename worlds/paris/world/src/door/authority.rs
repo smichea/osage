@@ -7,7 +7,7 @@ use std::{
     io::{self, Seek, Write},
     num::NonZeroU64,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,7 @@ pub(super) struct Member {
     pub name: String,
     pub manifest_sha256: [u8; 32],
     pub ledger: PathBuf,
-    lease: Arc<File>,
+    lease: Arc<Mutex<Option<File>>>,
     acknowledged: Option<(NonZeroU64, u64)>,
 }
 
@@ -117,14 +117,34 @@ impl Member {
         lease.try_lock().map_err(|e| io::Error::other(format!("cannot claim live door region {name}: {e}")))?;
         // An old incarnation may have left its last acknowledgement in the file.
         lease.set_len(0)?;
-        Ok(Self { name, manifest_sha256, ledger, lease: Arc::new(lease), acknowledged: None })
+        Ok(Self { name, manifest_sha256, ledger, lease: Arc::new(Mutex::new(Some(lease))), acknowledged: None })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn retire(&self) {
+        // Configuration and the ECS may still have clones. Closing this one
+        // shared descriptor invalidates the old ready acknowledgement for all.
+        self.lease.lock().expect("door region lease").take();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn try_retire(&self) {
+        // The worker will finish retirement if an acknowledgement is in progress.
+        if let Ok(mut lease) = self.lease.try_lock() {
+            lease.take();
+        }
+    }
+
+    pub fn live(&self) -> bool {
+        self.lease.lock().expect("door region lease").is_some()
     }
 
     /// Called under the journal transaction after this process accepts the snapshot.
     pub fn acknowledge(&mut self, identity: &DoorIdentity, authority: &Authority) -> io::Result<()> {
+        let guard = self.lease.lock().expect("door region lease");
+        let mut lease = guard.as_ref().ok_or_else(|| io::Error::other("door region incarnation retired"))?;
         let tick = (authority.epoch, authority.position);
         if self.acknowledged != Some(tick) {
-            let mut lease = &*self.lease;
             lease.set_len(0)?;
             lease.rewind()?;
             serde_json::to_writer(&mut lease, &Prepared::new(identity, authority))?;
