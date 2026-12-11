@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::{ARRIVAL, COMFORT, HORIZON, Patrol, Resident, WALK, Walk, YIELD_SECONDS};
-use crate::walk::{EYES, RADIUS};
+use crate::walk::EYES;
 use bevy::math::{Vec2, Vec3, Vec3Swizzles};
+
+/// Distance between candidate waiting places along the retreat, in metres.
+const SAMPLE_DISTANCE: f32 = 0.20;
 
 /// A route out of single-file traffic, with room to stand clear of the lane.
 pub(super) struct Refuge {
@@ -45,19 +48,20 @@ impl Refuge {
         others: impl Iterator<Item = &'a Resident>,
     ) -> Option<Self> {
         let heading = (goal.xz() - at.xz()).try_normalize()?;
-        let side = heading.perp() * (2. * RADIUS);
-        if [side, -side].iter().any(|s| walk.clear_segment(at.xz(), at.xz() + s)) {
-            return None;
-        }
         let peer = others
             .filter(|peer| {
                 let offset = peer.motion.at.xz() - at.xz();
                 (peer.motion.at.y - at.y).abs() < EYES
                     && offset.dot(heading) > 0.
-                    && offset.length() < WALK * HORIZON + COMFORT
+                    && offset.length() < WALK * HORIZON + walk.radius + peer.motion.radius + COMFORT
                     && peer.towards.normalize_or_zero().dot(heading) < -0.5
             })
             .min_by(|a, b| at.distance_squared(a.motion.at).total_cmp(&at.distance_squared(b.motion.at)))?;
+        let separation = walk.radius + peer.motion.radius;
+        let side = heading.perp() * separation;
+        if [side, -side].iter().any(|s| walk.clear_segment(at.xz(), at.xz() + s)) {
+            return None;
+        }
         let origin = if patrol.forward { patrol.points.first()? } else { patrol.points.last()? };
         let reverse = walk.route(at.xz(), origin.xz())?;
         let mut path = vec![at];
@@ -67,10 +71,10 @@ impl Refuge {
             let delta = end.xz() - from;
             let Some(dir) = delta.try_normalize() else { continue };
             outward = dir;
-            let steps = (delta.length() / RADIUS).ceil() as usize;
+            let steps = (delta.length() / SAMPLE_DISTANCE).ceil() as usize;
             for i in 1..=steps {
                 let p = from.lerp(end.xz(), i as f32 / steps as f32);
-                if let Some(spot) = Self::spot(walk, p, dir) {
+                if let Some(spot) = Self::spot(walk, p, dir, separation) {
                     return Some(Self::new(peer.id, path, spot, dir, heading));
                 }
             }
@@ -80,22 +84,22 @@ impl Refuge {
         // along clear ground until there is a place to step aside or the floor ends.
         let mut p = origin.xz();
         loop {
-            let q = p + outward * RADIUS;
+            let q = p + outward * SAMPLE_DISTANCE;
             if q == p || !walk.clear_segment(p, q) {
                 return None;
             }
             p = q;
-            if let Some(spot) = Self::spot(walk, p, outward) {
+            if let Some(spot) = Self::spot(walk, p, outward, separation) {
                 return Some(Self::new(peer.id, path, spot, outward, heading));
             }
         }
     }
 
-    fn spot(walk: &Walk, p: Vec2, dir: Vec2) -> Option<[Vec3; 2]> {
-        let lateral = dir.perp() * COMFORT;
+    fn spot(walk: &Walk, p: Vec2, dir: Vec2, separation: f32) -> Option<[Vec3; 2]> {
+        let lateral = dir.perp() * (separation + COMFORT);
         for side in [lateral, -lateral] {
             let q = p + side;
-            if p.distance(q) >= 2. * RADIUS && walk.clear_segment(p, q) {
+            if p.distance(q) >= separation && walk.clear_segment(p, q) {
                 return Some([Vec3::new(p.x, walk.ground(p)?, p.y), Vec3::new(q.x, walk.ground(q)?, q.y)]);
             }
         }
@@ -126,7 +130,7 @@ impl Refuge {
                 let dir = peer.towards;
                 (p.xz() - mouth).dot(self.outward) >= ARRIVAL
                     || ((p.xz() - at.xz()).dot(dir) > 0.
-                        && p.xz().distance(at.xz()) > COMFORT
+                        && p.xz().distance(at.xz()) > walk.radius + peer.motion.radius + COMFORT
                         && dir.dot(self.heading) > 0.)
             });
             if !clear {

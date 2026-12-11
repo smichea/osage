@@ -49,6 +49,8 @@ A world can attach `PlannedHumanSteps` to a human. The adapter takes both contac
 
 # Knowledge
 
+- Optional [stride steering](/algorithms/stride-heading.md) reorients a walk or jog on the built human skeleton and distributes the counter-rotation through its spine.
+
 - [Reversed loop crossfades](/algorithms/reversible-loop-crossfade.md) preserve the live clock of a fading walk, jog or idle when the world requests it again.
 
 - [Cyclic foot contact](/algorithms/cyclic-foot-contact.md) plans a footprint across a low interval of a repeating clip.

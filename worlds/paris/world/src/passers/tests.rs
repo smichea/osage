@@ -34,7 +34,10 @@ fn pair(app: &mut App) -> [Entity; 2] {
     let mut ids: Vec<_> = q
         .iter(world)
         .map(|(e, id, d)| {
-            assert!(proto::Walker::decode(d.0[&walker].as_slice()).unwrap().passer_by);
+            let info = proto::Walker::decode(d.0[&walker].as_slice()).unwrap();
+            assert!(info.passer_by);
+            let body = world.get::<BodyGrid>(e).unwrap();
+            assert_eq!(info.collision_radius_m, (body.0.radius != RADIUS).then_some(body.0.radius));
             (id.0, e)
         })
         .collect();
@@ -61,11 +64,12 @@ fn track(app: &mut App, actors: [Entity; 2], label: &str) -> (f32, [usize; 2]) {
     for tick in 0..600 {
         if let Some(file) = &mut trace {
             let [a, b] = actors.map(|id| Motion {
+                radius: RADIUS,
                 at: app.world().get::<Transform>(id).unwrap().translation,
                 velocity: app.world().get::<Patrol>(id).unwrap().velocity,
                 undecided: false,
             });
-            let forecast = clearance(a.at, a.velocity, std::iter::once(&b), 1. / TICK_HZ as f32).forecast;
+            let forecast = clearance(a.at, a.radius, a.velocity, std::iter::once(&b), 1. / TICK_HZ as f32).forecast;
             writeln!(
                 file,
                 "{tick},{},{},{},{},{},{},{},{},{}",
@@ -77,7 +81,7 @@ fn track(app: &mut App, actors: [Entity; 2], label: &str) -> (f32, [usize; 2]) {
                 b.at.z,
                 b.velocity.x,
                 b.velocity.y,
-                u8::from(forecast < DIAMETER_SQ)
+                u8::from(forecast < 0.)
             )
             .unwrap();
         }
@@ -136,19 +140,19 @@ fn prediction_sees_both_velocities_and_ignores_parallel_and_late_encounters() {
             let seconds = frame as f32 / TICK_HZ as f32;
             let a = first_actor + x * WALK * seconds;
             let at = b + v * WALK * seconds;
-            let other = Motion { at: Vec3::new(at.x, 0., at.y), velocity: v * WALK, undecided: false };
+            let other = Motion { radius: RADIUS, at: Vec3::new(at.x, 0., at.y), velocity: v * WALK, undecided: false };
             let from = Vec3::new(a.x, 0., a.y);
             let dt = 1. / TICK_HZ as f32;
-            let forecast = clearance(from, x * WALK, std::iter::once(&other), dt).forecast;
-            let me = Motion { at: from, velocity: x * WALK, undecided: false };
-            let reverse = clearance(other.at, other.velocity, std::iter::once(&me), dt).forecast;
-            assert_eq!(forecast < DIAMETER_SQ, reverse < DIAMETER_SQ);
-            signal.push(if forecast < DIAMETER_SQ { '1' } else { '0' });
-            if forecast < DIAMETER_SQ {
+            let forecast = clearance(from, RADIUS, x * WALK, std::iter::once(&other), dt).forecast;
+            let me = Motion { radius: RADIUS, at: from, velocity: x * WALK, undecided: false };
+            let reverse = clearance(other.at, other.radius, other.velocity, std::iter::once(&me), dt).forecast;
+            assert_eq!(forecast < 0., reverse < 0.);
+            signal.push(if forecast < 0. { '1' } else { '0' });
+            if forecast < 0. {
                 detected.get_or_insert(frame);
             }
             if first.is_none() {
-                let measure = |v| clearance(from, v, std::iter::once(&other), dt);
+                let measure = |v| clearance(from, RADIUS, v, std::iter::once(&other), dt);
                 let next = choose(&grid, from, from + Vec3::X * 3., x * WALK, measure, dt, false);
                 assert!(next.distance(from + Vec3::X * WALK * dt) < 1e-6, "unexpected avoidance on {label} at {frame}");
             }
@@ -326,7 +330,10 @@ fn server_routes_a_passer_around_a_wall_from_just_the_endpoints() {
     };
     replay_detour("wall", parse(&heights), ends);
     let mut shared = parse(&heights);
-    shared.patrols = Some(vec![ends.map(|p| p.to_array()), [ends[1].to_array(), ends[0].to_array()]]);
+    shared.patrols = Some(vec![
+        StreetPatrol::Ends(ends.map(|p| p.to_array())),
+        StreetPatrol::Ends([ends[1].to_array(), ends[0].to_array()]),
+    ]);
     let mut traffic = app(shared);
     let both = pair(&mut traffic);
     let (gap, visits) = track(&mut traffic, both, "two-way detour");
@@ -369,7 +376,7 @@ fn patrols_choose_the_shorter_side_of_a_wall_in_both_directions() {
             assert!(distance < lower_bound, "route {distance} m, opposite passage at least {lower_bound} m");
         }
     }
-    grid.patrols = Some(vec![[a.to_array(), b.to_array()]]);
+    grid.patrols = Some(vec![StreetPatrol::Ends([a.to_array(), b.to_array()])]);
     let legs = replay_detour("two-passages", grid, [a, b]);
     for length in legs {
         // The server can turn within the arrival radius at either end.
@@ -388,6 +395,28 @@ fn the_walkers_footprint_rejects_an_opening_narrower_than_its_body() {
     let walk = Walk::new(0.1, 100, 100, Vec2::ZERO, heights, Vec3::ZERO);
     assert!(walk.height(Vec2::new(5.05, 5.05)).is_some());
     assert!(walk.route(Vec2::new(4.05, 5.05), Vec2::new(6.05, 5.05)).is_none());
+}
+
+#[test]
+fn a_passer_takes_the_wide_passage_after_an_unreachable_request() {
+    // Two 4 m rooms with a 25 cm shortcut and a 1 m alternative.
+    // A third piece of floor beyond the eastern room is disconnected.
+    let (columns, rows) = (256, 96);
+    let heights = (0..rows)
+        .flat_map(|z| {
+            (0..columns).map(move |x| {
+                let rooms = x < 64 || (160..224).contains(&x) || x >= 232;
+                let passages = (64..160).contains(&x) && ((46..50).contains(&z) || (72..88).contains(&z));
+                if rooms || passages { 0. } else { f32::NAN }
+            })
+        })
+        .collect();
+    let ends = [Vec2::new(2., 3.), Vec2::new(12., 3.)];
+    let mut grid = Walk::new(0.0625, columns, rows, Vec2::ZERO, heights, Vec3::ZERO);
+    grid.patrols =
+        Some(vec![StreetPatrol::Ends([[2., 3.], [15., 3.]]), StreetPatrol::Ends(ends.map(|p| p.to_array()))]);
+    let distances = replay_detour("wide-passage", grid, ends);
+    assert!(distances.into_iter().all(|d| (11.0..12.0).contains(&d)));
 }
 
 #[test]
@@ -451,6 +480,7 @@ fn five_connected_squares_around_a_missing_room() {
 fn neighbourhood_search_preserves_every_distance_used_for_steering() {
     let mut motions: Vec<_> = (0..60)
         .map(|i| Motion {
+            radius: [0.10, RADIUS, 0.35, 0.85][i % 4],
             at: Vec3::new((i % 10) as f32 * 1.5 - 8., (i % 3) as f32, (i / 10) as f32 * 2. - 7.),
             velocity: Vec2::from_angle(i as f32) * WALK,
             undecided: i % 2 == 0,
@@ -467,11 +497,11 @@ fn neighbourhood_search_preserves_every_distance_used_for_steering() {
             for candidate in [Vec2::ZERO, Vec2::X * WALK, Vec2::NEG_Y * WALK, v] {
                 let indexed = search.measure(&motions, me, candidate, dt);
                 let others = motions[..me].iter().chain(&motions[me + 1..]);
-                let full = clearance(motions[me].at, candidate, others, dt);
+                let full = clearance(motions[me].at, motions[me].radius, candidate, others, dt);
                 assert_eq!(indexed.close_approaches, full.close_approaches);
                 assert_eq!(indexed.reserved, full.reserved);
                 assert_eq!(indexed.tick, full.tick);
-                assert_eq!(indexed.forecast.min(COMFORT * COMFORT), full.forecast.min(COMFORT * COMFORT));
+                assert_eq!(indexed.forecast.min(COMFORT), full.forecast.min(COMFORT));
             }
         }
     }
@@ -508,7 +538,7 @@ fn pedestrians_yield_when_nearby_destinations_block_one_another() {
 fn cross_plaza(ends: Vec<[Vec2; 2]>) {
     use bevy::math::DVec2;
     let mut grid = Walk::new(0.5, 64, 64, Vec2::ZERO, vec![0.; 64 * 64], Vec3::ZERO);
-    grid.patrols = Some(ends.iter().map(|pair| pair.map(|p| p.to_array())).collect());
+    grid.patrols = Some(ends.iter().map(|pair| StreetPatrol::Ends(pair.map(|p| p.to_array()))).collect());
     let mut plaza = app(grid);
     let world = plaza.world_mut();
     let mut residents: Vec<_> =
@@ -543,4 +573,5 @@ fn cross_plaza(ends: Vec<[Vec2; 2]>) {
     panic!("incomplete plaza crossings: {visits:?}");
 }
 
+mod body_sizes;
 mod single_file;

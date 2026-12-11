@@ -3,9 +3,9 @@
 
 use super::{
     Grid, Ids, Striding, core,
-    passers::Patrol,
+    passers::{BodyGrid, Patrol},
     proto,
-    walk::{DIAMETER_SQ, EYES, Walk},
+    walk::{EYES, RADIUS, Walk},
 };
 use bevy::prelude::*;
 use osage_world_module_api::{Discrete, EntityIds, Joined, Left, Owner, SessionKind, builtin, osage_proto::v0::Role};
@@ -19,9 +19,11 @@ pub(super) struct Entrance {
 }
 
 impl Entrance {
-    fn place(&mut self, walk: &Walk, session: u64, occupied: &[Vec3]) -> Option<Vec3> {
+    fn place(&mut self, walk: &Walk, session: u64, occupied: &[(Vec3, f32)]) -> Option<Vec3> {
         let free = |at: Vec3| {
-            occupied.iter().all(|p| (p.y - at.y).abs() >= EYES || p.xz().distance_squared(at.xz()) >= DIAMETER_SQ)
+            occupied
+                .iter()
+                .all(|(p, r)| (p.y - at.y).abs() >= EYES || p.xz().distance_squared(at.xz()) >= (RADIUS + r).powi(2))
         };
         let supported = |xz: Vec2| {
             if !walk.holds(xz) {
@@ -57,7 +59,7 @@ pub(super) fn admit(
     ids: Res<Ids>,
     grid: Res<Grid>,
     (mut joined, mut left): (MessageReader<Joined>, MessageReader<Left>),
-    people: Query<&Transform, People>,
+    people: Query<(&Transform, Option<&BodyGrid>), People>,
     mut entrance: Local<Entrance>,
 ) {
     entrance.waiting.extend(joined.read().filter(|j| j.role == Role::Player || j.kind == SessionKind::Agent).cloned());
@@ -67,7 +69,8 @@ pub(super) fn admit(
     if entrance.waiting.is_empty() {
         return;
     }
-    let mut occupied: Vec<_> = people.iter().map(|t| t.translation).collect();
+    let mut occupied: Vec<_> =
+        people.iter().map(|(t, body)| (t.translation, body.map_or(RADIUS, |b| b.0.radius))).collect();
     while let Some(j) = entrance.waiting.front() {
         let session = j.session;
         let Some(at) = entrance.place(&grid.0, session, &occupied) else { break };
@@ -75,7 +78,7 @@ pub(super) fn admit(
         let discrete = Discrete::default()
             .with(ids.content_ref, &builtin(core::BUILTIN_AVATAR))
             .with(ids.controller, &joined.controller)
-            .with(ids.walker, &proto::Walker { look: session, passer_by: false });
+            .with(ids.walker, &proto::Walker { look: session, passer_by: false, collision_radius_m: None });
         commands.spawn((
             entity_ids.next_id(),
             Transform::from_translation(at),
@@ -83,6 +86,6 @@ pub(super) fn admit(
             Owner(session),
             Striding::default(),
         ));
-        occupied.push(at);
+        occupied.push((at, RADIUS));
     }
 }

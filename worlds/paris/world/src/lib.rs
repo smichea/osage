@@ -128,8 +128,9 @@ impl WorldModule for ParisWorld {
                 name: types::WALKER.to_owned(),
                 message_type: "paris.v1.Walker".to_owned(),
                 volatile: false,
-                description: "Who a walker is: a seed for its looks, whether it is a passer-by of the world."
-                    .to_owned(),
+                description:
+                    "The walker’s appearance seed, passer-by status and horizontal collision radius in metres."
+                        .to_owned(),
             },
             TypeSpec {
                 name: types::WORLD.to_owned(),

@@ -44,6 +44,4 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3.27"
 ureq = "3.5.2"
-
-[dev-dependencies]
 osage-humans.workspace = true

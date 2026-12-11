@@ -6,6 +6,7 @@ mod compressed_texture;
 mod impact;
 mod object;
 mod paging;
+mod pedestrian;
 mod people;
 mod physics;
 mod replay;
@@ -27,7 +28,7 @@ const HELP: &str =
     "ville-paris [--scene FILE.glb] [--replay FILE.json] [--route ID] [--physics rapier|jolt|point] [--actor capsule|human | --actor-rig FILE.glb] [--full-detail]
            [--shot FILE.png --tick N | --bench DIR | --verify DIR | --render-bench FILE.json]
            [--visual-lod LEVEL] [--collision-lod LEVEL] [--acoustic-lod LEVEL] [--inspect-object [--ray X,Y,Z X,Y,Z]... [--detail-view EYE TARGET FOV_DEG HEIGHT_PX]...] | --inspect-textures | --predict-impact | --impact-response | --time-physics-from TICK]
-           [--impact-wav FILE.wav | --mute] [--listening speakers|headphones] [--direct-only] [--paging --help] [--room-audio --help]
+           [--impact-wav FILE.wav | --mute] [--listening speakers|headphones] [--direct-only] [--walk-bridge [--trace | --trace-clip | --shot FILE.png]] [--paging --help] [--room-audio --help]
 --time-physics-from warms up to TICK, then times the remaining rigid physics steps.
 The window defaults to Rapier and an articulated human. --bench alone runs the point control.
 Levels: high, medium, low, veryLow.
@@ -35,6 +36,7 @@ Window controls: 1/2/3 select a drop, R restarts, Space pauses or resumes, Escap
 
 fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
+        Some("--walk-bridge") => return pedestrian::cli(env::args().skip(2)),
         Some("--paging") => return paging::cli(env::args().skip(2)),
         Some("--room-audio") => return impact::room_audio::cli(env::args().skip(2)),
         _ => {}

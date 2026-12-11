@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::{RADIUS, STEP, Walk};
+use super::{FloorRegions, STEP, Walk};
 use bevy::math::{Vec2, Vec3};
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap, VecDeque},
+    collections::{BinaryHeap, HashMap},
 };
 
 type Cell = (usize, usize);
@@ -121,8 +121,8 @@ impl Walk {
 
     /// With a fixed supporting height, every cell under the moving disc must support it.
     pub(super) fn supports_sweep(&self, a: Vec2, b: Vec2, centre: Cell, floor: f32) -> bool {
-        let lo = a.min(b) - RADIUS;
-        let hi = a.max(b) + RADIUS;
+        let lo = a.min(b) - self.radius;
+        let hi = a.max(b) + self.radius;
         let upper = self.origin + Vec2::new(self.columns as f32, self.rows as f32) * self.cell;
         if lo.cmplt(self.origin).any() || hi.cmpgt(upper).any() {
             return false;
@@ -145,7 +145,7 @@ impl Walk {
                     continue;
                 }
                 let corner = self.origin + Vec2::new(x as f32, z as f32) * self.cell;
-                if disc_hits_cell(a, b, corner, corner + self.cell) {
+                if disc_hits_cell(a, b, corner, corner + self.cell, self.radius) {
                     return false;
                 }
             }
@@ -185,53 +185,28 @@ impl Walk {
         if from == to {
             return Some(vec![on_ground(from)?]);
         }
+        let cells = [self.index(from)?, self.index(to)?];
+        if self.regions.get().is_some_and(|r| !r.connected(cells[0], cells[1])) {
+            return None;
+        }
         if self.clear_segment(from, to) {
             return Some(vec![on_ground(from)?, on_ground(to)?]);
         }
         let lattice =
             Lattice { origin: self.origin, spacing: self.cell, offset: 0.5, columns: self.columns, rows: self.rows };
-        self.search(lattice, from, to).or_else(|| {
-            if !self.connected_floor(self.index(from)?, self.index(to)?) {
+        self.search(lattice, from, to, cells).or_else(|| {
+            if !self.connected_floor(cells) {
                 return None;
             }
-            self.search(lattice.refined()?, from, to)
+            self.search(lattice.refined()?, from, to, cells)
         })
     }
 
-    /// Every successful sweep visits a chain of touching ground cells within
-    /// stepping height. If even a point cannot connect these cells, refining
-    /// the disc's search positions cannot open a route.
-    fn connected_floor(&self, source: Cell, target: Cell) -> bool {
-        let mut seen = vec![0_u64; self.heights.len().div_ceil(64)];
-        let mark = |seen: &mut [u64], (x, z): Cell| {
-            let i = z * self.columns + x;
-            let bit = 1 << (i % 64);
-            let fresh = seen[i / 64] & bit == 0;
-            seen[i / 64] |= bit;
-            fresh
-        };
-        mark(&mut seen, source);
-        let mut open = VecDeque::from([source]);
-        while let Some((x, z)) = open.pop_front() {
-            if (x, z) == target {
-                return true;
-            }
-            let h = self.heights[z * self.columns + x];
-            for (dx, dz, _) in NEIGHBOURS {
-                let (Some(nx), Some(nz)) = (x.checked_add_signed(dx), z.checked_add_signed(dz)) else { continue };
-                if nx < self.columns
-                    && nz < self.rows
-                    && (self.heights[nz * self.columns + nx] - h).abs() <= STEP
-                    && mark(&mut seen, (nx, nz))
-                {
-                    open.push_back((nx, nz));
-                }
-            }
-        }
-        false
+    fn connected_floor(&self, cells: [Cell; 2]) -> bool {
+        self.regions.get_or_init(|| FloorRegions::build(self)).connected(cells[0], cells[1])
     }
 
-    fn search(&self, lattice: Lattice, from: Vec2, to: Vec2) -> Option<Vec<Vec3>> {
+    fn search(&self, lattice: Lattice, from: Vec2, to: Vec2, cells: [Cell; 2]) -> Option<Vec<Vec3>> {
         let on_ground = |p: Vec2| Some(Vec3::new(p.x, self.ground(p)?, p.y));
         let source = self.route_cell(lattice, from)?;
         let target = self.route_cell(lattice, to)?;
@@ -243,6 +218,9 @@ impl Walk {
         // Order ties by remaining distance and cell coordinates for repeatable paths.
         let mut open = BinaryHeap::from([Reverse((estimate(source), estimate(source), source))]);
         let mut seen = HashMap::from([(source, (0, source))]);
+        // A local detour on a large street can finish before indexing the whole floor pays off.
+        // Keep the same open set and parents if the connectivity check admits the route.
+        let mut check_at = if self.regions.get().is_none() { self.heights.len().div_ceil(128) } else { usize::MAX };
         while let Some(Reverse((total, remaining, at))) = open.pop() {
             let cost = total - remaining;
             if cost != seen[&at].0 {
@@ -270,6 +248,12 @@ impl Walk {
                 result.push(on_ground(to)?);
                 return Some(result);
             }
+            if seen.len() >= check_at {
+                if !self.connected_floor(cells) {
+                    return None;
+                }
+                check_at = usize::MAX;
+            }
             for (dx, dz, length) in NEIGHBOURS {
                 let (Some(x), Some(z)) = (at.0.checked_add_signed(dx), at.1.checked_add_signed(dz)) else { continue };
                 let next = (x, z);
@@ -294,8 +278,8 @@ impl Walk {
 /// The segment is inside a single centre cell. For any other grid square the
 /// closest pair includes a segment endpoint or a square corner. Its interior
 /// cannot be crossed between these two centre-cell boundary events.
-fn disc_hits_cell(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
-    let radius_sq = RADIUS * RADIUS;
+fn disc_hits_cell(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2, radius: f32) -> bool {
+    let radius_sq = radius * radius;
     if [a, b].into_iter().any(|p| p.distance_squared(p.clamp(lo, hi)) < radius_sq) {
         return true;
     }

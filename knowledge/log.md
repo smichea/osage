@@ -1,5 +1,17 @@
 # Knowledge Update Log
 
+## 2026-12-11
+
+* [Ville-Paris](/modules/ville-paris.md) now runs the same walking pedestrian and bridge geometry in the viewer and in its fixed-rate joint trace (D-256).
+
+* The [Paris client](/modules/paris-native.md) uses [stride steering](/algorithms/stride-heading.md) to turn the legs along the street while the chest retains its animated orientation (D-255).
+
+* The [Paris client](/modules/paris-native.md) plays a remote walker’s current gait backwards when its displayed body travels backwards. The human replay compares both clock directions on the same return path (D-254).
+
+* [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-253).
+
+* [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-252).
+
 ## 2026-11-26
 
 * **Creation**: Added the algorithm [sound shared among threads](/algorithms/sound-threads.md). **Update**: [osage-sound](/modules/osage-sound.md) shares its emitters among threads, with the same samples whatever their number (issue #23, D-246).
