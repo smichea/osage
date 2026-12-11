@@ -27,7 +27,7 @@ At the end of the tick, select candidates from authoritative world data and appl
 
 Index classified entities by the floor of their local X and Z coordinates divided by the cell width. Track owned entities and globals separately. The world can assign a session an anchor and publish its own audience for each entity. Combine the cells around an authorized anchor with eligible globals, owned entities and explicit subscriptions. An entity can opt into subscriptions using `NearbyOrSubscribed`. An absent classification hides the entire entity. A session can hold up to 64 subscription IDs, each naming one `entity/<id>`.
 
-For each new ID send a reliable full snapshot. For a departing ID send a leave indicating destruction, a permission change or departure from the area. Forward discrete and volatile changes only to continuing members. A legacy peer receives scoped volatile state on its reliable stream. A peer that negotiated the snapshot floor may use datagrams. [Region link](/modules/region-link.md)
+For each new ID send a reliable full snapshot. Removing a volatile component from a visible entity sends a new complete snapshot covering that tick, even when the last volatile type disappears. For a departing ID send a leave indicating destruction, a permission change or departure from the area. Forward discrete and volatile changes only to continuing members. A legacy peer receives scoped volatile state on its reliable stream. A peer that negotiated the snapshot floor may use datagrams. [Region link](/modules/region-link.md)
 
 # Invariants
 
