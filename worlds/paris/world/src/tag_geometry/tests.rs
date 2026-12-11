@@ -323,6 +323,44 @@ mod regional_frames {
     }
 
     #[test]
+    fn adjudication_follows_a_moved_identity_and_rejects_a_replacement_or_unconfirmed_tick() {
+        let site = Site::new();
+        let a = site.open("A", "B", [9; 32]).unwrap();
+        let b = site.open("B", "A", [9; 32]).unwrap();
+        let empty = Geometry { avatars: Vec::new(), blockers: Some(Vec::new()) };
+        let pose = |actor, principal: &str, z| Geometry {
+            avatars: vec![Avatar { id: actor, principal: Some(principal.into()), feet: [0., 0., z], session: None }],
+            blockers: None,
+        };
+        a.record(1, [1; 16], &empty).unwrap();
+        b.record(1, [1; 16], &pose(22, "bob", 60.)).unwrap();
+        assert_eq!(a.target_present(1, 22, "bob"), Ok(true));
+        // The hit was seen on B; its current simulator is A, outside the historic reach.
+        a.record(2, [1; 16], &pose(22, "bob", 150.)).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(4));
+                b.record(2, [1; 16], &empty).unwrap();
+            });
+            assert_eq!(a.target_present(2, 22, "bob"), Ok(true));
+        });
+        // A reconnect of the same principal does not revive the retired ID.
+        a.record(3, [1; 16], &empty).unwrap();
+        b.record(3, [1; 16], &pose(23, "bob", 60.)).unwrap();
+        assert_eq!(a.target_present(3, 22, "bob"), Ok(false));
+        assert_eq!(a.target_present(3, 23, "bob"), Ok(true));
+        a.record(4, [1; 16], &empty).unwrap();
+        b.record(4, [1; 16], &pose(22, "charlie", 60.)).unwrap();
+        assert_eq!(a.target_present(4, 22, "bob"), Err(TagError::Geometry));
+        a.record(5, [1; 16], &empty).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(a.target_present(5, 22, "bob"), Err(TagError::UnknownTick));
+        assert!(start.elapsed() >= Duration::from_secs(2) / crate::TICK_HZ);
+        drop(b);
+        assert_eq!(a.target_present(5, 22, "bob"), Err(TagError::UnknownTick));
+    }
+
+    #[test]
     fn retained_ticks_are_immutable_and_reused_slots_do_not_recreate_an_old_view() {
         let site = Site::new();
         let a = site.open("A", "B", [9; 32]).unwrap();

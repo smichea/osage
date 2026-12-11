@@ -12,6 +12,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -39,6 +40,11 @@ struct Snapshot {
     tick: u64,
     namespace: [u8; 16],
     geometry: Option<Geometry>,
+}
+
+enum Frames {
+    Complete(Geometry),
+    AwaitingPeer([u64; 2]),
 }
 
 fn invalid(reason: &'static str) -> io::Error {
@@ -174,6 +180,41 @@ impl RegionalTagHistory {
     }
 
     pub(super) fn assemble(&self, tick: u64) -> Result<Geometry, TagError> {
+        match self.frames(tick, None)? {
+            Frames::Complete(geometry) => Ok(geometry),
+            Frames::AwaitingPeer(_) => Err(TagError::UnknownTick),
+        }
+    }
+
+    /// A scored target must still exist under the same identity at adjudication.
+    /// Its current position, visibility and region of simulation have no effect.
+    pub fn target_present(&self, tick: u64, actor: u64, principal: &str) -> Result<bool, TagError> {
+        // The other region may be completing this same tick. Give its capture
+        // two sporting updates, without extending the requester's rewind window.
+        let deadline = Instant::now() + Duration::from_secs(2) / crate::TICK_HZ;
+        let mut generations = None;
+        loop {
+            match self.frames(tick, generations)? {
+                Frames::Complete(view) => {
+                    return match view.avatars.iter().find(|a| a.id == actor) {
+                        Some(a) if a.principal.as_deref() == Some(principal) => Ok(true),
+                        Some(_) => Err(TagError::Geometry),
+                        None => Ok(false),
+                    };
+                }
+                Frames::AwaitingPeer(current) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Err(TagError::UnknownTick);
+                    }
+                    generations = Some(current);
+                    std::thread::sleep(remaining.min(Duration::from_millis(2)));
+                }
+            }
+        }
+    }
+
+    fn frames(&self, tick: u64, generations: Option<[u64; 2]>) -> Result<Frames, TagError> {
         // The lifetime lease of a restarting peer becomes locked just before it
         // publishes its new generation. Never accept its predecessor during that interval.
         let admission = existing_lock_file(&self.file.member_path("admission")).map_err(|_| TagError::Geometry)?;
@@ -182,19 +223,25 @@ impl RegionalTagHistory {
             TryLockError::Error(_) => TagError::Geometry,
         })?;
         let m = self.membership().map_err(|_| TagError::Geometry)?;
+        if generations.is_some_and(|prior| prior != m.generations) || m.generations.contains(&0) {
+            return Err(TagError::UnknownTick);
+        }
         let mut avatars = Vec::new();
-        let mut blockers = Vec::new();
-        for (index, generation) in m.generations.into_iter().enumerate() {
-            if generation == 0 {
-                return Err(TagError::UnknownTick);
-            }
+        let mut blockers = Some(Vec::new());
+        // The local capture precedes action handling. Only the remote capture
+        // can still be on its way; rolled-over or stale frames cannot arrive.
+        for index in [self.index, 1 - self.index] {
             self.live(index)?;
-            let snapshot: Snapshot = self
-                .slot(index, tick)
-                .and_then(|f| f.read())
-                .map_err(|_| TagError::Geometry)?
-                .ok_or(TagError::UnknownTick)?;
-            if snapshot.tick != tick || snapshot.generation != generation {
+            let snapshot: Option<Snapshot> =
+                self.slot(index, tick).and_then(|f| f.read()).map_err(|_| TagError::Geometry)?;
+            let Some(snapshot) = snapshot.filter(|s| s.tick >= tick) else {
+                return if index == self.index {
+                    Err(TagError::UnknownTick)
+                } else {
+                    Ok(Frames::AwaitingPeer(m.generations))
+                };
+            };
+            if snapshot.tick != tick || snapshot.generation != m.generations[index] {
                 return Err(TagError::UnknownTick);
             }
             if Some(snapshot.namespace) != m.namespace || snapshot.binding != self.binding || snapshot.writer != index {
@@ -202,12 +249,16 @@ impl RegionalTagHistory {
             }
             let geometry = snapshot.geometry.ok_or(TagError::Geometry)?;
             avatars.extend(geometry.avatars);
-            blockers.extend(geometry.blockers.ok_or(TagError::Geometry)?);
+            match (&mut blockers, geometry.blockers) {
+                (Some(all), Some(shapes)) => all.extend(shapes),
+                (_, None) => blockers = None,
+                _ => (),
+            }
         }
         avatars.sort_unstable_by_key(|a| a.id);
         if avatars.windows(2).any(|p| p[0].id == p[1].id) {
             return Err(TagError::Geometry);
         }
-        Ok(Geometry { avatars, blockers: Some(blockers) })
+        Ok(Frames::Complete(Geometry { avatars, blockers }))
     }
 }
