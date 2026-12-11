@@ -165,7 +165,7 @@ async function start() {
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
     drawTag?.(camera);
-    district && district.draw();
+    district && district.draw(camera,canvas.height);
     renderer.render(scene,camera);
     const metres=Math.round(distance);
     document.querySelector('#distance').value=metres+' m parcouru'+(metres>1?'s':'');

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import {once,passerScope,strideSpeed} from './passer-scope.js';
+import {detailTier,primitiveIndices} from './passer-detail.js';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
@@ -8,7 +9,7 @@ import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 const palette=[[.12,.16,.28],[.55,.12,.14],[.85,.82,.74],[.18,.32,.22],[.08,.08,.09]];
 const turn=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
 
-function library(content,signal) {
+function library(content,signal,report,audit) {
   const catalogs=new Map();
   const catalog=()=>once(catalogs,'v1',()=>content.json('districtWalkers').then(c=>{
     if (c.version!==1 || c.bodies.length!==2 || c.hair.length!==5 || c.light.length!==2) throw Error('Catalogue de piétons incompatible.');
@@ -125,10 +126,58 @@ function library(content,signal) {
       return mat;
     });
   }
+  // The original and reduced primitive share all GPU vertex attributes. They
+  // have one catalogue lifetime, independent of the actors referencing them.
+  const details=new WeakMap(), sidecars=new Map();
+  function geometryPair(full) {
+    if(!details.has(full)) details.set(full,{full,coarse:null});
+    return details.get(full);
+  }
+  function loadDetail(name,spec,asset) {
+    return once(sidecars,name,async()=>{
+      const rows=primitiveIndices(await content.file(spec.indices),spec.primitives);
+      signal.throwIfAborted();
+      const mapped=[];
+      asset.scene.traverse(node=>{
+        if(!node.isMesh) return;
+        const primitive=asset.parser.associations.get(node);
+        const row=rows.get(primitive?.meshes+'/'+primitive?.primitives);
+        const full=node.geometry;
+        if(!row || full.groups.length || row.vertices!==full.attributes.position.count ||
+           row.indices.length>(full.index?.count??row.vertices)) throw Error('Maillage de piéton incompatible.');
+        mapped.push([full,row.indices]);
+      });
+      for(const [full,indices] of mapped) {
+        const pair=geometryPair(full);
+        if(pair.coarse) continue;
+        const coarse=keep(new THREE.BufferGeometry());
+        // The shirt attribute may be added when the first instance is dressed.
+        coarse.attributes=full.attributes;
+        coarse.morphAttributes=full.morphAttributes;
+        coarse.morphTargetsRelative=full.morphTargetsRelative;
+        coarse.boundingBox=full.boundingBox;
+        coarse.boundingSphere=full.boundingSphere;
+        coarse.setIndex(new THREE.BufferAttribute(indices,1));
+        pair.coarse=coarse;
+      }
+    });
+  }
   return async look=>{
     const c=await catalog();
     const [base,style,moves,light]=await Promise.all([model(c,c.bodies[look.body]),model(c,c.hair[look.hair]),
       model(c,c.moves),look.tone===0?lightMap(c,look.body):null]);
+    const lod=c.lod;
+    const names=[c.bodies[look.body],c.hair[look.hair]];
+    const available=lod?.version===1 && Number.isFinite(lod.errorM) && lod.errorM>0 &&
+      names.every(name=>content.has(lod.models?.[name]?.indices));
+    if(available) {
+      for(const [i,asset] of [base,style].entries()) {
+        const name=names[i];
+        if(!sidecars.has(name)) loadDetail(name,lod.models[name],asset).catch(error=>{
+          if(!signal.aborted) report(error.message);
+        });
+      }
+    }
     return ()=>{
       const body=cloneSkeleton(base.scene), head=cloneSkeleton(style.scene);
       const bones=new Map(), skeletons=new Set();
@@ -156,10 +205,29 @@ function library(content,signal) {
       });
       const root=new THREE.Group();
       root.add(body,head);
+      const surfaces=[];
+      root.traverse(mesh=>{
+        if(!mesh.isMesh) return;
+        const pair=geometryPair(mesh.geometry);
+        surfaces.push({mesh,pair});
+        if(audit) mesh.userData.districtGeometry=pair;
+      });
       const mixer=new THREE.AnimationMixer(body);
       const clips=new Map(moves.animations.map(clip=>[clip.name,clip]));
       let action;
-      return {root,body,mixer,skeletons,look,animate(speed,dt){
+      let tier='full', ready=false;
+      return {root,body,mixer,skeletons,look,errorM:available?lod.errorM:null,
+        get actionTime() {return action?.time;},
+        get lod() {return tier;}, get lodReady() {return ready;},
+        select(errorPx) {
+          if(!available) return;
+          ready ||= surfaces.length>0 && surfaces.every(s=>s.pair.coarse);
+          if(!ready) return;
+          const next=detailTier(tier,errorPx);
+          if(next===tier) return;
+          for(const {mesh,pair} of surfaces) mesh.geometry=pair[next];
+          tier=next;
+        },animate(speed,dt){
         const name=speed>2.5?'Jog_Fwd_Loop':speed>.2?'Walk_Loop':'Idle_Loop';
         const clip=clips.get(name);
         if(!clip) throw Error('Clip absent : '+name);
@@ -183,7 +251,7 @@ function library(content,signal) {
 
 export function installDistrictWalkers(visit,content,scene,signal,report,audit=false) {
   let prepare,last,frame=0;
-  const scope=passerScope(look=>(prepare??=library(content,signal))(look),(id,slot)=>{
+  const scope=passerScope(look=>(prepare??=library(content,signal,report,audit))(look),(id,slot)=>{
     const model=slot.instance;
     model.root.name='district-passer/'+id;
     if(audit) model.root.traverse(n=>{if(n.isSkinnedMesh) n.onAfterRender=(_renderer,_scene,_camera,geo,_material,group)=>{
@@ -197,8 +265,11 @@ export function installDistrictWalkers(visit,content,scene,signal,report,audit=f
   },model=>{scene.remove(model.root);model.dispose();},e=>{if(!signal.aborted) report(e.message);});
   visit.onPasser(scope.update);
   signal.addEventListener('abort',()=>{visit.onPasser(undefined);scope.clear();},{once:true});
-  return {draw(){
+  const forward=new THREE.Vector3(), relative=new THREE.Vector3();
+  return {draw(camera,framebufferHeight){
     frame++;
+    camera.getWorldDirection(forward);
+    const focalPixels=framebufferHeight*camera.projectionMatrix.elements[5]/2;
     const now=performance.now(),dt=last===undefined?0:Math.min(.2,(now-last)/1000);
     last=now;
     for(const slot of scope.slots.values()) {
@@ -207,6 +278,11 @@ export function installDistrictWalkers(visit,content,scene,signal,report,audit=f
       root.position.set(t.x,t.y,t.z);
       if(q) root.quaternion.set(q.x,q.y,q.z,q.w); else root.quaternion.identity();
       root.quaternion.multiply(turn);
+      if(slot.instance.errorM!==null) {
+        const depth=relative.subVectors(root.position,camera.position).dot(forward);
+        slot.errorPx=slot.instance.errorM*focalPixels/Math.max(camera.near,depth);
+        slot.instance.select(slot.errorPx);
+      }
       slot.clip=slot.instance.animate(strideSpeed(slot,now),dt);
     }
   },visible(value){for(const slot of scope.slots.values()) if(slot.instance) slot.instance.root.visible=value;},
@@ -218,7 +294,8 @@ export function installDistrictWalkers(visit,content,scene,signal,report,audit=f
       light=n.material.userData.districtTone===0;
     }});
     return {id:String(id),look:String(s.row.look),appearance:mesh?.look,dressed,light,tick:String(s.row.tick),sdk:s.row.pose.translation,
-      feet:mesh?.root.position.toArray(),clip:s.clip,clipTime:mesh?.mixer.time,leg:leg?.quaternion.toArray(),
+      feet:mesh?.root.position.toArray(),clip:s.clip,clipTime:mesh?.mixer.time,actionTime:mesh?.actionTime,
+      lod:mesh?.lod,lodReady:mesh?.lodReady,errorPx:s.errorPx,errorM:mesh?.errorM,leg:leg?.quaternion.toArray(),
       triangles:s.frame===frame?s.triangles:0};
   })};
 }
