@@ -37,6 +37,8 @@ enum Format {
     Legacy,
     #[serde(rename = "osage-paris-walker-handoff/2")]
     Walker,
+    #[serde(rename = "osage-paris-walker-handoff/3")]
+    MovingDoor,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +48,8 @@ struct Context {
     manifest: [u8; 32],
     ledger: PathBuf,
     clock: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    door_journal: Option<PathBuf>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -94,6 +98,9 @@ struct Operation {
 struct Batch {
     #[serde(default)]
     epoch: u64,
+    /// Selected before the home seals input. An uncertain observation is durable too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel: Option<crate::walk::PanelPose>,
     tick: u64,
     base_tick: u64,
     base_applied: u64,
@@ -204,7 +211,9 @@ impl Record {
                 || op.home_generation == 0
                 || (op.home != op.source && op.home != op.target)
                 || op.source == op.target
-                || op.batch.as_ref().is_some_and(|batch| batch.epoch != op.epoch()))
+                || op.batch.as_ref().is_some_and(|batch| {
+                    batch.epoch != op.epoch() || batch.panel.is_some() != self.context.door_journal.is_some()
+                }))
         {
             return Err(invalid("invalid walker home or ownership epoch"));
         }
@@ -431,10 +440,27 @@ impl WalkerCoordinator {
         ledger: PathBuf,
         clock: PathBuf,
     ) -> io::Result<Self> {
+        Self::open_with_panel(path, region, manifest, ledger, clock, None)
+    }
+
+    pub fn open_with_panel(
+        path: PathBuf,
+        region: String,
+        manifest: [u8; 32],
+        ledger: PathBuf,
+        clock: PathBuf,
+        panel: Option<PathBuf>,
+    ) -> io::Result<Self> {
         named(&region)?;
         let file = JournalFile::shared(path)?;
+        let door_journal =
+            panel.map(|p| JournalFile::shared(p).map(|journal| journal.path().to_owned())).transpose()?;
+        if door_journal.as_deref() == Some(file.path()) {
+            return Err(invalid("walker and door require distinct journals"));
+        }
         let context = Context {
-            format: Format::Walker,
+            format: if door_journal.is_some() { Format::MovingDoor } else { Format::Walker },
+            door_journal,
             journal: file.path().to_owned(),
             manifest,
             ledger: ledger.canonicalize()?,
@@ -448,8 +474,18 @@ impl WalkerCoordinator {
             history_bytes: 0,
         });
         record.context.promote(&file, &record.regions)?;
+        if record.context.format == Format::Walker && context.format == Format::MovingDoor && record.operation.is_none()
+        {
+            for name in record.regions.keys() {
+                if live(&file, name, None)? {
+                    return Err(invalid("physical panel admission conflicts with live unbound walker region"));
+                }
+            }
+            record.context.format = Format::MovingDoor;
+            record.context.door_journal = context.door_journal.clone();
+        }
         if record.context != context {
-            return Err(invalid("walker journal manifest, path, ledger or common clock mismatch"));
+            return Err(invalid("walker journal manifest, path, ledger, door or common clock mismatch"));
         }
         let lease = lock_file(&file.member_path(&region))?;
         lease.try_lock().map_err(|e| io::Error::other(format!("walker regional membership already in use: {e}")))?;

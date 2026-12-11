@@ -19,6 +19,8 @@ use crate::journal::{JournalFile, existing_lock_file, lock_file};
 enum Format {
     #[serde(rename = "osage-paris-shared-door/1")]
     SharedDoor,
+    #[serde(rename = "osage-paris-shared-door/2")]
+    SharedPhysicalDoor,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -40,11 +42,23 @@ pub(super) struct Shared<J> {
     pub door: J,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
 pub(super) enum Stored {
     Shared(Shared<Journal>),
     Exclusive(Journal),
+}
+
+// Select the envelope before decoding. The untagged serde buffer loses JSON's
+// string-to-integer map-key handling for the tick-indexed physical timeline.
+impl<'de> Deserialize<'de> for Stored {
+    fn deserialize<D: serde::Deserializer<'de>>(data: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(data)?;
+        if value.get("format").is_some() || value.get("door").is_some() {
+            serde_json::from_value(value).map(Self::Shared)
+        } else {
+            serde_json::from_value(value).map(Self::Exclusive)
+        }
+        .map_err(serde::de::Error::custom)
+    }
 }
 
 impl Authority {
@@ -58,6 +72,11 @@ impl Authority {
             previous_owner: None,
             position: 0,
         }
+    }
+
+    pub(super) fn bind_panel(&mut self) -> io::Result<()> {
+        self.format = Format::SharedPhysicalDoor;
+        self.advance()
     }
 
     pub fn advance(&mut self) -> io::Result<()> {
@@ -137,6 +156,36 @@ impl Member {
 
     pub fn live(&self) -> bool {
         self.lease.lock().expect("door region lease").is_some()
+    }
+
+    pub(super) fn ensure_previous_members_offline(&self, file: &JournalFile) -> io::Result<()> {
+        // Older journal formats have no member list. An admitted incarnation
+        // holds a lease with a nonempty receipt until it shuts down. Admissions
+        // and receipt changes are serialized by the same transaction as migration.
+        let prefix = file.member_path("");
+        let prefix = prefix.file_name().unwrap().as_encoded_bytes();
+        let own = file.member_path(&self.name);
+        for entry in std::fs::read_dir(own.parent().unwrap())? {
+            let entry = entry?;
+            if !entry.file_name().as_encoded_bytes().starts_with(prefix) || entry.path() == own {
+                continue;
+            }
+            let lease = existing_lock_file(&entry.path())?;
+            if lease.metadata()?.len() == 0 {
+                continue;
+            }
+            match lease.try_lock() {
+                Ok(()) => (),
+                Err(TryLockError::WouldBlock) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "physical door upgrade requires previously admitted regions to stop",
+                    ));
+                }
+                Err(TryLockError::Error(e)) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// Called under the journal transaction after this process accepts the snapshot.

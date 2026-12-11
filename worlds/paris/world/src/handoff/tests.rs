@@ -222,7 +222,7 @@ fn owner_at_requires_completed_actor_ticks_on_each_side_of_an_aba() {
     site.a
         .update(|r| {
             r.operation.as_mut().unwrap().batch =
-                Some(Batch { epoch: 2, tick: 13, base_tick: 12, base_applied: 0, inputs: vec![] });
+                Some(Batch { epoch: 2, panel: None, tick: 13, base_tick: 12, base_applied: 0, inputs: vec![] });
             Ok(())
         })
         .unwrap();
@@ -369,4 +369,28 @@ fn stopping_an_independent_peer_interrupts_a_contended_update_without_writing() 
     assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     thread.join().unwrap();
     assert_eq!(fs::read(&site.path).unwrap(), old);
+}
+
+#[test]
+fn moving_panel_binds_both_regions_to_one_door_journal() {
+    let site = Site::new();
+    let common = site.dir.join("door.json");
+    let other = site.dir.join("forked-door.json");
+    let admit = |name: &str, path: PathBuf, door: Option<PathBuf>| {
+        WalkerCoordinator::open_with_panel(
+            path,
+            name.into(),
+            [123; 32],
+            site.dir.join("ledger"),
+            site.dir.join("clock"),
+            door,
+        )
+    };
+    assert!(admit("C", site.path.clone(), Some(common.clone())).is_err(), "cannot migrate a live unbound peer");
+    let pilot = site.dir.join("new-walker.json");
+    let a = admit("A", pilot.clone(), Some(common.clone())).unwrap();
+    assert!(admit("B", pilot.clone(), Some(other)).is_err());
+    assert!(admit("B", pilot.clone(), None).is_err());
+    let b = admit("B", pilot, Some(common)).unwrap();
+    assert!(a.context == b.context);
 }

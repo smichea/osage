@@ -7,7 +7,7 @@ mod bollard_mesh;
 mod road_vehicle;
 
 use anyhow::{Context, Result, ensure};
-use osage_world_paris::walk::{BollardCollision, Walk};
+use osage_world_paris::walk::{BollardCollision, DoorPanel, Walk};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::Path};
@@ -34,6 +34,7 @@ pub struct Visit {
     pub walk: Walk,
     pub digest: [u8; 32],
     pub hinge: [f32; 3],
+    pub door_panel: Option<DoorPanel>,
     pub bollard: Option<Bollard>,
 }
 
@@ -61,6 +62,24 @@ struct Door {
     hinge: [f32; 3],
 }
 
+#[derive(Deserialize)]
+struct LeafDimensions {
+    size: [f32; 3],
+    frame_yaw_deg: f32,
+    angle_deg: f32,
+}
+
+#[derive(Deserialize)]
+struct PassageDoor {
+    version: u32,
+    door_id: String,
+    door_sha256: String,
+    source_contact_sha256: String,
+    hinge_m: [f32; 3],
+    closed_yaw_deg: f32,
+    open_angle_deg: f32,
+}
+
 pub fn load(path: &Path) -> Result<Visit> {
     Ok(load_with_road(path, false)?.0)
 }
@@ -85,7 +104,9 @@ pub fn load_features(
     ensure!(manifest.version == 1 && manifest.scene == "grenelle-ground", "unsupported visit manifest");
     let mut header = String::new();
     let mut heights = Vec::new();
-    let mut hinge = None;
+    let mut door_recipe = None;
+    let mut dimensions = None;
+    let mut passage_recipe = None;
     let mut bollard_recipe = None;
     let mut bollard_model = None;
     let mut road = Vec::new();
@@ -99,6 +120,7 @@ pub fn load_features(
         ("walkHeights", "bin"),
     ]
     .into_iter()
+    .chain(manifest.files.contains_key("doorAcoustics").then_some(("doorAcoustics", "json")))
     .chain(road_enabled.then_some(("roadVehicle", "json")))
     .chain(bollard_enabled.then_some(("bollard", "json")))
     .chain(bollard_enabled.then_some(("bollardModel", "glb")))
@@ -119,8 +141,12 @@ pub fn load_features(
             "door" => {
                 let door: Door = serde_json::from_slice(&bytes)?;
                 ensure!(door.id == "grenelle-door" && door.hinge.iter().all(|v| v.is_finite()), "invalid visit door");
-                hinge = Some(door.hinge);
+                if manifest.files.contains_key("doorAcoustics") {
+                    dimensions = Some(serde_json::from_slice::<LeafDimensions>(&bytes)?);
+                }
+                door_recipe = Some(door);
             }
+            "doorAcoustics" => passage_recipe = Some(serde_json::from_slice::<PassageDoor>(&bytes)?),
             "walkHeader" => header = String::from_utf8(bytes)?,
             "walkHeights" => heights = bytes,
             "roadVehicle" => road = bytes,
@@ -158,5 +184,23 @@ pub fn load_features(
         .transpose()?;
     let walk = if let Some(b) = &bollard { walk.with_bollard(b.collision.clone()) } else { walk };
     let driver = road_enabled.then(|| road_vehicle::admit(&road, &contact)).transpose()?;
-    Ok((Visit { walk, digest: digest.into(), hinge: hinge.context("missing door")?, bollard }, driver))
+    let door = door_recipe.context("missing door")?;
+    let door_panel = passage_recipe
+        .map(|p| -> Result<DoorPanel> {
+            let leaf = dimensions.context("missing passage door dimensions")?;
+            ensure!(
+                p.version == 1
+                    && p.door_id == door.id
+                    && p.door_sha256 == manifest.files["door"].sha256
+                    && p.source_contact_sha256 == manifest.files["contact"].sha256
+                    && p.hinge_m == door.hinge
+                    && p.closed_yaw_deg == leaf.frame_yaw_deg
+                    && p.open_angle_deg == leaf.angle_deg,
+                "passage collision does not match the visit door geometry"
+            );
+            DoorPanel::new(door.hinge, leaf.size, p.closed_yaw_deg, p.open_angle_deg)
+                .context("invalid passage door dimensions or pose")
+        })
+        .transpose()?;
+    Ok((Visit { walk, digest: digest.into(), hinge: door.hinge, door_panel, bollard }, driver))
 }

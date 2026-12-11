@@ -12,16 +12,22 @@
 
 #[cfg(test)]
 mod bollard;
-pub use osage_paris_walk_motion::bollard::{BollardCollision, TriangleMesh};
+pub use osage_paris_walk_motion::{
+    bollard::{BollardCollision, TriangleMesh},
+    door::DoorPanel,
+};
 mod regions;
 mod route;
 
 use bevy::math::{Vec2, Vec3, Vec3Swizzles};
 use regions::FloorRegions;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     ops::Range,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 
 /// Walking and running speeds, m/s.
@@ -74,10 +80,31 @@ struct Header {
     patrols: Option<Vec<StreetPatrol>>,
 }
 
+/// A contended release-clock decision fences both possible physical leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub(crate) enum PanelPose {
+    Closed,
+    Open,
+    Uncertain,
+}
+
+impl PanelPose {
+    fn load(cell: &AtomicU8) -> Self {
+        match cell.load(Ordering::Relaxed) {
+            0 => Self::Closed,
+            1 => Self::Open,
+            2 => Self::Uncertain,
+            _ => unreachable!("invalid physical panel pose"),
+        }
+    }
+}
+
 /// The walk grid.
 #[derive(Clone, Debug)]
 pub struct Walk {
     bollard: Option<(BollardCollision, f32)>,
+    door: Option<(DoorPanel, Arc<AtomicU8>, f32)>,
     cell: f32,
     columns: usize,
     rows: usize,
@@ -157,6 +184,7 @@ impl Walk {
             rows,
             origin,
             bollard: None,
+            door: None,
             heights: heights.into(),
             radius: RADIUS,
             start,
@@ -171,6 +199,38 @@ impl Walk {
         self
     }
 
+    pub fn with_door(mut self, panel: DoorPanel) -> Self {
+        self.door = Some((
+            panel,
+            Arc::new(AtomicU8::new(PanelPose::Closed as u8)),
+            osage_paris_walk_motion::bollard::PLAYER_RADIUS,
+        ));
+        self
+    }
+
+    pub(crate) fn set_door_open(&self, open: bool) {
+        self.set_panel_pose(if open { PanelPose::Open } else { PanelPose::Closed });
+    }
+
+    pub(crate) fn panel_pose(&self) -> Option<PanelPose> {
+        self.door.as_ref().map(|(_, cell, _)| PanelPose::load(cell))
+    }
+
+    pub(crate) fn set_panel_pose(&self, pose: PanelPose) {
+        if let Some((_, state, _)) = &self.door {
+            state.store(pose as u8, Ordering::Relaxed);
+        }
+    }
+
+    /// A background peer can replay an older tick while the main world serves residents.
+    pub(crate) fn independent_door(&self) -> Self {
+        let mut walk = self.clone();
+        if let Some((_, open, _)) = &mut walk.door {
+            *open = Arc::new(AtomicU8::new(open.load(Ordering::Relaxed)));
+        }
+        walk
+    }
+
     /// Share the immutable terrain while keeping the connectivity index specific to this radius.
     pub(super) fn for_radius(&self, radius: f32) -> Self {
         let fits = self.cell - radius > grid_rounding(self.cell, self.columns, self.rows, self.origin);
@@ -181,6 +241,7 @@ impl Walk {
             rows: self.rows,
             origin: self.origin,
             start: self.start,
+            door: self.door.as_ref().map(|(panel, open, _)| (*panel, open.clone(), radius)),
             bollard: self.bollard.as_ref().map(|(collision, _)| (collision.clone(), radius)),
             heights: self.heights.clone(),
             patrols: None,
@@ -299,6 +360,23 @@ impl Walk {
         self.furniture_step(at, point)
     }
     fn furniture_step(&self, from: Vec3, candidate: Vec3) -> Vec3 {
+        let supported = self.bollard_step(from, candidate);
+        if let Some((panel, cell, radius)) = &self.door {
+            let sweep = |open, end: Vec3| {
+                Vec3::from_array(panel.constrain(open, from.to_array(), end.to_array(), *radius, 1.74))
+            };
+            return match PanelPose::load(cell) {
+                PanelPose::Open => sweep(true, supported),
+                PanelPose::Closed => sweep(false, supported),
+                // Both constraints shorten the same supported segment. This cannot
+                // eject an occupant or invent lateral motion during a stalled write.
+                PanelPose::Uncertain => sweep(true, sweep(false, supported)),
+            };
+        }
+        supported
+    }
+
+    fn bollard_step(&self, from: Vec3, candidate: Vec3) -> Vec3 {
         let Some((collision, radius)) = &self.bollard else { return candidate };
         let out = Vec3::from_array(collision.movement(from.to_array(), candidate.to_array(), *radius));
         if out.xz() != candidate.xz() && (from.xz() == candidate.xz() || !self.clear_segment(from.xz(), out.xz())) {

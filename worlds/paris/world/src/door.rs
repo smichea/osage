@@ -4,6 +4,7 @@
 //! Shared visit door, replicated by the region and committed by one writer.
 
 mod authority;
+mod physical;
 #[cfg(target_os = "linux")]
 mod relay;
 #[cfg(target_os = "linux")]
@@ -34,6 +35,8 @@ const RETAINED: usize = 64;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Journal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    panel: Option<physical::Timeline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<DoorIdentity>,
     open: bool,
@@ -87,6 +90,7 @@ pub struct DoorStore {
     authority: Option<Authority>,
     journal: Journal,
     hinge: [f32; 3],
+    panel_timing: Option<physical::Panel>,
 }
 
 impl DoorStore {
@@ -127,6 +131,7 @@ impl DoorStore {
             authority: None,
             journal,
             hinge: fixture.hinge,
+            panel_timing: None,
         })
     }
 
@@ -153,7 +158,10 @@ impl DoorStore {
     }
 
     pub(crate) fn install(&self, app: &mut App) {
-        app.insert_resource(self.clone()).add_systems(Startup, spawn);
+        app.insert_resource(self.clone()).add_systems(Startup, spawn.before(crate::handoff::WalkerAdmission));
+        if self.has_panel() {
+            physical::install(app);
+        }
         #[cfg(target_os = "linux")]
         if self.relay.is_some() {
             app.add_systems(Update, routing::handle.in_set(RegionSet::World));
@@ -162,11 +170,16 @@ impl DoorStore {
         app.add_systems(Update, handle.in_set(RegionSet::World));
     }
 
+    #[cfg(test)]
     fn entity(&mut self, ids: &mut EntityIds) -> io::Result<Replicated> {
+        self.entity_at(ids, 0)
+    }
+
+    fn entity_at(&mut self, ids: &mut EntityIds, tick: u64) -> io::Result<Replicated> {
         if self.member.is_none() {
             let new = self.journal.identity.is_none() && ids.recovery_namespace().is_some();
             let id = self.assign_or_restore(ids, false)?;
-            if new {
+            if self.bind_panel(tick)? || new {
                 self.file.save(&self.journal)?;
             }
             return Ok(id);
@@ -188,6 +201,9 @@ impl DoorStore {
                 self.journal = record.door;
                 self.authority = Some(record.authority);
                 let id = self.assign_or_restore(ids, true)?;
+                if self.bind_panel(tick)? {
+                    self.file.save(&Shared { authority: self.authority.clone().unwrap(), door: &self.journal })?;
+                }
                 self.acknowledge()?;
                 Ok(id)
             }
@@ -198,6 +214,7 @@ impl DoorStore {
                 self.authority =
                     Some(Authority::initial(member.name.clone(), member.manifest_sha256, member.ledger.clone()));
                 let id = self.assign_or_restore(ids, true)?;
+                self.bind_panel(tick)?;
                 self.file.save(&Shared { authority: self.authority.clone().unwrap(), door: &self.journal })?;
                 self.acknowledge()?;
                 Ok(id)
@@ -268,7 +285,15 @@ impl DoorStore {
 
     fn refresh(&mut self) -> io::Result<()> {
         if self.member.is_some() {
-            let _txn = self.file.transaction()?;
+            let _txn = if self.has_panel() {
+                match self.file.try_read_transaction() {
+                    Ok(lock) => lock,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            } else {
+                self.file.transaction()?
+            };
             self.refresh_locked()?;
             self.acknowledge()?;
         }
@@ -314,7 +339,11 @@ impl DoorStore {
         // This guard encompasses the live owner/epoch check, deduplication, journal
         // rename and durable completion. The coordinator takes the identical lock.
         let _txn = if self.member.is_some() {
-            let guard = if delivery_epoch.is_some() {
+            let guard = if self.has_panel() && delivery_epoch.is_none() {
+                self.file
+                    .try_transaction()
+                    .map_err(|_| (ActionStatus::Unknown, "door authority is busy or unavailable"))?
+            } else if delivery_epoch.is_some() {
                 self.file
                     .routed_transaction()
                     .map_err(|_| (ActionStatus::Unknown, "door authority is busy or unavailable"))?
@@ -376,6 +405,9 @@ impl DoorStore {
         let accepted = expected == next.revision;
         if accepted && next.open != desired {
             next.revision = next.revision.checked_add(1).ok_or((ActionStatus::Failed, "door revision exhausted"))?;
+            if let Some(history) = &mut next.panel {
+                history.commit(desired, next.revision).map_err(persistence_error)?;
+            }
             next.open = desired;
         }
         let outcome = Outcome {
@@ -440,11 +472,19 @@ fn spawn(
     mut commands: Commands,
     mut store: ResMut<DoorStore>,
     schema: Res<Schema>,
+    tick: Option<Res<osage_world_module_api::Tick>>,
+    grid: Option<Res<crate::Grid>>,
     mut ids: ResMut<EntityIds>,
     #[cfg(target_os = "linux")] walker: Option<Res<crate::handoff::WalkerCoordinator>>,
 ) {
     let door_type = schema.id(types::DOOR).expect("door registered");
-    let entity = store.entity(&mut ids).expect("cannot publish durable visit door");
+    let tick = tick.map_or(0, |t| t.0);
+    let entity = store.entity_at(&mut ids, tick).expect("cannot publish durable visit door");
+    if store.has_panel() {
+        let grid = grid.expect("physical door requires the walk grid");
+        grid.0.set_door_open(store.journal.open);
+        store.pin_panel(&grid.0, tick).expect("cannot restore initial panel pose");
+    }
     #[cfg(target_os = "linux")]
     if store.relay.is_some() {
         let routed = routing::RoutedDoor::start(store.clone(), entity).expect("cannot start routed door");

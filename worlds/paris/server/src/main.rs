@@ -88,6 +88,7 @@ fn main() -> anyhow::Result<()> {
     let mut independent_peer = false;
     let mut walker_store: Option<PathBuf> = None;
     let mut tick_file = None;
+    let mut tick_argument = None;
     let mut ledger_path = None;
     let mut tag_history = None;
     let mut tag_region = None;
@@ -177,6 +178,7 @@ fn main() -> anyhow::Result<()> {
                 anyhow::ensure!(tick_file.is_none(), "duplicate --region-tick-file");
                 let value = args.next().context("--region-tick-file needs a path")?;
                 tick_file = Some(PathBuf::from(&value));
+                tick_argument = Some(rest.len() + 1);
                 rest.extend([arg, value]);
             }
             "--door-region" => {
@@ -336,14 +338,28 @@ fn main() -> anyhow::Result<()> {
             )?),
             _ => None,
         };
+        let panel = visit.door_panel.filter(|_| door_path.is_some());
+        if panel.is_some()
+            && let (Some(path), Some(index)) = (&mut tick_file, tick_argument)
+        {
+            // Both the region scheduler and action writer follow the same named
+            // file when the operator atomically replaces it to release a tick.
+            *path = path.canonicalize().context("resolve physical door clock")?;
+            rest[index] = path.to_str().context("physical door clock path must be UTF-8")?.to_owned();
+        }
+        anyhow::ensure!(
+            panel.is_none() || walker_region.is_none() || door_region.is_some(),
+            "walker handoff with a moving passage door requires its shared --door-region journal"
+        );
         let handoff = match (walker_store, walker_region) {
             (Some(store), Some(region)) => Some(
-                WalkerCoordinator::open(
+                WalkerCoordinator::open_with_panel(
                     store,
                     region,
                     visit.digest,
                     ledger_path.clone().expect("checked walker ledger"),
-                    tick_file.expect("checked walker clock"),
+                    tick_file.clone().expect("checked walker clock"),
+                    panel.and(door_path.clone()),
                 )?
                 .with_independent_peer(independent_peer),
             ),
@@ -363,9 +379,21 @@ fn main() -> anyhow::Result<()> {
                 None => DoorStore::open(path),
             })
             .transpose()?;
+        let door = door
+            .map(|mut d| {
+                if panel.is_some() {
+                    d = d.with_panel_clock(tick_file.clone())?;
+                }
+                Ok::<_, std::io::Error>(d.at_hinge(visit.hinge))
+            })
+            .transpose()?;
+        let walk = match panel {
+            Some(panel) => visit.walk.with_door(panel),
+            None => visit.walk,
+        };
         let world = ParisWorld {
-            door: door.map(|d| d.at_hinge(visit.hinge)),
-            walk: Arc::new(visit.walk),
+            door,
+            walk: Arc::new(walk),
             walkers: Walkers::default(),
             light_port: 0,
             horizon: 0.,

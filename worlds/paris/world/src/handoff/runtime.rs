@@ -16,6 +16,9 @@ use std::time::Duration;
 #[derive(Component)]
 struct Imported;
 
+#[derive(Resource)]
+struct BatchGrid(Arc<crate::walk::Walk>);
+
 #[derive(Resource, Default)]
 struct Simulating(Option<(u64, Entity)>);
 
@@ -208,7 +211,10 @@ fn resume(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<(
 fn advance_remote(world: &mut World, cfg: &WalkerCoordinator, op: &Operation, next: u64) -> io::Result<()> {
     if op.owner() == cfg.region && op.epoch() > 1 {
         let Some(entity) = activate(world, cfg, next)? else { return finish_peer(cfg, next) };
-        let grid = world.resource::<Grid>().0.clone();
+        let grid = world
+            .get::<Striding>(entity)
+            .and_then(|s| s.batch_grid.clone())
+            .unwrap_or_else(|| world.resource::<Grid>().0.clone());
         let pose = world.resource::<Ids>().walk_pose;
         let mut q = world.query::<(&mut Striding, &mut Transform, &mut Volatile)>();
         let (mut state, mut transform, mut volatile) = q.get_mut(world, entity).map_err(io::Error::other)?;
@@ -225,7 +231,12 @@ fn advance_remote(world: &mut World, cfg: &WalkerCoordinator, op: &Operation, ne
     Ok(())
 }
 
-fn seal(op: &mut Operation, tick: u64, packets: Vec<(proto::WalkSteps, u64)>) -> io::Result<()> {
+fn seal(
+    op: &mut Operation,
+    tick: u64,
+    packets: Vec<(proto::WalkSteps, u64)>,
+    panel: Option<crate::walk::PanelPose>,
+) -> io::Result<()> {
     let img = latest(op).ok_or_else(|| invalid("missing walker input base"))?;
     if img.tick.checked_add(1) != Some(tick) || op.batch.is_some() {
         return Err(invalid("walker input lot does not immediately follow its confirmed base"));
@@ -241,6 +252,7 @@ fn seal(op: &mut Operation, tick: u64, packets: Vec<(proto::WalkSteps, u64)>) ->
         base_tick: img.tick,
         base_applied: base.applied,
         inputs: added_inputs(&base, &proposal)?,
+        panel,
     });
     Ok(())
 }
@@ -263,7 +275,22 @@ fn activate(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result
         return Err(invalid("walker input lot has wrong owner, epoch or base"));
     }
     replay_inputs(&mut cp, &b.inputs)?;
-    install_image(world, cfg, op, &cp, WalkerRole::Simulator).map(Some)
+    let entity = install_image(world, cfg, op, &cp, WalkerRole::Simulator)?;
+    if b.panel.is_some() != world.resource::<Grid>().0.panel_pose().is_some() {
+        return Err(invalid("sealed walker input and physical door binding disagree"));
+    }
+    if let Some(panel) = b.panel {
+        // One transferred walker per journal. Reuse its private physical view
+        // across batches; applying an older sealed tick cannot disturb residents.
+        if !world.contains_resource::<BatchGrid>() {
+            let grid = world.resource::<Grid>().0.independent_door();
+            world.insert_resource(BatchGrid(Arc::new(grid)));
+        }
+        let grid = world.resource::<BatchGrid>().0.clone();
+        grid.set_panel_pose(panel);
+        world.get_mut::<Striding>(entity).unwrap().batch_grid = Some(grid);
+    }
+    Ok(Some(entity))
 }
 
 fn before(
@@ -311,7 +338,7 @@ fn before(
                 return Ok(false);
             }
             if cfg.region == op.home {
-                seal(op, tick, packets)?;
+                seal(op, tick, packets, world.resource::<Grid>().0.panel_pose())?;
             }
             if let Some(e) = find_actor(world, op.actor)? {
                 set_role(world, e, WalkerRole::Proxy)?;

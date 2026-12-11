@@ -125,6 +125,9 @@ struct Light {
 struct Striding {
     stride: walk::Stride,
     steps: walk_steps::Authority,
+    /// Present only while the handed-off walker consumes an input batch whose
+    /// physical door constraint was certified independently of other residents.
+    batch_grid: Option<Arc<walk::Walk>>,
     sequenced: bool,
     sequence: u64,
     received: Duration,
@@ -294,9 +297,18 @@ fn step(
     for (mut striding, mut transform, mut volatile, id) in &mut walkers {
         let from = transform.translation;
         if striding.sequenced {
+            let batch_grid = striding.batch_grid.clone();
             let steps = &mut striding.steps;
             let before = steps.applied;
-            move_numbered(steps, &grid.0, &mut transform, &mut volatile, ids.walk_pose, dt, fixed.is_some());
+            move_numbered(
+                steps,
+                batch_grid.as_deref().unwrap_or(&grid.0),
+                &mut transform,
+                &mut volatile,
+                ids.walk_pose,
+                dt,
+                fixed.is_some(),
+            );
             tracing::trace!(
                 target: "osage_input_timing", stage = "applied", tick = tick.as_ref().map(|t| t.0),
                 actor = id.map(|id| id.0), first = before.saturating_add(1), last = steps.applied,

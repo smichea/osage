@@ -61,7 +61,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Update, (stroll, arrivals::admit, advance, tell).chain().in_set(RegionSet::World));
 }
 
-fn advance(world: &mut World) {
+pub(super) fn advance(world: &mut World) {
     *world.resource_mut::<WalkTick>() = WalkTick::default();
     for _ in 0..2 {
         world.run_schedule(WalkSubstep);
