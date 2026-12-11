@@ -74,7 +74,33 @@ export async function createWalker(path, mesh) {
     world.updateSceneQueries();
     downward = -.6;
   }
-  return {move, reset, get position(){return body.translation()}, foot, version:RAPIER.version()};
+  function movableMesh(name, positions, indices) {
+    const vertices = new Float32Array(positions.count * 3);
+    for (let i = 0; i < positions.count; i++) {
+      vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i * 3);
+    }
+    const desc = RAPIER.ColliderDesc.trimesh(vertices, Uint32Array.from(indices.array));
+    let collider;
+    return {
+      place(position, rotation) {
+        if (!collider) {
+          collider = world.createCollider(desc);
+          owners.set(collider.handle, name);
+        }
+        collider.setTranslation(position);
+        collider.setRotation(rotation);
+        world.updateSceneQueries();
+      },
+      hide() {
+        if (!collider) return;
+        owners.delete(collider.handle);
+        world.removeCollider(collider, true);
+        collider = undefined;
+        world.updateSceneQueries();
+      },
+    };
+  }
+  return {move, reset, movableMesh, get position(){return body.translation()}, foot, version:RAPIER.version()};
 }
 
 export function pointOnRoute(path, metres) {

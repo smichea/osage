@@ -4,6 +4,7 @@ import {components, connect, hello, RefusedError, types, v0, withIdentity, World
 import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protobuf';
 
 import {hex} from './content.js';
+import {bollardSession} from './bollard-session.js';
 import {sportingVisit} from './tag.js';
 export {openContent} from './content.js';
 
@@ -50,7 +51,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   const initial = Promise.withResolvers();
   let active, state, target, pending, confirmation, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
-  let tagListener, passerListener;
+  let tagListener, passerListener, bollardListener;
   const tagView=()=>tagListener?.(active?.tag,Boolean(active));
   let actor, lastWalkPose, walkListener, supportsWalk = false;
   function setWalk(next, pose) {
@@ -173,7 +174,8 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
         };
         active.passerSnapshot = () => {for (const id of world.entities()) active.updatePasser(id);};
         active.tag = sportingVisit(world,session,type,tagView);
-        if (!doorAvailable && !active.tag) throw Error('Le monde ne fournit pas les composants de la visite.');
+        active.bollard = bollardSession(world,session,type,row=>bollardListener?.(row));
+        if (!doorAvailable && !active.tag && !active.bollard) throw Error('Le monde ne fournit pas les composants de la visite.');
         tagView();
         pending = undefined;
         message = 'Lecture de l’état du monde';
@@ -182,6 +184,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
           if (stopped) return;
           try {
             const m = envelope.message;
+            if (m.case === 'actionResult' && active.bollard?.receive(m.value)) return;
             if (m.case === 'actionResult' && active.tag?.receive(m.value)) return;
             if (m.case === 'actionResult' && sent && pending && m.value.requestId === pending.requestId) {
               if (m.value.status === v0.ActionStatus.OK) {
@@ -209,6 +212,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
             }
             const events = world.apply(envelope);
             active.tag?.update(events,envelope);
+            active.bollard?.update(events);
             if (passerListener) {
               const updated = new Set(events.filter(e=>e.kind!=='changed' || e.typeName==='paris.walker/1' ||
                 e.typeName===types.transform).map(e=>e.entity));
@@ -294,6 +298,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
         unsubscribe?.();
         if (stopped && session) { try {session.close();} catch {} }
         for (const id of active?.passers.keys() ?? []) passerListener?.(id);
+        bollardListener?.(undefined);
         active = state = target = confirmation = sessionDigest = undefined;
         setWalk(undefined, undefined);
         tagView();
@@ -305,6 +310,10 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   }
   run().catch(fail);
   return {descriptor:initial.promise, submit,
+    onBollard(listener) {bollardListener=listener; active?.bollard?.report();},
+    detachBollard() {
+      if (!stopped && sceneReady && digest && sessionDigest===digest) active?.bollard?.send(pending?.requestId, active.tag?.waitingId);
+    },
     onPasser(listener) {passerListener=listener; if (listener) active?.passerSnapshot();},
     onTag(listener) {tagListener=listener; tagView();},
     get tagReady() {return Boolean(!stopped && active?.tag && sceneReady && digest && sessionDigest===digest);},

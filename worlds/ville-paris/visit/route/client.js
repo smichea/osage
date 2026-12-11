@@ -144,6 +144,21 @@ async function start() {
     if (doorState?.open) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorSpec.angle_deg);
     visitSession?.ready();
   }
+  if (content?.has('bollard')) {
+    const {installBollard} = await import('./bollard-view.js');
+    const apply = await installBollard(content,walker,scene,signal);
+    if (visitSession) {
+      const panel = document.querySelector('#bollard'), detach = document.querySelector('#detach-bollard');
+      const label = document.querySelector('#bollard-status');
+      detach.onclick = () => visitSession.detachBollard();
+      visitSession.onBollard(row => {
+        apply(row);
+        panel.hidden = !row;
+        detach.disabled = !row?.enabled;
+        if (row) label.textContent = [row.state.detached ? 'Borne détachée' : 'Borne ancrée', 'révision '+row.state.revision, row.reason].filter(Boolean).join(' · ');
+      });
+    }
+  }
   const drawTag=visitSession && installTagView(visitSession,scene,canvas,signal);
   const district=visitSession && content?.has('districtWalkers') &&
     (await import('./district-walkers.js')).installDistrictWalkers(visitSession,content,scene,signal,
