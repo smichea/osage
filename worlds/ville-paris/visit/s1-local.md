@@ -72,6 +72,8 @@ In a fresh Chromium 155 profile the three routes shared 10 distinct fine pages o
 
 The result covers final images and per-render placement ownership. The road had just 13 scored frame intervals. These paired paths used a shared laptop and software rendering. The T1 33.3 ms target remains open. The local receipt is `bench/out/agent-roadmap/q17-web-descent/browser-paged/receipt.json`, SHA-256 `81cc940049949b377a1996b933fce1a6d15249eed9d5a72bc7d1cb6d1360254a`.
 
+The paged browser check also clicks the descent link on the walking page with a manifest and page index on a second origin. It pauses the rail approach’s first fine HTTP responses after the server has returned headers. With all four responses held, all 379 coarse placements remained visible. Selecting the roof with the keyboard cancelled the four rail responses in Chromium. Every placement had one visible representation throughout 222 observed draws in the first run and 185 in a fresh repeat. At the roof, seven fine tiles replaced 79 coarse placements and the 1280 × 720 screenshot matched the uninterrupted roof replay byte for byte. The navigation run disables the browser cache and runs after the cold-transfer accounting. The combined receipt is `bench/out/agent-roadmap/q17-descent-navigation-integrated/receipt.json`, SHA-256 `f918bb4bc95be504d4e4a5530e9d7ea54cd994841bf1fac3ac9572252063adda`.
+
 ## Scene coverage and render workload
 
 | Metric | Historical procedural fixture | Mapped Grenelle GLB | Full S1 |
