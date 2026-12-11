@@ -2,38 +2,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Local feasibility oracle for a fixed-step, sequenced walker on identical static walk grids.
-use super::{Authority, pose, stride};
+use super::pose;
+use crate::checkpoint::{self, WalkerCheckpoint as Snapshot, WalkerRole};
 use crate::{FixedParisWalk, Ids, ParisWorld, Striding, TICK_HZ, WalkTick, Walkers, proto, walk::Walk};
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 use osage_world_module_api::{
-    Discrete, EntityIds, IntentReceived, Joined, Left, Owner, Replicated, Schema, SessionKind, Tick, Volatile,
-    osage_proto::{components, math, v0::Role},
-    transform_from_proto, transform_to_proto,
+    EntityIds, IntentReceived, Joined, Left, Owner, Schema, SessionKind, Tick, Volatile,
+    osage_proto::{components, v0::Role},
+    transform_from_proto,
 };
 use prost::Message;
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 const SESSION: u64 = 7;
-
-#[derive(Clone, PartialEq, Message)]
-struct Snapshot {
-    #[prost(uint64, tag = "1")]
-    tick: u64,
-    #[prost(uint64, tag = "2")]
-    actor: u64,
-    #[prost(uint64, tag = "3")]
-    session: u64,
-    #[prost(message, required, tag = "4")]
-    transform: components::Transform,
-    #[prost(btree_map = "uint32, bytes", tag = "5")]
-    discrete: BTreeMap<u32, Vec<u8>>,
-    #[prost(message, required, tag = "6")]
-    velocity: math::Vec3,
-    #[prost(uint64, tag = "7")]
-    applied: u64,
-    #[prost(message, repeated, tag = "8")]
-    pending: Vec<proto::Stroll>,
-}
 
 fn region(first_id: u64) -> App {
     // A straight wall starts at x=0.5. The player approaches it, stops and turns.
@@ -49,11 +30,18 @@ fn region(first_id: u64) -> App {
         walkers: Walkers::default(),
         light_port: 0,
         horizon: 2.,
-        manifest_sha256: None,
+        manifest_sha256: Some([1; 32]),
     });
     // A restored actor retains its foreign ID, outside the receiver's allocation range.
     let mut block = Some(first_id..=first_id + 63);
-    let ids = EntityIds::with_reservations(move || Ok(block.take().expect("one block suffices"))).unwrap();
+    let ids = EntityIds::with_shared_reservations(
+        [2; 16],
+        move || Ok(block.take().expect("one block suffices")),
+        |actor, _through| {
+            if (1..=64).contains(&actor) { Ok(()) } else { Err(std::io::Error::other("unreserved foreign ID")) }
+        },
+    )
+    .unwrap();
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / f64::from(TICK_HZ))))
@@ -100,53 +88,21 @@ fn snapshot(app: &mut App) -> Snapshot {
     let world = app.world();
     let striding = world.get::<Striding>(entity).unwrap();
     assert!(striding.sequenced);
-    let velocity = striding.velocity;
-    let transform = world.get::<Transform>(entity).unwrap();
     let applied = striding.steps.applied;
+    let transform = world.get::<Transform>(entity).unwrap();
     let published = &world.get::<Volatile>(entity).unwrap().0[&world.resource::<Ids>().walk_pose];
     assert_eq!(published, &pose(applied, transform.translation).encode_to_vec());
-    Snapshot {
-        tick: world.resource::<Tick>().0,
-        actor: world.get::<Replicated>(entity).unwrap().0,
-        session: world.get::<Owner>(entity).unwrap().0,
-        transform: transform_to_proto(transform),
-        discrete: world.get::<Discrete>(entity).unwrap().0.clone(),
-        velocity: math::Vec3 { x: velocity.x, y: velocity.y, z: velocity.z },
-        applied,
-        pending: striding
-            .steps
-            .pending
-            .iter()
-            .map(|s| proto::Stroll { forward: s.forward, right: s.right, heading: s.heading, run: s.run })
-            .collect(),
-    }
+    Snapshot::capture(world, entity, world.resource::<Tick>().0).unwrap()
 }
 
 fn restore(app: &mut App, bytes: &[u8]) {
     let snapshot = Snapshot::decode(bytes).unwrap();
     let world = app.world_mut();
-    assert_eq!(world.query::<&Striding>().iter(world).count(), 0);
-    assert!(world.query::<&Replicated>().iter(world).all(|id| id.0 != snapshot.actor));
     assert!(world.resource::<Tick>().0 < snapshot.tick);
-    // This isolated receiver has no published timeline or other players.
+    // This isolated receiver has no published timeline. The process coordinator instead supplies actor ticks.
     world.resource_mut::<Tick>().0 = snapshot.tick;
-    let transform = transform_from_proto(&snapshot.transform);
-    let volatile =
-        Volatile::default().with(world.resource::<Ids>().walk_pose, &pose(snapshot.applied, transform.translation));
-    let steps = Authority {
-        applied: snapshot.applied,
-        pending: snapshot.pending.iter().map(|input| stride(input).unwrap()).collect(),
-        ..Default::default()
-    };
-    let v = snapshot.velocity;
-    world.spawn((
-        Replicated(snapshot.actor),
-        Owner(snapshot.session),
-        Discrete(snapshot.discrete),
-        transform,
-        volatile,
-        Striding { steps, sequenced: true, velocity: Vec3::new(v.x, v.y, v.z), ..Default::default() },
-    ));
+    let entity = snapshot.install(world, 2, "shadow-walker", WalkerRole::Simulator).unwrap();
+    assert!(world.get::<Owner>(entity).is_none());
 }
 
 fn send(app: &mut App, first: u64, steps: &[proto::Stroll]) {
@@ -159,6 +115,16 @@ fn send(app: &mut App, first: u64, steps: &[proto::Stroll]) {
         sequence: first + steps.len() as u64 - 1,
         value: proto::WalkSteps { first, steps: steps.to_vec() }.encode_to_vec(),
     });
+}
+
+// A remote owner receives batches through the handoff coordinator, not a local session.
+fn relay(app: &mut App, first: u64, steps: &[proto::Stroll]) -> bool {
+    let mut cp = snapshot(app);
+    let accepted = cp.accept(proto::WalkSteps { first, steps: steps.to_vec() }, first + steps.len() as u64 - 1);
+    if accepted {
+        cp.install(app.world_mut(), cp.actor, &cp.controller.per_world_id, WalkerRole::Simulator).unwrap();
+    }
+    accepted
 }
 
 #[test]
@@ -194,20 +160,20 @@ fn fixed_walker_replays_from_a_serialized_full_tick() {
     tick(&mut incomplete);
     restore(&mut incomplete, &Snapshot { pending: vec![], ..cut.clone() }.encode_to_vec());
     let overlap = [right, right, run, run, run, run]; // Conflicting replacements for accepted 11 and 12.
-    send(&mut incomplete, 11, &overlap);
-    send(&mut target, 11, &overlap);
+    assert!(!relay(&mut incomplete, 11, &overlap));
+    assert!(relay(&mut target, 11, &overlap));
     send(&mut reference, 13, &overlap[2..]);
 
     let mut previous = transform_from_proto(&cut.transform);
     for elapsed in 1..=8 {
         if elapsed == 2 {
-            send(&mut target, 11, &overlap); // Same bytes again, after the target advanced.
+            assert!(relay(&mut target, 11, &overlap)); // Same bytes again, after the target advanced.
         }
         tick(&mut target);
         tick(&mut reference);
         let actual = snapshot(&mut target);
         assert_eq!(actual, snapshot(&mut reference), "tick {}", actual.tick);
-        assert_eq!((actual.actor, actual.session), (cut.actor, cut.session));
+        assert_eq!((actual.actor, &actual.controller), (cut.actor, &cut.controller));
         assert_eq!(actual.tick, cut.tick + elapsed);
         assert_eq!(actual.applied, (4 + 2 * elapsed).min(16));
         let now = transform_from_proto(&actual.transform);
@@ -240,4 +206,76 @@ fn fixed_walker_replays_from_a_serialized_full_tick() {
         }
         previous = now;
     }
+}
+
+#[test]
+fn checkpoint_roles_keep_local_session_ownership_and_reject_conflicting_images() {
+    let mut source = region(1);
+    let mut destination = region(101);
+    for app in [&mut source, &mut destination] {
+        join(app);
+        send(app, 1, &[proto::Stroll { right: 1., ..Default::default() }; 6]);
+        tick(app);
+    }
+    let local = walker(&mut source);
+    let resident = walker(&mut destination);
+    let original = snapshot(&mut source);
+    let principal = original.controller.per_world_id.as_str();
+    let actor = original.actor;
+    let mut wrong = original.clone();
+    wrong.manifest[0] ^= 1;
+    assert!(wrong.install(destination.world_mut(), actor, principal, WalkerRole::Simulator).is_err());
+    wrong = original.clone();
+    wrong.namespace[0] ^= 1;
+    assert!(wrong.install(destination.world_mut(), actor, principal, WalkerRole::Simulator).is_err());
+    wrong = original.clone();
+    wrong.pending[0].forward = f32::NAN;
+    assert!(wrong.install(destination.world_mut(), actor, principal, WalkerRole::Simulator).is_err());
+    assert!(original.install(destination.world_mut(), actor, "other-player", WalkerRole::Simulator).is_err());
+    assert!(original.install(destination.world_mut(), actor + 1, principal, WalkerRole::Simulator).is_err());
+    wrong = original.clone();
+    wrong.actor = 600;
+    assert!(wrong.install(destination.world_mut(), 600, principal, WalkerRole::Simulator).is_err());
+    assert_eq!(walker(&mut destination), resident);
+    assert_eq!(original.install(source.world_mut(), actor, principal, WalkerRole::Proxy).unwrap(), local);
+    let imported = original.install(destination.world_mut(), actor, principal, WalkerRole::Simulator).unwrap();
+    assert_ne!(resident, imported);
+    assert_eq!(destination.world().get::<Owner>(resident).unwrap().0, SESSION);
+    assert!(destination.world().get::<Owner>(imported).is_none());
+    assert_eq!(source.world().get::<Owner>(local).unwrap().0, SESSION);
+
+    // Changing other fields on a bound controller must fail even with the same principal and actor.
+    wrong = original.clone();
+    wrong.controller.kind = components::ControllerKind::Agent.into();
+    assert!(wrong.install(source.world_mut(), actor, principal, WalkerRole::Simulator).is_err());
+    send(&mut source, 7, &[proto::Stroll::default(); 2]);
+    tick(&mut source);
+    tick(&mut destination);
+    let frozen = Snapshot::capture(source.world(), local, original.tick).unwrap();
+    assert_eq!(frozen, original);
+    let moved = Snapshot::capture(destination.world(), imported, original.tick + 1).unwrap();
+    assert_eq!(moved.applied, original.applied + 2);
+    assert_eq!(destination.world().resource::<WalkTick>().player_steps, 4);
+    assert_eq!(source.world().resource::<WalkTick>().player_steps, 0);
+    assert_eq!(moved.install(source.world_mut(), actor, principal, WalkerRole::Proxy).unwrap(), local);
+    assert_eq!(checkpoint::find_actor(source.world_mut(), actor).unwrap(), Some(local));
+    assert_eq!(Snapshot::capture(source.world(), local, moved.tick).unwrap(), moved);
+}
+
+#[test]
+fn full_tick_hooks_see_admission_then_both_consumed_steps() {
+    #[derive(Resource, Default)]
+    struct Trace(Vec<(bool, u64, usize)>);
+    fn record<const AFTER: bool>(players: Query<&Striding>, mut trace: ResMut<Trace>) {
+        let player = players.single().expect("admission is already visible before the first substep");
+        trace.0.push((AFTER, player.steps.applied, player.steps.pending_count()));
+    }
+    let mut app = region(1);
+    app.init_resource::<Trace>()
+        .add_systems(Update, record::<false>.in_set(checkpoint::BeforeWalk))
+        .add_systems(Update, record::<true>.in_set(checkpoint::AfterWalk));
+    join(&mut app);
+    send(&mut app, 1, &[proto::Stroll::default(); 4]);
+    tick(&mut app);
+    assert_eq!(app.world().resource::<Trace>().0, [(false, 0, 0), (true, 0, 0), (false, 0, 4), (true, 2, 2)]);
 }

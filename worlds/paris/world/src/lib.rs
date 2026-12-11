@@ -14,6 +14,7 @@
 //! [`Walkers`] tells it where each is.
 
 mod arrivals;
+pub mod checkpoint;
 mod fixed_walk;
 mod journal;
 pub mod tag;
@@ -234,7 +235,7 @@ fn stroll(
     ids: Res<Ids>,
     tick: Option<Res<Tick>>,
     mut intents: MessageReader<IntentReceived>,
-    mut walkers: Query<(&mut Striding, Option<&Replicated>)>,
+    mut walkers: Query<(&mut Striding, Option<&Replicated>), Without<checkpoint::WalkerProxy>>,
 ) {
     for intent in intents.read() {
         let Ok((mut striding, id)) = walkers.get_mut(intent.entity) else { continue };
@@ -273,7 +274,10 @@ fn step(
     time: Res<Time>,
     grid: Res<Grid>,
     ids: Res<Ids>,
-    mut walkers: Query<(&mut Striding, &mut Transform, &mut Volatile, Option<&Replicated>)>,
+    mut walkers: Query<
+        (&mut Striding, &mut Transform, &mut Volatile, Option<&Replicated>),
+        Without<checkpoint::WalkerProxy>,
+    >,
     mut fixed: Option<ResMut<WalkTick>>,
     tick: Option<Res<Tick>>,
 ) {

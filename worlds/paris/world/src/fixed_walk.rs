@@ -47,7 +47,9 @@ pub struct WalkTick {
 struct WalkSubstep;
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(WalkSubstep, (step, passers::advance).chain())
+    app.configure_sets(Update, checkpoint::BeforeWalk.after(arrivals::admit).before(advance).in_set(RegionSet::World))
+        .configure_sets(Update, checkpoint::AfterWalk.after(advance).before(tell).in_set(RegionSet::World))
+        .add_systems(WalkSubstep, (step, passers::advance).chain())
         .add_systems(Update, (stroll, arrivals::admit, advance, tell).chain().in_set(RegionSet::World));
 }
 

@@ -37,6 +37,28 @@ pub(crate) struct Authority {
 }
 
 impl Authority {
+    pub(crate) fn queued(&self) -> Vec<proto::Stroll> {
+        self.pending
+            .iter()
+            .map(|s| proto::Stroll { forward: s.forward, right: s.right, heading: s.heading, run: s.run })
+            .collect()
+    }
+
+    pub(crate) fn from_queue(applied: u64, inputs: &[proto::Stroll]) -> Option<Self> {
+        if inputs.len() > HISTORY || applied.checked_add(inputs.len() as u64).is_none() {
+            return None;
+        }
+        let pending = inputs
+            .iter()
+            .map(|input| {
+                // The authority has already normalized every value in a saved queue.
+                let command = stride(input)?;
+                (command.forward == input.forward && command.right == input.right).then_some(command)
+            })
+            .collect::<Option<_>>()?;
+        Some(Self { applied, pending, credit: 0. })
+    }
+
     pub(crate) fn pending_count(&self) -> usize {
         self.pending.len()
     }
