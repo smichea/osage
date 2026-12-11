@@ -34,7 +34,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def recipe(out):
+def recipe(out, *, small_deviation=False):
     colours = [[70, 200, 92, 255], [229, 63, 55, 255]]
     materials = [
         {
@@ -76,6 +76,10 @@ def recipe(out):
 
     def mesh(y, indices, material, colours):
         p = [(-2, y, -2), (-2, y, 2), (2, y, 2), (2, y, -2)]
+        if small_deviation and material == 0:
+            # The extra High triangle extends at most sqrt(2) * 0.05 m beyond
+            # Medium's long diagonal, so its 0.08 m bound also holds near the slab.
+            p[3] = (0.05, y, -0.05)
         channels = {}
         if colours:
             ch = COOK["Channel"]
@@ -112,7 +116,7 @@ def recipe(out):
                 "osage": {
                     "id": "slab",
                     "visualLods": [
-                        {"level": "medium", "mesh": 1, "maxDeviationM": 3.0}
+                        {"level": "medium", "mesh": 1, "maxDeviationM": 0.08 if small_deviation else 3.0}
                     ],
                     "collision": [{"id": "landing", "mesh": 2, "material": "stone"}],
                     "acoustic": [
