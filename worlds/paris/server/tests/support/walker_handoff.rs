@@ -227,13 +227,15 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
     assert_eq!(site.run("commit-walker", &[&first.to_string()]), "2");
     let overlap = [stop, stop, right, right, turn, turn];
     tokio::join!(a.steps(actor, 11, &overlap), reference.steps(actor, 13, &overlap[2..]));
+    let stopped = [stop; 4];
+    let rightward = [right; 4];
     for expected in [10, 12, 14, 16, 18, 20] {
         if expected == 12 {
             // A local player on B shares the traveller's numeric session ID, but cannot move the imported actor.
-            tokio::join!(a.steps(actor, 11, &overlap), b.steps(actor, 17, &[stop; 4]));
+            tokio::join!(a.steps(actor, 11, &overlap), b.steps(actor, 17, &stopped));
         }
         if expected == 16 {
-            tokio::join!(a.steps(actor, 17, &[right; 4]), reference.steps(actor, 17, &[right; 4]));
+            tokio::join!(a.steps(actor, 17, &rightward), reference.steps(actor, 17, &rightward));
         }
         #[cfg(target_os = "linux")]
         if expected == 10 {
@@ -255,7 +257,7 @@ async fn a_live_walker_crosses_at_one_world_tick_on_the_same_sdk_socket() {
             // The control has spent two physical steps; A has submitted the work but cannot confirm it.
             assert_eq!(reference.pose(actor).0.applied, 10);
             assert_ne!(site.status()["confirmed_tick"].as_u64(), Some(site.tick));
-            let premature = timeout(Duration::from_millis(100), async {
+            let premature = timeout(Duration::from_millis(2250), async {
                 loop {
                     let packet = a.session.next_message().await.unwrap().unwrap();
                     a.world.apply(&packet);
