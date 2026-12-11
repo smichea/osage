@@ -75,6 +75,21 @@ impl Outbox {
         }
     }
 
+    pub(crate) fn report(&self, session: u64) {
+        if let Self::Scoped(shared, _) = self {
+            let q = shared.state.lock().expect("peer outbox");
+            tracing::debug!(
+                session,
+                peak_bytes = q.peak,
+                oldest_ms = q.max_age_ms,
+                coalesced = q.coalesced,
+                purged = q.purged,
+                dropped = q.dropped,
+                "scoped outbox at leave"
+            );
+        }
+    }
+
     pub(crate) async fn overloaded(&self) {
         match self {
             Self::Public(_) => std::future::pending().await,

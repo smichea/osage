@@ -43,6 +43,16 @@ def route_point(nodes, distance):
     raise ValueError(f"The measured walk does not reach {distance} m")
 
 
+def quay_patrols(nodes):
+    patrols = []
+    for j in range(COUNT):
+        k = (j * 7 + SEED) % COUNT
+        offset = (k // 2) * 0.65
+        ends = [route_point(nodes, s + offset) for s in (35., 66.)]
+        patrols.append(dict(ends=ends[::-1] if k % 2 else ends, collision_radius_m=RADIUS))
+    return patrols
+
+
 def triangles(contact, supports):
     result = []
     for shape in contact["shapes"]:
@@ -178,7 +188,7 @@ def measure(path, executable, altimetry):
     # The control uses a mapped portion of the existing walk on the bridge deck.
     a, b = route["route"][0]["xz"], route["route"][2]["xz"]
     mid = lerp(a, b, 0.5)
-    pos, neg, bend = [], [], []
+    pos, neg = [], []
     for j in range(COUNT):
         k = (j * 7 + SEED) % COUNT
         t = 0.07 + (k // 2) * 0.024
@@ -187,9 +197,6 @@ def measure(path, executable, altimetry):
         start = lerp(a, b, t)
         pos.append(dict(ends=[start, lerp(a, b, 1 - t)], collision_radius_m=RADIUS))
         neg.append(dict(ends=[start, branches[BOULEVARD]], collision_radius_m=RADIUS))
-        offset = (k // 2) * 0.65
-        ends = [route_point(route["route"], s + offset) for s in (35., 66.)]
-        bend.append(dict(ends=ends[::-1] if k % 2 else ends, collision_radius_m=RADIUS))
 
     def simulate(patrols, gate, forward):
         grid = dict(header, patrols=patrols)
@@ -204,7 +211,7 @@ def measure(path, executable, altimetry):
     other_xz = project(other_node, manifest_frame)
     bridge = simulate(pos, mid, [b[i] - a[i] for i in (0, 1)])
     start, end = (route_point(route["route"], s) for s in (59.5, 60.5))
-    quay = simulate(bend, route_point(route["route"], 60.), [b - a for a, b in zip(start, end, strict=True)])
+    quay = simulate(quay_patrols(route["route"]), route_point(route["route"], 60.), [b - a for a, b in zip(start, end, strict=True)])
     for name, control in (("bridge", bridge), ("quay bend", quay)):
         if control["crossed"] != COUNT:
             raise ValueError(f"Known {name} control crossed by {control['crossed']} of {COUNT} walkers")
