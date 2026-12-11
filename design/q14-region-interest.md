@@ -90,3 +90,30 @@ The local WS and S5/WT trials exceeded the 25 ms tick target at p99. The trials 
 
 
 A separate local WT spatial trial instrumented the pre-budget code with the identical cadence counter. Both players received 29.69 then 29.85 accepted transforms per visible passer-second. The 16,000 B/s scheduler yielded 7.49 then 7.28 on this cell. The historical trial ran after all four 16,000 B/s cells, used executable SHA-256 `7308671b598e2bd15323dd54f520da3626251a70e128d352f5b3abd6dc853135`, and produced receipt SHA-256 `213a4c5f1fba467eba5aa45a4f71a2236d2ae18ad138602d28ed341b7eb3684f`.
+
+## Remote pedestrians in the 32-session corridor
+
+Two independent S5 captures per transport ran the populated ground bundle with 31 players and one unanchored observer. The capture records accepted passer updates and reliable entries and exits at the first ordinary player. It also records replicated root positions at the end of each authoritative tick on the same host. One series used a local release probe relinked against the Cargo libraries. The repeat used the ordinary Cargo release build. The observed player received 3.22–3.38 updates per visible passer per second across the eight 20-second phases.
+
+The native replay applies the captured messages at the next display frame and samples the same position buffer used by the Paris client. For a given presentation time the reference interpolates between the surrounding region ticks. A frozen frame moves the displayed root by less than 0.01 mm while the reference speed at that time exceeds 0.2 m/s. Measurements pool actor-frames while visible. The replay measures the distance to authority at the chosen presentation time and at the current frame time. Added presentation delay can bring the first error down and the second up.
+
+The repeat capture gave the following results at 60 display Hz. Each pair shows the fixed 100 ms buffer followed by the adaptive buffer. The previous and new paths extrapolate position for at most 100 ms and 0.5 m and hold the latest heading. A confirmed stop provides zero velocity; a silent stop can leave a bounded offset until the next update. Leaving visibility discards the interval history.
+
+| Transport and phase | Moving actor-frames frozen | p95 error at presentation | p95 distance from current authority |
+|---|---:|---:|---:|
+| WebSocket, plateau | 45.8% / 1.3% | 21.2 / 4.4 cm | 39.7 / 50.0 cm |
+| WebSocket, movement | 46.8% / 0.1% | 22.1 / 4.2 cm | 40.5 / 50.1 cm |
+| WebTransport, plateau | 33.3% / 2.6% | 15.5 / 5.5 cm | 33.5 / 49.7 cm |
+| WebTransport, movement | 33.5% / 0.8% | 14.9 / 4.3 cm | 33.1 / 49.5 cm |
+
+At 24 Hz in that capture, frozen-frame fractions ranged from 23.9–37.9% with the fixed delay and 0.0–2.2% with adaptation. Across both capture series, at 24 and 60 Hz every phase passed the replay gate. When the previous buffer freezes over 10% of moving frames, this gate requires at least a twofold reduction in freezes and equal or better p95 error at presentation. This measures root movement for one player's view. The display frames are simulated, so native GPU cadence and foot motion under these load conditions remain unmeasured.
+
+To produce the per-cell trace, use the populated-corridor command above with the following options, then replay one of the emitted files. A replay with a different display rate uses the same captured traffic. [Pose recorder](../worlds/paris/server/examples/support/passer_poses.rs) · [Native buffer](../worlds/paris/native/src/remote_motion.rs) · [Replay and error calculation](../worlds/paris/native/src/remote_motion/replay.rs)
+
+```sh
+OSAGE_PASSER_TRACE=1 python3 worlds/ville-paris/check-replication.py "$manifest" "$junction" \
+    target/release/examples/corridor_replication bench/out/passer-32 \
+    --policy spatial --profile s5 --transport both --players 31 --seconds 20
+OSAGE_PASSER_HZ=60 OSAGE_PASSER_REPLAY=bench/out/passer-32/s5-wt-spatial.poses.json \
+    cargo test -p osage-paris-native --bin paris corridor_pose_replay -- --ignored --nocapture
+```
