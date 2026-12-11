@@ -19,11 +19,11 @@ use std::{
 };
 use tokio::time::timeout;
 
+#[allow(dead_code, reason = "the contact oracle only uses the production bundle loader's verified walk grid")]
 #[path = "../../src/visit.rs"]
 mod mapped;
 
 struct ContactTrial {
-    site: Trial,
     a_process: Region,
     b_process: Region,
     r_process: Region,
@@ -36,6 +36,8 @@ struct ContactTrial {
     reference_actors: [u64; 2],
     reference_journal: PathBuf,
     sequence: u64,
+    // The processes release their journals before their temporary directory is removed.
+    site: Trial,
 }
 
 fn launch(site: &Trial, region: &str, journal: &Path, ledger: &Path) -> (Region, SocketAddr) {
@@ -200,6 +202,7 @@ async fn episode(lateral: f32) {
     let mut feet = c.reference_feet();
     let mut inside = false;
     let mut expected = Vec::new();
+    let mut histories: [Vec<proto::ContactEvent>; 2] = Default::default();
     let first = c.site.tick + 1;
     c.register();
     c.approach().await;
@@ -223,7 +226,14 @@ async fn episode(lateral: f32) {
         let control = projection(&c.ra);
         assert_eq!(split, projection(&c.b), "two regional sockets at {}", c.site.tick);
         assert_eq!(control, projection(&c.rb));
-        for (image, ids, solver) in [(&split, c.actors, "A"), (&control, c.reference_actors, "R")] {
+        for ((image, ids, solver), history) in
+            [(&split, c.actors, "A"), (&control, c.reference_actors, "R")].into_iter().zip(&mut histories)
+        {
+            assert!(image.events.starts_with(history), "changed the ID or content of an existing {solver} receipt");
+            history.clone_from(&image.events);
+            if inside {
+                assert_eq!(image.episode_id, image.events[0].episode_id);
+            }
             assert_eq!(image.actors, ids);
             assert_eq!((image.through_tick, image.through_substep), (c.site.tick, 2));
             assert_eq!(image.phase, "resolved");
