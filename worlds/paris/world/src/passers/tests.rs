@@ -16,7 +16,14 @@ fn app(grid: Walk) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / f64::from(TICK_HZ))));
-    let module = ParisWorld { walk: Arc::new(grid), walkers: Walkers::default(), light_port: 0, horizon: 2. };
+    let module = ParisWorld {
+        door: None,
+        walk: Arc::new(grid),
+        walkers: Walkers::default(),
+        light_port: 0,
+        manifest_sha256: None,
+        horizon: 2.,
+    };
     app.insert_resource(Schema::new(&module))
         .init_resource::<EntityIds>()
         .add_message::<IntentReceived>()

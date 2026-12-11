@@ -43,6 +43,11 @@ pub fn server_time_us() -> u64 {
 
 /// A world's rules: a Bevy plugin plus the component types it adds.
 pub trait WorldModule: Plugin {
+    /// Reliable actions handled by this world. Unknown names are rejected by the region.
+    fn actions(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Component types the world adds to the core ones; their ids follow the
     /// core ids, in this order.
     fn component_types(&self) -> Vec<TypeSpec> {
@@ -140,6 +145,24 @@ pub struct Joined {
     pub role: Role,
     /// Its `osage.controller/1`: kind and per-world identifier.
     pub controller: components::Controller,
+}
+
+/// A registered world action from a session authenticated by the gateway.
+#[derive(Message)]
+pub struct WorldAction {
+    pub session: u64,
+    pub kind: SessionKind,
+    pub role: Role,
+    pub principal: String,
+    pub persistent_identity: bool,
+    pub request: osage_proto::v0::ActionRequest,
+}
+
+/// A world's reply, routed to the originating session after the world tick.
+#[derive(Message)]
+pub struct WorldActionReply {
+    pub session: u64,
+    pub result: osage_proto::v0::ActionResult,
 }
 
 /// A session left; the entities it owned are gone.

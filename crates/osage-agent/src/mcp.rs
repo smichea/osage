@@ -13,7 +13,7 @@ use crate::Agent;
 /// MCP protocol revisions this server speaks, newest first.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
-pub async fn serve_stdio(agent: Agent) -> Result<()> {
+pub async fn serve_stdio(mut agent: Agent) -> Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
     while let Some(line) = lines.next_line().await? {
@@ -21,7 +21,15 @@ pub async fn serve_stdio(agent: Agent) -> Result<()> {
             continue;
         }
         let response = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => handle(&agent, &request).await,
+            Ok(request) => {
+                let is_read = request["method"] == "tools/call"
+                    && matches!(request["params"]["name"].as_str(), Some("observe" | "world_info"));
+                if is_read && let Err(error) = agent.reconnect_for_observation().await {
+                    request.get("id").map(|id| failure(id.clone(), -32000, &format!("world disconnected: {error}")))
+                } else {
+                    handle(&agent, &request).await
+                }
+            }
             Err(error) => Some(failure(Value::Null, -32700, &format!("parse error: {error}"))),
         };
         if let Some(response) = response {

@@ -68,3 +68,63 @@ async fn an_agent_observes_the_world_and_walks_through_mcp() {
     let unknown = call(&agent, 6, "tools/call", json!({ "name": "fly", "arguments": {} })).await;
     assert_eq!(unknown["isError"], true);
 }
+
+#[tokio::test]
+async fn an_observer_discards_a_disconnected_replica_and_joins_again() {
+    use tokio::{io::copy_bidirectional, net::TcpStream, sync::oneshot, task::JoinSet};
+
+    let world = start_world();
+    let credential =
+        TestIssuer::insecure_dev().issue("osage-demo", "visitor", Level::A2, Duration::from_secs(600)).unwrap();
+    let delegation = request_delegation(&world, &credential).await.unwrap();
+    let upstream = world.strip_prefix("ws://").unwrap().to_owned();
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", proxy.local_addr().unwrap());
+    let (cut, mut cut_link) = oneshot::channel();
+    tokio::spawn(async move {
+        let mut links = JoinSet::new();
+        let mut interrupted = false;
+        loop {
+            tokio::select! {
+                _ = &mut cut_link, if !interrupted => {
+                    interrupted = true;
+                    links.abort_all();
+                }
+                Ok((mut client, _)) = proxy.accept() => {
+                    let upstream = upstream.clone();
+                    links.spawn(async move {
+                        let mut server = TcpStream::connect(upstream).await.unwrap();
+                        let _ = copy_bidirectional(&mut client, &mut server).await;
+                    });
+                }
+                Some(_) = links.join_next() => {}
+            }
+        }
+    });
+    let mut agent = Agent::join(&url, &delegation).await.unwrap();
+    async fn populated(agent: &Agent) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let sample = agent.observe().await;
+                if sample["connected"] == true && !sample["entities"].as_array().unwrap().is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    populated(&agent).await;
+    cut.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while agent.observe().await["connected"] == true {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(agent.observe().await["entities"], json!([]));
+    agent.reconnect_for_observation().await.unwrap();
+    populated(&agent).await;
+}

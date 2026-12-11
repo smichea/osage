@@ -49,6 +49,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev nasm
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p osage-paris-server --test door --test arrivals
+      - run: cargo check --locked -p osage-ville-paris --all-targets
       - run: cargo clippy -p osage-client -p osage-render -p osage-kart-native --all-targets -- -D warnings
       # The live sound engine as a Bevy audio source.
       - run: cargo clippy -p osage-sound --features bevy --all-targets -- -D warnings
@@ -78,3 +80,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: python3 -m unittest discover -s worlds/ville-paris -p test_visit_bundle.py
+      - run: |
+          node_modules/.bin/buf build worlds/paris/world/proto --as-file-descriptor-set -o "$RUNNER_TEMP/paris.protoset"
+          node worlds/ville-paris/visit/route/check-shared.mjs "$RUNNER_TEMP/paris.protoset"

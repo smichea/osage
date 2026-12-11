@@ -14,6 +14,7 @@
 //! [`Walkers`] tells it where each is.
 
 mod arrivals;
+pub mod door;
 mod passers;
 pub mod tiles;
 pub mod walk;
@@ -43,6 +44,7 @@ pub const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paris_d
 pub mod types {
     pub const STROLL: &str = "paris.stroll/1";
     pub const WALKER: &str = "paris.walker/1";
+    pub const DOOR: &str = "paris.door/1";
     pub const WORLD: &str = "paris.world/1";
 }
 
@@ -65,12 +67,16 @@ pub struct Walkers(pub Arc<Mutex<HashMap<u64, Seen>>>);
 
 /// The Paris world on a walk grid.
 pub struct ParisWorld {
+    /// Persistent interaction state for the optional shared visit.
+    pub door: Option<door::DoorStore>,
     pub walk: Arc<walk::Walk>,
     pub walkers: Walkers,
     /// The port of the server of light beside the world, announced to
     /// clients (0: none), and how far ahead it sends, seconds.
     pub light_port: u16,
     pub horizon: f32,
+    /// Exact manifest bytes of the selected mapped visit.
+    pub manifest_sha256: Option<[u8; 32]>,
 }
 
 #[derive(Resource)]
@@ -88,6 +94,7 @@ struct Ids {
 struct Light {
     port: u16,
     horizon: f32,
+    manifest_sha256: Option<[u8; 32]>,
 }
 
 /// A walker's latest stride, and when it came.
@@ -101,9 +108,16 @@ struct Striding {
 
 impl Plugin for ParisWorld {
     fn build(&self, app: &mut App) {
+        if let Some(door) = &self.door {
+            door.install(app);
+        }
         app.insert_resource(Grid(self.walk.clone()))
             .insert_resource(self.walkers.clone())
-            .insert_resource(Light { port: self.light_port, horizon: self.horizon })
+            .insert_resource(Light {
+                port: self.light_port,
+                horizon: self.horizon,
+                manifest_sha256: self.manifest_sha256,
+            })
             .add_systems(Startup, (ids, passers::spawn).chain())
             .add_systems(
                 Update,
@@ -113,8 +127,12 @@ impl Plugin for ParisWorld {
 }
 
 impl WorldModule for ParisWorld {
+    fn actions(&self) -> &'static [&'static str] {
+        if self.door.is_some() { &[door::SET] } else { &[] }
+    }
+
     fn component_types(&self) -> Vec<TypeSpec> {
-        vec![
+        let mut types = vec![
             TypeSpec {
                 name: types::STROLL.to_owned(),
                 message_type: "paris.v1.Stroll".to_owned(),
@@ -140,7 +158,18 @@ impl WorldModule for ParisWorld {
                               how far ahead it sends."
                     .to_owned(),
             },
-        ]
+        ];
+        if self.door.is_some() {
+            types.push(TypeSpec {
+                name: types::DOOR.to_owned(),
+                message_type: "paris.v1.DoorState".to_owned(),
+                volatile: false,
+                description:
+                    "Shared visit door. paris.door.set/1 accepts paris.v1.DoorSet and returns paris.v1.DoorState."
+                        .into(),
+            });
+        }
+        types
     }
 
     fn descriptors(&self) -> Vec<u8> {
@@ -156,7 +185,11 @@ fn ids(mut commands: Commands, schema: Res<Schema>, mut entity_ids: ResMut<Entit
         content_ref: id(core::CONTENT_REF),
         controller: id(core::CONTROLLER),
     });
-    let world = proto::World { light_port: u32::from(light.port), horizon: light.horizon };
+    let world = proto::World {
+        light_port: u32::from(light.port),
+        horizon: light.horizon,
+        manifest_sha256: light.manifest_sha256.as_slice().as_flattened().to_vec(),
+    };
     commands.spawn((entity_ids.next_id(), Transform::default(), Discrete::default().with(id(types::WORLD), &world)));
 }
 

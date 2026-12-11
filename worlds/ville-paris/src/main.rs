@@ -13,6 +13,7 @@ mod replay;
 mod scene;
 mod texture;
 mod view;
+mod visit;
 
 use anyhow::{Context, Result, ensure};
 use impact::{Listening, Playback};
@@ -32,11 +33,18 @@ const HELP: &str =
 --time-physics-from warms up to TICK, then times the remaining rigid physics steps.
 The window defaults to Rapier and an articulated human. --bench alone runs the point control.
 Levels: high, medium, low, veryLow.
+Shared visit: --visit-world GATEWAY (native viewer), --visit-watch GATEWAY (JSON lines), --visit-state HTTP_BASE [open|close] (HTTP fixture).
 Window controls: 1/2/3 select a drop, R restarts, Space pauses or resumes, Escape exits.";
 
 fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some("--walk-bridge") => return pedestrian::cli(env::args().skip(2)),
+        Some("--visit-world" | "--visit-watch") => {
+            let args: Vec<_> = env::args().collect();
+            ensure!(args.len() == 3, "supply the gateway URL");
+            return visit::start(&args[2], args[1] == "--visit-watch");
+        }
+        Some("--visit-state") => return visit::state_cli(env::args().skip(2)),
         Some("--paging") => return paging::cli(env::args().skip(2)),
         Some("--room-audio") => return impact::room_audio::cli(env::args().skip(2)),
         _ => {}

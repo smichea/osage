@@ -90,3 +90,60 @@ python worlds/ville-paris/serve-visit.py --port 18987 --route-dir "$levels"
 On the same 11 held-out roof windows the median absolute error was 3.08 m for the original extrusion, 2.53 m for the shifted flat roof, and 0.06 m for the stepped model. The stepped model now scores 0.06 m median, 0.49 m mean and 3.55 m maximum absolute error, eight of 11 centre heights within 0.50 m of their window's LiDAR median. The initial misplaced terrace edge at local (153, 105) — model 43.51 m against a 56.15 m reference — was corrected by bounding the terrace with the convex hull of its measured support. The two residuals left under the stepped model — local (159, 111), 55.99 m against a 44.18 m reference (+11.81 m), and local (177, 117), 59.24 m against a 56.72 m reference (+2.52 m) — are resolved by giving each reserved window's centre sub-cell the median of its four corner sub-cell levels, rounded to the nearest standard level: (159, 111) now reads 43.51 m (−0.67 m) and (177, 117) reads 55.99 m (−0.73 m). One window moved the other way under the same rule: (147, 111) went from +0.07 m to −3.55 m against a 63.96 m reference. The two covered-road checks retain their +0.003 m residuals. The 93.46 m browser walk has support throughout and identical trajectories with and without delayed visual delivery. [Held-out measurements](route/check_levels.py) · [Visual evidence and source provenance](route/roof_ortho.py)
 
 In the native capsule trial on the stepped scene, eight of 11 roof drops settled within 10 cm horizontally of their release coordinates. Two settled after lateral movement of 33 cm and 45 cm. One was still moving after 5 s and drifted 75 cm. The ground-level walk and a drop into an arbitrary roof edge therefore have separate acceptance outcomes. [Native release and settlement probe](route/check_roof_landing.py)
+
+
+## Shared ground visit bundle
+
+From the repository root, select a cooked route directory with `route.glb` and `route-path.json`. Generate the contact export after every change of geometry. The bundler checks that the visual, path and contact describe one revision.
+
+```sh
+python3 worlds/ville-paris/visit/route/pack_contact.py "$route_dir"
+manifest=$(python3 worlds/ville-paris/visit_bundle.py "$route_dir" bench/out/visit-bundle)
+python3 worlds/ville-paris/serve-visit.py --content-dir bench/out/visit-bundle --route-dir "$route_dir"
+# In a second shell, set manifest to the path printed by visit_bundle.py.
+cargo run -p osage-paris-server -- --visit-manifest "$manifest" --content-url http://127.0.0.1:8765/ \
+    --visit-door-store bench/out/visit-state/grenelle.json --trust-dev-issuer
+```
+
+The manifest binds six immutable files, covering the visual, route, contact, authored door and the simulation grid header and heights. The server grid samples the declared road and quay supports at 25 cm cell centres inside the route bounds. Vertically stacked railway geometry remains in the visual and full contact file. The door is placed on a supported cell between 0.5 and 2 m from the last route point. Its hinge and camera coordinates are in mapped scene metres. This placement is authored for the shared interaction. The static host serves immutable paths under `manifests/` and `objects/`; the gateway announces its HTTP root. Re-running the cooker with identical inputs yields the same digest.
+
+## Join the shared ground route
+
+From the repository root, build the browser SDK with `npm run build -w @osage/sdk`. Start the content server after the build so it can serve the SDK modules alongside Three.js. With a cooked route under `bench/out/grenelle-route`, prepare a local pilot:
+
+```sh
+python3 worlds/ville-paris/visit_bundle.py bench/out/grenelle-route bench/out/visit-content
+python3 worlds/ville-paris/serve-visit.py --port 8765 --content-dir bench/out/visit-content
+```
+
+In a second terminal start `paris-server` with `--visit-manifest` pointing to the generated JSON file under `bench/out/visit-content/manifests`, `--content-url http://127.0.0.1:8765/` and `--visit-door-store bench/out/visit-state/door.json`. For local development credentials, also pass `--trust-dev-issuer`.
+
+Open `http://127.0.0.1:8765/route.html?world=ws://127.0.0.1:7878`. Join with an empty credential to observe or enter a player credential for the `osage-paris` world with level A1 or higher to operate the door. The route reads its manifest digest from the replicated world and verifies each file before using it. The window shows the current door revision and the connection transport. After a disconnect during a change, wait for the new snapshot and select *Vérifier la dernière action* to recover the original result. Append `&transport=websocket` or `&transport=webtransport` to exercise a particular transport. Opening `/route.html` directly runs the local route control.
+
+
+The native observer starts with `cargo run -p osage-ville-paris -- --visit-world ws://127.0.0.1:7878`. Use the up and down arrows to follow the verified ground route and F to frame the door. The camera follows the cooked profile. It loads the district and the door model by the world-announced content digest and renders the replicated state. Use `--visit-watch` in place of `--visit-world` to print the same verified scene digest, entity, revision and transport as JSON lines. An offline line invalidates the previous state. Both modes start a new session after a disconnect.
+
+The MCP observer joins with a Paris delegation. For the local development issuer, generate a credential with world argument `osage-paris` and request its delegation from the same gateway. After a disconnect, the next MCP observation rejoins with the original delegation and reads a fresh replica. An unexpired delegation and a server that still trusts its issuer are required.
+
+### Coordinate evidence
+
+Run the two readers against the same bundle. The JavaScript reader checks the manifest and visual hashes, loads the scene with Three.js and compares two vertices of building BATIMENT0000000316902557 with the block's recorded longitude and latitude. The Rust reader uses the native glTF library against the visual named by that manifest. Both check the three local axes against the east/north/up rotation. They check active scene nodes and include local height. The first point sits on the display ground and the second is at the building's 11.7 m extrusion height.
+
+```sh
+node worlds/ville-paris/visit/route/check-frame.mjs "$manifest"
+OSAGE_VISIT_GLB=$(python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(p.parent.parent/json.loads(p.read_bytes())["files"]["visual"]["path"])' "$manifest") \
+  cargo test -p osage-ville-paris --test visit_frame -- --ignored --nocapture
+```
+
+The original and stepped-roof route bundles gave vertex errors of 0.000008689 m and 0.000004014 m in both readers. Those figures measure transfer through the cooker and f32 vertex stream. The independently measured road and roof elevations retain their own error figures. The numerical local-to-ENU rotation uses the cooker's east, up and south axes. An ellipsoidal height for publication needs a traceable vertical transformation.
+
+With `OSAGE_VISIT_CREDENTIAL` and `OSAGE_DELEGATION` from the local world, run `python3 worlds/ville-paris/check-shared-clients.py CDP_BASE VISIT_BASE GATEWAY --binary-dir target/debug` to compare the browser receipt, native observer and delegated MCP observer across both transports. Run on a disposable door store. The check changes the door twice.
+
+On Linux with Chromium, iproute2 (netem with seeded loss), nftables and unprivileged user/network namespaces, the S5 oracle runs all traffic on a private loopback. Supply the local binary directory and the content-addressed manifest from the bundle build.
+
+```sh
+python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --output bench/out/s5
+python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --content-only --output bench/out/s5-content
+```
+
+The first command records cold and warm visits over both transports with a two-second service interruption. The content-only trial delays the first collision response and alters a byte in a separate run. A passing delay trial starts the walk after validation. A corrupted response leaves the walk disabled. QUIC packet loss applies to UDP carrying datagrams and streams. This route covers the ground visit portion of the S5 programme.

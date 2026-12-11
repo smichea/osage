@@ -21,6 +21,10 @@ sound = ["dep:rodio"]
 
 [dependencies]
 anyhow.workspace = true
+osage-sdk.workspace = true
+osage-world-paris.workspace = true
+tokio.workspace = true
+crossbeam-channel.workspace = true
 base64 = "0.22.1"
 basis-universal = "0.3.1"
 bevy = { workspace = true, features = ["3d", "ui", "hdr"] }

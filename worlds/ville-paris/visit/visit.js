@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+import {installDoor} from './door-mesh.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -113,21 +114,6 @@ function instanceDistrict(root) {
   }
 }
 
-function installDoor(spec) {
-  const frame = new THREE.Group();
-  frame.position.fromArray(spec.hinge);
-  scene.add(frame);
-  doorLeaf = new THREE.Group();
-  frame.add(doorLeaf);
-  for (const part of spec.parts) {
-    const [red, green, blue] = part.rgb;
-    const color = new THREE.Color().setRGB(red / 255, green / 255, blue / 255, THREE.SRGBColorSpace);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...part.size), new THREE.MeshStandardMaterial({color}));
-    mesh.position.fromArray(part.center);
-    (part.leaf ? doorLeaf : frame).add(mesh);
-  }
-}
-
 function showState(state) {
   if (state.id !== doorSpec.id || typeof state.open !== 'boolean' || !Number.isSafeInteger(state.revision)) {
     throw new Error('État de porte invalide');
@@ -228,7 +214,7 @@ async function start() {
   chapters[3].walk.eye = [spec.eye[0], 5.92, spec.eye[2]];
   chapters[3].walk.target = [spec.target[0], 5.92, spec.target[2]];
   instanceDistrict(model.scene);
-  installDoor(spec);
+  doorLeaf = installDoor(scene, spec);
   function resize() {
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
     camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);

@@ -1,0 +1,63 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Bir-Hakeim shared visit — agent study and development plan
+
+Planning proposal, 11 December 2026. Reference commit 3601393 on local main. At inspection, main was merging 3d124b0 (crowd contacts), with unresolved entries in design/decisions.md and knowledge/log.md. Record the integrated revision before comparing measurements. Work from a named clean revision in separate worktrees. Leave the existing merge to its owner.
+
+## What the team can build on
+
+| Area | Evidence and consequence |
+|---|---|
+| Engine and controls | The Rust server, world-module interface and SDK, TypeScript SDK, three.js clients, agent delegation and device bridge already exist. Kart provides deterministic physics and a frame bench. Bistro provides a lighting control. Give the mapped Bir-Hakeim route its own scene ID and receipt. [Workspace](../Cargo.toml) · [Kart bench](../bench/README.md) · [Delivery order](11-roadmap-review.md) |
+| Geography and contact | The route study reports 93.46 m, 3,399 supported steps and the same trajectory with the detailed visual delayed until 79.53 m. D-249 supersedes the earlier roof figures. Median absolute error is 0.06 m, maximum 3.55 m, and 8 of 11 window centres are within 0.50 m. The maintainer owns Gate 2. The ground route can support development while the reviewer considers the roof. [Route study](11-roadmap-review.md) · [Decision history](decisions.md) |
+| Interaction | The browser prototype at / polls the Python HTTP service, which owns and persists the door revision. The native HTTP module exists in source but its binary does not wire it in. The ground route at /route.html also needs the door. The gateway now announces the configured URL and Paris origin. Orientation and the identity of the content manifest remain open in D-250. The HTTP fixture and gateway test exercise different contracts. [Service](../worlds/ville-paris/serve-visit.py) · [Native client](../worlds/ville-paris/src/visit.rs) · [Browser](../worlds/ville-paris/visit/visit.js) · [Gateway test](../crates/osage-server/tests/end_to_end.rs) |
+| Verification and handoff | Local checks on the inspected working tree passed concurrent HTTP retries, invalid input, restart and reconnect, and found zero issues across 122 knowledge cards. The PR workflow lists selected crates and client tests. The shared-visit scenario needs its own end-to-end check. Two inputs cited by the earlier review, design/10-road-to-the-bar.md and research/13-aholo3d.md, are absent from this checkout. Confirm their provenance before using their estimates. [HTTP check](../worlds/ville-paris/check-visit.py) · [CI jobs](../.github/workflows/ci.yml) |
+
+## First iteration
+
+Deliver one repeatable visit. A person opens grenelle-door from one client. A second client and a delegated read-only observer see the same object ID, revision and state. Reconnecting during the operation converges to the committed result. Use the existing door fixture and the cooked ground route. Record which scene and content revision each client actually loaded.
+
+| Owner | Study first | Development deliverable and acceptance |
+|---|---|---|
+| A — evidence and integration | Inventory the tracked inputs and locally cooked files. Identify regeneration steps and missing sources. Replay the route on a named machine. Assemble Gate 1 images, Gate 2 per-window residuals and Gate 3 support traces for the maintainer. | Own scenario runner and CI selection. Produce one receipt per revision with content hashes, client versions, cache condition, network profile, join time, transferred bytes and contact trace. A second worktree can reproduce the HTTP control and the shared event. |
+| B — content and coordinates | Trace the exported block origin and axes through the Paris server, Welcome and both SDKs. Establish the vertical datum and define the quaternion convention against known local points. Identify which manifest names the geometry and contact files. | Own the content descriptor, fixture and compatibility test. Both SDKs resolve the same manifest and place the same landmarks. Test a changed digest, an absent optional field and a basic v0 join. Record actual position errors. [Descriptor](../spec/proto/osage/v0/protocol.proto) · [Export](../worlds/ville-paris/visit/export-block.md) |
+| C — authoritative interaction | Follow the existing HTTP fixture, Paris world and reliable request/result path. Write down the actor, sequence, state revision, permission and reconnect semantics for this one object. | Own the world action, persistence and server tests. Duplicate delivery, including a retry after commit and before reply, produces one transition. A read-only observer sees the outcome. Two clients rejoining see the same authoritative revision. [Q15](07-city-scale-quality.md#q15--one-authoritative-answer-to-a-shared-interaction) |
+| D — native, web and headless clients | Trace the ordinary launch path of each viewer. Identify where it acquires content, subscribes to state and discards stale replies. Capture a baseline using the existing HTTP fixture. | Own client integration. On the shared route, show pending and confirmed state, start either viewer first, reconnect each, and compare their logs with the observer. Exercise WebTransport and WebSocket fallback. Keep the delayed-visual contact control. [Visit UI](../worlds/ville-paris/visit/visit.js) · [Route oracle](../worlds/ville-paris/visit/route/check-walk.mjs) |
+
+**Order and dependencies.** Start all four studies together. A publishes the baseline and missing-input list. B and C agree a short example of the descriptor, stable door ID and action/result with D. B owns changes to the shared descriptor and SDK representation, C owns world-action semantics. D can implement against that example while the two providers finish. Integrate the descriptor first, then one successful action, then retry and reconnect. A runs the same scenario under S5 with the prescribed seed, 20 Mbit/s, 80 ms RTT, jitter and loss, recording the two-second disconnect separately. Compare cold and warm joins on the same revision. Each handoff includes a command, its result and any missing fixture. [S5 and qualification programme](07-city-scale-quality.md)
+
+**Review and next decision.** The maintainer records the Gate 2 disposition separately from acceptance of the shared visit. The first iteration proves one interaction across clients. Full spatial interest and prediction (Q14), the complete Q15 sporting scenario and two-region handoff (Q16) each retain their own acceptance tests. After the visit, measure one populated junction and the cost of rebuilding a block after a door change. Use those receipts to size the next rendering, simulation, audio and city-production assignments. Keep the existing gaze, Kart lighting and pedestrian work on their own review paths. Re-estimate effort after reproducing the route from a clean checkout and measuring the first cross-client join.
+
+**Review scope.** This is a repository and contract review. The full Rust and npm suites, dependency audit, GPU benchmarks and impaired-network client runs were outside the checks executed here. Report their results on the integration revision when implementing the corresponding changes.
+
+## Future study
+
+Review [zhoujingyu.com](https://zhoujingyu.com/) for work relevant to Osage.
+
+## First study results, 11 December 2026
+
+Four studies ran on 3601393. The evidence lane used an i5-1335U on Linux, headless Chromium 155 with SwiftShader, Node 26 and the local dependency cache. The service test passed in two independent worktrees. The browser walked 93.46 m in 3,399 steps with zero unsupported steps. Withholding the visual GLB until 79.53 m gave an identical physical trace. Removing the quay collider caused loss of support at 53.30 m.
+
+The cached reference GLB has SHA-256 629d36e53241dacec67abc095f3a6fee5ee3a6e02c4b953fa97fbcbb145e5132. Rebuilding the route from the tracked fixture and map sources with locally staged facade.glb, eval-poses.json and heights.json produced c38b21a3db9a823d03eb7f687bb5b6e77c3110ec672a66e844396c4c18f330c4. The rebuilt GLB contains three additional visual road nodes. Comparing both route and collision JSON files as data found only the scene digest changed. The replay passed on both content revisions. Preserve both content hashes in comparisons.
+
+| Workstream | Finding and first implementation step |
+|---|---|
+| B, scene identity | The default Paris server loads Bistro walking data and announces Grenelle coordinates. Select the simulated scene and content together. Use two local landmark controls and verify the vertical conversion before populating an ellipsoidal height. Carry the immutable manifest digest in the Paris world component. [Content contract proposal](shared-visit-content-study.md) |
+| C, authority | The region rejects an unknown world action. A delayed repeat of an old HTTP opening after a close and restart reopens the door at revision 3. In the proposed protocol the duplicate receives its original result, and the live state remains closed at revision 2. [Action contract and five acceptance cases](shared-visit-door-study.md) |
+| D, clients | Wire the module into the ordinary native binary and attach the door to /route.html. On disconnect, invalidate the headless observer's cached replica until the new session delivers state. Test a disconnect after server commit and before the reply, through WebTransport and WebSocket, and compare object ID, content digest and revision across all three clients. [Native entry point](../worlds/ville-paris/src/main.rs) · [Route client](../worlds/ville-paris/visit/route/client.js) · [Observer](../crates/osage-agent/src/lib.rs) |
+
+The first integration test should start the selected Grenelle scene, resolve its manifest, then observe one reliable door transition from each client. Keep the HTTP retry witness and delayed-visual replay as independent regression tests.
+
+## Integrated pilot, 11 December 2026
+
+The shared scene now starts from a verified manifest and a region-owned door at the mapped hinge. The first addressed gateway test and browser trials use the ground route. The nominal browser trial dropped the first action receipt after the server commit. The browser read the new state on reconnect, sent no automatic retry and recovered the original result on an explicit request. The WebSocket trial advanced revision 0 to 1, the subsequent WebTransport trial advanced 1 to 2, and both ended on the quay after 3,399 steps. The delegated MCP observer reported the same closed door at revision 2 and the mapped hinge (112.875, 0.100926, 88.875) m. [Reproduction and client entry points](../worlds/ville-paris/visit/export-block.md)
+
+Separate Chromium 155 cold/warm profiles used one run per cell on the same i5-1335U. Times below run from form submission until the visual is ready. Transfer sizes cover the manifest and objects as reported by Resource Timing. These observations establish functioning paths and cache reuse. They do not estimate tail latency.
+
+| Link and content | WebSocket cold / warm | WebTransport cold / warm | Cold / warm content bytes |
+|---|---|---|---|
+| Loopback, original ground bundle | 997 / 1,038 ms | 1,091 / 1,042 ms | 1,668,733 / 0 |
+| S5 impairment, stepped-roof bundle | 4,011 / 1,465 ms | 3,946 / 2,193 ms | 2,008,704 / 0 |
+
+S5 here covers the ground route in an isolated network namespace. Each trial crossed a two-second interruption and recovered the committed revision. The stepped-roof bundle uses regenerated contact data. Roof approval, the full S1/S4 programme and the ellipsoidal origin remain separate decisions. Two visible building vertices agree between the native glTF reader and Three.js to within 9 micrometres of the cooked reference. That figure measures coordinate transfer through the file. [Coordinate controls and source data](../worlds/ville-paris/visit/reference/frame-controls.json)

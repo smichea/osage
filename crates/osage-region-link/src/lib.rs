@@ -44,6 +44,8 @@ pub enum SessionKind {
 pub struct Member {
     pub kind: SessionKind,
     pub role: Role,
+    /// The gateway verified an identity that persists across connections.
+    pub persistent_identity: bool,
     pub controller: Controller,
     /// For a bridge: the per-world identifier of the devices' owner.
     pub owner: String,
@@ -163,6 +165,7 @@ impl ToRegion {
                 role: member.role.into(),
                 controller: Some(member.controller),
                 owner: member.owner,
+                persistent_identity: member.persistent_identity,
             }),
             Self::Leave { session } => Kind::Leave(session),
             Self::Client { session, message } => {
@@ -187,6 +190,7 @@ impl ToRegion {
                     role: Role::try_from(join.role).map_err(|_| anyhow!("unknown role {}", join.role))?,
                     controller: join.controller.unwrap_or_default(),
                     owner: join.owner,
+                    persistent_identity: join.persistent_identity,
                 },
             },
             Kind::Leave(session) => Self::Leave { session },
@@ -264,6 +268,8 @@ mod wire {
         pub controller: Option<Controller>,
         #[prost(string, tag = "5")]
         pub owner: String,
+        #[prost(bool, tag = "6")]
+        pub persistent_identity: bool,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -321,7 +327,7 @@ mod tests {
 
     fn member(kind: SessionKind) -> Member {
         let controller = Controller { per_world_id: "guest-7".to_owned(), ..Default::default() };
-        Member { kind, role: Role::Player, controller, owner: "owner-1".to_owned() }
+        Member { kind, role: Role::Player, persistent_identity: true, controller, owner: "owner-1".to_owned() }
     }
 
     fn server(detail: &str) -> ServerMessage {

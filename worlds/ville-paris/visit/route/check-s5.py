@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Run the shared route oracle on impaired loopback in a disposable Linux network namespace."""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack
+from urllib.request import urlopen
+
+
+WEB, WS, WT, DEBUG = 8765, 7878, 7879, 9222
+SITE = f"http://127.0.0.1:{WEB}"
+DEBUGGER = f"http://127.0.0.1:{DEBUG}"
+GATEWAY = f"ws://127.0.0.1:{WS}"
+SERVICES = [("tcp", WEB, 2), ("tcp", WS, 3), ("udp", WT, 4)]
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, **kwargs)
+
+
+def netem():
+    run("ip", "link", "set", "lo", "up")
+    run("tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio",
+        "bands", "4", "priomap", *(["0"] * 16))
+    for protocol, port, band in SERVICES:
+        settings = []
+        if port == WEB:
+            settings = ["rate", "20mbit"]
+        if port == WT:
+            settings = ["loss", "random", "2%"]
+        run("tc", "qdisc", "add", "dev", "lo", "parent", f"1:{band}", "handle",
+            f"{band}0:", "netem", "delay", "40ms", "10ms", *settings, "seed", "42")
+        for direction in ("src_port", "dst_port"):
+            run("tc", "filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip",
+                "pref", str(band + 10), "flower", "ip_proto", protocol, direction, str(port),
+                "classid", f"1:{band}")
+
+
+def qdiscs():
+    return json.loads(run("tc", "-j", "-s", "qdisc", "show", "dev", "lo", capture_output=True).stdout)
+
+
+def blackout():
+    # Input hook runs after loopback netem so it drops in-flight delayed replies as well.
+    filters = ["table inet visit_cut {", "chain cut {", "type filter hook input priority 0; policy accept;"]
+    for protocol, port, _ in SERVICES:
+        for direction in ("sport", "dport"):
+            filters.append(f"{protocol} {direction} {port} counter drop")
+    run("nft", "-f", "-", input="\n".join([*filters, "}", "}"]))
+    started = time.monotonic()
+    time.sleep(2)
+    counts = json.loads(run("nft", "-j", "list", "table", "inet", "visit_cut", capture_output=True).stdout)
+    run("nft", "delete", "table", "inet", "visit_cut")
+    drops = sum(expr["counter"]["packets"] for row in counts["nftables"]
+                for expr in row.get("rule", {}).get("expr", []) if "counter" in expr)
+    return {"duration_ms": round(1000 * (time.monotonic() - started)), "packets_dropped": drops}
+
+
+def wait_http(url, proc):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"{proc.args[0]} exited with {proc.returncode}")
+        try:
+            with urlopen(url, timeout=1) as response:
+                if response.status == 200:
+                    return
+        except OSError:
+            pass
+        time.sleep(.05)
+    raise RuntimeError(f"service did not start at {url}")
+
+
+def managed(stack, log, *args, **kwargs):
+    stream = stack.enter_context(log.open("wb"))
+    proc = subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, **kwargs)
+
+    def stop():
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    stack.callback(stop)
+    return proc
+
+
+def handshake_samples():
+    values = []
+    for _ in range(8):
+        t = time.monotonic()
+        with socket.create_connection(("127.0.0.1", WEB), timeout=3):
+            values.append(round((time.monotonic() - t) * 1000, 1))
+    return values
+
+
+def trial(args, world_state, credential, transport, cache):
+    log = args.output / f"{transport}-{cache}.log"
+    before = json.loads(world_state.read_text())["revision"] if world_state.exists() else 0
+    deadline = time.monotonic() + 135
+    cut = None
+    start_queues = qdiscs()
+    with ExitStack() as stack:
+        proc = managed(stack, log, "node", str(args.source / "worlds/ville-paris/visit/route/check-shared-live.mjs"),
+                       DEBUGGER, SITE, GATEWAY, transport,
+                       env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache})
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{transport} timed out")
+            if cut is None and world_state.exists() and json.loads(world_state.read_text())["revision"] > before:
+                cut = blackout()
+            time.sleep(.005)
+        if proc.returncode:
+            raise RuntimeError(f"browser oracle failed; see {log}")
+    if cut is None or not cut["packets_dropped"]:
+        raise RuntimeError(f"{transport} did not exercise the network cut")
+    browser = json.loads(log.read_text().splitlines()[-1])
+    if browser["transport"] != transport or int(browser["confirmed"]["revision"]) != before + 1:
+        raise RuntimeError("unexpected transport or revision")
+    return {"transport": transport, "cache": cache, "cut": cut, "oracle": browser,
+            "queues_before": start_queues, "queues_after": qdiscs()}
+
+
+def file_digest(path):
+    with path.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+
+def isolate_network():
+    # Create a fresh network namespace even on direct invocation of the internal entry point.
+    previous = os.readlink("/proc/self/ns/net")
+    if hasattr(os, "unshare"):
+        os.unshare(os.CLONE_NEWNET)
+    else:
+        # Linux UAPI CLONE_NEWNET; Python added os.unshare() in 3.12.
+        if ctypes.CDLL(None, use_errno=True).unshare(0x40000000) != 0:
+            number = ctypes.get_errno()
+            raise OSError(number, os.strerror(number))
+    if os.readlink("/proc/self/ns/net") == previous or socket.if_nameindex() != [(1, "lo")]:
+        raise RuntimeError("the S5 oracle needs its own network namespace")
+
+
+def measure(args):
+    isolate_network()
+    netem()
+    digest = hashlib.sha256(args.manifest.read_bytes()).hexdigest()
+    addr = platform.uname()
+    report = {"scene": "grenelle-ground", "manifest_sha256": digest,
+              "kernel": addr.release, "machine": addr.node, "source_commit": run(
+                  "git", "-C", args.source, "rev-parse", "HEAD", capture_output=True).stdout.strip(),
+              "browser": run(args.browser, "--version", capture_output=True).stdout.strip(),
+              "seed": 42, "runs": [], "complete": False}
+    report["server_binary_sha256"] = file_digest(args.bin_dir / "paris-server")
+    report["source_has_local_changes"] = bool(run(
+        "git", "-C", args.source, "status", "--porcelain", capture_output=True).stdout)
+    report["scope"] = {
+        "route": "cooked Grenelle ground route",
+        "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
+        "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
+        "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
+        "contact_delay": "one initial contact resource held at the response boundary",
+    }
+    receipt = args.output / "receipt.json"
+    try:
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            tmp = Path(tmp)
+            world_state = tmp / "authority.json"
+            site_proc = managed(stack, args.output / "site.log", sys.executable,
+                                args.source / "worlds/ville-paris/serve-visit.py",
+                                "--port", str(WEB), "--content-dir", args.manifest.parent.parent,
+                                "--state-file", tmp / "http.json")
+            wait_http(SITE + "/route.html", site_proc)
+            server = managed(stack, args.output / "gateway.log", args.bin_dir / "paris-server",
+                             "--visit-manifest", args.manifest, "--content-url", SITE+"/",
+                             "--visit-door-store", world_state, "--trust-dev-issuer",
+                             "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
+            wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
+            credential = run(args.bin_dir / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
+                             capture_output=True).stdout.strip()
+            values = handshake_samples()
+            report["tcp_handshake_ms"] = {"samples": values, "median": statistics.median(values)}
+            for transport in ("websocket", "webtransport"):
+                with ExitStack() as browser_stack:
+                    chrome = managed(browser_stack, args.output / f"chrome-{transport}.log", args.browser,
+                                     "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+                                     "--disable-background-networking", "--no-first-run",
+                                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                                     "--window-size=640,480", f"--remote-debugging-port={DEBUG}",
+                                     "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / transport}",
+                                     "about:blank")
+                    wait_http(DEBUGGER + "/json/version", chrome)
+                    if args.content_only:
+                        entry = json.loads(args.manifest.read_text())["files"]["contact"]
+                        for fault in ("delay", "corrupt"):
+                            probe = Path(__file__).with_name("check-s5-content.mjs")
+                            result = run("node", probe, DEBUGGER, SITE, GATEWAY, transport, entry["path"],
+                                         fault, capture_output=True, timeout=80)
+                            report["runs"].append(json.loads(result.stdout))
+                            receipt.write_text(json.dumps(report, indent=2) + "\n")
+                        continue
+                    for cache in ("cold", "warm"):
+                        row = trial(args, world_state, credential, transport, cache)
+                        report["runs"].append(row)
+                        receipt.write_text(json.dumps(report, indent=2) + "\n")
+            report["complete"] = True
+    except Exception as err:
+        report["error"] = str(err)
+        if isinstance(err, subprocess.CalledProcessError) and err.stderr:
+            report["stderr"] = err.stderr
+        raise
+    finally:
+        receipt.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("source", "manifest", "bin-dir", "output"):
+        parser.add_argument("--"+name, required=True, type=lambda path: Path(path).resolve())
+    parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
+    parser.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.inside:
+        measure(args)
+    else:
+        args.output.mkdir(parents=True, exist_ok=True)
+        run("unshare", "--user", "--map-root-user", sys.executable, __file__, *sys.argv[1:], "--inside")
