@@ -52,6 +52,26 @@ def check_training(out, fit):
                 verified_fitting_source_batches=len(fit["source_urls"]))
 
 
+def level_limits(rows, groups, levels):
+    """Upper bounds with freely reassigned levels; retain geography in the actual scores."""
+    result = {}
+    for group in ("roof", "roof_pixels"):
+        reachable = 0
+        outliers = {}
+        for key in groups[group]:
+            reference = rows[key]["reference_NGF_IGN69_m"]
+            nearest = min(levels, key=lambda h: (abs(h-reference), h))
+            distance = abs(nearest-reference)
+            reachable += distance <= .5
+            if group == "roof" and abs(rows[key]["after"]["error_m"]) > .5:
+                outliers[key] = dict(reference_m=reference, nearest_level_m=nearest,
+                                     minimum_absolute_error_m=round(distance, 3))
+        result[group] = dict(count=len(groups[group]), maximum_within_50cm=reachable)
+        if group == "roof":
+            result[group]["outlying_centres"] = outliers
+    return result
+
+
 def run(original, flat, out, fetch, stage):
     base = recorded(original / "heights.json")
     city = recorded(original / "independent-heights.json")
@@ -109,6 +129,12 @@ def run(original, flat, out, fetch, stage):
                          "or vegetation. A window spans 1.5 m. Level breaks are flagged when its range is >=1 m. "
                          "Roof pixel scores contain nine correlated samples per site; roof scores weight each site once. "
                          "Municipal and exposed surface controls are regressions using the preceding street checks.")
+    profile = out / "roof-fit.json"
+    if profile.exists():
+        envelope = recorded(profile)
+        if envelope["scene_sha256"] != report["scene_sha256"]["after"]:
+            raise ValueError("Roof fitting levels refer to another checked scene")
+        report["level_limits"] = level_limits(rows, groups, [r["level_IGN69_m"] for r in envelope["roof_levels"]])
     dump(out / "surface-check.json", report)
     print(json.dumps(summary, indent=2))
 
