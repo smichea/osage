@@ -6,6 +6,7 @@ import * as THREE from 'three';
 export function installDoor(scene, spec) {
   const frame = new THREE.Group();
   frame.position.fromArray(spec.hinge);
+  frame.rotation.y = THREE.MathUtils.degToRad(spec.frame_yaw_deg ?? 0);
   scene.add(frame);
   const doorLeaf = new THREE.Group();
   doorLeaf.name = spec.id;
