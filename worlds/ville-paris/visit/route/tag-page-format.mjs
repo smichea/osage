@@ -10,12 +10,14 @@ export async function installFormatProbe(targetPage) {
   const {createFileRegistry,fromBinary}=await import('@bufbuild/protobuf');
   const name='paris.tag_display/1', rows=new Map(), counts=new Map();
   let display,type,session,raw,actor,first,firstRender;
+  const scores=[];
   const probe=window.formatProbe={
     arm(id,tick){actor=id;first=tick;},
     get firstRender(){return firstRender;},
     sample(tick){return rows.get(String(tick));},
+    get sampledTicks(){return [...rows.keys()];},
     report(){return {selected:session.welcome.suffixComponents,display:type,actor,session:String(session.welcome.sessionId),
-      identity:session.welcome.identity.perWorldId,transport:session.transport,wireForActor:counts.get(actor),firstRender};}
+      identity:session.welcome.identity.perWorldId,transport:session.transport,wireForActor:counts.get(actor),firstRender,scores};}
   };
   const deliver=Session.prototype.deliver, subscribe=Session.prototype.onMessage;
   function configure(s) {
@@ -60,6 +62,11 @@ export async function installFormatProbe(targetPage) {
     });
   };
   if(!targetPage)return;
+  const score=document.querySelector('#tag-score');
+  new MutationObserver(()=>{
+    const row={revision:score.dataset.revision,text:score.textContent,atMs:performance.now()};
+    if(row.revision && row.revision!==scores.at(-1)?.revision && scores.length<32)scores.push(row);
+  }).observe(score,{attributes:true,childList:true,characterData:true,subtree:true});
   const dev=window.__THREE_DEVTOOLS__=new EventTarget();
   dev.addEventListener('observe',({detail:r})=>{
     if(!r.isWebGLRenderer)return;
@@ -90,7 +97,9 @@ export async function verifyMixedPages(tab,compactRegion,handoff) {
   const pages={};
   for(const [region,p] of [['A','window'],['B','targetPage']]) {
     const probe=p+'.formatProbe';
-    await waitFor(probe+'.sample('+tickA+') && '+probe+'.sample('+tickB+')');
+    try {await waitFor(probe+'.sample('+tickA+') && '+probe+'.sample('+tickB+')');}
+    catch(error) {throw Error('Missing shared pose at '+tickA+'/'+tickB+' on '+region+'; recorded '+
+      JSON.stringify(await evaluate(probe+'.sampledTicks')),{cause:error});}
     const report=await evaluate(probe+'.report()');
     assert.deepEqual(report.selected,region===compactRegion?[report.display]:[]);
     assert(report.wireForActor.entityEnter>0);
@@ -114,5 +123,8 @@ export async function verifyMixedPages(tab,compactRegion,handoff) {
   const home=pages.B.atTargetDraw;
   assert(!target.ownMesh);
   assert.deepEqual(target.eye,[home.feet[0],home.feet[1]+1.65,home.feet[2]]);
-  return {compactRegion,pages,shooterMesh:{tick:tickA,centre:shot.feet,rotation:shot.rotation},targetCamera:target};
+  const targetScore=pages.B.scores.find(r=>r.revision===handoff.subsequent.ui.revision);
+  assert(targetScore && targetScore.text===handoff.targetMovement.ui && targetScore.text.endsWith('2'),
+    'the original target page must display its second received point at the shooter’s committed revision');
+  return {compactRegion,pages,targetScore,shooterMesh:{tick:tickA,centre:shot.feet,rotation:shot.rotation},targetCamera:target};
 }
