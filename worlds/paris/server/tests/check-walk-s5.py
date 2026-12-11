@@ -28,6 +28,7 @@ def test_binary():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, help="use this built walk_prediction test executable")
+    parser.add_argument("--fixed-walk", action="store_true", help="run the two-substep Paris region and measure post-recovery motion")
     parser.add_argument("--inside", choices=("ws", "wt"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
@@ -37,6 +38,8 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "cut"
             env = {**os.environ, "OSAGE_WALK_TRANSPORT": args.inside, "OSAGE_WALK_CUT": str(marker)}
+            if args.fixed_walk:
+                env["OSAGE_TEST_FIXED_WALK"] = "1"
             with subprocess.Popen([args.binary.resolve(), "--ignored", "--nocapture"], env=env) as test:
                 try:
                     deadline = time.monotonic() + 40
@@ -53,6 +56,11 @@ if __name__ == "__main__":
                         test.kill()
     else:
         binary = (args.binary or test_binary()).resolve()
+        failed = []
         for transport in ("ws", "wt"):
-            subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, __file__,
-                            "--binary", binary, "--inside", transport], check=True)
+            result = subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, __file__,
+                            "--binary", binary, "--inside", transport, *(["--fixed-walk"] if args.fixed_walk else [])])
+            if result.returncode:
+                failed.append(transport)
+        if failed:
+            sys.exit("S5 walking failed on " + ", ".join(failed))
