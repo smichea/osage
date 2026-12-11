@@ -65,6 +65,9 @@ async function inspectRoute() {
       for(const [mesh,after] of hooks)mesh.onAfterRender=after;
       a.camera=camera.position.toArray();
       const player=shapes.find(m=>m.name==='tag-player/'+a.target), gate=shapes.find(m=>m.name.startsWith('tag-gate/'));
+      a.scene={tick:group?.userData.viewTick,shapes:shapes.map(m=>({name:m.name,tick:m.userData.viewTick,
+        drawn:drawn.has(m),position:m.position.toArray(),ndc:m.position.clone().project(camera).toArray()})),
+        camera:a.camera,angles:[camera.rotation.y,camera.rotation.x]};
       a.frame=undefined;
       if(!player||!gate||!drawn.has(player)||!drawn.has(gate)||!group.userData.viewTick)return result;
       const direction=camera.getWorldDirection(new THREE.Vector3());
@@ -161,10 +164,20 @@ try {
   await waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && remote.feet() && court.camera");
   const walk=await evaluate('('+walkToWaypoint.toString()+')('+JSON.stringify(waypoint.goal)+','+
     JSON.stringify(waypoint.bridgeOffset)+',()=>court.camera,remote.feet,remote.walk)');
+  // The marked bridge course can run behind the route's initial heading.
+  // Turn towards its known endpoint through ordinary captured pointer drags.
+  const turn=await evaluate(`(()=>{const [x,y,z]=remote.feet(),c=court.scene;
+    const dx=x-c.camera[0],dz=z-c.camera[2],dy=y+.925-c.camera[1];
+    const a=c.angles[0]-Math.atan2(-dx,-dz);
+    return [Math.round(Math.atan2(Math.sin(a),Math.cos(a))/.004),
+      Math.round((c.angles[1]-Math.atan2(dy,Math.hypot(dx,dz)))/.004)];})()`);
+  let [dx,dy]=turn;
+  while(dx || dy) {
+    const x=Math.max(-100,Math.min(100,dx)), y=Math.max(-80,Math.min(80,dy));
+    await drag(x,y);
+    dx-=x; dy-=y;
+  }
   await waitFor('court.frame?.distance>=99.8');
-  const f=await evaluate('court.frame');
-  await drag(Math.round(Math.atan2(Math.sin(f.yaw-f.aimYaw),Math.cos(f.yaw-f.aimYaw))/.004),
-             Math.round((f.pitch-f.aimPitch)/.004));
   const clear=await shoot(1,false);
   await evaluate("document.querySelector('#walk').focus()");
   const blocked=await shoot(2,true);
@@ -172,6 +185,6 @@ try {
   console.log(JSON.stringify({transport,walk,clear,blocked,targetScore:await evaluate('remote.score()'),
     attempts:await evaluate("court.attempts.map(({view,frame,answer})=>({view,rendered:frame?.expected,answer}))")}));
 } catch(e) {
-  console.error(await evaluate("JSON.stringify({status:document.querySelector('#status')?.textContent,tag:document.querySelector('#tag-status')?.textContent,target:window.court?.target,frame:window.court?.frame,shots:window.court?.attempts?.slice(-2)})"));
+  console.error(await evaluate("JSON.stringify({status:document.querySelector('#status')?.textContent,tag:document.querySelector('#tag-status')?.textContent,target:window.court?.target,scene:window.court?.scene,frame:window.court?.frame,shots:window.court?.attempts?.slice(-2)})"));
   throw e;
 } finally {await tab.close();}
