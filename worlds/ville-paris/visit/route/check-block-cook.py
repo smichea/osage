@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: The osage contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Compare a new Grenelle bundle, an unchanged rebuild and a single visible door edit."""
+"""Measure publication and transfer for a Grenelle door edit or an edited ground surface."""
 
 import argparse
 from contextlib import nullcontext
@@ -160,6 +160,9 @@ def run(args):
     if args.rebuild_from:
         receipt["upstream"] = {"inputs": {k: str(p) for k, p in raw.items()}, "trials": []}
         receipt["timing"] = "Subprocess wall and CPU time per stage. Sum the initial three stages for the source cook."
+    if args.geometry_variant:
+        receipt["edit"] = {"edited_input_hashes": {name: digest(args.geometry_variant / name) for name in route_inputs}}
+        receipt["cache"] = "Geometry edit and repeat reuse the initial store and HTTP cache. Fresh control starts empty."
     if args.keep_work:
         args.keep_work.mkdir(parents=True, exist_ok=False)
         workspace = nullcontext(args.keep_work)
@@ -195,26 +198,38 @@ def run(args):
                 shutil.copyfile(source_files["visit/door.json"], door)
                 rows = {}
                 phases = ("initial", "door_edit", "unchanged") if args.rebuild_from else ("initial", "unchanged", "door_edit")
+                if args.geometry_variant:
+                    phases = ("initial", "geometry_edit", "unchanged", "fresh")
                 for phase in phases:
                     if phase == "door_edit":
                         author_edit(door)
-                    rows[phase] = cook(scratch / "visit_bundle.py", route, folder, site, known)
-                first, same, changed = (rows[k] for k in ("initial", "unchanged", "door_edit"))
-                baseline = changed if args.rebuild_from else first
+                    phase_route = args.geometry_variant if args.geometry_variant and phase != "initial" else route
+                    if phase == "fresh":
+                        server.content_dir = scratch / f"fresh-{i}"
+                        known = set()
+                    rows[phase] = cook(scratch / "visit_bundle.py", phase_route, server.content_dir, site, known)
+                first, same = rows["initial"], rows["unchanged"]
+                changed = rows["geometry_edit" if args.geometry_variant else "door_edit"]
+                baseline = changed if args.rebuild_from or args.geometry_variant else first
                 assert baseline["role_paths"] == same["role_paths"] and not same["transfer"]
                 assert not same["written"]
                 different = [k for k, name in changed["role_paths"].items() if first["role_paths"][k] != name]
-                assert sorted(different) == ["door", "manifest"]
                 assert set(changed["transfer"]) == {changed["role_paths"][k] for k in different}
                 assert first["written"] == first["transfer"]
                 assert changed["written"] == changed["transfer"]
                 assert all((folder / name).is_file() for name in first["role_paths"].values())
-                a = json.loads((folder / first["role_paths"]["door"]).read_bytes())
-                b = json.loads((folder / changed["role_paths"]["door"]).read_bytes())
-                a["parts"][2]["rgb"][0] = 99
-                assert a == b
-                receipt["edit"]["id"] = b["id"]
-                receipt["edit"]["source_after_sha256"] = digest(door)
+                if args.geometry_variant:
+                    assert "walkHeights" in different
+                    assert rows["fresh"]["role_paths"] == changed["role_paths"]
+                    assert rows["fresh"]["written"] == rows["fresh"]["transfer"]
+                else:
+                    assert sorted(different) == ["door", "manifest"]
+                    a = json.loads((folder / first["role_paths"]["door"]).read_bytes())
+                    b = json.loads((folder / changed["role_paths"]["door"]).read_bytes())
+                    a["parts"][2]["rgb"][0] = 99
+                    assert a == b
+                    receipt["edit"]["id"] = b["id"]
+                    receipt["edit"]["source_after_sha256"] = digest(door)
                 if i == 0:
                     receipt["inventory"] = {key: {k: v for k, v in val.items() if k not in ("wall_ms", "cpu_ms")}
                                             for key, val in rows.items()}
@@ -229,7 +244,7 @@ def run(args):
             server.shutdown()
             worker.join()
     receipt["median_wall_ms"] = {k: statistics.median(row[k]["wall_ms"] for row in receipt["trials"])
-                                 for k in ("initial", "unchanged", "door_edit")}
+                                 for k in receipt["trials"][0]}
     if args.rebuild_from:
         paired = zip(receipt["upstream"]["trials"], receipt["trials"], strict=True)
         receipt["upstream"]["median_initial_pipeline_wall_ms"] = round(statistics.median(
@@ -244,17 +259,22 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, default=Path("."))
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--route", type=Path, help="already exported route directory")
+    parser.add_argument("--geometry-variant", type=Path, help="edited export with a changed walk surface, paired with --route")
     inputs.add_argument("--rebuild-from", type=Path, nargs=2, metavar=("FACADE_DIR", "HEIGHTS_JSON"),
                         help="assemble route and export contact from staged local sources before each initial cook")
     parser.add_argument("--keep-work", type=Path, help="retain all inputs and generations in a new directory")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--trials", type=int, default=5)
     args = parser.parse_args()
+    if args.geometry_variant and not args.route:
+        parser.error("--geometry-variant requires an original exported --route")
     if args.trials < 1:
         parser.error("supply at least one triplet")
     args.source, args.output = args.source.resolve(), args.output.resolve()
     if args.route:
         args.route = args.route.resolve()
+    if args.geometry_variant:
+        args.geometry_variant = args.geometry_variant.resolve()
     if args.rebuild_from:
         args.rebuild_from = [p.resolve() for p in args.rebuild_from]
     if args.keep_work:
