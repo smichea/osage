@@ -3,7 +3,7 @@
 
 # S1 local descent on the Grenelle bridge and roof
 
-The stepped Grenelle visit now runs three native Rapier capsule trajectories through one mapped GLB. The paged reader loads the full collision geometry before each first contact. The historical metre-scale Bir-Hakeim scene supplies a separate replay and rendering control. S1 still needs the surrounding district, scale workload, mapped skyline and multi-camera evidence. Gate 2 remains a maintainer decision. [S1 criteria](../../../design/07-city-scale-quality.md) · [Local replay](../check-s1-local.py)
+The stepped Grenelle visit now runs three native Rapier capsule trajectories through one mapped GLB. The paged reader loads the full collision geometry before each first contact. The historical metre-scale Bir-Hakeim scene supplies a separate replay and rendering control. The two-camera replay below exercises simultaneous views of the same mapped district. S1 still needs the surrounding district, scale workload and mapped skyline. Gate 2 remains a maintainer decision. [S1 criteria](../../../design/07-city-scale-quality.md) · [Local replay](../check-s1-local.py)
 
 ## Mapped first contacts
 
@@ -30,7 +30,7 @@ The bridge first contacts differ horizontally by 0.00215 m and vertically by 6.6
 
 The historical builder authored two decks at Y = 8 and 16 m, neighbourhood volumes, banks, trees and a tower. Its bounds span about 2.05 × 2.30 km in X/Z. Fresh resident and paged replays touched rail at tick 807, road at 66 and roof at 789. The paged landing files were ready 57, 53 and 57 ticks in advance. These routes read negative tile coordinates. The saved historical visibility experiment contains high, approach, street and descent frames. Withholding building 1077 changed 48,302 pixels on the open street and zero in the occluded view. This measures visibility in the authored scene. [Fixture generator](../fixtures/make_sector.py) · [Visibility oracle](../check-descent-visibility.py)
 
-The mapped block queried 73 road axes and one water polygon over approximately 360 × 411 m. Its separate building query returned 39 features and one point of interest over approximately 143 × 167 m. Intersecting source features extend beyond those query rectangles, particularly the full Seine polygon. For a 2 × 2 km square centred on the four-corner bridge footprint, 8 of 1,600 sample centres at 50 m spacing intersect the horizontal projection of a published collision triangle. The sample is a coverage indicator, not a precise surface area or a navigation test. This package has no mapped Eiffel Tower mesh. Its three approach traces load nonnegative visual tile keys. The camera-cut replay below also exercises two requests west of the local origin. A geographic route using completed negative-coordinate pages and two simultaneously diverging rendered cameras remain open. A conservative next integration is to extend the same page/source-ID check to a surveyed adjacent tile and then a mapped sightline to the tower once the required district sources have been approved and frozen. [Local feature inventory](reference/block.geojson) · [Bridge footprint](reference/bridge.geojson)
+The mapped block queried 73 road axes and one water polygon over approximately 360 × 411 m. Its separate building query returned 39 features and one point of interest over approximately 143 × 167 m. Intersecting source features extend beyond those query rectangles, particularly the full Seine polygon. For a 2 × 2 km square centred on the four-corner bridge footprint, 8 of 1,600 sample centres at 50 m spacing intersect the horizontal projection of a published collision triangle. The sample is a coverage indicator, not a precise surface area or a navigation test. This package has no mapped Eiffel Tower mesh. Its three approach traces load nonnegative visual tile keys. The camera-cut replay below also exercises two requests west of the local origin. The two-camera run below reads two negative-X visual tiles. An actor route traversing negative tile coordinates remains open. A conservative next integration is to extend the same page/source-ID check to a surveyed adjacent tile and then a mapped sightline to the tower once the required district sources have been approved and frozen. [Local feature inventory](reference/block.geojson) · [Bridge footprint](reference/bridge.geojson)
 
 ## Visual page repair and views
 
@@ -60,6 +60,30 @@ python3 worlds/ville-paris/check-s1-camera-cut.py --binary "$binary" --manifest 
 ```
 
 The cut replay SHA-256 is `544a57a97c03e169689d706fc3fb9ab8008114d000e54988dfeeff0647b283de`. The local review copy in `bench/out/agent-roadmap/s1-camera-cut/` contains the replay, receipt, six-view comparison and their checksums. The receipt SHA-256 is `74175bde29bd208dfc0795e6d5f65f803b68aefb06d75435ae7a9badda9eafc3` and the comparison sheet SHA-256 is `2e1633f7bd325a3a6c56b2d9a823b88f4ef72c280a46d66542601e3733e28902`. The raw native and GPU receipts and lossless images remain in the oracle output directory.
+
+## Two simultaneous native cameras
+
+The paged loader accepts a second camera track from the same replay with `--second-camera ROUTE`. Both cameras render in the same Bevy application and GPU update, into distinct full-size colour images. Their views share the capsule, visual file queue, resident tile geometry, source entities, materials and mesh uploads. Each camera has its own transform, frustum, visibility selection and colour target. The optional `--second-shot` captures its colour image alongside the primary `--shot` during the same paused update. The second route supplies only camera keys. Its body motion is never simulated. [Paged replay and visual requests](../src/paging/mod.rs) · [Native render targets and frame sampling](../src/paging/live.rs)
+
+| Native run at tick 90 | Visual tiles read and resident | Fine-page payload bytes | Fine triangles in the shared scene | Visible meshes by camera |
+| --- | ---: | ---: | ---: | --- |
+| Bridge alone | 6 | 156,613 | 10,035 | 239 |
+| MCJP roof alone | 6 | 104,936 | 6,482 | 92 |
+| Simultaneous bridge and roof | 10 | 184,496 | 11,494 | 241 and 98 |
+| Two coincident bridge views | 6 | 156,613 | 10,035 | 239 and 239 |
+
+The single-camera sets have four exclusive tiles apiece and share (1, 0) and (1, 1). Their exact union is ten tiles. The shared reader saves 77,053 visual payload bytes (29.5%) compared with the sum from the two independent readers. The bridge view also loads (−1, 0) and (−1, 1). These byte counts exclude the index, coarse parent, physical files and GPU storage. The mapped block uses fixed-detail visual pages. The reader rejects a second camera for adaptive per-owner detail until its selection can combine projected errors from both views. The actor's physical requests, bytes and final foot position are identical in every control.
+
+The frozen cameras look toward the bridge rail and MCJP roof from eyes 240.46 m apart with sight directions differing by 146.44°. Each target has 1,280 × 720 pixels. The simultaneous render differs from the original source GLB in 1 pixel on the bridge and 127 on the roof at a threshold of 12/255 in any RGB channel. The roof camera alone differs in 990 pixels. The additional fine detail loaded for the bridge improves that roof view. The simultaneous pair differs from one another in 723,869 pixels. Two coincident cameras differ in zero pixels at this threshold. The GPU receipt records each eye, direction and viewport from Bevy’s extracted render world on the same tick. A separate run starts both cameras at the bridge, keeps the first still, and moves the second to the roof from ticks 15 to 45. At tick 30 its extracted eye is halfway between the two poses and its frustum contains 17 meshes, while the primary view still contains 218. Both views have ten resident fine pages by tick 75.
+
+Reproduce after cooking the local descent below. The oracle requires ffmpeg and a native GPU setup. It renders both endpoints, a coincident-camera control and the separating trajectory against the same frozen page index. It also renders the original unsplit GLB independently at the two final poses. The timing and bytes use the simulated 200 ms request latency and 20 Mbit/s per channel. The image comparison is against the local model. The experiment does not measure display scanout, frame cadence, a surveyed skyline, city-wide density or Gate 2.
+
+```sh
+python3 worlds/ville-paris/check-s1-camera-pair.py --binary "$binary" --manifest "$manifest" \
+  --pages "$out/mapped-pages" --replay "$out/mapped-replay.json" --out "$out/camera-pair"
+```
+
+The review directory `bench/out/agent-roadmap/s1-camera-pair/` holds the replay, receipt and four-image comparison. Its SHA-256 sums are listed in `SHA256SUMS`. The receipt is `0861f699ddb64f40f574d718b59b9f4fc4b1cbe4d7182f8ced9335936ff092f6` and the sheet is `2036827a1c2067f39f4e8cb324ba3eed0895f3ec0c46d3fd4b6cb0c22852e04e`. The native binary was an offline Cargo dev build, SHA-256 `41318a9d11f3a974fe98763f3a15344310609d7dcc1bf2ac11695652d7ac88e3`, on Intel Iris Xe with Mesa 26.2.5 Vulkan.
 
 ## Reproduce
 

@@ -80,6 +80,12 @@ struct Flight {
     due: u32,
     ticket: Option<super::source::Ticket>,
 }
+pub struct Foci {
+    pub actor: Vec3,
+    pub camera: Vec3,
+    pub second_camera: Option<Vec3>,
+}
+
 pub struct Lane {
     pub kind: Kind,
     pub stats: Stats,
@@ -261,12 +267,12 @@ impl Lane {
         &mut self,
         tick: u32,
         hz: u32,
-        focus: [Vec3; 2],
+        focus: Foci,
         index: &Index,
         o: &Options,
         mut resolve_address: impl FnMut(usize) -> Result<PageSource>,
     ) -> Result<Vec<Change>> {
-        let [actor, camera] = focus;
+        let Foci { actor, camera, second_camera } = focus;
         let radius = if self.kind == Kind::Physics { o.physics_radius } else { o.visual_radius };
         let mut changes = Vec::new();
         let worklist = (self.kind == Kind::Physics && !o.all)
@@ -287,7 +293,12 @@ impl Lane {
                 .as_ref()
                 .map(|r| r.nearest.get(&i).copied().unwrap_or((f32::INFINITY, Vec3::ZERO)))
                 .unwrap_or_else(|| (l.distance(actor), actor));
-            let cam = if self.kind == Kind::Visual { l.distance(camera) } else { f32::INFINITY };
+            let cam = if self.kind == Kind::Visual {
+                let primary = l.distance(camera);
+                second_camera.map_or(primary, |eye| primary.min(l.distance(eye)))
+            } else {
+                f32::INFINITY
+            };
             let distance = if self.offscreen_tiles.contains(&i) { f32::INFINITY } else { dist.min(cam) };
             let held = Some(i) == o.watched && o.hold == Some(self.kind) && tick < o.hold_ticks;
             let required = self.required_pages.contains(&i);
@@ -574,6 +585,10 @@ pub(super) fn transfer_ticks(bytes: usize, hz: u32, mbps: f64) -> u32 {
 mod tests {
     use super::*;
     use crate::paging::tiles::File;
+
+    fn foci(actor: Vec3, camera: Vec3) -> Foci {
+        Foci { actor, camera, second_camera: None }
+    }
     fn index() -> Index {
         let content = || File { file: String::new(), sha256: String::new(), bytes: 16 };
         let layer = |x: f32| Layer {
@@ -613,6 +628,22 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn second_camera_unions_visual_requests_without_moving_physics() {
+        let idx = index();
+        let options = Options { physics_radius: 16., visual_radius: 16., ..Default::default() };
+        let requested = |kind, second_camera| {
+            let mut lane = Lane::new(kind);
+            let focus = Foci { actor: Vec3::ZERO, camera: Vec3::ZERO, second_camera };
+            lane.update(0, 60, focus, &idx, &options, |_| Ok(PageSource::File)).unwrap();
+            lane.events.iter().filter(|e| e.state == "requested").map(|e| e.tile).collect::<Vec<_>>()
+        };
+        let far = Some(Vec3::X * 320.);
+        assert_eq!(requested(Kind::Visual, far), [[0, 0], [5, 0]]);
+        assert_eq!(requested(Kind::Visual, Some(Vec3::ZERO)), [[0, 0]]);
+        assert_eq!(requested(Kind::Physics, far), requested(Kind::Physics, None));
+    }
+
     #[test]
     fn physical_index_matches_an_exhaustive_search_with_unequal_read_times() {
         use bevy::math::DVec3;
@@ -706,7 +737,7 @@ mod tests {
             };
             lane.forecast(tick, 60, motion, &idx, &o);
             for change in lane
-                .update(tick, 60, [motion.center.as_vec3(), Vec3::X * 1000.], &idx, &o, |_| Ok(PageSource::File))
+                .update(tick, 60, foci(motion.center.as_vec3(), Vec3::X * 1000.), &idx, &o, |_| Ok(PageSource::File))
                 .unwrap()
             {
                 if let Change::Install(i, _) = change {
@@ -735,10 +766,10 @@ mod tests {
         }
         let o = Options { physics_radius: 1000., delay_ms: 1400, ..Default::default() };
         let mut lane = Lane::new(Kind::Physics);
-        lane.update(0, 60, [Vec3::ZERO; 2], &idx, &o, |_| Ok(PageSource::File)).unwrap();
+        lane.update(0, 60, foci(Vec3::ZERO, Vec3::ZERO), &idx, &o, |_| Ok(PageSource::File)).unwrap();
         assert_eq!(lane.flights.len(), 3);
         lane.required_pages.insert(6);
-        lane.update(1, 60, [Vec3::ZERO; 2], &idx, &o, |_| Ok(PageSource::File)).unwrap();
+        lane.update(1, 60, foci(Vec3::ZERO, Vec3::ZERO), &idx, &o, |_| Ok(PageSource::File)).unwrap();
         assert_eq!(lane.stats.peak_in_flight, 4);
         assert!(lane.flights.iter().any(|f| f.page == 6 && f.started == 1));
     }
@@ -751,7 +782,7 @@ mod tests {
         let left = Vec3::ZERO;
         let right = Vec3::X * 320.;
         for (tick, point) in [(0, left), (1, left), (2, right), (3, right), (4, left), (5, left)] {
-            for change in lane.update(tick, 60, [point, point], &idx, &o, |_| Ok(PageSource::File)).unwrap() {
+            for change in lane.update(tick, 60, foci(point, point), &idx, &o, |_| Ok(PageSource::File)).unwrap() {
                 if let Change::Install(i, _) = change {
                     lane.install(tick, i, &idx);
                 }
@@ -767,9 +798,10 @@ mod tests {
         let idx = index();
         let mut lane = Lane::new(Kind::Visual);
         let o = Options { visual_radius: 16., delay_ms: 100, mbps: 100., ..Default::default() };
-        lane.update(0, 60, [Vec3::ZERO; 2], &idx, &o, |_| Ok(PageSource::File)).unwrap();
+        lane.update(0, 60, foci(Vec3::ZERO, Vec3::ZERO), &idx, &o, |_| Ok(PageSource::File)).unwrap();
         for tick in 1..=7 {
-            lane.update(tick, 60, [Vec3::splat(2000.); 2], &idx, &o, |_| Ok(PageSource::File)).unwrap();
+            lane.update(tick, 60, foci(Vec3::splat(2000.), Vec3::splat(2000.)), &idx, &o, |_| Ok(PageSource::File))
+                .unwrap();
         }
         assert!(lane.resident.is_empty());
         assert_eq!(lane.stats.read_bytes, 0);
@@ -781,7 +813,9 @@ mod tests {
         let mut lane = Lane::new(Kind::Physics);
         let o = Options { physics_radius: 20., delay_ms: 0, ..Default::default() };
         for tick in 0..=62 {
-            for change in lane.update(tick, 60, [Vec3::ZERO; 2], &idx, &o, |_| Ok(PageSource::File)).unwrap() {
+            for change in
+                lane.update(tick, 60, foci(Vec3::ZERO, Vec3::ZERO), &idx, &o, |_| Ok(PageSource::File)).unwrap()
+            {
                 if let Change::Install(i, _) = change {
                     if tick == 1 {
                         lane.reject(tick, i, &idx, 60);
