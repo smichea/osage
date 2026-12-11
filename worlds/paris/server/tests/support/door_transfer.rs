@@ -165,7 +165,8 @@ async fn ownership_transfers_fence_two_live_writers_and_old_requests_after_retur
     assert_ne!(principal(&a), principal(&other));
 
     fenced(apply(&mut other, door_request(id, 1, 0, true, Some(1))).await);
-    let opened = accepted(apply(&mut a, door_request(id, 1, 0, true, Some(1))).await);
+    let original = door_request(id, 1, 0, true, Some(1));
+    let opened = accepted(apply(&mut a, original.clone()).await);
     assert_eq!((opened.revision, opened.open), (1, true));
     both((&mut a_reader, &mut b_reader), "A", 1, 1, true, id).await;
     // Simulate a delayed client packet carrying the epoch and revision at intent creation.
@@ -178,6 +179,11 @@ async fn ownership_transfers_fence_two_live_writers_and_old_requests_after_retur
         committed(&process.wait_with_output().unwrap(), 2);
     }
     both((&mut a_reader, &mut b_reader), "B", 2, 1, true, id).await;
+    // A browser retries its original bytes after losing a success reply. Only the
+    // current owner can return the historical outcome for this exact operation.
+    fenced(apply(&mut a, original.clone()).await);
+    assert_eq!(accepted(apply(&mut b, original).await), opened);
+    fenced(apply(&mut b, door_request(id, 4, 1, false, Some(1))).await);
     fenced(apply(&mut a, door_request(id, 2, 1, false, Some(2))).await);
     let replay = accepted(apply(&mut b, door_request(id, 1, 0, true, Some(2))).await);
     assert_eq!(replay, opened, "retry must return the original owner, epoch and revision");
