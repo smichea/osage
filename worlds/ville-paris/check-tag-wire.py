@@ -99,14 +99,14 @@ def inputs(manifest, output, bridge_100m=False):
     return result
 
 
-def run(args):
+def run(args, setup_inputs=inputs):
     args.out.mkdir(parents=True,exist_ok=True)
     NETWORK['isolate_network']()
     if args.local:
         subprocess.run(['ip','link','set','lo','up'],check=True)
     else:
         NETWORK['netem']()
-    report = dict(inputs=inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
+    report = dict(inputs=setup_inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
                   probe_sha256=digest(HERE/'visit/route/check-tag-wire.mjs'),
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),

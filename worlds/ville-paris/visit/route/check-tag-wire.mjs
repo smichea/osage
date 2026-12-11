@@ -43,7 +43,7 @@ function socketWindow(actorPort, wsPort) {
 }
 
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
-async function openClients(gateway, transport, credentials) {
+async function openClients(gateway, transport, credentials, playground) {
   const {components, connect, frame, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
   const {create, createFileRegistry, fromBinary, toBinary} = await import('@bufbuild/protobuf');
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -84,7 +84,8 @@ async function openClients(gateway, transport, credentials) {
       replyCounts: new Map(),
       mismatchedReplies: new Set(),
       pings: new Map(),
-      samples: new Map()
+      samples: new Map(),
+      poses: new Map()
     };
     peers[name] = peer;
     const position = e => xyz(world.get(e, types.transform, components.TransformSchema)?.translation);
@@ -113,12 +114,15 @@ async function openClients(gateway, transport, credentials) {
       }
       const events = world.apply(msg);
       peer.mine = peer.id && world.controlledBy(peer.id);
-      if (name !== 'a' || m.case !== 'state' || !peer.mine || !peers.b?.id) return;
+      if (m.case !== 'state' || !peers.b?.id) return;
       const target = world.controlledBy(peers.b.id);
-      const gate = Array.from(world.entities()).find(e => world.get(e, 'paris.tag_gate/1', schemas.gate));
-      if (!target || !gate) return;
+      if (!target) return;
       const ids =
           new Set(events.filter(e => e.kind === 'changed' && e.typeName === types.transform).map(e => e.entity));
+      if (playground && ids.has(target)) peer.poses.set(Number(m.value.tick), position(target));
+      if (name !== 'a' || !peer.mine) return;
+      const gate = Array.from(world.entities()).find(e => world.get(e, 'paris.tag_gate/1', schemas.gate));
+      if (!gate) return;
       if (![peer.mine, target, gate].every(id => ids.has(id))) return;
       const a = position(peer.mine), b = position(target), g = position(gate);
       const half = xyz(world.get(gate, 'paris.tag_gate/1', schemas.gate).halfExtents);
@@ -139,32 +143,61 @@ async function openClients(gateway, transport, credentials) {
       () => peers.a.latest && peers.b.mine && peers.o.world.controlledBy(peers.b.id), 'three live replicas');
 
   let movement = 0n, sequence = 0n, request = 0n;
-  async function walkTo(goal, bridgeOffset) {
+  const sendStroll = (forward, heading) => {
+    const b = peers.b;
+    b.session.sendIntent(++movement, b.mine, b.world.typeId('paris.stroll/1'),
+                         toBinary(b.schemas.stroll, create(b.schemas.stroll, {forward, heading, run: true})));
+  };
+  async function walkTo(goal, relativeOffset) {
     const b = peers.b, initial = b.position(b.mine);
-    if (bridgeOffset) {
+    if (relativeOffset) {
       const a = peers.a.position(peers.a.mine);
-      goal = [a[0]+bridgeOffset[0], a[2]+bridgeOffset[1]];
+      goal = [a[0] + relativeOffset[0], a[2] + relativeOffset[1]];
     }
-    const send = (forward, heading) => b.session.sendIntent(
-        ++movement, b.mine, b.world.typeId('paris.stroll/1'),
-        toBinary(b.schemas.stroll, create(b.schemas.stroll, {forward, heading, run: true})));
-    const deadline = performance.now() + (bridgeOffset ? 80000 : 22000);
+    const deadline = performance.now() + (relativeOffset ? 80000 : 22000);
     for (;;) {
       const [x, , z] = b.position(b.mine);
       const dx = goal[0] - x, dz = goal[1] - z;
       const gap = Math.hypot(dx,dz);
-      if (gap < (bridgeOffset ? .035 : .55)) break;
+      if (gap < (relativeOffset ? .035 : .55)) break;
       if (performance.now() > deadline)
         throw Error('Target did not reach mapped waypoint: ' + JSON.stringify({initial, x, z, goal}));
-      send(bridgeOffset ? Math.min(1,gap/2) : 1, Math.atan2(-dx, -dz));
+      sendStroll(relativeOffset ? Math.min(1,gap/2) : 1, Math.atan2(-dx, -dz));
       await wait(60);
     }
     for (let i = 0; i < 8; i++) {
-      send(0, 0);
+      sendStroll(0, 0);
       await wait(60);
     }
     const feet = b.position(b.mine);
     return {initial, goal, feet, movedM: norm(sub(feet, initial))};
+  }
+  let timer, sent = 0, turns = 0;
+  function beginMotion() {
+    const b = peers.b, centre = b.position(b.mine)[0];
+    let sign = 1;
+    const step = () => {
+      const x = b.position(b.mine)[0];
+      if ((x - centre) * sign >= 1.5) {
+        sign = -sign;
+        turns++;
+      }
+      sendStroll(1, -sign * Math.PI / 2);
+      sent++;
+    };
+    step();
+    timer = setInterval(step, 60);
+  }
+  async function endMotion() {
+    clearInterval(timer);
+    for (let i = 0; i < 8; i++) {
+      sendStroll(0, 0);
+      await wait(60);
+    }
+    return {strolls: sent, turns};
+  }
+  function observedPose(tick) {
+    return Object.fromEntries(Object.entries(peers).map(([name, peer]) => [name, peer.poses.get(tick) ?? null]));
   }
   function aim(sample, mode) {
     const origin = sample.a.slice(), target = sample.b.slice();
@@ -278,7 +311,7 @@ async function openClients(gateway, transport, credentials) {
       rttMs,
       duplicate,
       crossing,
-      expectedAtCommit: first.gateAtCommit ? aim({...op.sample, g: first.gateAtCommit}, mode).expected : undefined
+      expectedAtCommit: playground !== 'moving' && first.gateAtCommit ? aim({...op.sample, g: first.gateAtCommit}, mode).expected : undefined
     };
   }
   const scores = async revision => {
@@ -303,6 +336,9 @@ async function openClients(gateway, transport, credentials) {
   let lost, old;
   return {
     walkTo,
+    beginMotion,
+    endMotion,
+    observedPose,
     play,
     scores,
     ids: () => Object.fromEntries(Object.entries(peers).map(([k, p]) => [k, p.mine ? String(p.mine) : null])),
@@ -337,7 +373,7 @@ try {
   await tab.waitFor('Boolean(document.querySelector(\'script[type=importmap]\'))');
   const joining = tab.evaluate(
       '(async()=>{window.tag = await (' + openClients.toString() + ')(' +
-      [gateway, transport, credentials].map(x => JSON.stringify(x)).join(',') + '); return true;})()');
+      [gateway, transport, credentials, route.playground ?? null].map(x => JSON.stringify(x)).join(',') + '); return true;})()');
   await tab.waitFor('window.tagFirstConnected');
   const wsPort = new URL(gateway).port;
   let actorPort;
@@ -353,7 +389,9 @@ try {
   const subjects = await tab.evaluate('tag.ids()');
   assert.ok(subjects.a && subjects.b && subjects.a !== subjects.b && subjects.o === null);
   const walk = await tab.evaluate(
-      'tag.walkTo(' + [route.goal, route.bridgeOffset ?? null].map(v => JSON.stringify(v)).join(',') + ')');
+      'tag.walkTo(' + [route.goal, route.relativeOffset ?? route.bridgeOffset ?? null].map(v => JSON.stringify(v)).join(',') + ')');
+  const moving = route.playground === 'moving';
+  if (moving) await tab.evaluate('tag.beginMotion()');
   const rounds = [], expiredDuringPlay = [];
   const windowStart = actorPort && socketWindow(actorPort, wsPort);
   for (let i = 0; i < 24; i++) {
@@ -366,7 +404,7 @@ try {
       round.namespaceTcpRetransmits = await tcpRetransmits() - before;
       round.socketSrttMs = socketInfo(actorPort, wsPort).srttMs;
     }
-    if (tracingQuic && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < 4) {
+    if ((tracingQuic || route.playground) && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < 4) {
       expiredDuringPlay.push(round);
       i--;
       await sleep(125);
@@ -380,6 +418,26 @@ try {
     await sleep(125);
   }
   const windowEnd = actorPort && socketWindow(actorPort, wsPort);
+  const motion = moving && await tab.evaluate('tag.endMotion()');
+  if (route.playground) {
+    for (const round of rounds) {
+      round.viewReplicas = await tab.evaluate('tag.observedPose(' + round.viewTick + ')');
+      round.commitReplicas = await tab.evaluate('tag.observedPose(' + round.commitTick + ')');
+      assert.deepEqual(round.viewReplicas.a, round.otherFeet);
+      for (const poses of [round.viewReplicas, round.commitReplicas]) {
+        const reported = Object.values(poses).filter(Boolean);
+        for (const feet of reported) assert.deepEqual(feet, reported[0]);
+      }
+    }
+    const xs = rounds.map(r => r.otherFeet[0]);
+    const span = Math.max(...xs) - Math.min(...xs);
+    assert.ok(moving ? span > 2 && motion.strolls > 20 && motion.turns > 3 : span < 0.001);
+    assert.ok(rounds.filter(r => Object.values(r.commitReplicas).every(Boolean)).length >= 8);
+    assert.ok(rounds.filter(r => Object.values(r.viewReplicas).every(Boolean)).length >= 8);
+    assert.ok(rounds.every(r => Math.abs(r.rangeM - 100) < 0.12));
+    if (moving) assert.ok(rounds.some(r => r.commitReplicas.a &&
+        Math.abs(r.commitReplicas.a[0] - r.otherFeet[0]) > 0.2));
+  }
   const stale = await tab.evaluate('tag.play(\'expired\',0)');
   assert.notEqual(stale.status, 1);
   assert.match(stale.reason, /expired/);
@@ -428,7 +486,7 @@ try {
     assert.equal(final[p].targetRevision, last + 1);
     assert.equal(final[p].timesTagged, rounds.filter(r => r.decision === 1).length + 1);
   }
-  assert.ok(
+  if (!moving) assert.ok(
       rounds.some(r => r.expectedAtCommit !== undefined && r.expected !== r.expectedAtCommit),
       'At least one real result must distinguish historic and commit-time visibility');
   if (route.bridgeOffset) assert.ok(rounds.every(r => Math.abs(r.rangeM-100)<.12), 'both assigned players must finish 100 m apart');
@@ -439,6 +497,7 @@ try {
     subjects,
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},
     walk,
+    motion,
     rounds,
     expiredDuringPlay,
     stale,
