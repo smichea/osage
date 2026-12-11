@@ -104,6 +104,7 @@ fn main() -> anyhow::Result<()> {
     let mut spatial_interest = false;
     let mut fixed_walk = false;
     let mut road_vehicle = false;
+    let mut bollard_store: Option<PathBuf> = None;
     let mut absolute_deadlines = false;
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
@@ -188,6 +189,10 @@ fn main() -> anyhow::Result<()> {
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
             "--visit-fixed-walk" => fixed_walk = true,
             "--visit-road-vehicle" => road_vehicle = true,
+            "--visit-bollard-store" => {
+                anyhow::ensure!(bollard_store.is_none(), "duplicate --visit-bollard-store");
+                bollard_store = Some(args.next().context("--visit-bollard-store needs a file")?.into());
+            }
             "--visit-absolute-deadlines" => absolute_deadlines = true,
             "--visit-spatial-interest" => spatial_interest = true,
             "--visit-manifest" => visit_manifest = Some(args.next().context("--visit-manifest needs a file")?.into()),
@@ -274,6 +279,11 @@ fn main() -> anyhow::Result<()> {
             "--door-region requires --entity-id-ledger on the local region"
         );
     }
+    anyhow::ensure!(
+        bollard_store.is_none()
+            || (visit_manifest.is_some() && ledger_path.is_some() && !rest.iter().any(|s| s == "--region-at")),
+        "--visit-bollard-store requires --visit-manifest and --entity-id-ledger on the local region"
+    );
     if let Some(path) = &mut ledger_path {
         if door_region.is_some() {
             *path = path.canonicalize().context("locating the shared door entity ID ledger")?;
@@ -294,8 +304,25 @@ fn main() -> anyhow::Result<()> {
                 && base.fragment().is_none(),
             "--content-url must be an HTTP(S) root ending in /"
         );
-        let (visit, driver) =
-            if road_vehicle { visit::load_with_road(&path, true)? } else { (visit::load(&path)?, None) };
+        let (visit, driver) = if bollard_store.is_some() {
+            visit::load_features(&path, road_vehicle, true)?
+        } else if road_vehicle {
+            visit::load_with_road(&path, true)?
+        } else {
+            (visit::load(&path)?, None)
+        };
+        let bollard = if let Some(store) = bollard_store {
+            let recipe = visit.bollard.as_ref().expect("required bollard admission");
+            Some(osage_world_paris::bollard::BollardStore::open(
+                store,
+                ledger_path.clone().expect("checked ledger"),
+                visit.digest,
+                recipe.model,
+                recipe.anchor,
+            )?)
+        } else {
+            None
+        };
         let contact = match (contact_store, contact_region) {
             (Some(store), Some(region)) => Some(ContactStore::open(
                 store,
@@ -366,12 +393,15 @@ fn main() -> anyhow::Result<()> {
                 (TagStore::open(journal_path, binding)?, None)
             };
             return run_scoped_visit(
-                osage_world_paris::road_visit::RoadVisit::new(
-                    SportingParis::new(world, store, course)
-                        .map_err(anyhow::Error::msg)?
-                        .with_regional_history(history),
-                    driver,
-                ),
+                osage_world_paris::bollard::BollardVisit::new(
+                    osage_world_paris::road_visit::RoadVisit::new(
+                        SportingParis::new(world, store, course)
+                            .map_err(anyhow::Error::msg)?
+                            .with_regional_history(history),
+                        driver,
+                    ),
+                    bollard,
+                )?,
                 config,
                 rest,
                 fixed_walk,
@@ -381,7 +411,10 @@ fn main() -> anyhow::Result<()> {
             );
         }
         return run_scoped_visit(
-            osage_world_paris::road_visit::RoadVisit::new(world, driver),
+            osage_world_paris::bollard::BollardVisit::new(
+                osage_world_paris::road_visit::RoadVisit::new(world, driver),
+                bollard,
+            )?,
             config,
             rest,
             fixed_walk,

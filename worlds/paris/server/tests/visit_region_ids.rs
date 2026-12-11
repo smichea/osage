@@ -304,3 +304,6 @@ mod door_transfer;
 
 #[path = "support/walker_handoff.rs"]
 mod walker_handoff;
+
+#[path = "support/bollard.rs"]
+mod bollard;

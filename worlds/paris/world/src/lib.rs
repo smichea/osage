@@ -14,6 +14,7 @@
 //! [`Walkers`] tells it where each is.
 
 mod arrivals;
+pub mod bollard;
 pub mod checkpoint;
 pub mod contact;
 mod contact_visit;

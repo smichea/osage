@@ -158,3 +158,18 @@ message TagDisplay {
   }
   Pose pose = 3;
 }
+
+// The pole's foot is the entity transform. The manifest supplies the authored
+// model and detached placement. Both visual and collision projections use revision.
+message BollardState {
+  string id = 1;
+  bool detached = 2;
+  uint64 revision = 3;
+  bytes model_sha256 = 4;
+}
+
+message DetachBollard {
+  string id = 1;
+  optional uint64 expected_revision = 2;
+  string incarnation = 3;
+}

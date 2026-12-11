@@ -32,6 +32,20 @@ pub struct Visit {
     pub walk: Walk,
     pub digest: [u8; 32],
     pub hinge: [f32; 3],
+    pub bollard: Option<Bollard>,
+}
+
+pub struct Bollard {
+    pub anchor: [f32; 3],
+    pub model: [u8; 32],
+}
+
+#[derive(Deserialize)]
+struct BollardRecipe {
+    version: u32,
+    id: String,
+    anchor_m: [f32; 3],
+    model_sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +59,14 @@ pub fn load(path: &Path) -> Result<Visit> {
 }
 
 pub fn load_with_road(path: &Path, enable: bool) -> Result<(Visit, Option<osage_world_paris::road_visit::Driver>)> {
+    load_features(path, enable, false)
+}
+
+pub fn load_features(
+    path: &Path,
+    road_enabled: bool,
+    bollard_enabled: bool,
+) -> Result<(Visit, Option<osage_world_paris::road_visit::Driver>)> {
     let manifest = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let digest = Sha256::digest(&manifest);
     let name = format!("{}.json", hex(&digest));
@@ -57,6 +79,8 @@ pub fn load_with_road(path: &Path, enable: bool) -> Result<(Visit, Option<osage_
     let mut header = String::new();
     let mut heights = Vec::new();
     let mut hinge = None;
+    let mut bollard_recipe = None;
+    let mut bollard_model = None;
     let mut road = Vec::new();
     let mut contact = Vec::new();
     for (role, extension) in [
@@ -68,7 +92,9 @@ pub fn load_with_road(path: &Path, enable: bool) -> Result<(Visit, Option<osage_
         ("walkHeights", "bin"),
     ]
     .into_iter()
-    .chain(enable.then_some(("roadVehicle", "json")))
+    .chain(road_enabled.then_some(("roadVehicle", "json")))
+    .chain(bollard_enabled.then_some(("bollard", "json")))
+    .chain(bollard_enabled.then_some(("bollardModel", "glb")))
     {
         let file = manifest.files.get(role).with_context(|| format!("manifest missing {role}"))?;
         ensure!(
@@ -91,12 +117,27 @@ pub fn load_with_road(path: &Path, enable: bool) -> Result<(Visit, Option<osage_
             "walkHeader" => header = String::from_utf8(bytes)?,
             "walkHeights" => heights = bytes,
             "roadVehicle" => road = bytes,
-            "contact" if enable => contact = bytes,
+            "contact" if road_enabled => contact = bytes,
+            "bollard" => bollard_recipe = Some(serde_json::from_slice::<BollardRecipe>(&bytes)?),
+            "bollardModel" => bollard_model = Some(<[u8; 32]>::from(Sha256::digest(&bytes))),
             _ => (),
         }
     }
     let walk = Walk::parse(&header, &heights).map_err(anyhow::Error::msg)?;
     ensure!(walk.holds([walk.start.x, walk.start.z].into()), "arrival is unsupported on the visit walk grid");
-    let driver = enable.then(|| road_vehicle::admit(&road, &contact)).transpose()?;
-    Ok((Visit { walk, digest: digest.into(), hinge: hinge.context("missing door")? }, driver))
+    let bollard = bollard_recipe
+        .zip(bollard_model)
+        .map(|(r, model)| -> Result<_> {
+            ensure!(
+                r.version == 1
+                    && r.id == osage_world_paris::bollard::ID
+                    && r.model_sha256 == hex(&model)
+                    && r.anchor_m.iter().all(|v| v.is_finite()),
+                "invalid bollard recipe or model binding"
+            );
+            Ok(Bollard { anchor: r.anchor_m, model })
+        })
+        .transpose()?;
+    let driver = road_enabled.then(|| road_vehicle::admit(&road, &contact)).transpose()?;
+    Ok((Visit { walk, digest: digest.into(), hinge: hinge.context("missing door")?, bollard }, driver))
 }

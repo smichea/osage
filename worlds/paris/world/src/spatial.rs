@@ -51,7 +51,7 @@ fn classify(
                 anchors.0.insert(*session, id.0);
             }
             Reach::Nearby
-        } else if has(types::ROAD_VEHICLE) {
+        } else if has(types::ROAD_VEHICLE) || has(crate::bollard::TYPE) {
             Reach::Nearby
         } else {
             continue;
