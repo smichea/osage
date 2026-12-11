@@ -26,6 +26,7 @@ pub use fixed_walk::{FixedParisWalk, WalkTick};
 pub mod door;
 mod passers;
 pub mod road_vehicle;
+pub mod road_visit;
 mod spatial;
 pub use spatial::SpatialParis;
 pub mod tag_geometry;
@@ -59,6 +60,7 @@ pub mod types {
     pub const STROLL: &str = "paris.stroll/1";
     pub const WALK_STEPS: &str = "paris.walk_steps/1";
     pub const WALK_POSE: &str = "paris.walk_pose/1";
+    pub const ROAD_VEHICLE: &str = "paris.road_vehicle/1";
     pub const WALKER: &str = "paris.walker/1";
     pub const CONTACT: &str = "paris.contact/1";
     pub const DOOR: &str = "paris.door/1";

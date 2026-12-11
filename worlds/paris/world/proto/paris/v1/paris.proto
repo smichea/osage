@@ -30,6 +30,11 @@ message Walker {
   optional float collision_radius_m = 3;
 }
 
+// A region-driven chassis. Its ordinary Transform is the centre of mass, with +Z forward.
+message RoadVehicle {
+  string id = 1; // Authored key from the verified visit catalogue.
+}
+
 // The world itself, on an entity of its own.
 message World {
   // The port of the server of light beside the world (HTTP, D-136): the

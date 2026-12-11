@@ -51,6 +51,8 @@ fn classify(
                 anchors.0.insert(*session, id.0);
             }
             Reach::Nearby
+        } else if has(types::ROAD_VEHICLE) {
+            Reach::Nearby
         } else {
             continue;
         };

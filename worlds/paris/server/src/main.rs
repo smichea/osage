@@ -103,6 +103,7 @@ fn main() -> anyhow::Result<()> {
     let mut content_url = String::new();
     let mut spatial_interest = false;
     let mut fixed_walk = false;
+    let mut road_vehicle = false;
     let mut absolute_deadlines = false;
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
@@ -186,6 +187,7 @@ fn main() -> anyhow::Result<()> {
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
             "--visit-fixed-walk" => fixed_walk = true,
+            "--visit-road-vehicle" => road_vehicle = true,
             "--visit-absolute-deadlines" => absolute_deadlines = true,
             "--visit-spatial-interest" => spatial_interest = true,
             "--visit-manifest" => visit_manifest = Some(args.next().context("--visit-manifest needs a file")?.into()),
@@ -193,6 +195,7 @@ fn main() -> anyhow::Result<()> {
             _ => rest.push(arg),
         }
     }
+    anyhow::ensure!(!road_vehicle || fixed_walk, "--visit-road-vehicle requires --visit-fixed-walk");
     anyhow::ensure!(!absolute_deadlines || fixed_walk, "--visit-absolute-deadlines requires --visit-fixed-walk");
     anyhow::ensure!(
         tag_course.is_some() == tag_store.is_some(),
@@ -291,7 +294,8 @@ fn main() -> anyhow::Result<()> {
                 && base.fragment().is_none(),
             "--content-url must be an HTTP(S) root ending in /"
         );
-        let visit = visit::load(&path)?;
+        let (visit, driver) =
+            if road_vehicle { visit::load_with_road(&path, true)? } else { (visit::load(&path)?, None) };
         let contact = match (contact_store, contact_region) {
             (Some(store), Some(region)) => Some(ContactStore::open(
                 store,
@@ -362,7 +366,12 @@ fn main() -> anyhow::Result<()> {
                 (TagStore::open(journal_path, binding)?, None)
             };
             return run_scoped_visit(
-                SportingParis::new(world, store, course).map_err(anyhow::Error::msg)?.with_regional_history(history),
+                osage_world_paris::road_visit::RoadVisit::new(
+                    SportingParis::new(world, store, course)
+                        .map_err(anyhow::Error::msg)?
+                        .with_regional_history(history),
+                    driver,
+                ),
                 config,
                 rest,
                 fixed_walk,
@@ -371,7 +380,15 @@ fn main() -> anyhow::Result<()> {
                 contact,
             );
         }
-        return run_scoped_visit(world, config, rest, fixed_walk, spatial_interest, handoff, contact);
+        return run_scoped_visit(
+            osage_world_paris::road_visit::RoadVisit::new(world, driver),
+            config,
+            rest,
+            fixed_walk,
+            spatial_interest,
+            handoff,
+            contact,
+        );
     }
     anyhow::ensure!(!fixed_walk, "--visit-fixed-walk requires --visit-manifest");
     anyhow::ensure!(!spatial_interest, "--visit-spatial-interest requires --visit-manifest");
