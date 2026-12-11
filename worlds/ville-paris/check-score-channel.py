@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
+import re
 import runpy
 
 HERE = Path(__file__).resolve().parent
@@ -188,6 +189,21 @@ def audit(cell, mode):
     return dict(inputs_sha256={name:QUIC["digest"](cell / name) for name in inputs}, summary=summary, rows=records)
 
 
+def served_modules(site_log, checkout):
+    # Resolve only paths from successful module GETs, using the same roots as serve-visit.py.
+    directories = {"osage-sdk": checkout / "packages/sdk-ts/dist",
+                   "protobuf": checkout / "node_modules/@bufbuild/protobuf/dist/esm"}
+    files = {}
+    for group, module in re.findall(r'"GET /(osage-sdk|protobuf)/([a-zA-Z0-9_./-]+\.js) HTTP/1\.[01]" 200 ', site_log):
+        relative = Path(module)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("module URL escaped its hosted directory")
+        files[f"/{group}/{module}"] = QUIC["digest"](directories[group] / relative)
+    if "/osage-sdk/independent.js" not in files or "/protobuf/index.js" not in files:
+        raise ValueError("missing SDK or protobuf module requests")
+    return files
+
+
 def compare(root):
     cases = (("game-1", "game", "webtransport"), ("independent-1", "independent", "webtransport"),
              ("independent-2", "independent", "webtransport"), ("game-2", "game", "webtransport"),
@@ -195,12 +211,14 @@ def compare(root):
     pins = set()
     rows = []
     wt_bounds = []
+    module_sets = []
     for folder, mode, transport in cases:
         run = root / folder
         receipt = json.loads((run / "receipt.json").read_bytes())
         if (not receipt["complete"] or receipt["profile"] != "S5 netem seed 42" or receipt["score_channel"] != mode
                 or len(receipt["cells"]) != 1 or receipt["cells"][0]["trial"]["transport"] != transport):
             raise ValueError(f"{folder}: wrong transport, mode, network profile or incomplete cell")
+        module_sets.append(served_modules((run / "site.log").read_text(), Path(receipt["sdk_checkout"])))
         pins.add(tuple(receipt[k] for k in ("server_sha256", "sdk_session_sha256", "sdk_protocol_sha256",
                                             "probe_sha256", "walk_probe_sha256", "chromium")) +
                  (receipt["inputs"]["manifest"], json.dumps(receipt["inputs"]["course"], sort_keys=True)))
@@ -238,10 +256,12 @@ def compare(root):
                 item["target_stage_p95_ms"][reader] = stages
             wt_bounds.append((trial["admissions"][0]["startMs"], trial["admissions"][-1]["endMs"]))
         rows.append(item)
+    if any(files != module_sets[0] for files in module_sets):
+        raise ValueError("served SDK or protobuf module bytes differ between cells")
     if len(pins) != 1 or any(a[1] >= b[0] for a, b in zip(wt_bounds, wt_bounds[1:])):
         raise ValueError("server, SDK, probe, course or browser differ, or WT runs were not ordered separately")
     return dict(cells=rows, server_sha256=receipt["server_sha256"], sdk_session_sha256=receipt["sdk_session_sha256"],
-                chromium=receipt["chromium"])
+                chromium=receipt["chromium"], modules_sha256=module_sets[0])
 
 
 if __name__ == "__main__":
