@@ -50,14 +50,20 @@ def span(event):
 
 def audit(cell):
     scores = json.loads((cell/'score-latency.json').read_bytes())
-    trial = json.loads((cell/'probe.log').read_text().splitlines()[-1])
+    probe = (cell/'probe.log').read_bytes()
+    trial = json.loads(probe.splitlines()[-1])
+    probe_hash = hashlib.sha256(probe).hexdigest()
+    if scores['probe_sha256'] != probe_hash or scores['transport'] != trial['transport']:
+        raise ValueError('score timing belongs to a different transport probe')
     regions = {p: ('A' if p == 'a' else 'B') for p in PEERS}
     events, rejected, trace_hash = sources(cell)
     admitted = {(a['region'], a['sessionId']): a['name'] for a in trial['admissions'] if 'sessionId' in a}
     quic = {}
-    if trial['transport'] == 'webtransport' and (cell/'score-delivery.json').exists():
-        quic = {(r['revision'], r['field']): r['exclusions']
-                for r in json.loads((cell/'score-delivery.json').read_bytes())['rows']}
+    if trial['transport'] == 'webtransport' and (cell/'netlog.json').exists():
+        delivery = json.loads((cell/'score-delivery.json').read_bytes())
+        if delivery['input_sha256']['probe.log'] != probe_hash:
+            raise ValueError('QUIC attribution belongs to a different transport probe')
+        quic = {(r['revision'], r['field']): r['exclusions'] for r in delivery['rows']}
     inputs = [r['scoreObservations'] for r in trial['rounds']] + [trial['cut']['cutScoreObservations']]
     rows = []
     for stamps, score in zip(inputs, scores['rows'], strict=True):
@@ -89,7 +95,7 @@ def audit(cell):
                                 socket_to_sdk_ms=elapsed(span(publication), sdk))
             if len(fingerprints) != 1:
                 raise ValueError(f'PUBLIC component differs between readers for {field}/{rev}')
-            causes = quic.get((rev, field))
+            causes = quic[rev, field] if quic and not score['recovered'] else None
             tcp = score['envelope_tcp_retransmits']
             quiet = not any(causes.values()) if causes is not None else (tcp == 0 if tcp is not None else None)
             last = [p for p in PEERS if total[p][1] >= max(v[0] for v in total.values())]

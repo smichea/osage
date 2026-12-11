@@ -40,12 +40,15 @@ class TestPublication(unittest.TestCase):
                              post_save_to_sdk_ms={'target': {p: [1., 3.] for p in 'abo'}}, envelope_tcp_retransmits=0))
         self.trial = dict(subjects={'b': '17'}, transport='websocket', admissions=admissions,
                           rounds=[dict(scoreObservations=stamps[0])], cut=dict(cutScoreObservations=stamps[1]))
-        (self.cell/'score-latency.json').write_text(json.dumps({'rows':rows}))
+        self.rows = rows
         (self.cell/'server.log').write_text('\n'.join(logs['A']))
         (self.cell/'target-server.log').write_text('\n'.join(logs['B']))
 
     def report(self):
-        (self.cell/'probe.log').write_text(json.dumps(self.trial))
+        payload = json.dumps(self.trial).encode()
+        (self.cell/'probe.log').write_bytes(payload)
+        (self.cell/'score-latency.json').write_text(json.dumps(dict(
+            probe_sha256=hashlib.sha256(payload).hexdigest(), transport='websocket', rows=self.rows)))
         return audit(self.cell)
 
     def test_reconnect_is_distinct_from_first_regional_publication(self):
