@@ -113,8 +113,11 @@ struct Slot {
 
 fn state(delivery: &Delivery) -> Option<&StateDatagram> {
     match delivery {
-        Delivery::ReliableState(s) | Delivery::Automatic(ServerMessage { message: Some(Message::State(s)) }) => Some(s),
-        _ => None,
+        Delivery::ReliableState(s) => Some(s),
+        Delivery::Automatic(m) => match &m.message {
+            Some(Message::State(s)) => Some(s),
+            _ => None,
+        },
     }
 }
 
@@ -123,9 +126,12 @@ fn component(value: &EntityComponent) -> Option<ComponentKey> {
 }
 
 fn reliable_entity(delivery: &Delivery) -> Option<u64> {
-    match delivery {
-        Delivery::Automatic(ServerMessage { message: Some(Message::EntityEnter(e)) }) => Some(e.entity),
-        Delivery::Automatic(ServerMessage { message: Some(Message::ComponentChanged(c)) }) => Some(c.entity),
+    let Delivery::Automatic(m) = delivery else {
+        return None;
+    };
+    match &m.message {
+        Some(Message::EntityEnter(e)) => Some(e.entity),
+        Some(Message::ComponentChanged(c)) => Some(c.entity),
         _ => None,
     }
 }
@@ -134,7 +140,7 @@ fn deliver_state(s: StateDatagram, reliable: bool) -> Delivery {
     if reliable {
         Delivery::ReliableState(s)
     } else {
-        Delivery::Automatic(ServerMessage { message: Some(Message::State(s)) })
+        Delivery::automatic(ServerMessage { message: Some(Message::State(s)) })
     }
 }
 
@@ -255,17 +261,12 @@ impl Queue {
     }
 
     fn push(&mut self, delivery: Delivery) {
-        let message = match delivery {
-            Delivery::ReliableState(s) => {
-                self.offer_state(s, true);
-                return;
-            }
-            Delivery::Automatic(ServerMessage { message: Some(Message::State(s)) }) => {
-                self.offer_state(s, false);
-                return;
-            }
-            Delivery::Automatic(message) => message,
-        };
+        let reliable = matches!(delivery, Delivery::ReliableState(_));
+        let message = ServerMessage::from(delivery);
+        if let Some(Message::State(s)) = message.message {
+            self.offer_state(s, reliable);
+            return;
+        }
         match &message.message {
             Some(Message::EntityLeave(e)) => self.purge(e.entity),
             Some(Message::EntityEnter(e)) => self.purge(e.entity),
@@ -302,20 +303,20 @@ impl Queue {
                 })),
             };
             let n = bye.encoded_len();
-            self.insert(Delivery::Automatic(bye), n);
+            self.insert(Delivery::automatic(bye), n);
             return;
         }
-        self.insert(Delivery::Automatic(message), size);
+        self.insert(Delivery::automatic(message), size);
     }
 
     fn pop(&mut self) -> Option<Delivery> {
         let id = *self.slots.first_key_value()?.0;
         let first = self.remove(id).delivery;
         let reliable = matches!(first, Delivery::ReliableState(_));
-        let mut batch = match first {
-            Delivery::ReliableState(s) | Delivery::Automatic(ServerMessage { message: Some(Message::State(s)) }) => s,
-            other => return Some(other),
-        };
+        if state(&first).is_none() {
+            return Some(first);
+        }
+        let Some(Message::State(mut batch)) = ServerMessage::from(first).message else { unreachable!() };
         while let Some((&id, next)) = self.slots.first_key_value() {
             let Some(s) = state(&next.delivery) else {
                 break;
@@ -371,7 +372,7 @@ mod tests {
             let state = sample(tick, &[7, 9]);
             router.deliver(ToGateway::SendReliableState { session: 1, state: state.clone() });
             router.deliver(ToGateway::Send { session: 2, message: control(Message::State(state.clone())) });
-            assert_eq!(f.recv().await, Some(Delivery::Automatic(control(Message::State(state)))));
+            assert_eq!(f.recv().await, Some(Delivery::automatic(control(Message::State(state)))));
         }
         // A stale enter and discrete update from a revoked entity are also purged.
         let enter = control(Message::EntityEnter(EntityEnter { entity: 7, ..Default::default() }));
@@ -385,7 +386,7 @@ mod tests {
             router.deliver(ToGateway::Send { session: 1, message });
         }
         assert_eq!(s.recv().await, Some(Delivery::ReliableState(sample(512, &[9]))));
-        assert_eq!(s.recv().await, Some(Delivery::Automatic(leave)));
+        assert_eq!(s.recv().await, Some(Delivery::automatic(leave)));
         let Outbox::Scoped(shared, _) = slow else { unreachable!() };
         let q = shared.state.lock().unwrap();
         assert_eq!(q.coalesced, 1022);
@@ -413,14 +414,14 @@ mod tests {
         let (tx, mut rx) = channel(true);
         let Outbox::Scoped(shared, _) = &tx else { unreachable!() };
         shared.state.lock().unwrap().limit = 800;
-        let event = || Delivery::Automatic(control(Message::TimeSync(TimeSync::default())));
+        let event = || Delivery::automatic(control(Message::TimeSync(TimeSync::default())));
         for _ in 0..4 {
             tx.send(event()).unwrap();
         }
         tokio::time::timeout(std::time::Duration::from_secs(1), tx.overloaded()).await.unwrap();
         assert!(tx.send(event()).is_err());
         assert!(
-            matches!(rx.recv().await,Some(Delivery::Automatic(ServerMessage {message:Some(Message::Goodbye(bye))})) if bye.reason()==GoodbyeReason::Overload)
+            matches!(rx.recv().await.map(ServerMessage::from).and_then(|m| m.message),Some(Message::Goodbye(bye)) if bye.reason()==GoodbyeReason::Overload)
         );
         assert!(rx.recv().await.is_none());
         assert!(shared.state.lock().unwrap().peak <= 800);
