@@ -40,3 +40,12 @@ Status: **v0, in use** — spoken by the engine's server, its native and browser
 **Acting on devices** (design/02 M2–M4, D-009): a participant sends `ActionRequest { action: "osage.device.set", target: <device entity>, arguments: osage.components.v1.DeviceSet { function, value } }`. The world reads the function's risk class in the device's `osage.device/1`: `PRE_APPROVED` → relayed to the bridge as a `DeviceCommand`; `GATED` → `PENDING_APPROVAL` (approval receipts are not in v0); `READ_ONLY`, `FORBIDDEN`, `ON_SITE_OPERATOR` or unknown → `REJECTED`. The bridge answers with `DeviceCommandResult` after checking **locally** its own declared class and the allowed range of values (it may still refuse); the world relays it as the `ActionResult`. No answer within 5 s, or the bridge leaving, gives `UNKNOWN` — never retried automatically. When its world link ends, a bridge puts every device in its safe state.
 
 **Privileges by level** (default policy of D-006, changeable per world): A0 `visit`; A1 adds `persist`; A2 adds `trade`, `own`, `ranked`, `run_agents`; A3 adds `withdraw`, `moderate`, `vouch`.
+
+## Replica conformance example
+
+The Rust and TypeScript tests read the same serialized server messages. Each step specifies the events to deliver, all visible entities and component values, and the latest datagram tick. A new Welcome starts a fresh replica. The trace covers delayed datagrams across spatial exit, re-entry, component removal and permission revocation, then reuses an entity ID in a new session. [Snapshot tick trace](examples/replica-tick-floor.json)
+
+```sh
+cargo test -p osage-sdk --test replica_trace
+npm test -w @osage/sdk
+```
