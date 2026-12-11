@@ -429,6 +429,7 @@ pub struct WalkerCoordinator {
     lease: Arc<File>,
     generation: u64,
     independent_peer: bool,
+    fold_confirmations: bool,
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -495,12 +496,27 @@ impl WalkerCoordinator {
             mark.generation.checked_add(1).ok_or_else(|| invalid("walker region generation exhausted"))?;
         let generation = mark.generation;
         file.save(&record)?;
-        Ok(Self { file, region, context, lease: Arc::new(lease), generation, independent_peer: false, cancel: None })
+        Ok(Self {
+            file,
+            region,
+            context,
+            lease: Arc::new(lease),
+            generation,
+            independent_peer: false,
+            fold_confirmations: false,
+            cancel: None,
+        })
     }
 
     /// From the first verified remote image, process this non-home member's walker ticks independently.
     pub fn with_independent_peer(mut self, enabled: bool) -> Self {
         self.independent_peer = enabled;
+        self
+    }
+
+    /// Share the next home commit with a backlogged mirror's exact previous acknowledgement.
+    pub fn with_folded_confirmations(mut self, enabled: bool) -> Self {
+        self.fold_confirmations = enabled;
         self
     }
 
@@ -836,6 +852,10 @@ impl WalkerCoordinator {
     }
 
     fn update<T>(&self, f: impl FnOnce(&mut Record) -> io::Result<T>) -> io::Result<T> {
+        self.update_if(|r| Ok((f(r)?, true)))
+    }
+
+    fn update_if<T>(&self, f: impl FnOnce(&mut Record) -> io::Result<(T, bool)>) -> io::Result<T> {
         let opening = tracing::enabled!(target: "osage_walker_io", tracing::Level::DEBUG).then(std::time::Instant::now);
         let txn = if self.cancel.is_some() {
             loop {
@@ -856,7 +876,10 @@ impl WalkerCoordinator {
             return Err(invalid("retired walker membership or journal binding"));
         }
         let old = opening.map(|_| (r.regions[&self.region].started, r.regions[&self.region].finished));
-        let result = f(&mut r)?;
+        let (result, changed_record) = f(&mut r)?;
+        if !changed_record {
+            return Ok(result);
+        }
         let changed = opening.map(|_| std::time::Instant::now());
         self.file.save(&r)?;
         let saved = changed.map(|time| time.elapsed());
@@ -881,10 +904,14 @@ impl WalkerCoordinator {
     }
 
     fn acknowledge(&self, epoch: u64, image: &Image) -> io::Result<()> {
+        self.write_lease(&ack_bytes(epoch, image))
+    }
+
+    fn write_lease(&self, bytes: &[u8]) -> io::Result<()> {
         let mut lease = &*self.lease;
         lease.set_len(0)?;
         lease.rewind()?;
-        lease.write_all(&ack_bytes(epoch, image))?;
+        lease.write_all(bytes)?;
         lease.flush()
     }
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 mod peer;
+mod settled;
 
 use super::*;
 use crate::{
@@ -102,6 +103,14 @@ fn home_alive(cfg: &WalkerCoordinator, r: &Record, op: &Operation) -> io::Result
 // Wait before replication or the next physical step. Losing the original gateway
 // ends the actor even when ownership has returned to that gateway's own region.
 fn wait(cfg: &WalkerCoordinator, tick: u64, ready: impl Fn(&Record, &Operation) -> bool) -> io::Result<Record> {
+    wait_checked(cfg, tick, |r, op| Ok(ready(r, op)))
+}
+
+fn wait_checked(
+    cfg: &WalkerCoordinator,
+    tick: u64,
+    ready: impl Fn(&Record, &Operation) -> io::Result<bool>,
+) -> io::Result<Record> {
     loop {
         cfg.check_running()?;
         let rec = read(&cfg.file)?;
@@ -120,7 +129,7 @@ fn wait(cfg: &WalkerCoordinator, tick: u64, ready: impl Fn(&Record, &Operation) 
             })?;
             continue;
         }
-        if ready(&rec, op) {
+        if ready(&rec, op)? {
             return Ok(rec);
         }
         std::thread::sleep(Duration::from_millis(2));
@@ -394,13 +403,8 @@ fn finish_owner(
 ) -> io::Result<()> {
     let r = read(&cfg.file)?;
     let op = r.operation.as_ref().unwrap();
-    // The remote simulator waits for the next input lot from home. When home
-    // simulates, it also needs feedback before overwriting a published image.
-    if batched && cfg.region == op.home {
-        let peer = if op.target == op.home { &op.source } else { &op.target };
-        wait(cfg, tick, |r, _| r.regions.get(peer).is_some_and(|m| m.finished >= tick - 1))?;
-    }
-    cfg.update(|r| {
+    let home_simulates = batched && cfg.region == op.home;
+    let confirm = |r: &mut Record| {
         let mark = r.regions.get_mut(&cfg.region).unwrap();
         mark.started = tick;
         mark.finished = tick;
@@ -451,7 +455,15 @@ fn finish_owner(
             set_role(world, entity, WalkerRole::Proxy)?;
         }
         Ok(())
-    })
+    };
+    if home_simulates {
+        if cfg.fold_confirmations {
+            return settled::finish_home(cfg, tick, confirm);
+        }
+        let peer = if op.target == op.home { &op.source } else { &op.target };
+        wait(cfg, tick, |r, _| r.regions[peer].finished >= tick - 1)?;
+    }
+    cfg.update(confirm)
 }
 
 fn finish_peer(cfg: &WalkerCoordinator, tick: u64) -> io::Result<()> {

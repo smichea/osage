@@ -86,6 +86,7 @@ fn main() -> anyhow::Result<()> {
     let mut contact_store: Option<PathBuf> = None;
     let mut walker_region = None;
     let mut independent_peer = false;
+    let mut fold_confirmations = false;
     let mut walker_store: Option<PathBuf> = None;
     let mut tick_file = None;
     let mut tick_argument = None;
@@ -166,6 +167,7 @@ fn main() -> anyhow::Result<()> {
                 contact_store = Some(args.next().context("--visit-contact-store needs a journal path")?.into());
             }
             "--visit-walker-independent-peer" => independent_peer = true,
+            "--visit-walker-fold-confirmations" => fold_confirmations = true,
             "--visit-walker-region" => {
                 anyhow::ensure!(walker_region.is_none(), "duplicate --visit-walker-region");
                 walker_region = Some(args.next().context("--visit-walker-region needs a logical region name")?);
@@ -260,6 +262,10 @@ fn main() -> anyhow::Result<()> {
     anyhow::ensure!(
         !independent_peer || walker_store.is_some() && contact_store.is_none() && tag_course.is_none(),
         "--visit-walker-independent-peer requires a walker store and a visit without sporting or contact simulation"
+    );
+    anyhow::ensure!(
+        !fold_confirmations || walker_store.is_some(),
+        "--visit-walker-fold-confirmations requires a walker store"
     );
     if walker_store.is_some() {
         anyhow::ensure!(
@@ -361,7 +367,8 @@ fn main() -> anyhow::Result<()> {
                     tick_file.clone().expect("checked walker clock"),
                     panel.and(door_path.clone()),
                 )?
-                .with_independent_peer(independent_peer),
+                .with_independent_peer(independent_peer)
+                .with_folded_confirmations(fold_confirmations),
             ),
             _ => None,
         };

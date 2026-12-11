@@ -394,3 +394,27 @@ fn moving_panel_binds_both_regions_to_one_door_journal() {
     let b = admit("B", pilot, Some(common)).unwrap();
     assert!(a.context == b.context);
 }
+
+/// Home owns epoch three and has published 17. Its mirror has only acknowledged 16.
+pub(super) fn with_unconfirmed_return(f: impl FnOnce(&WalkerCoordinator, &WalkerCoordinator)) {
+    let site = Site::new();
+    WalkerCoordinator::request(site.path.clone(), "A", "B", 77, "visitor", 11).unwrap();
+    site.stage(&site.b, 1);
+    WalkerCoordinator::commit(site.path.clone(), 13).unwrap();
+    site.confirm(13);
+    WalkerCoordinator::request_at_epoch(site.path.clone(), "B", "A", 77, "visitor", 14, 2).unwrap();
+    site.stage(&site.a, 2);
+    WalkerCoordinator::commit_at_epoch(site.path.clone(), 16, 2).unwrap();
+    site.confirm(16);
+    site.a
+        .update(|r| {
+            let op = r.operation.as_mut().unwrap();
+            op.confirmed = Some(checkpoint(op, 17));
+            let m = r.regions.get_mut("A").unwrap();
+            m.started = 17;
+            m.finished = 17;
+            Ok(())
+        })
+        .unwrap();
+    f(&site.a, &site.b);
+}

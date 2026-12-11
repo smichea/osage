@@ -183,15 +183,14 @@ fn run(mut world: World, cfg: &WalkerCoordinator, shared: &Shared, actor: u64) -
             // The source has already committed this pose. Its replica's own journal
             // acknowledgement may wait for the transaction without withholding the pose.
             let image = receive_mirror(&mut world, cfg, tick)?;
+            let offer = if cfg.fold_confirmations && settled_mirror && shared.progress.lock().unwrap().released > tick {
+                image.as_ref().map(Image::from)
+            } else {
+                None
+            };
             shared.observe(tick, image);
             if settled_mirror {
-                cfg.update(|r| {
-                    let mark = &r.regions[&cfg.region];
-                    if mark.started != mark.finished || mark.finished.checked_add(1) != Some(tick) {
-                        return Err(invalid("settled walker mirror missed or repeated a tick"));
-                    }
-                    record_peer_confirmation(cfg, r, tick)
-                })?;
+                settled::confirm_mirror(cfg, op, tick, offer.as_ref())?;
             } else {
                 finish_peer(cfg, tick)?;
             }
