@@ -212,6 +212,7 @@ def measure(args):
         "page_origin": SITE, "content_origin": content_site,
         "region_interest": None if args.static_replay else ("spatial" if args.spatial_interest else "public"),
         "fixed_walk_substeps": 2 if args.fixed_walk else None,
+        "deadline_clock": args.deadline_clock, "long_walk": args.long_walk,
         "confirmed_idle": args.confirmed_idle, "walk_start_stop": args.walk_start_stop,
         "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
         "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
@@ -306,6 +307,8 @@ def measure(args):
                                        "baseline" if args.prediction_baseline else walking,
                                        *(["--start-stop"] if args.walk_start_stop else []),
                                        *(["--confirmed-idle"] if args.confirmed_idle else []),
+                                       *(["--deadline-clock"] if args.deadline_clock else []),
+                                       *(["--long-walk"] if args.long_walk else []),
                                        env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential})
                         limit = time.monotonic() + 90
                         while not marker.exists():
@@ -398,6 +401,8 @@ if __name__ == "__main__":
     parser.add_argument("--bin-dir", type=lambda p: Path(p).resolve(), help="Built executables for the live region")
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
+    parser.add_argument("--deadline-clock", action="store_true", help="try a phase-corrected 60 Hz input timer")
+    parser.add_argument("--long-walk", action="store_true", help="measure two eight-second walks before the cut")
     parser.add_argument("--walk-start-stop", action="store_true", help="exercise an intermediate stop and restart in the live prediction trial")
     parser.add_argument("--confirmed-idle", action="store_true", help="try suppression of stable acknowledged neutral inputs in the browser")
     parser.add_argument("--fixed-walk", action="store_true", help="Run two 60 Hz Paris walking substeps per live region tick")
@@ -417,7 +422,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.static_replay and not args.bin_dir:
         parser.error("--bin-dir is required for live visits")
-    if (args.sustained_recovery or args.walk_start_stop or args.confirmed_idle) and not args.prediction:
+    if args.deadline_clock:
+        client = args.source / "worlds/ville-paris/visit/route/client.js"
+        if "function scheduleDeadline()" not in client.read_text():
+            parser.error("--deadline-clock needs the experimental browser source (commit 16cd4f3) in --source")
+    if args.long_walk and not args.walk_start_stop:
+        parser.error("--long-walk requires --walk-start-stop")
+    if (args.deadline_clock or args.sustained_recovery or args.walk_start_stop or args.confirmed_idle) and not args.prediction:
         parser.error("the walk timing options require --prediction")
     if args.static_replay and args.fixed_walk:
         parser.error("--fixed-walk requires a live region")
