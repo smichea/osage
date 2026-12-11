@@ -49,7 +49,7 @@ if (process.argv[2]==='--timing') {
   process.exit(0);
 }
 
-const [debug, site, gateway, transport, digest, marker, out, mode] = process.argv.slice(2);
+const [debug, site, gateway, transport, digest, marker, out, mode, ...options] = process.argv.slice(2);
 const tab = await openTab(debug);
 async function install(baseline) {
   const {default:RAPIER} = await import('/rapier/rapier.es.js');
@@ -109,9 +109,10 @@ async function install(baseline) {
     };
     const step=WalkPrediction.prototype.step;
     WalkPrediction.prototype.step=function(input) {
+      const previous=this.applied+BigInt(this.pending.length);
       step.call(this,input);
       rows.push({kind:'physical',t:at(),n:Number(this.applied)+this.pending.length,ack:Number(this.applied),
-                 forward:input.forward,p:body(this)});
+                 forward:input.forward,numbered:this.applied+BigInt(this.pending.length)>previous,p:body(this)});
     };
     const reconcile=WalkPrediction.prototype.reconcile;
     WalkPrediction.prototype.reconcile=function(pose) {
@@ -139,6 +140,7 @@ const p95=values=>values.sort((a,b)=>a-b)[Math.ceil(.95*values.length)-1];
 try {
   const url=new URL('/route.html',site);
   url.search=new URLSearchParams({world:gateway,transport});
+  if (options.includes('--confirmed-idle')) url.searchParams.set('confirmed-idle','1');
   await tab.call('Page.navigate',{url:url.href});
   await tab.waitFor("document.querySelector('#join-visit')?.hidden === false");
   await tab.evaluate('('+install.toString()+')('+String(mode==='baseline')+')');
@@ -166,7 +168,18 @@ try {
   assert.equal(await tab.evaluate("document.querySelector('#door-status').dataset.manifest"),digest);
   const key=type=>tab.call('Input.dispatchKeyEvent',{type,key:'w',code:'KeyW',windowsVirtualKeyCode:87});
   await tab.evaluate("document.querySelector('#walk').focus()");
+  const starts = [];
   await key('keyDown');
+  if (options.includes('--start-stop')) {
+    const started=await tab.evaluate('performance.now()');
+    await pause(1800);
+    await key('keyUp');
+    const stopped=await tab.evaluate('performance.now()');
+    await pause(1800);
+    await key('keyDown');
+    const restarted=await tab.evaluate('performance.now()');
+    starts.push({started,stopped,restarted});
+  }
   await pause(2600);
   const beforeCut=await tab.evaluate('performance.now()');
   await writeFile(marker,'start');
@@ -183,7 +196,7 @@ try {
   await pause(1600);
   const samples=await tab.evaluate('walkSamples');
   const timeOrigin=await tab.evaluate("performance.timeOrigin");
-  await writeFile(out,JSON.stringify({timeOrigin,beforeCut,restored,released,samples}));
+  await writeFile(out,JSON.stringify({timeOrigin,beforeCut,restored,released,starts,samples}));
   const physical=samples.filter(s=>s.kind==='physical'), authority=samples.filter(s=>s.kind==='server');
   const display=samples.filter(s=>s.kind==='display'), replay=samples.filter(s=>s.kind==='replay');
   const keydown=samples.find(s=>s.kind==='keydown' && s.trusted && s.code==='KeyW');

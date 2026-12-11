@@ -5,11 +5,13 @@ export const stepTime = 1 / 60;
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
 export class WalkPrediction {
-  constructor(walker, entity, pose) {
+  constructor(walker, entity, pose, {confirmedIdle = false} = {}) {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
     this.draining = false;
+    this.confirmedIdle = confirmedIdle;
+    this.idle = null;
     this.applied = pose.applied;
     this.lastPose = pose;
     this.offset = {x:0,y:0,z:0};
@@ -28,8 +30,23 @@ export class WalkPrediction {
 
   step(input) {
     if (this.draining) return;
+    if (this.confirmedIdle && !input.forward && !input.right) {
+      const next=this.applied+BigInt(this.pending.length)+1n;
+      if (!this.idle || this.idle.heading!==input.heading || this.idle.run!==Boolean(input.run)) {
+        this.idle={first:next,heading:input.heading,run:Boolean(input.run),stable:false};
+      }
+      if (this.idle.stable && this.position.grounded && this.applied>=this.idle.first) return;
+      if (!this.idle.stable || !this.position.grounded) {
+        const before=this.position;
+        this.position=this.walker.move(0,0);
+        this.idle.stable=this.position.grounded &&
+          Math.hypot(this.position.x-before.x,this.position.y-before.y,this.position.z-before.z)<.001;
+      }
+    } else {
+      this.idle=null;
+      this.move(input);
+    }
     this.pending.push(input);
-    this.move(input);
     // At capacity, let the region consume the entire old window. A partial
     // acknowledgement frees packet space but does not resume production.
     if (this.pending.length === 48) this.draining = true;
@@ -43,13 +60,17 @@ export class WalkPrediction {
     const count = pose.applied - this.applied;
     if (count < 0n || count > BigInt(this.pending.length)) return;
     if (!count && pose.x===this.lastPose.x && pose.y===this.lastPose.y && pose.z===this.lastPose.z) return;
+    // A new authoritative foot placement can invalidate previously measured support.
+    const recheck=this.idle && pose.applied>=this.idle.first &&
+      (pose.x!==this.lastPose.x || pose.y!==this.lastPose.y || pose.z!==this.lastPose.z);
+    if (recheck) this.idle=null;
     this.lastPose = pose;
     const previous = this.position;
     this.applied = pose.applied;
     this.pending.splice(0, Number(count));
     if (!this.pending.length) this.draining = false;
     this.walker.reset(pose);
-    this.position = {...pose, support:previous.support, grounded:previous.grounded};
+    this.position = {...pose, support:previous.support, grounded:recheck ? false : previous.grounded};
     for (const input of this.pending) this.move(input);
     for (const axis of ['x','y','z']) this.offset[axis] += previous[axis] - this.position[axis];
     if (Math.hypot(this.offset.x,this.offset.y,this.offset.z) > 1) this.offset = {x:0,y:0,z:0};

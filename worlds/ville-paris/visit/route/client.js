@@ -260,7 +260,7 @@ async function start() {
       prediction = undefined;
       keys.clear();
     } else if (prediction?.entity !== actor) {
-      prediction = new WalkPrediction(walker, actor, pose);
+      prediction = new WalkPrediction(walker, actor, pose, {confirmedIdle:query.get('confirmed-idle')==='1'});
       current = prediction.position;
       clearInterval(walkTimer);
       simTime = performance.now();

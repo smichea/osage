@@ -243,6 +243,43 @@ await closePage(reload);
   assert.deepEqual(packets.at(-1),{entity:9n,first:149n,count:1});
 }
 
+// A stable neutral needs an authoritative acknowledgement. A changed heading,
+// motion, or corrected unsupported position starts the numbered stream again.
+{
+  let body, sweeps=0;
+  const walker={reset(p){body={x:p.x,y:p.y,z:p.z};},move(dx,dz){
+    sweeps++;
+    body={x:body.x+dx,y:Math.max(0,body.y-.1),z:body.z+dz};
+    return {...body,grounded:body.y===0};
+  }};
+  const prediction=new WalkPrediction(walker,5n,{applied:20n,x:0,y:0,z:0},{confirmedIdle:true});
+  const neutral={forward:0,right:0,heading:0};
+  const packets=[];
+  const session={sendWalk(entity,first,steps){packets.push({first,last:first+BigInt(steps.length)-1n});}};
+  for(let i=0;i<4;i++) prediction.step(neutral);
+  prediction.reconcile({applied:21n,x:0,y:0,z:0});
+  for(let i=0;i<30;i++) {prediction.step(neutral);prediction.send(session);}
+  assert.equal(prediction.pending.length,3);
+  assert(packets.every(p=>p.first===22n && p.last===24n));
+  prediction.reconcile({applied:24n,x:0,y:0,z:0});
+  prediction.step(neutral);
+  assert.equal(prediction.pending.length,0);
+  prediction.step({...neutral,heading:1});
+  assert.equal(prediction.pending.length,1);
+  assert.equal(prediction.pending[0].heading,1);
+  prediction.reconcile({applied:25n,x:0,y:0,z:0});
+  prediction.step({...neutral,heading:1});
+  assert.equal(prediction.pending.length,0);
+  const before=sweeps;
+  prediction.reconcile({applied:25n,x:0,y:.5,z:0});
+  for(let i=0;i<3;i++) prediction.step({...neutral,heading:1});
+  assert.equal(prediction.pending.length,3);
+  assert.equal(sweeps-before,3);
+  assert(body.y>0 && body.y<.5);
+  prediction.step({...neutral,forward:1});
+  assert.equal(prediction.pending.length,4);
+}
+
 const hash = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
 const file = new TextEncoder().encode('{"id":"grenelle-door"}');
 const manifest = new TextEncoder().encode(JSON.stringify({version:1,scene:'grenelle-ground',

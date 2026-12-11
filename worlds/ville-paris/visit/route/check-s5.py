@@ -214,6 +214,7 @@ def measure(args):
         "page_origin": SITE, "content_origin": content_site,
         "region_interest": None if args.static_replay else ("spatial" if args.spatial_interest else "public"),
         "fixed_walk_substeps": 2 if args.fixed_walk else None,
+        "confirmed_idle": args.confirmed_idle, "walk_start_stop": args.walk_start_stop,
         "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
         "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
         "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
@@ -296,6 +297,8 @@ def measure(args):
                         proc = managed(browser_stack, log, "node", Path(__file__).with_name("check-prediction.mjs"),
                                        DEBUGGER, SITE, GATEWAY, transport, digest, marker, samples,
                                        "baseline" if args.prediction_baseline else "controlled",
+                                       *(["--start-stop"] if args.walk_start_stop else []),
+                                       *(["--confirmed-idle"] if args.confirmed_idle else []),
                                        env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential})
                         limit = time.monotonic() + 90
                         while not marker.exists():
@@ -384,6 +387,8 @@ if __name__ == "__main__":
     parser.add_argument("--bin-dir", type=lambda p: Path(p).resolve(), help="Built executables for the live region")
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
+    parser.add_argument("--walk-start-stop", action="store_true", help="exercise an intermediate stop and restart in the live prediction trial")
+    parser.add_argument("--confirmed-idle", action="store_true", help="try suppression of stable acknowledged neutral inputs in the browser")
     parser.add_argument("--fixed-walk", action="store_true", help="Run two 60 Hz Paris walking substeps per live region tick")
     parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
@@ -399,6 +404,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.static_replay and not args.bin_dir:
         parser.error("--bin-dir is required for live visits")
+    if (args.walk_start_stop or args.confirmed_idle) and not args.prediction:
+        parser.error("the walk timing options require --prediction")
     if args.static_replay and args.fixed_walk:
         parser.error("--fixed-walk requires a live region")
     if args.inside:
