@@ -84,6 +84,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [First impact of a freely translating rigid pair](algorithms/free-pair-impact.md) - Advances a translating capsule or joint tree to its first contact with a free box.
 * [Reusing contact geometry on a sleeping rig](algorithms/resting-contact-witnesses.md) - Preserves published witnesses while Rapier advances sleeping bodies.
 * [Settling a hanging ragdoll branch](algorithms/hanging-ragdoll-branches.md) - Follows a supported joint tree to damp the relative rotation of a freely hanging limb.
+* [Historical visibility in the Paris tag game](algorithms/paris-tag-history.md) - Resolves an avatar selection and course occlusion at one region tick.
 * [Spatial replication membership](algorithms/spatial-membership.md) - Selects the authorized entities each session receives after a world tick.
 * [Finding a pedestrian route on the walk grid](algorithms/walk-grid-routing.md) - Connects two street positions around static obstacles.
 * [Predicting encounters between walking pedestrians](algorithms/pedestrian-encounters.md) - Predicts when walkers meet and chooses an avoidance step on the Paris street.
