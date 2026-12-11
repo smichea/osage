@@ -383,6 +383,10 @@ def run(args, setup_inputs=inputs):
                             gaps = runpy.run_path(str(HERE/'check-score-gaps.py'))['audit'](cell_dir, unconfirmed)
                             write(cell_dir/('score-gaps'+suffix+'.json'), gaps)
                             summary['score_prefix_gaps'] = gaps['target_summary']
+                    if reader_format:
+                        codec = runpy.run_path(str(HERE/'check-score-codec.py'))['audit'](cell_dir,report)
+                        write(cell_dir/('score-codec'+suffix+'.json'),codec)
+                        summary['score_reader_codec'] = codec['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
             report['complete']=True
