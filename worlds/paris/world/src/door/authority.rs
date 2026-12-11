@@ -13,7 +13,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{DoorIdentity, Journal};
-use crate::journal::{JournalFile, lock_file};
+use crate::journal::{JournalFile, existing_lock_file, lock_file};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 enum Format {
@@ -160,8 +160,8 @@ pub(super) fn transfer(file: &JournalFile, from: &str, to: &str, expected_epoch:
     }
     // A live ready process holds this file all the way through shutdown. An
     // unlocked file may contain bytes from a process killed before this check.
-    let lease =
-        File::open(file.member_path(to)).map_err(|e| io::Error::other(format!("door destination not ready: {e}")))?;
+    let lease = existing_lock_file(&file.member_path(to))
+        .map_err(|e| io::Error::other(format!("door destination not ready: {e}")))?;
     match lease.try_lock() {
         Err(TryLockError::WouldBlock) => (),
         Err(TryLockError::Error(e)) => return Err(e),
