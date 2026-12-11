@@ -128,6 +128,48 @@ async fn writer(url: &str, credential: &str) -> osage_sdk::Session {
     connect_websocket(url, hello).await.unwrap()
 }
 
+fn door_request(target: u64, sequence: u64, revision: u64, open: bool, epoch: Option<u64>) -> ActionRequest {
+    let args = proto::DoorSet {
+        id: "grenelle-door".into(),
+        open: Some(open),
+        expected_revision: Some(revision),
+        expected_owner_epoch: epoch,
+        incarnation: "recovery".into(),
+    };
+    ActionRequest {
+        target,
+        request_id: sequence,
+        action: osage_world_paris::door::SET.into(),
+        arguments: args.encode_to_vec(),
+    }
+}
+
+async fn apply(session: &mut osage_sdk::Session, request: ActionRequest) -> osage_sdk::v0::ActionResult {
+    let sequence = request.request_id;
+    session.send(client_message::Message::ActionRequest(request)).await.unwrap();
+    reply(session, sequence).await
+}
+
+async fn reply(session: &mut osage_sdk::Session, sequence: u64) -> osage_sdk::v0::ActionResult {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(server_message::Message::ActionResult(reply)) =
+                session.next_message().await.unwrap().unwrap().message
+            {
+                assert_eq!(reply.request_id, sequence);
+                break reply;
+            }
+        }
+    })
+    .await
+    .expect("durable door action response")
+}
+
+fn accepted(reply: osage_sdk::v0::ActionResult) -> proto::DoorState {
+    assert_eq!(reply.status(), ActionStatus::Ok, "{}", reply.reason);
+    proto::DoorState::decode(reply.result.as_slice()).unwrap()
+}
+
 async fn set_door(
     session: &mut osage_sdk::Session,
     target: u64,
@@ -135,35 +177,7 @@ async fn set_door(
     expected: u64,
     open: bool,
 ) -> proto::DoorState {
-    timeout(Duration::from_secs(8), async {
-        let args = proto::DoorSet {
-            id: "grenelle-door".into(),
-            open: Some(open),
-            expected_revision: Some(expected),
-            expected_owner_epoch: None,
-            incarnation: "recovery".into(),
-        };
-        session
-            .send(client_message::Message::ActionRequest(ActionRequest {
-                target,
-                request_id: sequence,
-                action: osage_world_paris::door::SET.into(),
-                arguments: args.encode_to_vec(),
-            }))
-            .await
-            .unwrap();
-        loop {
-            if let Some(server_message::Message::ActionResult(reply)) =
-                session.next_message().await.unwrap().unwrap().message
-            {
-                assert_eq!(reply.request_id, sequence);
-                assert_eq!(reply.status(), ActionStatus::Ok, "{}", reply.reason);
-                break proto::DoorState::decode(reply.result.as_slice()).unwrap();
-            }
-        }
-    })
-    .await
-    .expect("durable door action response")
+    accepted(apply(session, door_request(target, sequence, expected, open, None)).await)
 }
 
 async fn refused(manifest: &Path, ledger: Option<&Path>, log: &Path, door: Option<&Path>, reason: &str) {
@@ -276,3 +290,6 @@ async fn killed_paris_restores_its_door_and_replays_the_original_target() {
     refused(&manifest, Some(&ledger), &root.join("io.log"), Some(&blocked), "cannot publish durable visit door").await;
     assert!(!blocked.exists());
 }
+
+#[path = "support/door_transfer.rs"]
+mod door_transfer;
