@@ -41,6 +41,9 @@ async fn connection(mut stream: TcpStream, gateway: &Gateway) -> Result<()> {
     if timeout(HELLO_TIMEOUT, asks_for_discovery(&stream)).await?? {
         return answer_discovery(&mut stream, gateway).await;
     }
+    if gateway.config.websocket_nodelay {
+        stream.set_nodelay(true)?;
+    }
     let (mut sink, mut source) = accept_async(stream).await?.split();
     let (to_session, incoming) = mpsc::channel(INBOX);
     let (out, mut outbox) = gateway.outbox();

@@ -54,6 +54,8 @@ pub struct Config {
     /// WebTransport endpoint (ADR-0002 §3), announced on the WebSocket host;
     /// `None`: WebSocket only.
     pub webtransport: Option<WebTransportConfig>,
+    /// Send small WebSocket frames immediately on worlds that prioritize interactive replies.
+    pub websocket_nodelay: bool,
     /// Where the world's immutable content is served from (Q17). `""`: not hosted.
     pub content_base_url: String,
     /// The world's geodetic frame (Q17, OGC GeoPose-compatible), announced
@@ -83,6 +85,7 @@ impl Default for Config {
             max_agents_per_human: 3,
             delegation_secret: random_secret(),
             webtransport: None,
+            websocket_nodelay: false,
             content_base_url: String::new(),
             earth_frame: None,
         }

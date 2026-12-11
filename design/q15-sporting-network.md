@@ -53,3 +53,48 @@ Both connections rejected the expired view. Each observer ultimately saw target 
 Two earlier runs used the same course and server binary `d7a80fd5…` before the final startup validation. They reached the same 12/8/4 outcome split on each transport. WebSocket action p95 was 214.7 and 208.4 ms, with paired excess above the application echo of 98.1 ms in both. WebTransport action p95 was 112.9 and 141.4 ms, with corresponding paired excesses of 14.9 and 33.1 ms. The first run did not require a visibility transition before commit. All three pairs are short trials on one shared machine. A rendered pending effect, cross-region handoff and a mapped 100 m baseline require their own evidence.
 
 The maintainer's raw files are `bench/out/agent-roadmap/s4-wire-verified/receipt.json` (SHA-256 `5070edffabbdb45e12ea9f635aa8bc158b3553e6bbd13d8e161093ebc5f01170`), `s4-wire-repeat/receipt.json` (`411dd3ce47a63c2de833ca5a6d65d7b60fab51ad905a648266ed5b5a8d13804d`) and `s4-wire/receipt.json` (`582eaa1e437d920c4e6a9201b93d51a5a9c80aa7f7f9efd3f0bc823c26c8ff70`) under the same parent directory.
+
+## WebSocket packet timing experiment
+
+The isolated comparison changes the gateway's accepted WebSocket TCP socket. A uses the existing socket setting. B calls `set_nodelay(true)` after HTTP discovery and before the WebSocket handshake. QUIC, content serving, the region tick, sporting geometry and outcome persistence use the same source. Two immutable release executables were built from `9cfd0ee`. The variant's functional diff was one line in the gateway.
+
+```sh
+python3 worlds/ville-paris/check-tag-pacing.py "$manifest" "$control_server" "$nodelay_server" \
+  "$credential_issuer" "$out" --sdk-root "$built_checkout"
+```
+
+The driver runs fresh A1, B1, B2 and A2 cells sequentially. Each cell has its own network namespace, seeded netem configuration, three SDK sessions and empty journal. Samples are paired by action sequence and intended outcome across A1/B1 and A2/B2. Socket-level comparisons retain only pairs for which neither complete sampled interval saw a TCP retransmission in its own namespace. The changes in packetization can change the actual delay draws even with the same netem seed. The four cells share a laptop with other work and do not provide independent population-level estimates.
+
+Before and after the 24 regular selections, `ss -ti` reads the counters on both endpoints of the acting player's established TCP connection. The window includes TimeSync requests, the duplicate control and the stream of ordinary region updates. It excludes the subsequent deliberate disconnection. Sent bytes and sent data segments are Linux TCP counters; pure acknowledgements are included separately in all segments. Durations and rates account for the gate taking a different time to reach the requested phase. The receipt preserves the original counter values for both directions. [ABBA runner and comparison](../worlds/ville-paris/check-tag-pacing.py)
+
+| S5 run in order | Release | Action p95 | Action − socket SRTT p95, zero retransmissions | Within socket SRTT + two ticks |
+|---|---|---:|---:|---:|
+| A1 | Existing setting | 213.1 ms | 125.90 ms | 0/24 |
+| B1 | Immediate TCP send | 115.5 ms | 28.10 ms | 23/23 |
+| B2 | Immediate TCP send | 110.5 ms | 20.66 ms | 23/23 |
+| A2 | Existing setting | 219.8 ms | 134.12 ms | 0/24 |
+
+Pooling the two runs per setting gives action p50/p95/max of 193.4/218.9/221.7 ms in A, and 98.2/115.5/116.8 ms in B. In the fully paired subset of 46 sequences with zero retransmissions on both sides, B was faster on all 46. The median decrease was 95.0 ms and the smallest was 57.3 ms. The p95 paired difference B−A was −70.9 ms. The corresponding p95 excess above the acting socket's smoothed RTT across eligible actions was 130.91 ms in A and 26.82 ms in B. The latter meets the two-tick limit in this trial.
+
+| Acting player's TCP connection, both runs pooled | A | B |
+|---|---:|---:|
+| Measured window | 37.408 s | 27.263 s |
+| Server payload bytes sent | 196,460 | 143,848 |
+| Server payload bytes/s | 5,251.82 | 5,276.31 |
+| Server data segments sent | 429 | 986 |
+| Server data segments/s | 11.47 | 36.17 |
+| Server payload bytes/data segment | 457.95 | 145.89 |
+| All server segments/s, including ACKs | 13.55 | 36.94 |
+| Client payload bytes sent / data segments sent | 4,080 / 100 | 4,080 / 100 |
+| All client segments/s, including ACKs | 14.17 | 24.03 |
+| Server / client TCP payload bytes retransmitted | 0 / 0 | 36 / 0 |
+
+Each cell produced 12 tags, eight blocked views and four misses before the deliberate loss. After the lost reply and replay, the target's score was 13 and the durable revision 25 in all four. The eye-to-eye ranges were 31.59–31.80 m. Comparing both players' and the gate's positions sampled at the historical and commit ticks identified eight changed visibility decisions in A and 14 in B. The measured traffic covers all replicated updates on this participant's socket. Packet headers, off-host path effects and CPU cost per segment need separate measurement for capacity planning.
+
+The control SHA-256 is `237c4cd05caf39a94d6f483de5c7041312b32c6173344e277f5c80e79be3e3e9` and the experimental executable SHA-256 is `5341bab1340a3d18af67b17a72e38b407636a5c99330dc515536587bee4faded`. Each raw cell and its course reside under `bench/out/agent-roadmap/s4-ws-pacing/abba/{A1,B1,B2,A2}/` in the maintainer's checkout. The combined `comparison.json`, SHA-256 `179fd7436e1c34a2e72f640e61ef1395b83648973ec851f95d3cd22a3f259768`, binds all four raw receipts by digest. Pass `--summarize-only` to reproduce it from these receipts without running new sessions.
+
+### Check of the ordinary sporting server
+
+A fifth S5 WebSocket cell used the operator-facing Paris path with `--visit-tag-course` and `--visit-tag-store` and the binary that enables immediate TCP send for a sporting visit. At a measured 31.63 m, all 24 ordinary decisions matched the view, including five for which a selection against the commit-time gate would have differed. Action p50/p95/max was 100.8/111.5/119.5 ms. The acting socket's smoothed RTT p95 was 95.12 ms in the 22 sampled intervals with zero namespace TCP retransmissions. P95 paired excess was 16.38 ms, and all 22 stayed within two ticks above SRTT. The cut dropped 28 packets. All three clients read score 13 and revision 25 after retry with the new session. Another functional UI run shared the laptop during this check.
+
+The executable SHA-256 is `29d49c2e8c7c5db92cc73e3f33f17931025daf8d79e135d4f3a6ac24c6747320`. The complete receipt is `bench/out/agent-roadmap/s4-ws-pacing/ordinary-sport/receipt.json`, SHA-256 `f8b6bcec940f875709da4b39339911b726bda65ea63ed43daa319f91c7ddfc6a`.

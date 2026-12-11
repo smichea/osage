@@ -117,6 +117,7 @@ fn main() -> anyhow::Result<()> {
             tick_hz: TICK_HZ,
             content_base_url: content_url,
             absolute_region_deadlines: absolute_deadlines,
+            websocket_nodelay: tag_course.is_some(),
             ..Config::default()
         };
         if let (Some(course_path), Some(journal_path)) = (tag_course, tag_store) {
