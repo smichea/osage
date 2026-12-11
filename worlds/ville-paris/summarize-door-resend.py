@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: The osage contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Compare recovery, held movement and byte cost for the four paired S5 door visits."""
+"""Compare recovery, held movement and byte cost for the paired S5 door visits."""
 
 import argparse
 import hashlib
@@ -121,18 +121,17 @@ def summarize(folder):
                 f"changed {key} receipt",
             )
     paced = any(r.get("order") in ("ab", "ba") for r in matrix["trials"])
+    default_paced = matrix.get("comparison") == "default-paced"
+    paced = paced or default_paced
+    arms = ("single" if default_paced else "two-packets", "paced-suffix") if paced else ("single", "double")
     pairs = {}
     last_probe_end = 0
     expected_names = []
     if paced:
         for mode in ("page", "worker"):
-            for order, arms in (
-                ("ab", ("two-packets", "paced-suffix")),
-                ("ba", ("paced-suffix", "two-packets")),
-            ):
-                expected_names.extend(
-                    f"{mode}-webtransport-{order}-{arm}" for arm in arms
-                )
+            for transport in (("websocket", "webtransport") if default_paced else ("webtransport",)):
+                for order, arm_order in (("ab", arms), ("ba", arms[::-1])):
+                    expected_names.extend(f"{mode}-{transport}-{order}-{arm}" for arm in arm_order)
         require(
             [r["name"] for r in matrix["trials"]] == expected_names,
             "expected two paired visits in each order per predictor",
@@ -143,7 +142,7 @@ def summarize(folder):
         if paced:
             mode, transport, order, arm = name.split("-", 3)
             require(
-                (mode, transport, order, arm)
+                (mode, transport, order, None if arm == "single" else arm)
                 == tuple(record[k] for k in ("mode", "transport", "order", "sender")),
                 f"{name}: unexpected pair label",
             )
@@ -192,10 +191,22 @@ def summarize(folder):
                     fixed["clock_aligned_bytes_upper"],
                 ],
             )
-    arms = ("two-packets", "paced-suffix") if paced else ("single", "double")
+        if default_paced:
+            result = pair[arm]
+            report = read(folder / name / "suffix-admission.json")
+            require(report["sender"] == sender and
+                    all(digest(folder / name / src) == checksum for src, checksum in report["sha256"].items()),
+                    f"{name}: FIFO result refers to different browser or region evidence")
+            reconciliation = read(folder / name / "reconciliation.json")
+            require(all(digest(folder / name / src) == checksum
+                        for src, checksum in reconciliation["source_sha256"].items()),
+                    f"{name}: reconciliation result refers to different browser or region evidence")
+            result["outstanding_and_prefix_locked"] = report["outstanding_and_prefix_locked_at_restore"]
+            result["evidence"].update({file: digest(folder / name / file)
+                                       for file in ("reconciliation.json", "suffix-admission.json")})
     require(
-        len(pairs) == 4 and all(set(pair) == set(arms) for pair in pairs.values()),
-        "eight counterbalanced visits required",
+        len(pairs) == (8 if default_paced else 4) and all(set(pair) == set(arms) for pair in pairs.values()),
+        "incomplete counterbalanced visits",
     )
     for pair in pairs.values():
         first, second = (pair[a] for a in arms)

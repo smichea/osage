@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: The osage contributors
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Run eight counterbalanced S5 visits from one frozen application and regional binary."""
+"""Run paired S5 visits from one frozen application and regional binary."""
 
 import argparse
 import hashlib
@@ -118,25 +118,31 @@ def approach_evidence(output):
                 region_applied_distinct_walker_inputs=len(sequences), observed_walker_actors=sorted(actors))
 
 
-def visits(paced):
-    if paced:
-        senders = ("two-packets", "paced-suffix")
-        for mode in ("page", "worker"):
-            for order, pair in (("ab", senders), ("ba", reversed(senders))):
-                for sender in pair:
-                    yield f"{mode}-webtransport-{order}-{sender}", mode, "webtransport", sender, order
-    else:
+def visits(paced, default_paced=False):
+    if not paced and not default_paced:
         for mode, transport, arms in ORDER:
             for arm in arms:
                 yield f"{mode}-{transport}-{arm}", mode, transport, "two-packets" if arm == "double" else None, None
+        return
+    arms = ("single" if default_paced else "two-packets", "paced-suffix")
+    transports = ("websocket", "webtransport") if default_paced else ("webtransport",)
+    for mode in ("page", "worker"):
+        for transport in transports:
+            for order, pair in (("ab", arms), ("ba", arms[::-1])):
+                for arm in pair:
+                    sender = None if arm == "single" else arm
+                    yield f"{mode}-{transport}-{order}-{arm}", mode, transport, sender, order
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("built_root", "server", "manifest", "output"):
         parser.add_argument(key, type=lambda v: Path(v).resolve())
-    parser.add_argument("--paced-suffix", action="store_true", help="run two-packets and paced-suffix in AB then BA order on each WebTransport predictor")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--default-paced", action="store_true", help="compare the default sender with paced-suffix in both orders on both transports")
+    comparison.add_argument("--paced-suffix", action="store_true", help="run two-packets and paced-suffix in AB then BA order on each WebTransport predictor")
     args = parser.parse_args()
+    paced = args.paced_suffix or args.default_paced
     args.output.mkdir(exist_ok=True, parents=True)
     report_file = args.output / "paired-trials.json"
     if report_file.exists():
@@ -145,28 +151,30 @@ def main():
         world, built, server, assets = freeze(Path(stage), args.built_root, args.server)
         probes = {name: digest(world / "visit/route" / name) for name in PROBES}
         audit_files = ["check-door-network-trace.py", "check-door-reconciliation.py", "check-door-walk-bytes.py"]
-        if args.paced_suffix:
+        if paced:
             audit_files.append("check-door-suffix-admission.py")
         audits = {name: digest(world / name) for name in audit_files}
         report = dict(probe_files_sha256=probes, audit_files_sha256=audits, server_sha256=digest(server), manifest_sha256=digest(args.manifest),
                       assets=assets, observer_sha256=digest(world / "visit/route/door-network-observer.mjs"),
                       scenario_sha256=digest(world / "visit/route/check-door-network.mjs"), trials=[])
+        if args.default_paced:
+            report["comparison"] = "default-paced"
         write(report_file, report)
-        for name, mode, transport, sender, order in visits(args.paced_suffix):
+        for name, mode, transport, sender, order in visits(args.paced_suffix, args.default_paced):
             output = args.output / name
             row = dict(name=name, mode=mode, transport=transport, sender=sender, order=order,
                        complete=False, approach_guard_ms=APPROACH_MS)
             report["trials"].append(row)
             # Preserve the first failure before one immediately adjacent retry on
             # the same frozen bytes. Both attempts remain in chronological order.
-            attempts = 2 if args.paced_suffix else 1
+            attempts = 2 if paced else 1
             for attempt in range(1, attempts + 1):
                 print(name, "attempt", attempt, flush=True)
                 write(report_file, report)
                 result = dict(directory=name, attempt=attempt, approach_guard_ms=APPROACH_MS)
                 try:
                     trial(world, built, server, args.manifest, output, mode, transport, sender, assets)
-                    if args.paced_suffix:
+                    if paced:
                         subprocess.run([sys.executable, world / "check-door-suffix-admission.py", output,
                                         output / "suffix-admission.json"], check=True)
                     result["complete"] = True
