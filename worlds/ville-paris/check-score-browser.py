@@ -33,10 +33,12 @@ def browser_stages(stamp):
     return {k: round(v, 3) for k, v in stages.items()}
 
 
-def audit(cell):
-    stream_path = cell / 'score-stream.json'
+def audit(cell, unconfirmed=False):
+    stream_path = cell / ('score-stream-unconfirmed.json' if unconfirmed else 'score-stream.json')
     stream_bytes = stream_path.read_bytes()
     stream = json.loads(stream_bytes)
+    if unconfirmed != (stream.get('historical_control','qualified')=='unconfirmed'):
+        raise ValueError('mismatched historical transport qualification')
     probe = (cell / 'probe.log').read_bytes()
     if hashlib.sha256(probe).hexdigest() != stream['inputs_sha256']['probe.log']:
         raise ValueError('stream and browser evidence come from different probes')
@@ -64,8 +66,9 @@ def audit(cell):
                 or hashlib.sha256(bytes(stamp['scoreBytes'])).hexdigest() != writer['digest']):
             raise ValueError(f'browser observed another reliable frame for {key}')
         stages = browser_stages(stamp)
-        groups = ['recovery'] if row['recovered'] else ['regular',
-                  'all_quiet' if row['all_connections_quiet'] else 'some_connection_repeated']
+        groups = ['recovery'] if row['recovered'] else ['regular']
+        if not row['recovered'] and not unconfirmed:
+            groups.append('all_quiet' if row['all_connections_quiet'] else 'some_connection_repeated')
         for group in groups:
             for stage, value in stages.items():
                 samples[field, reader, group][stage].append(value)
@@ -80,11 +83,13 @@ def audit(cell):
             ordered = sorted(values)
             metrics[stage] = dict(n=len(values), p95=ordered[math.ceil(.95*len(values))-1], max=ordered[-1])
         summary.append(dict(field=field, reader=reader, group=group, stages_ms=metrics))
-    return dict(stream_sha256=hashlib.sha256(stream_bytes).hexdigest(),
+    return dict(historical_control=stream.get('historical_control','qualified'),stream_sha256=hashlib.sha256(stream_bytes).hexdigest(),
                 probe_sha256=stream['inputs_sha256']['probe.log'], summary=summary, rows=rows)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cell', type=Path)
-    print(json.dumps(audit(parser.parse_args().cell), indent=2, allow_nan=False))
+    parser.add_argument('--unconfirmed-quic',action='store_true')
+    args=parser.parse_args()
+    print(json.dumps(audit(args.cell,args.unconfirmed_quic), indent=2, allow_nan=False))

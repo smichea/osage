@@ -45,7 +45,7 @@ function socketWindow(actorPort, wsPort) {
 }
 
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
-async function openClients(gateway, transport, credentials, playground, peerGateway, traceFrames, walkToWaypoint) {
+async function openClients(gateway, transport, credentials, playground, peerGateway, traceFrames, readerFormat, walkToWaypoint) {
   const {components, connect, frame, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
   const {create, createFileRegistry, fromBinary, toBinary} = await import('@bufbuild/protobuf');
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -65,6 +65,8 @@ async function openClients(gateway, transport, credentials, playground, peerGate
   const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const peers = {};
   const frameTimes = new WeakMap();
+  const poseName = 'paris.tag_display/1';
+  const compactReaders = new Set(['b','load-0','load-1']);
   const unixNow = () => performance.timeOrigin + performance.now();
   const admissions = [];
   async function admit(name,region,url,greeting) {
@@ -72,10 +74,51 @@ async function openClients(gateway, transport, credentials, playground, peerGate
     admissions.push(row);
     try {
       const options = {transport};
-      if (traceFrames && ['a', 'b', 'o'].includes(name)) {
+      const measured = ['a','b','o'].includes(name);
+      let poseId;
+      if (readerFormat) {
+        row.offeredSuffix = readerFormat==='mixed' && compactReaders.has(name) ? [poseName] : [];
+        greeting.capabilities.suffixComponents = row.offeredSuffix;
+        row.wireCounts = {};
+        row.wireEnd = 0;
+        if (measured) row.reliableClasses = [];
+      }
+      if (traceFrames && (measured || readerFormat)) {
         options.onReliableFrame = (message, timing) => {
-          if (message.message.case === 'welcome') row.welcomeFrame = timing;
-          else frameTimes.set(message, timing);
+          const m = message.message;
+          if (m.case==='welcome') {
+            row.welcomeFrame = timing;
+            if (readerFormat) {
+              poseId = m.value.schemas.types.find(t => t.name===poseName)?.id;
+              const ids = m.value.suffixComponents;
+              if (!poseId || ids.length!==row.offeredSuffix.length || ids.some(id => id!==poseId))
+                throw Error('Unexpected pose codec in Welcome of '+name);
+              row.poseType = poseId;
+              row.negotiatedSuffix = ids.map(id => ({id,name:poseName}));
+            }
+          } else if (measured && (m.case==='entityEnter' || m.case==='componentChanged')) {
+            frameTimes.set(message,timing);
+          }
+          if (readerFormat) {
+            if (timing.start!==row.wireEnd || timing.end<=timing.start) throw Error('Reliable frame gap on '+name);
+            let kind = 'other';
+            if (m.case==='welcome') kind='welcome';
+            else if (m.case==='entityEnter') kind='snapshot';
+            else if (m.case==='componentChanged' && !m.value.removed && m.value.component?.type===poseId) kind='pose-absolute';
+            else if (m.case==='componentSuffix') {
+              if (!row.negotiatedSuffix?.length || m.value.type!==poseId) throw Error('Unexpected suffix on '+name);
+              kind='pose-suffix';
+            }
+            row.wireEnd=timing.end;
+            const counter=row.wireCounts[kind] ??= {frames:0,bytes:0};
+            counter.frames++;
+            counter.bytes+=timing.end-timing.start;
+            if (row.reliableClasses) {
+              const last=row.reliableClasses.at(-1);
+              if (last?.[1]===kind) last[0]=timing.end;
+              else row.reliableClasses.push([timing.end,kind]);
+            }
+          }
         };
       }
       const session = await connect(url,greeting,options);
@@ -493,6 +536,8 @@ async function openClients(gateway, transport, credentials, playground, peerGate
       return extras.map(e => ({actor:e.actor,region:e.region,actions:[...e.actions],hits:[...e.hits],final:e.current()}));
     },
     admissions: () => admissions,
+    traffic: () => ({unixMs:unixNow(),readers:Object.fromEntries(admissions.filter(r => r.sessionId)
+      .map(r => [r.name,{session:r.sessionId,end:r.wireEnd,counts:structuredClone(r.wireCounts)}]))}),
     beginMotion,
     endMotion,
     observedPose,
@@ -574,7 +619,7 @@ try {
   await tab.waitFor('Boolean(document.querySelector(\'script[type=importmap]\'))');
   const joining = tab.evaluate(
       '(async()=>{window.tag = await (' + openClients.toString() + ')(' +
-      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null, process.env.OSAGE_SCORE_STREAM_TRACE === '1'].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
+      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null, process.env.OSAGE_SCORE_STREAM_TRACE === '1',process.env.OSAGE_SCORE_READER_FORMAT ?? null].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
   await tab.waitFor('window.tagFirstConnected');
   const wsPort = new URL(gateway).port;
   const tcp = transport === 'websocket';
@@ -598,6 +643,8 @@ try {
   const moving = route.playground === 'moving';
   if (moving) await tab.evaluate('tag.beginMotion()');
   const rounds = [], expiredDuringPlay = [];
+  const codecWindow = process.env.OSAGE_SCORE_READER_FORMAT && {mode:process.env.OSAGE_SCORE_READER_FORMAT,
+    before:await tab.evaluate('tag.traffic()')};
   const windowStart = actorPort && socketWindow(actorPort, wsPort);
   for (let i = 0; i < attempts; i++) {
     const mode = i % 6 === 5 ? 'miss' : 'aim', desired = mode === 'miss' ? 0 : i % 2 === 0 ? 1 : 2;
@@ -645,6 +692,7 @@ try {
       decision:round.decision,revision:round.revision,commitTick:round.commitTick,replicas:round.displayReplicas}));
     await sleep(125);
   }
+  if (codecWindow) codecWindow.after = await tab.evaluate('tag.traffic()');
   const windowEnd = actorPort && socketWindow(actorPort, wsPort);
   const backgroundPlayers = await tab.evaluate('tag.loadStats()');
   for (const extra of backgroundPlayers) {
@@ -762,7 +810,7 @@ ${proto} sport ${clientPort} ${proto} dport ${cutPort} counter drop
   console.log(JSON.stringify({
     transport,
     subjects,
-    backgroundPlayers,loadReceipts,
+    backgroundPlayers,loadReceipts,codecWindow,
     admissions:await tab.evaluate('tag.admissions()'),
     regionalEndpoints:route.peerGateway && {A:'127.0.0.1:'+route.wtPort,B:'127.0.0.1:'+route.wtPortB},
     tcpWindow: windowStart && {start: windowStart, end: windowEnd},

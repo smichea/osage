@@ -194,6 +194,7 @@ def run(args, setup_inputs=inputs):
     stages = getattr(args, 'score_stage_trace', None)
     both_readers = getattr(args, 'score_both_readers', False)
     stream_trace = getattr(args, 'score_stream_trace', False)
+    reader_format = getattr(args, 'score_reader_format', None)
     publication_trace = bool(getattr(args, 'score_publication_trace', False) or stages)
     score_trace = bool(getattr(args, 'score_commit_trace', False) or background or publication_trace)
     probe = HERE/'visit/route'/('check-regional-tag-view.mjs' if route_view else 'check-tag-wire.mjs')
@@ -216,6 +217,9 @@ def run(args, setup_inputs=inputs):
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
     suspend_incoming = getattr(args, 'suspend_incoming_target', False)
     page_suffix = getattr(args, 'page_suffix_reader', None)
+    if reader_format:
+        report['score_reader_format'] = reader_format
+        report['sdk_suffix_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/suffix.js')
     if page_suffix:
         report['page_suffix_reader'] = page_suffix
         report['page_format_probe_sha256'] = digest(HERE/'visit/route/tag-page-format.mjs')
@@ -280,6 +284,8 @@ def run(args, setup_inputs=inputs):
                             suspendIncoming=pids if suspend_incoming else None,pageSuffix=page_suffix))
                     if trace:
                         env['OSAGE_TAG_QUIC_TRACE']='1'
+                    if reader_format:
+                        env['OSAGE_SCORE_READER_FORMAT']=reader_format
                     if stream_trace:
                         env['OSAGE_SCORE_STREAM_TRACE']='1'
                     command=['node',probe,NETWORK['DEBUGGER'],site,NETWORK['GATEWAY']]
@@ -333,32 +339,44 @@ def run(args, setup_inputs=inputs):
                                 percentile([r['actionMs'] - r['socketSrttMs'] for r in clean], .95), 2)
                             summary['within_socket_srtt_plus_two_ticks'] = sum(
                                 r['actionMs'] <= r['socketSrttMs'] + 2*tick_ms for r in clean)
+                    unconfirmed = False
+                    suffix = ''
                     if trace:
                         chrome.wait(timeout=10)  # Flush the NetLog footer after Browser.close.
                         if stream_trace:
                             outage = runpy.run_path(str(HERE/'check-score-outage.py'))['audit'](cell_dir)
                             write(cell_dir/'score-outage.json',outage)
-                        saved = runpy.run_path(str(HERE/'check-tag-quic.py'))['audit'](cell_dir)
-                        write(cell_dir/'transport.json', saved)
-                        summary['quic'] = saved['summary']
-                        if score_trace:
+                        quic = runpy.run_path(str(HERE/'check-tag-quic.py'))
+                        try:
+                            saved = quic['audit'](cell_dir)
+                        except quic['UnconfirmedLossControl'] as error:
+                            if not reader_format:
+                                raise
+                            # Keep exact raw byte coverage independently of the historical loss witness.
+                            unconfirmed = True
+                            suffix = '-unconfirmed'
+                            summary['unconfirmed_quic_control'] = str(error)
+                        else:
+                            write(cell_dir/'transport.json', saved)
+                            summary['quic'] = saved['summary']
+                        if score_trace and not unconfirmed:
                             delivery = runpy.run_path(str(HERE/'check-score-delivery.py'))['audit'](cell_dir)
                             write(cell_dir/'score-delivery.json', delivery)
                             summary['quic_score_delivery_ms'] = delivery['summary']
                     if publication_trace:
-                        publication = runpy.run_path(str(HERE/'check-tag-publication.py'))['audit'](cell_dir)
-                        write(cell_dir/'score-publication.json', publication)
+                        publication = runpy.run_path(str(HERE/'check-tag-publication.py'))['audit'](cell_dir,unconfirmed)
+                        write(cell_dir/('score-publication'+suffix+'.json'), publication)
                         summary['score_publication_ms'] = publication['summary']
                     if stages:
                         stages_report = runpy.run_path(str(HERE/'check-tag-stages.py'))['audit'](cell_dir, publication, stages, both_readers)
-                        write(cell_dir/'score-stages.json', stages_report)
+                        write(cell_dir/('score-stages'+suffix+'.json'), stages_report)
                         summary['score_stages_ms'] = stages_report['summary']
                     if stream_trace:
-                        stream = runpy.run_path(str(HERE/'check-score-stream.py'))['audit'](cell_dir)
-                        write(cell_dir/'score-stream.json',stream)
+                        stream = runpy.run_path(str(HERE/'check-score-stream.py'))['audit'](cell_dir,unconfirmed)
+                        write(cell_dir/('score-stream'+suffix+'.json'),stream)
                         summary['score_stream_ms'] = stream['summary']
-                        browser = runpy.run_path(str(HERE/'check-score-browser.py'))['audit'](cell_dir)
-                        write(cell_dir/'score-browser.json', browser)
+                        browser = runpy.run_path(str(HERE/'check-score-browser.py'))['audit'](cell_dir,unconfirmed)
+                        write(cell_dir/('score-browser'+suffix+'.json'), browser)
                         summary['score_browser_ms'] = browser['summary']
                     report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
                     write(report_path,report)
@@ -377,6 +395,7 @@ if __name__=='__main__':
     parser.add_argument('--regional',action='store_true',help='Place the shooter on A and the target, observer and gate on B')
     parser.add_argument('--score-commit-trace',action='store_true',
                         help='Measure the first SDK score observation from the durable regional journal commit')
+    parser.add_argument('--score-reader-format',choices=['off','mixed'],help='Instrument every regional reliable reader; mixed requests compact sporting poses on b, load-0 and load-1')
     parser.add_argument('--score-stream-trace',action='store_true',help='Bind exact reliable score frames to the writer, Quinn and Chromium')
     parser.add_argument('--score-both-readers',action='store_true',help='Record both regions’ score reads to identify lock contention')
     parser.add_argument('--score-stage-trace',choices=['deferred','sync'],help='Trace regional journal, ECS, fanout and public FIFO edges; choose log emission outside or inside the router lock')
@@ -399,6 +418,8 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.score_rounds < 24 or args.score_rounds % 6 or (args.score_rounds != 24 and (not args.regional or args.route_view)):
         parser.error('--score-rounds requires a multiple of six, at least 24, on the regional wire probe')
+    if args.score_reader_format and (not args.score_stream_trace or args.score_background_players!=4):
+        parser.error('--score-reader-format needs --score-stream-trace and --score-background-players 4')
     if args.score_stream_trace and (not args.score_stage_trace or not args.quic_trace or args.transports!=['webtransport']):
         parser.error('--score-stream-trace requires --score-stage-trace --quic-trace --transports webtransport')
     if args.score_both_readers and not args.score_stage_trace:

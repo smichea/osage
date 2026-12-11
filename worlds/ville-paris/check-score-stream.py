@@ -159,14 +159,27 @@ def delta(begin, end, error=0):
     return [round(end-begin-error,3),round(end-begin+error,3)]
 
 
-def audit(cell):
+def audit(cell, unconfirmed=False):
     trial = json.loads((cell/'probe.log').read_bytes().splitlines()[-1])
     if trial['transport']!='webtransport' or trial['cut']['heldMs']<2000 or trial['cut']['replySeenBeforeDisconnect']:
         raise ValueError('expected regional WebTransport with a real two-second lost-reply retry')
-    publication = PUBLIC['verified'](cell,'score-publication.json',PUBLIC['audit'])
-    transport = PUBLIC['verified'](cell,'transport.json',QUIC['audit'])
-    delivery = json.loads((cell/'score-delivery.json').read_bytes())  # verified inside publication audit
     doc = json.loads((cell/'netlog.json').read_bytes())
+    if unconfirmed:
+        publication = PUBLIC['verified'](cell,'score-publication-unconfirmed.json',
+                                        lambda path: PUBLIC['audit'](path,True))
+        # Publication reproduces the precise failed positive control from the underlying trace.
+        # Independently establish all original sockets without using its quiet-window classification.
+        ordinary = [r for r in publication['rows'] if not r['recovered']]
+        begin = ordinary[0]['commit']['committed_us']/1000-GUARD
+        end = max(v['sdk_read_us'][1]/1000 for r in ordinary for v in r['readers'].values())+GUARD
+        delivery = dict(connections=DELIVERY['connections'](cell,doc,trial,begin,end),
+                        input_sha256={f:QUIC['digest'](cell/f) for f in
+                                      ('probe.log','server.log','target-server.log','netlog.json')})
+        transport = {'summary':None}
+    else:
+        publication = PUBLIC['verified'](cell,'score-publication.json',PUBLIC['audit'])
+        transport = PUBLIC['verified'](cell,'transport.json',QUIC['audit'])
+        delivery = json.loads((cell/'score-delivery.json').read_bytes())  # verified inside publication audit
     streams = sessions(cell,trial,doc,delivery)
     observations = {r['revision']:r['scoreObservations'] for r in trial['rounds']}
     rows = []
@@ -206,7 +219,8 @@ def audit(cell):
     summary = {}
     for field in ('target','action'):
         summary[field]={}
-        for group in ('regular','all_connections_quiet','with_repetitions','recovery'):
+        groups = ('regular','recovery') if unconfirmed else ('regular','all_connections_quiet','with_repetitions','recovery')
+        for group in groups:
             sample=[r for r in rows if r['field']==field and
                     (r['recovered'] if group=='recovery' else not r['recovered'] and
                     (group=='regular' or (r['all_connections_quiet'] if group=='all_connections_quiet' else bool(r['exclusions']))))]
@@ -216,11 +230,15 @@ def audit(cell):
                 groups[p]=dict(n=len(selected),stages={k:PUBLIC['DIST']([r['stages_ms'][k] for r in selected])
                     for k in (selected[0]['stages_ms'] if selected else [])})
             summary[field][group]=groups
-    return dict(guard_ms=GUARD,inputs_sha256=delivery['input_sha256'],positive_control=transport['summary'],
+    return dict(historical_control='unconfirmed' if unconfirmed else 'qualified',
+                unconfirmed_quic_control=publication.get('unconfirmed_quic_control'),
+                guard_ms=GUARD,inputs_sha256=delivery['input_sha256'],positive_control=transport['summary'],
                 summary=summary,rows=rows)
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cell',type=Path)
-    print(json.dumps(audit(parser.parse_args().cell),indent=2,allow_nan=False))
+    parser.add_argument('--unconfirmed-quic',action='store_true')
+    args=parser.parse_args()
+    print(json.dumps(audit(args.cell,args.unconfirmed_quic),indent=2,allow_nan=False))
