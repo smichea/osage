@@ -307,8 +307,10 @@ async fn leave(peer: &mut Peer) {
 async fn unresolved(peer: &mut Peer, tick: u64) -> proto::ContactState {
     timeout(Duration::from_secs(8), async {
         loop {
-            let image = projection(peer);
-            if image.through_tick == tick && image.through_substep == 2 && image.phase == "unresolved" {
+            let image = peer.world.entities().find_map(|id| peer.world.get::<proto::ContactState>(id, types::CONTACT));
+            if let Some(image) =
+                image.filter(|s| s.through_tick == tick && s.through_substep == 2 && s.phase == "unresolved")
+            {
                 return image;
             }
             let message = peer.session.next_message().await.unwrap().unwrap();

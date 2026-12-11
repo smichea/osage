@@ -27,11 +27,17 @@ async fn recover_solver(c: &mut ContactTrial) {
     c.a_process = process;
 }
 
-fn assert_one_begin(state: &proto::ContactState, tick: u64) {
+async fn advance_after_loss(c: &mut ContactTrial) {
+    c.site.release();
+    let tick = c.site.tick;
+    tokio::join!(super::unresolved(&mut c.a, tick), c.b.at(tick), c.ra.at(tick), c.rb.at(tick));
+}
+
+fn assert_one_begin(state: &proto::ContactState, tick: u64, solver: &str) {
     assert_eq!(state.events.len(), 1, "{state:?}");
     let event = &state.events[0];
     assert_eq!((event.kind.as_str(), event.tick, event.substep), ("begin", tick, 2));
-    assert_eq!(event.solver, "A");
+    assert_eq!(event.solver, solver);
     assert!(!event.event_id.is_empty() && !event.episode_id.is_empty());
     assert_eq!(event.revisions, [1, 1]);
     assert_eq!(state.revisions, [1, 1]);
@@ -48,16 +54,16 @@ async fn losing_the_solver_after_begin_preserves_the_receipt_on_rejoin() {
     }
     let entry_tick = c.site.tick;
     let committed = projection(&c.a);
-    assert_one_begin(&committed, entry_tick);
+    assert_one_begin(&committed, entry_tick, "A");
     assert_eq!(projection(&c.b), committed);
     stop_solver(&mut c.a_process);
     recover_solver(&mut c).await;
     // A's new connection is an observer. Its former player no longer has a live body.
     for _ in 0..3 {
-        c.advance().await;
+        advance_after_loss(&mut c).await;
     }
     let restored = projection(&c.a);
-    assert_one_begin(&restored, entry_tick);
+    assert_one_begin(&restored, entry_tick, "A");
     assert_eq!(restored.events, committed.events);
     assert_eq!(restored, projection(&c.b));
     assert_eq!(restored.phase, "unresolved", "{restored:?}");
@@ -106,7 +112,7 @@ async fn solver_loss_before_commit_recovers_sealed_frames_from_its_old_incarnati
     assert_eq!(proof["region"], "A", "{waiting}");
     assert_eq!(proof["generation"], 1, "{waiting}");
     assert_eq!(waiting["observed_through"][1]["tick"], entry_tick - 1, "{waiting}");
-    assert_one_begin(&projection(&c.ra), entry_tick);
+    assert_one_begin(&projection(&c.ra), entry_tick, "R");
     stop_solver(&mut c.a_process);
     assert!(Command::new("kill").args(["-CONT", &pid]).status().unwrap().success());
     c.b.at(entry_tick).await;
@@ -120,10 +126,10 @@ async fn solver_loss_before_commit_recovers_sealed_frames_from_its_old_incarnati
     .await
     .expect("new solver confirmed the old frames at the held clock");
     for _ in 0..3 {
-        c.advance().await;
+        advance_after_loss(&mut c).await;
     }
     let restored = projection(&c.a);
-    assert_one_begin(&restored, entry_tick);
+    assert_one_begin(&restored, entry_tick, "A");
     assert_eq!(restored, projection(&c.b));
     assert!(restored.events[0].solver_generation >= 2);
     assert!(restored.inside.is_none() && !restored.reason.is_empty());
