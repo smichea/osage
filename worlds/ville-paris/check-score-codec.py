@@ -68,7 +68,8 @@ def population(trial, sources):
             continue
         name=a['name']
         compact=mode=='mixed' and name in COMPACT
-        if (name not in READERS or a['offeredSuffix']!=(['paris.tag_display/1'] if compact else [])
+        region = 'A' if name in ('a','load-0','load-2') else 'B'
+        if (name not in READERS or a['region']!=region or a['offeredSuffix']!=(['paris.tag_display/1'] if compact else [])
                 or a['negotiatedSuffix']!=([dict(id=a['poseType'],name='paris.tag_display/1')] if compact else [])):
             raise ValueError('mixed/off roster differs from negotiated Welcome')
         validate_ledger(a)
@@ -97,7 +98,9 @@ def population(trial, sources):
             r.update(counts=counts,bytes=size,bytes_per_s=round(size/duration,2),pose_bytes=pose_bytes,
                      pose_bytes_per_frame=round(pose_bytes/frames,3),poses=frames)
         results.append(r)
-    if len(results)!=8 or len({r['source'] for r in results})!=len(results) or sum('counts' in r for r in results)!=7:
+    if (Counter(r['reader'] for r in results)!=Counter([*READERS,'a']) or
+            len({r['source'] for r in results})!=len(results) or
+            {r['reader'] for r in results if 'counts' in r}!=set(READERS)):
         raise ValueError('expected seven original readers and one fresh shooter socket')
     return duration,results
 
