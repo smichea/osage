@@ -14,6 +14,7 @@ export OSAGE_ID_TEST_MANIFEST
 OSAGE_ID_TEST_MANIFEST=$(realpath -e "$2")
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 revision=$(git -C "$repo" rev-parse --verify "${3:-HEAD}^{commit}")
+web_modules=$(realpath -e "${OSAGE_NODE_MODULES:-$repo/node_modules}")
 server_revision=027be88884116b669041341843de4538baa28d28
 mkdir "$out"
 mkdir "$out/source"
@@ -26,7 +27,7 @@ git -C "$repo" show "$revision:$tests/experiments/rotation-reuse.patch" > "$out/
 mkdir -p "$out/source/$tests/experiments"
 cut_test="$tests/experiments/legacy-rotation-cut.mjs"
 git -C "$repo" show "$revision:$cut_test" > "$out/source/$cut_test"
-ln -s "$repo/node_modules" "$out/source/node_modules"
+ln -s "$web_modules" "$out/source/node_modules"
 node "$out/source/$cut_test" > "$out/legacy-camera.jsonl"
 git -C "$out/source" init --quiet
 printf 'server=%s\nharness=%s\n' "$server_revision" "$revision" > "$out/revision"
@@ -63,10 +64,40 @@ for label in reference candidate; do
         log="$label-$test_name.log"
         if ./v1-sdk "$test_name" --nocapture > "$log" 2>&1; then
             [[ $label == reference ]] || { echo "Candidate unexpectedly passed $test_name" >&2; exit 1; }
+            grep -Fq 'test result: ok. 1 passed' "$log"
         else
             [[ $label == candidate ]] || { cat "$log" >&2; exit 1; }
-            grep -Eq 'first snapshots before and after handoff need absolute quaternions|re-entered body retains the exact reference orientation' "$log"
+            case "$test_name" in
+                a_new_reader_gets_the_absolute_turn) expected='first snapshots before and after handoff need absolute quaternions' ;;
+                nearby_shadows_exit_and_reenter) expected='re-entered body retains the exact reference orientation' ;;
+            esac
+            grep -Fq "$expected" "$log"
+            grep -Fq 'test result: FAILED. 0 passed; 1 failed' "$log"
         fi
     done
     cmp "$CARGO_TARGET_DIR/debug/paris-server" "$label-server"
 done
+
+python3 - <<'PY' > traffic.tsv
+import json
+from pathlib import Path
+
+print("encoder\tturns\trun\tscope\tplayers\treliable_B/player/tick\tstate_B/player/tick\tp95_A_us\tp95_B_us\tcomplete")
+files = [Path(f"{stage}-turns{turns}-{run}.json")
+         for stage in ("reference", "candidate") for turns in (0, 1) for run in (1, 2)]
+for path in files:
+    label, schedule, run = path.stem.split("-")
+    turns = bool(int(schedule.removeprefix("turns")))
+    report = json.loads(path.read_text())
+    assert report.get("turn_every_eight_ticks", False) == turns
+    for cell in report["cells"]:
+        sockets = cell["sockets"]
+        players = [s for s in sockets if s["role"] == "player"]
+        ticks = cell["ticks"]
+        complete = sum(s["complete_frames"] for s in sockets)
+        assert complete == ticks * len(sockets), (path, cell["scope"], cell["players"], complete)
+        count = ticks * len(players)
+        traffic = [sum(s[channel + "_bytes"]["sum"] for s in players) / count for channel in ("reliable", "state")]
+        timings = [cell["server_update_us"][region]["p95"] for region in ("A", "B")]
+        print(label, int(turns), run, cell["scope"], len(players), *traffic, *timings, complete, sep="\t")
+PY

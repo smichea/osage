@@ -161,18 +161,22 @@ async fn nearby_shadows_exit_and_reenter_the_same_cells_as_local_players() {
     let rotation = t.rb.pose(reference_target).1.rotation.unwrap();
     assert!(rotation.y.abs() > 0.2);
     let first = t.site.tick;
-    for _ in 0..3 {
+    let mut prior = None;
+    for _ in 0..8 {
         let tick = t.site.tick;
         if capture_at(&mut t.a, tick).await {
             read_until(&mut t.a, |p| p.world.get::<proto::TagDisplay>(target, DISPLAY).is_some_and(|v| v.tick == tick))
                 .await;
             let pose = t.a.world.get::<proto::TagDisplay>(target, DISPLAY).unwrap().pose.unwrap();
             assert_eq!(pose.rotation, Some(rotation), "re-entered body retains the exact reference orientation");
-            return;
+            if prior == tick.checked_sub(1) {
+                return;
+            }
+            prior = Some(tick);
         }
         t.advance(1).await;
     }
-    panic!("no complete pose following re-entry at {first}");
+    panic!("no adjacent complete poses following re-entry at {first}");
 }
 
 #[tokio::test]

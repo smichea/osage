@@ -73,6 +73,36 @@ The stable-population reliable stream consisted entirely of sporting display cha
 
 At 16 players on a public socket, each region published walk confirmations for its eight locally simulated bodies. Each confirmation used 28 bytes including its wrapper. The player’s own transform and confirmation together used 80 state bytes per tick. On a spatial socket, the Paris budget of 14,400 volatile bytes per simulation second paced batches by recipient, while each nearby body still published the reliable sporting pose. The timing ranges and byte counts describe this moving cluster and its two observers. [Spatial bandwidth policy](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/spatial.rs)
 
+The orientation experiment used the same receivers and frozen server executables. It replaced an unchanged quaternion with an explicit instruction to reuse that entity’s immediately preceding rotation. Below, slash-separated values give the reference followed by this candidate. State measurements count the full volatile protobuf payload. The range in each p95 column covers both regions and both runs on the shared host.
+
+| Fixed heading | Players | Reliable B/player/tick | State B/player/tick | Regional p95 reference, ms | Regional p95 candidate, ms |
+|---|---:|---:|---:|---:|---:|
+| Public | 2 | 140.75 / 125.75 | 200.23 / 200.23 | 9.24–14.94 | 12.27–15.60 |
+| Public | 8 | 390.88 / 345.88 | 596.23 / 596.23 | 9.79–24.53 | 10.28–18.38 |
+| Public | 16 | 724.38 / 639.38 | 1,124.23 / 1,124.23 | 10.66–22.56 | 10.30–21.75 |
+| Spatial | 2 | 140.75 / 125.75 | 200.23 / 200.23 | 8.32–16.43 | 10.02–14.48 |
+| Spatial | 8 | 390.88 / 345.88 | 462.06 / 462.06 | 11.61–29.12 | 11.58–21.18 |
+| Spatial | 16 | 724.38 / 639.38 | 454.06–455.44 / 454.06 | 24.52–43.45 | 15.15–34.85 |
+
+The second schedule changed heading every eight ticks while maintaining the same path. The SDK verified the three full float32 quaternions on each moving player’s state stream. The four runs, in reference–candidate–candidate–reference order, delivered all 12,288 expected complete displays. The four fixed-heading runs also delivered all 12,288. At 16 players with turns, the reliable orientation fields averaged 172.33 B/player/tick for the reference and 49.00 for the candidate, including 30.67 for reuse markers and 18.33 for explicit quaternions. The state channel continued to send the full movement samples.
+
+| Alternating headings | Players | Reliable B/player/tick | State B/player/tick | Regional p95 reference, ms | Regional p95 candidate, ms |
+|---|---:|---:|---:|---:|---:|
+| Public | 2 | 147.42 / 127.63 | 206.90 / 206.90 | 9.07–10.15 | 7.34–9.17 |
+| Public | 8 | 417.54 / 353.38 | 622.90 / 622.90 | 14.15–28.56 | 10.48–11.57 |
+| Public | 16 | 777.71 / 654.38 | 1,177.56 / 1,177.56 | 11.00–11.91 | 11.80–12.84 |
+| Spatial | 2 | 147.42 / 127.63 | 206.90 / 206.90 | 6.50–11.21 | 9.14–11.98 |
+| Spatial | 8 | 417.54 / 353.38 | 452.73 / 452.73 | 10.27–16.99 | 11.91–14.99 |
+| Spatial | 16 | 777.71 / 654.38 | 457.91 / 457.91 | 15.27–17.56 | 19.12–19.88 |
+
+The complete marker alone did not establish that a legacy client had the referenced rotation. The real SDK lost nonidentity rotations on admission before and after the walker changed owner and on spatial re-entry. A skipped draw produced an 80.214° mesh error on the archived page. The candidate was rejected. The reference publishes a self-contained sporting pose for late and returning readers. [Detailed result and compatibility requirements](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#reusing-an-unchanged-orientation-across-sporting-ticks)
+
+The local comparison receipt is `bench/out/agent-roadmap/regional-score-stages/pose-reuse/comparison.json`, SHA-256 `b92e4ab41ead508799bc8b9af994b2e276e789c0d01061f4e9ed7283c8f0108e`. It includes hashes of both server executables, the frozen SDK harnesses, all eight raw density reports and the compatibility controls.
+
+Reproduce with `worlds/paris/server/tests/experiments/compare-rotation-reuse.sh NEW_DIRECTORY GRENELLE_MANIFEST`. The script extracts the recorded server revision, builds one v1 SDK harness, records hashes and checks the failures against the same harness. Its `traffic.tsv` gives per-player channel averages, per-region p95 and complete view counts for each run. It uses a dedicated Cargo target beneath the new directory. It needs cached Cargo dependencies and a built web SDK in the checkout’s `node_modules`; set `OSAGE_NODE_MODULES` to use another built checkout’s module directory. [Isolated comparison](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/compare-rotation-reuse.sh)
+
+Set `OSAGE_REGIONAL_LOAD_TURNS=1` to change every walker's heading every eight ticks. The input batches cycle through 0, +0.93 and −0.47 radians. They project the same bridge walk onto the current heading so the experiment continues to exercise a nearby moving group. The trial checks each final acknowledged step and its resulting quaternion. The ordinary setting keeps the heading at zero.
+
 Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on its bridge. By default the trial generates its own walkable test grid.
 
 # Reuse
