@@ -29,7 +29,7 @@ Take an exclusive lock on the ledger. Validate its version, world name, positive
 
 # Invariants
 
-Allocated IDs stay positive and increase within each allocator. Concurrent regions can issue values in different chronological order. Their intervals stay disjoint. A killed process can waste IDs. An already replicated object retains its ID for its lifetime. The allocator exposes its ledger namespace and the ceiling before its initial block to a recovering world. The Paris door journal verifies both and its canonical path before publishing its previous ID and state. Object authority epochs, routing and online transfer remain separate Q16 work.
+Allocated IDs stay positive and increase within each allocator. Concurrent regions can issue values in different chronological order. Their intervals stay disjoint. A killed process can waste IDs. An already replicated object retains its ID for its lifetime. The allocator exposes its ledger namespace and the ceiling before its initial block to a recovering world. The Paris door journal verifies both and its canonical path before publishing its previous ID and state. The shared Paris door uses a separate [ownership epoch and durable transfer](/algorithms/door-ownership.md).
 
 # Cost
 

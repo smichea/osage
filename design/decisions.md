@@ -1834,3 +1834,8 @@ Not decided here: the interaction a gaze serves, the native client, a learnt mod
 ## D-258 — Negotiate the simulation tick of a full entity snapshot
 
 A delayed volatile update can arrive after an entity has left and re-entered a client's view. Clients that offer `snapshot_tick_floor` in Hello receive the last simulation tick covered by each full entity snapshot. On join this is the last completed world step. For an entity that appears after a step this is the tick of that step. Both SDKs discard volatile values at or below the snapshot tick, including components absent from the snapshot. A refresh preserves a value received from a later tick. The region router omits the field for clients that did not offer the capability. This establishes the ordering contract for future spatial subscriptions. [Protocol](../spec/README.md) · [Region router](../crates/osage-region-link/src/lib.rs)
+
+
+## D-259 — Fence the shared Paris door with an ownership epoch
+
+For the two-region door trial, assign the durable ownership decision, application state and operation outcomes to one journal. Both region processes can publish the same object ID. A mutation must reach the logical owner and carry its current epoch. A transfer checks the previous owner and epoch and the live destination’s acknowledged journal position under the same serialization lock as an edit. This lets an unchanged door move A → B → A while old commands remain distinguishable. Exclusive, single-region visits keep their existing protocol behavior. The operator fixture uses shared storage and separate gateway endpoints. [Regional door procedure](../worlds/ville-paris/visit/region-ids.md#transferring-the-shared-door-between-live-regions)

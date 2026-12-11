@@ -51,7 +51,7 @@ The optional [tag geometry plugin](/algorithms/paris-tag-history.md) records aut
 
 # Interfaces
 
-A Paris visit can reserve numeric entity IDs from the same ledger as a second visit. Its normal or spatial/fixed region uses the shared server allocator for the world descriptor, shared door and controlled walkers. Each visit retains its own door journal. With a durable allocator, the first start binds that journal to its canonical path, ledger namespace and replicated ID before publication. A replacement process using the same journal and ledger restores the original door ID, revision and operation results. The other entities draw fresh IDs. A previous journal without a binding keeps its historical state when its first durable ID is assigned. [Operator procedure and SDK check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/region-ids.md)
+A Paris visit can reserve numeric entity IDs from the same ledger as a second visit. Its normal or spatial/fixed region uses the shared server allocator for the world descriptor, shared door and controlled walkers. Independent visits use distinct door journals. With `--door-region`, two regions can share one door journal and publish its owner epoch to readers. Each new edit carries the epoch seen by the client. The coordinator commits an ownership change only after the live destination has acknowledged the same journal position. With a durable allocator, the first start binds that journal to its canonical path, ledger namespace and replicated ID before publication. A replacement process using the same journal and ledger restores the original door ID, revision and operation results. The other entities draw fresh IDs. A previous journal without a binding keeps its historical state when its first durable ID is assigned. [Operator procedure and SDK check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/region-ids.md)
 
 `ParisWorld { walk, walkers, light_port, horizon, manifest_sha256, door }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.
 
@@ -67,6 +67,8 @@ Paris advertises `paris.walk_steps/1` for clients that send numbered fixed steps
 - A block has 30 tiles on its surface, each looking out; neighbouring blocks share most of theirs; a walker needs more ahead when it goes faster; a cube with its probes baked sends them, one without its block's tiles. Tested.
 
 # Knowledge
+
+The optional regional door uses a [durable ownership epoch](/algorithms/door-ownership.md).
 
 - Decisions: D-134, D-135, D-136 (the client traces the 9 cubes around the walker and receives only the light coming into them), D-137 (that light taken by five probes inside the walker's cube).
 - Its client: [osage-paris-native](/modules/paris-native.md). Its light travels with [osage-hologram-stream](/modules/osage-hologram-stream.md).

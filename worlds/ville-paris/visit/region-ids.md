@@ -58,4 +58,45 @@ An older numeric-only ledger acquires its namespace automatically when the updat
 
 Both the flat fixture and the mapped bridge manifest above recovered door 1002. The world descriptor and avatar changed from 1001 and 1003 to 1033 and 1034. The SDK recovery test seeds a legacy journal at revision 9. An identified player opens the door and receives revision 10. The test kills the actual Paris process, restarts it and reads the open door using the original numeric target. Closing it advances the revision to 11. Retrying the original open request returns its recorded revision 10 while another SDK reader observes that the door remains closed at 11.
 
-This is recovery on one authoritative filesystem. Q16 still requires a durable transfer decision, writer epochs, region-to-region routing, and reader observations across crashes before and after the transfer decision.
+This restart trial uses an exclusive journal. The shared-journal trial below adds a second live region and exercises process loss on both sides of an ownership change.
+
+
+## Transferring the shared door between live regions
+
+For a shared door, give both Paris processes the same cooked manifest, content root, canonical ledger path and door journal. Their logical region names must be distinct. The first process to publish the door becomes its owner at epoch 1. Start the intended initial owner first and observe its door before starting the other process. A fresh door gets one ID from the creating region. Converting an existing exclusive journal retains its committed state and deduplication history. An existing durable ID is validated before reuse. After conversion, use regional mode to reopen this journal.
+
+```sh
+paris-server --visit-manifest "$manifest" --content-url "$content" \
+  --entity-id-ledger "$ledger" --visit-door-store "$door" --door-region A \
+  --listen 127.0.0.1:7878 --webtransport off
+
+paris-server --visit-manifest "$manifest" --content-url "$content" \
+  --entity-id-ledger "$ledger" --visit-door-store "$door" --door-region B \
+  --listen 127.0.0.1:7880 --webtransport off
+```
+
+Readers on either endpoint receive the same door ID and its `owner_region`, `owner_epoch`, open state and content revision. The destination acknowledges the current journal position, including recorded actions that did not change the visible door. Transfer that exact state with the local administrative command.
+
+```sh
+paris-server transfer-door "$door" A B 1
+```
+
+A successful transfer prints `2`. Retrying the last committed transition returns the same epoch. A competing transition from an earlier epoch fails. If the destination is offline or still catching up, the durable owner stays in place. Once it has acknowledged the current position, the operator can retry the same arguments. Restart either region with its original name and shared paths to recover the committed decision.
+
+Clients send new edits to the advertised owner with both `expected_revision` and `expected_owner_epoch`. The revision identifies the application state and the epoch identifies the period during which a particular region held authority. A delay can span A → B → A without changing the revision. The browser retains the epoch of the original click across reconnection. Replay an already committed request at the current owner with its original identity, operation key and payload to retrieve the recorded result. The public gateway currently serves one region link per endpoint. Changes to the endpoint that accepts mutations require a routing choice by the caller.
+
+This pilot uses one trusted, lockable filesystem. Keep a single live ledger and door journal with their lock files. Independent writable copies can allocate overlapping IDs. Owner validation, recorded action outcomes and the new state share the same transaction lock and atomically replaced journal. The door test exercises a static object. Actor transfer at an agreed world tick, gateway routing, neighbouring history and a cross-border contact are separate Q16 requirements.
+
+### Grenelle transfer results
+
+On 2026-12-11, two independent Paris region processes alternated ownership of door 1002 on the Grenelle bridge manifest identified above. Two continuously connected SDK readers agreed with a third, single-region control through 1,000 transfers. The final state was epoch 1001, revision 1000. The former owner rejected all 1,000 writes sent to it after transfer.
+
+The seven-test mapped run also exercised a suspended source with 64 bytes of an old SDK request already queued in TCP, concurrent retries of the same transfer, and process loss before and after the owner decision. Both readers recovered door 1002 at B, epoch 2, revision 2. Replaying the original edit returned revision 1. In a separate startup order, A reserved through ID 1032 before its gateway connected. B created door 1034, A later adopted it, and both readers observed the same edit after transfer to A.
+
+Run the seven SDK tests with the command under “SDK check” above. To repeat the extended comparison alone, run the following from the repository root.
+
+```sh
+OSAGE_ID_TEST_MANIFEST="$manifest" OSAGE_DOOR_TRANSFERS=1000 \
+  cargo test --locked -p osage-paris-server --test visit_region_ids \
+    alternating_static_door_transfers_match_a_single_region -- --nocapture
+```
