@@ -51,6 +51,10 @@ Run `cargo test -p osage-paris-server --test door` to exercise lost replies, rec
 
 `ParisWorld { walk, walkers, light_port, horizon, manifest_sha256, door }`, `Walkers`, `Seen`, `TICK_HZ`, `types::{STROLL, WALKER, WORLD}`, `proto::{Stroll, Walker, World}`; `walk::{Walk, Stride, WALK, RUN, EYES, RADIUS, STEP}`; `tiles::{Block, Tile, Face, Needed, CUBE, PROBES, BESIDE, STANDING, RUNNING, way, ahead, needed_light, probe_keys, half_key}`; the programs `paris-server` and `paris-tiles`.
 
+## Fixed region pacing
+
+A visit using `--visit-fixed-walk` executes two 60 Hz movement substeps on each 30 Hz region tick. Add `--visit-absolute-deadlines` to pace that region against a monotonic deadline. Short scheduler delays reduce the next wait. If a full period is missed, the clock rebases and resumes regular spacing. The ordinary server and the fixed region without this flag retain their previous runner. [Region cadence, CPU and suspension measurements](../../design/q14-region-interest.md#absolute-deadlines-on-the-fixed-paris-region).
+
 # Invariants
 
 Paris advertises `paris.walk_steps/1` for clients that send numbered fixed steps. The region admits contiguous inputs inside a bounded window, spends one 60 Hz step of simulation credit for each accepted movement and publishes its feet and sequence together in `paris.walk_pose/1`. A walker selects this mode on its first valid batch. The original `paris.stroll/1` velocity input continues to work for other walkers.
