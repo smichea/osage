@@ -111,7 +111,12 @@ fn start<W: WorldModule>(
         .name("corridor-region".into())
         .spawn(move || {
             tick_profile::pin_server().expect("region affinity");
-            let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
+            let config = Config {
+                tick_hz: TICK_HZ,
+                world_name: "osage-paris".into(),
+                absolute_region_deadlines: std::env::var_os("OSAGE_CORRIDOR_ABSOLUTE_DEADLINES").is_some(),
+                ..Default::default()
+            };
             let world = Measured { world, samples, globals, manifest, trace };
             if fixed_walk() {
                 osage_server::cli::run_with(FixedParisWalk(world), config, [])
@@ -348,6 +353,10 @@ async fn session_run(
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     ensure!((5..=6).contains(&args.len()), "MANIFEST ROUTE_XZ_JSON public|spatial ws|wt SECONDS [PLAYERS]");
+    ensure!(
+        std::env::var_os("OSAGE_CORRIDOR_ABSOLUTE_DEADLINES").is_none() || fixed_walk(),
+        "absolute deadlines require OSAGE_CORRIDOR_FIXED_WALK"
+    );
     let players: usize = args.get(5).map(|s| s.parse()).transpose()?.unwrap_or(2);
     ensure!(players > 0, "at least one player is required");
     let scope = args[2].as_str();
@@ -433,7 +442,8 @@ async fn main() -> Result<()> {
     }
     println!(
         "CORRIDOR {}",
-        json!({"policy":scope,"transport":transport,"phase_s":phase.as_secs(),"timing":timing,"players":players,"sessions":sessions})
+        json!({"policy":scope,"transport":transport,"phase_s":phase.as_secs(),"timing":timing,"players":players,"sessions":sessions,
+               "absolute_region_deadlines":std::env::var_os("OSAGE_CORRIDOR_ABSOLUTE_DEADLINES").is_some()})
     );
     Ok(())
 }

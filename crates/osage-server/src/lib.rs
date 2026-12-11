@@ -9,6 +9,7 @@
 //! channels.
 
 pub mod cli;
+mod deadline;
 pub mod demo;
 mod gateway;
 mod identity;
@@ -38,6 +39,8 @@ pub use osage_region_link as link;
 pub struct Config {
     pub world_name: String,
     pub tick_hz: u32,
+    /// Pace the live region against absolute monotonic deadlines.
+    pub absolute_region_deadlines: bool,
     /// Corresponding Source of this server as it runs (AGPL section 13).
     pub source_url: String,
     /// Identity issuers this world trusts (D-013).
@@ -73,6 +76,7 @@ impl Default for Config {
         Self {
             world_name: "osage-demo".to_owned(),
             tick_hz: 30,
+            absolute_region_deadlines: false,
             source_url: "https://github.com/smichea/osage".to_owned(),
             trusted_issuers: Vec::new(),
             sanctioned: HashSet::new(),
@@ -96,7 +100,7 @@ pub fn run(listener: TcpListener, config: Config) -> Result<()> {
 pub fn serve(listener: TcpListener, config: Config, world: impl world::WorldModule) -> Result<()> {
     let (gateway, region) = osage_region_link::in_process();
     spawn_gateway(listener, config.clone(), gateway)?;
-    run_region(region, config.tick_hz, world);
+    run_region_with_clock(region, config.tick_hz, world, config.absolute_region_deadlines);
     Ok(())
 }
 
@@ -120,8 +124,17 @@ pub fn spawn_gateway(
 /// A region alone, running `world` on the calling thread until the process
 /// ends, for the gateway at the other end of `link`.
 pub fn run_region(link: osage_region_link::RegionEnd, tick_hz: u32, world: impl world::WorldModule) {
+    run_region_with_clock(link, tick_hz, world, false);
+}
+
+fn run_region_with_clock(
+    link: osage_region_link::RegionEnd,
+    tick_hz: u32,
+    world: impl world::WorldModule,
+    absolute: bool,
+) {
     let schema = schema::Schema::new(&world);
-    region::app(link, tick_hz, schema, world).run();
+    region::app(link, tick_hz, schema, world, absolute).run();
 }
 
 fn random_secret() -> Vec<u8> {

@@ -23,7 +23,7 @@ impl Harness {
     pub fn new(world: impl WorldModule, tick_hz: u32) -> Self {
         let (link, region) = osage_region_link::in_process();
         let schema = Schema::new(&world);
-        let mut app = crate::region::app(region, tick_hz, schema.clone(), world);
+        let mut app = crate::region::app(region, tick_hz, schema.clone(), world, false);
         let tick = std::time::Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(tick));
         Self { app, link, router: osage_region_link::Router::default(), schema, sessions: 0 }

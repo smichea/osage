@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn deleting_volatile_types_refreshes_the_whole_entity_at_the_removal_tick() {
         let (mut gateway, link) = osage_region_link::in_process();
-        let mut app = super::super::app(link, 1, Schema::new(&District), District);
+        let mut app = super::super::app(link, 1, Schema::new(&District), District, false);
         let member = Member {
             kind: Kind::Human,
             role: Role::Observer,

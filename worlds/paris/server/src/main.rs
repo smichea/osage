@@ -49,6 +49,7 @@ fn main() -> anyhow::Result<()> {
     let mut content_url = String::new();
     let mut spatial_interest = false;
     let mut fixed_walk = false;
+    let mut absolute_deadlines = false;
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -59,12 +60,14 @@ fn main() -> anyhow::Result<()> {
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
             "--visit-fixed-walk" => fixed_walk = true,
+            "--visit-absolute-deadlines" => absolute_deadlines = true,
             "--visit-spatial-interest" => spatial_interest = true,
             "--visit-manifest" => visit_manifest = Some(args.next().context("--visit-manifest needs a file")?.into()),
             "--content-url" => content_url = args.next().context("--content-url needs a URL")?,
             _ => rest.push(arg),
         }
     }
+    anyhow::ensure!(!absolute_deadlines || fixed_walk, "--visit-absolute-deadlines requires --visit-fixed-walk");
     if let Some(path) = visit_manifest {
         anyhow::ensure!(street.is_none(), "--visit-manifest and --street select different scenes");
         let base = url::Url::parse(&content_url).context("--visit-manifest needs an absolute --content-url")?;
@@ -90,6 +93,7 @@ fn main() -> anyhow::Result<()> {
             world_name: "osage-paris".to_owned(),
             tick_hz: TICK_HZ,
             content_base_url: content_url,
+            absolute_region_deadlines: absolute_deadlines,
             ..Config::default()
         };
         if spatial_interest {
