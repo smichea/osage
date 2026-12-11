@@ -205,3 +205,23 @@ fn a_member_cannot_truncate_a_linked_file() {
     assert!(open().is_err());
     assert!(!missing.exists());
 }
+
+#[test]
+fn conversion_preserves_the_exclusive_id_revision_and_recorded_results() {
+    let fixture = Fixture::new();
+    let mut exclusive = DoorStore::open(fixture.path()).unwrap();
+    let id = exclusive.entity(&mut ids(100)).unwrap().0;
+    let original = exclusive.apply(&action(id, 7, 0, true, None), id).unwrap();
+    // The original lifetime lock prevents conversion while it can write.
+    assert!(DoorStore::open_region(fixture.path(), "A".into(), [11; 32], fixture.0.join("ledger")).is_err());
+    drop(exclusive);
+    let mut a = fixture.member("A");
+    assert_eq!(a.entity(&mut ids(120)).unwrap().0, id);
+    assert_eq!((a.state().open, a.state().revision, a.state().owner_epoch), (true, 1, Some(1)));
+    let converted = fs::read(fixture.path()).unwrap();
+    // The old binary decodes the top-level journal directly.
+    assert!(serde_json::from_slice::<Journal>(&converted).is_err());
+    assert_eq!(a.apply(&action(id, 7, 0, true, Some(1)), id).unwrap(), original);
+    assert_eq!(a.apply(&action(id, 7, 0, true, None), id).unwrap_err().0, ActionStatus::Rejected);
+    assert_eq!(fs::read(fixture.path()).unwrap(), converted);
+}
