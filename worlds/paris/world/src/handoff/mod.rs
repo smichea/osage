@@ -67,7 +67,6 @@ struct Operation {
     boundary: Option<Image>,
     ack_generation: Option<u64>,
     first_target_tick: Option<u64>,
-    buffered: Vec<Input>,
     batch: Option<Batch>,
     confirmed: Option<Image>,
     ended: Option<u64>,
@@ -262,7 +261,10 @@ impl WalkerCoordinator {
             return Err(invalid("walker journal already has a different operation"));
         }
         let src = r.regions.get(from).ok_or_else(|| invalid("unknown walker source region"))?;
-        if !live(&file, from, None)? || src.started >= capture_tick {
+        if !live(&file, from, None)?
+            || src.started >= capture_tick
+            || r.regions.get(to).is_some_and(|m| m.started >= capture_tick)
+        {
             return Err(invalid("source must be live before the requested capture tick"));
         }
         r.operation = Some(Operation {
@@ -277,7 +279,6 @@ impl WalkerCoordinator {
             boundary: None,
             ack_generation: None,
             first_target_tick: None,
-            buffered: Vec::new(),
             batch: None,
             confirmed: None,
             ended: None,
@@ -310,7 +311,7 @@ impl WalkerCoordinator {
             || src.started != src.finished
             || dst.started != dst.finished
             || src.finished.checked_add(1) != Some(first_target_tick)
-            || first_target_tick <= op.boundary_tick()
+            || op.ready_image()?.tick.checked_add(1) != Some(first_target_tick)
         {
             return Err(invalid("commit requires both regions stopped at the preceding completed tick"));
         }
