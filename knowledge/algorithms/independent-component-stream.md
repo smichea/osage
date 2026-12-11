@@ -47,6 +47,10 @@ Single-stream delivery preserves total reliable ordering and avoids a second str
 
 The live server test connects a WebTransport reader offering both encodings, an ordinary WebTransport client and a WebSocket client. It checks exact values, negotiation and ordinals over two admissions of the same ID. The SDK test exercises early arrival, duplicate suppression, re-entry, reconnect, stale data and malformed deliveries. [Server test](https://github.com/smichea/osage/blob/main/crates/osage-server/tests/independent_component.rs) · [SDK test](https://github.com/smichea/osage/blob/main/packages/sdk-ts/test/independent.test.ts)
 
+For a negotiated Grenelle cell, run `python3 worlds/ville-paris/check-score-channel-gaps.py CELL` after producing `score-channel.json`. The audit matches the server and Chromium three-byte unidirectional preamble and verifies each subsequent score frame against the SDK's framed payload hash and decoded entity revision. It classifies the last missing bytes before the contiguous prefix reaches each target score. It also records the two writer call intervals and the observed Quinn construction and Chromium arrival ranges.
+
+On both 48-hit trials A wrote the target update immediately before the shooter update for every hit. B wrote the shooter update immediately before the target for every hit. A had zero target-prefix waits in both runs. On B, 10 target scores per run waited for the complete shooter action frame at the same revision, totalling 202 and 200 bytes. B had already dequeued the second update before beginning the first write on 33 and 27 of the 48 hits. These events bound what the application writer knew. Packet loss, common packet boundaries and the effect of combining the two changes require separate evidence. [Score-pair diagnostic](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-score-channel-gaps.py)
+
 # Reuse
 
 Offer independent delivery only for complete component values that can be applied relative to an entity admission. An application that requires order relative to an action reply can continue using the default stream or use its own authoritative revision to join the observations.

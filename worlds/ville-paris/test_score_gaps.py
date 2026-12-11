@@ -83,3 +83,12 @@ class MissingPrefix(unittest.TestCase):
         frame['wirePayload'] = bytes(reversed(payload))
         with self.assertRaisesRegex(ValueError, 'disagree'):
             channel['check_frame'](socket, score, 'independent', False, 98000)
+
+    def test_independent_holes_split_at_preamble_and_score_record_boundaries(self):
+        channel = runpy.run_path(str(Path(__file__).with_name('check-score-channel-gaps.py')))
+        gaps = [(1,4),(7,12)]
+        self.assertEqual(list(channel['split_pieces'](gaps,3,[5,9])), [(1,3,None),(3,4,0),(7,8,0),(8,12,1)])
+        score = channel['player'](bytes([8,1,16,3,24,25,32,140,1]))
+        self.assertEqual(score,dict(epoch=1,times_tagged=3,last_tag_revision=25,last_action_revision=140))
+        with self.assertRaisesRegex(ValueError,'incomplete score revision'):
+            channel['player'](bytes([32,128]))
