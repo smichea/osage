@@ -3,6 +3,7 @@
 
 //! Historical visibility for the Paris virtual tag game. Every pose in a query belongs to one region tick.
 
+pub(crate) mod display;
 mod regional;
 pub use regional::RegionalTagHistory;
 
@@ -91,6 +92,8 @@ struct Avatar {
     session: Option<u64>,
     principal: Option<String>,
     feet: [f32; 3],
+    #[serde(default)]
+    visual: Option<display::AvatarVisual>,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -98,10 +101,12 @@ struct BoxPose {
     centre: [f32; 3],
     orientation: [f32; 4],
     half_extents: [f32; 3],
+    #[serde(default)]
+    visual: Option<display::GateVisual>,
 }
 
 impl BoxPose {
-    fn from_transform(transform: &Transform, blocker: &TagBlocker) -> Option<Self> {
+    fn from_transform(transform: &Transform, blocker: &TagBlocker, id: Option<&Replicated>) -> Option<Self> {
         let half_extents = blocker.half_extents * transform.scale.abs();
         (transform.translation.is_finite()
             && transform.rotation.is_finite()
@@ -112,6 +117,11 @@ impl BoxPose {
                 centre: transform.translation.to_array(),
                 orientation: transform.rotation.to_array(),
                 half_extents: half_extents.to_array(),
+                visual: id.map(|id| display::GateVisual {
+                    id: id.0,
+                    scale: transform.scale.to_array(),
+                    bounds: blocker.half_extents.to_array(),
+                }),
             })
     }
 
@@ -147,7 +157,8 @@ type WalkerPose<'w> = (&'w Replicated, Option<&'w Owner>, &'w Transform, Option<
 #[derive(bevy::ecs::system::SystemParam)]
 struct GeometrySources<'w, 's> {
     avatars: Query<'w, 's, WalkerPose<'static>, With<Striding>>,
-    blockers: Query<'w, 's, (&'static Transform, &'static TagBlocker, Option<&'static Owner>)>,
+    blockers:
+        Query<'w, 's, (&'static Transform, &'static TagBlocker, Option<&'static Owner>, Option<&'static Replicated>)>,
     ids: Option<Res<'w, EntityIds>>,
     schema: Option<Res<'w, Schema>>,
     clock: Option<Res<'w, WalkTick>>,
@@ -156,6 +167,7 @@ struct GeometrySources<'w, 's> {
 impl GeometrySources<'_, '_> {
     fn poses(&self, regional: bool) -> Vec<Avatar> {
         let controller = self.schema.as_ref().filter(|_| regional).and_then(|s| s.id(types::CONTROLLER));
+        let walker = self.schema.as_ref().filter(|_| regional).and_then(|s| s.id(crate::types::WALKER));
         let mut avatars: Vec<_> = self
             .avatars
             .iter()
@@ -171,7 +183,22 @@ impl GeometrySources<'_, '_> {
                 if (regional && principal.is_none()) || (!regional && owner.is_none()) {
                     return None;
                 }
-                Some(Avatar { id: id.0, session: owner.map(|o| o.0), principal, feet: pose.translation.to_array() })
+                let visual = walker.and_then(|ty| discrete?.get::<crate::proto::Walker>(ty)).and_then(|w| {
+                    (!w.passer_by && pose.rotation.is_normalized() && pose.scale.is_finite()).then_some(
+                        display::AvatarVisual {
+                            look: w.look,
+                            orientation: pose.rotation.to_array(),
+                            scale: pose.scale.to_array(),
+                        },
+                    )
+                });
+                Some(Avatar {
+                    id: id.0,
+                    session: owner.map(|o| o.0),
+                    principal,
+                    feet: pose.translation.to_array(),
+                    visual,
+                })
             })
             .collect();
         avatars.sort_unstable_by_key(|a| a.id);
@@ -228,8 +255,8 @@ fn capture(
         blockers: sources
             .blockers
             .iter()
-            .filter(|(_, _, owner)| owner.is_none_or(|s| !departed.contains(&s.0)))
-            .map(|(transform, blocker, _)| BoxPose::from_transform(transform, blocker))
+            .filter(|(_, _, owner, _)| owner.is_none_or(|s| !departed.contains(&s.0)))
+            .map(|(transform, blocker, _, id)| BoxPose::from_transform(transform, blocker, id))
             .collect(),
     };
     if let Some(regional) = regional {

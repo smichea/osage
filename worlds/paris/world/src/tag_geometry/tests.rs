@@ -322,6 +322,144 @@ mod regional_frames {
         assert_eq!(resolve(&home, 13, Duration::from_millis(120), "alice"), Ok((TagFocus::Miss, None)));
     }
 
+    fn display_region(site: &Site, name: &str, peer: &str, start: u64) -> App {
+        use crate::tag::{SportingParis, TagCourse, TagStore};
+        use osage_world_module_api::{WorldAction, WorldActionReply};
+        let history = site.open(name, peer, [9; 32]).unwrap();
+        let store = TagStore::open_regional(
+            site.0.join("score"),
+            "course".into(),
+            name.into(),
+            peer.into(),
+            site.0.join("ledger"),
+            site.0.join("clock"),
+            site.0.join("geometry"),
+        )
+        .unwrap();
+        let mut grid = walk::Walk::new(0.25, 16, 16, Vec2::splat(-2.), vec![0.; 256], Vec3::ZERO);
+        grid.patrols = Some(vec![]);
+        let module = SportingParis::new(
+            ParisWorld {
+                door: None,
+                walk: grid.into(),
+                walkers: Walkers::default(),
+                light_port: 0,
+                horizon: 2.,
+                manifest_sha256: Some([9; 32]),
+            },
+            store,
+            TagCourse { manifest_sha256: "09".repeat(32), gates: Vec::new() },
+        )
+        .unwrap()
+        .with_regional_history(Some(history));
+        let module = FixedParisWalk(module);
+        let ids = EntityIds::with_shared_reservations([77; 16], move || Ok(start..=start + 63), |_, _| Ok(())).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Schema::new(&module))
+            .insert_resource(ids)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(40)))
+            .add_message::<Left>()
+            .add_message::<Joined>()
+            .add_message::<IntentReceived>()
+            .add_message::<WorldAction>()
+            .add_message::<WorldActionReply>()
+            .insert_resource(Tick(10))
+            .add_plugins(module);
+        app
+    }
+
+    #[test]
+    fn displayed_public_entities_share_the_completed_tick_and_promote_in_place() {
+        use crate::{
+            checkpoint::{WalkerCheckpoint, WalkerRole},
+            tag,
+        };
+        use osage_world_module_api::{Reach, ReplicatedVisibility, builtin, transform_to_proto};
+        let site = Site::new();
+        let mut a = display_region(&site, "A", "B", 1000);
+        let mut b = display_region(&site, "B", "A", 2000);
+        let schema = b.world().resource::<Schema>();
+        let walker = schema.id(crate::types::WALKER).unwrap();
+        let content = schema.id(types::CONTENT_REF).unwrap();
+        let controller = schema.id(types::CONTROLLER).unwrap();
+        let gate = schema.id(tag::GATE).unwrap();
+        let score = schema.id(tag::PLAYER).unwrap();
+        let marker = schema.id(tag::DISPLAY).unwrap();
+        let subject = player(&mut b, 22, "bob", 1.);
+        {
+            let mut d = b.world_mut().get_mut::<Discrete>(subject).unwrap();
+            d.set(walker, &crate::proto::Walker { look: 88, ..default() });
+            d.set(content, &builtin(types::BUILTIN_AVATAR));
+        }
+        b.world_mut().get_mut::<Striding>(subject).unwrap().stride.heading = 0.67;
+        let shape = TagBlocker { half_extents: Vec3::new(1., 2., 3.) };
+        let transform = Transform::from_xyz(0., 1., 0.5)
+            .with_rotation(Quat::from_rotation_y(0.92))
+            .with_scale(Vec3::new(2., 0.5, 1.));
+        b.world_mut().spawn((
+            Replicated(23),
+            transform,
+            shape,
+            Discrete::default().with(
+                gate,
+                &crate::proto::TagGate { half_extents: Some(crate::proto::tag_attempt::Point { x: 1., y: 2., z: 3. }) },
+            ),
+        ));
+        let id = |world: &mut World, wanted| {
+            world.query::<(Entity, &Replicated)>().iter(world).find_map(|(e, id)| (id.0 == wanted).then_some(e))
+        };
+        a.update();
+        b.update();
+        display::publish(a.world_mut());
+        let rendered = id(a.world_mut(), 22).unwrap();
+        let gate_entity = id(a.world_mut(), 23).unwrap();
+        for entity in [rendered, gate_entity] {
+            assert!(a.world().get::<display::DisplayOnly>(entity).is_some());
+            assert!(a.world().get::<Owner>(entity).is_none());
+            assert!(a.world().get::<Striding>(entity).is_none());
+            assert!(a.world().get::<TagBlocker>(entity).is_none());
+            assert!(a.world().get::<Discrete>(entity).unwrap().get::<Controller>(controller).is_none());
+        }
+        assert!(matches!(a.world().get::<ReplicatedVisibility>(rendered).unwrap().reach, Reach::Nearby));
+        assert!(matches!(a.world().get::<ReplicatedVisibility>(gate_entity).unwrap().reach, Reach::Global));
+        let displayed = a.world().get::<Discrete>(rendered).unwrap();
+        let tick = displayed.get::<crate::proto::TagDisplay>(marker).unwrap();
+        assert!(tick.complete);
+        assert_eq!(tick.tick, 10);
+        let expected = transform_to_proto(b.world().get::<Transform>(subject).unwrap());
+        let pose = tick.pose.unwrap();
+        assert_eq!(
+            (pose.translation, pose.rotation, pose.scale),
+            (expected.translation, expected.rotation, expected.scale)
+        );
+        assert_eq!(displayed.get::<crate::proto::Walker>(walker).unwrap().look, 88);
+        assert_eq!(
+            displayed.get::<crate::proto::TagPlayer>(score),
+            b.world().get::<Discrete>(subject).unwrap().get::<crate::proto::TagPlayer>(score)
+        );
+        assert_eq!(a.world().get::<Transform>(gate_entity), Some(&transform));
+        let bounds = a.world().get::<Discrete>(gate_entity).unwrap().get::<crate::proto::TagGate>(gate).unwrap();
+        assert_eq!(bounds.half_extents.unwrap().y, 2.);
+        let cp = WalkerCheckpoint::capture(b.world(), subject, 10).unwrap();
+        let promoted = cp.install(a.world_mut(), 22, "bob", WalkerRole::Proxy).unwrap();
+        assert_eq!(rendered, promoted);
+        assert!(a.world().get::<display::DisplayOnly>(promoted).is_none());
+        assert!(a.world().get::<Striding>(promoted).is_some());
+        assert_eq!(a.world_mut().query::<&Replicated>().iter(a.world()).filter(|id| id.0 == 22).count(), 1);
+        drop(b);
+        a.insert_resource(Tick(11)).update();
+        assert!(id(a.world_mut(), 23).is_none());
+        assert_eq!(id(a.world_mut(), 22), Some(promoted));
+        let scene = a
+            .world_mut()
+            .query::<&Discrete>()
+            .iter(a.world())
+            .find_map(|d| d.get::<crate::proto::TagDisplay>(marker))
+            .unwrap();
+        assert_eq!((scene.tick, scene.complete, scene.pose), (11, false, None));
+    }
+
     #[test]
     fn adjudication_follows_a_moved_identity_and_rejects_a_replacement_or_unconfirmed_tick() {
         let site = Site::new();
@@ -329,7 +467,13 @@ mod regional_frames {
         let b = site.open("B", "A", [9; 32]).unwrap();
         let empty = Geometry { avatars: Vec::new(), blockers: Some(Vec::new()) };
         let pose = |actor, principal: &str, z| Geometry {
-            avatars: vec![Avatar { id: actor, principal: Some(principal.into()), feet: [0., 0., z], session: None }],
+            avatars: vec![Avatar {
+                id: actor,
+                principal: Some(principal.into()),
+                feet: [0., 0., z],
+                session: None,
+                visual: None,
+            }],
             blockers: None,
         };
         a.record(1, [1; 16], &empty).unwrap();

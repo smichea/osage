@@ -189,20 +189,32 @@ impl RegionalTagHistory {
     /// A scored target must still exist under the same identity at adjudication.
     /// Its current position, visibility and region of simulation have no effect.
     pub fn target_present(&self, tick: u64, actor: u64, principal: &str) -> Result<bool, TagError> {
-        // The other region may be completing this same tick. Give its capture
-        // two sporting updates, without extending the requester's rewind window.
+        let view = self.wait_frame(tick, false)?;
+        match view.avatars.iter().find(|a| a.id == actor) {
+            Some(a) if a.principal.as_deref() == Some(principal) => Ok(true),
+            Some(_) => Err(TagError::Geometry),
+            None => Ok(false),
+        }
+    }
+
+    pub(super) fn wait_frame(&self, tick: u64, display: bool) -> Result<Geometry, TagError> {
         let deadline = Instant::now() + Duration::from_secs(2) / crate::TICK_HZ;
         let mut generations = None;
         loop {
             match self.frames(tick, generations)? {
-                Frames::Complete(view) => {
-                    return match view.avatars.iter().find(|a| a.id == actor) {
-                        Some(a) if a.principal.as_deref() == Some(principal) => Ok(true),
-                        Some(_) => Err(TagError::Geometry),
-                        None => Ok(false),
-                    };
-                }
+                Frames::Complete(geometry) => return Ok(geometry),
                 Frames::AwaitingPeer(current) => {
+                    // An absent or paused region must not hold every following display tick.
+                    // Wait for T only if its active member had already published T-1.
+                    if display && generations.is_none() && tick > 0 {
+                        let previous: Option<Snapshot> = self
+                            .slot(1 - self.index, tick - 1)
+                            .and_then(|f| f.read())
+                            .map_err(|_| TagError::Geometry)?;
+                        if !previous.is_some_and(|p| p.tick == tick - 1 && p.generation == current[1 - self.index]) {
+                            return Err(TagError::UnknownTick);
+                        }
+                    }
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
                         return Err(TagError::UnknownTick);

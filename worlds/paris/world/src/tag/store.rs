@@ -208,7 +208,7 @@ impl TagStore {
         self.data.epoch
     }
 
-    pub(super) fn state(&self, principal: &str) -> TagPlayer {
+    pub(crate) fn state(&self, principal: &str) -> TagPlayer {
         let p = self.data.players.get(principal);
         TagPlayer {
             epoch: self.epoch(),

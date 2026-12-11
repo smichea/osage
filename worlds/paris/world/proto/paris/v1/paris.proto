@@ -5,6 +5,8 @@ syntax = "proto3";
 
 package paris.v1;
 
+import "osage/math/v1/math.proto";
+
 // Intent for a walker: how to move, relative to where it faces, and where
 // it faces. It stops 0.5 s after the last one.
 message Stroll {
@@ -135,4 +137,18 @@ message ContactState {
   uint64 through_tick = 7;
   uint32 through_substep = 8;
   repeated ContactEvent events = 9;
+}
+
+
+// A complete regional scene at one simulation tick. Its world marker has no
+// pose. Each admitted sporting object carries its exact authoritative pose.
+message TagDisplay {
+  uint64 tick = 1;
+  bool complete = 2;
+  message Pose {
+    osage.math.v1.Vec3 translation = 1;
+    osage.math.v1.Quat rotation = 2;
+    osage.math.v1.Vec3 scale = 3;
+  }
+  Pose pose = 3;
 }

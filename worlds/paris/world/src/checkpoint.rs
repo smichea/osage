@@ -88,7 +88,7 @@ fn player(world: &World, entity: Entity) -> io::Result<(components::Controller, 
 }
 
 pub fn find_actor(world: &mut World, actor: u64) -> io::Result<Option<Entity>> {
-    let mut query = world.query::<(Entity, &Replicated)>();
+    let mut query = world.query_filtered::<(Entity, &Replicated), Without<crate::tag_geometry::display::DisplayOnly>>();
     let mut matching = query.iter(world).filter(|(_, id)| id.0 == actor);
     let entity = matching.next().map(|(e, _)| e);
     if matching.next().is_some() {
@@ -212,7 +212,17 @@ impl WalkerCheckpoint {
                 .with(ids.walker, &self.walker)
                 .with(ids.controller, &self.controller)
                 .with(ids.content_ref, &builtin(types::BUILTIN_AVATAR));
-            world.spawn((Replicated(self.actor), discrete)).id()
+            // Promote the display slot in place. The gateway keeps the stable
+            // replicated entity through the gain of real simulation authority.
+            let mut replicas =
+                world.query_filtered::<(Entity, &Replicated), With<crate::tag_geometry::display::DisplayOnly>>();
+            let display = replicas.iter(world).find(|(_, id)| id.0 == self.actor).map(|(e, _)| e);
+            if let Some(e) = display {
+                world.entity_mut(e).remove::<crate::tag_geometry::display::DisplayOnly>().insert(discrete);
+                e
+            } else {
+                world.spawn((Replicated(self.actor), discrete)).id()
+            }
         });
         let v = self.velocity;
         world.entity_mut(entity).insert((

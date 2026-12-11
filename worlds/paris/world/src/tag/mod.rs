@@ -28,6 +28,7 @@ use store::Operation;
 
 pub const TAG: &str = "paris.tag/1";
 pub const PLAYER: &str = "paris.tag_player/1";
+pub const DISPLAY: &str = "paris.tag_display/1";
 pub const GATE: &str = "paris.tag_gate/1";
 
 pub struct SportingParis {
@@ -62,6 +63,7 @@ impl Plugin for SportingParis {
         if let Some(history) = &self.regional_history {
             assert_eq!(store.path(), history.score_path(), "regional history belongs to another scoreboard");
             app.insert_resource(history.clone());
+            app.add_systems(Update, crate::tag_geometry::display::publish.after(handle).in_set(RegionSet::World));
         }
         app.add_plugins(TagGeometry)
             .insert_resource(store)
@@ -92,6 +94,14 @@ impl WorldModule for SportingParis {
             volatile: false,
             description: "Visible opaque game gate, centred on its replicated transform.".into(),
         });
+        if self.regional_history.is_some() {
+            types.push(TypeSpec {
+                name: DISPLAY.into(),
+                message_type: "paris.v1.TagDisplay".into(),
+                volatile: false,
+                description: "Exact regional sporting pose, or the complete scene tick on the world entity.".into(),
+            });
+        }
         types
     }
     fn descriptors(&self) -> Vec<u8> {
