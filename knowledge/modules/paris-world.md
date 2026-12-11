@@ -58,3 +58,5 @@ Any world walked on foot over a model, where clients should draw only what is ne
 # Limits
 
 The walk grid is a height field: one floor a cell, no stairs inside buildings, no bridges over walkers. The tiles are baked for a fixed light (Bistro's sky); a world that moves (doors, crowds, weather) needs them made again, or computed live.
+
+The [Grenelle junction check](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-junction.py) runs the normal world patrols against the published route grid with two sets of endpoints. It reports admission, trajectories crossing a bounded gate and sustained pauses. The [measured crossing coverage](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/export-block.md#coverage-of-the-grenelle-junction-for-the-s3-crowd-trial) records the current limit of the ground bundle.
