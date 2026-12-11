@@ -72,7 +72,7 @@ def main():
     subprocess.run([sys.executable, HERE / "audit-mirror-s5.py", directory], check=True)
 
 
-def run_cell(args, directory, transport, order, reader_args=()):
+def run_cell(args, directory, transport, order, reader_args=(), seed=42):
     directory.mkdir()  # Keep every earlier pass or failure.
     os.environ.update(
         RUST_LOG="info,osage_mirror_queue=trace",
@@ -80,7 +80,7 @@ def run_cell(args, directory, transport, order, reader_args=()):
         NO_COLOR="1",
     )
     net["isolate_network"]()
-    net["netem"]([("tcp", (net["WS"], wire["PEER_WS"]), 3), ("udp", (net["WT"], wire["PEER_WT"]), 4)])
+    net["netem"]([("tcp", (net["WS"], wire["PEER_WS"]), 3), ("udp", (net["WT"], wire["PEER_WT"]), 4)], seed)
     provenance = wire["inputs"](args.manifest, directory, True)
     receipt = dict(
         transport=transport,
@@ -91,6 +91,7 @@ def run_cell(args, directory, transport, order, reader_args=()):
         before=net["qdiscs"](),
         complete=False,
         reader_args=reader_args,
+        netem_seed=seed,
     )
     write = wire["write"]
     write(directory / "cell.json", receipt)

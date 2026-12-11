@@ -685,3 +685,31 @@ From the root, build the TypeScript SDK and pass the Paris descriptor set contai
 npm run build --workspace @osage/sdk
 node worlds/ville-paris/check-mirror-notifications.mjs "$OUT" "$WITNESS" "$PARIS_DESCRIPTOR" "$OUT/notifications.json"
 ```
+
+#### Complete SDK messages under a second S5 loss draw
+
+The next five WebTransport cells used netem seed 73, the same frozen stock and experimental gateway executables as seed 42, and a reader that applies each decoded server message to both Rust World modes. The capture retains the negotiated Welcome, application receive time, opaque component bytes and both Rust Transform callback counts. Re-encoding the outer envelope preserves the data consumed by the SDK. A second pass feeds these messages, in the original order and at the recorded client times, to both TypeScript Worlds and the route's sporting consumer. The Paris descriptor comes from each connection's own Welcome.
+
+All 35,879 received messages matched the packet order and timestamps in the independent reader logs, apart from the final marker whose log row records the terminal state. Both TypeScript modes matched the corresponding Rust Transform callback count per message. The two TypeScript consumers agreed after every packet on membership, the generic poses they received, sporting frames, score revisions and the actor's state. Across all 30 connections they assembled 3,600 measured ticks. The optional setting eliminated 452 duplicate callbacks during the measured intervals and 762 over the full streams. All 32,985 other TypeScript events retained their order and content.
+
+| Retained parity and order | Pose age p95, ordinary / rescue | Shots scored / requested | Expired views |
+| --- | ---: | ---: | ---: |
+| Even, AB | 127.43 / 85.71 ms | 4 / 4 | 0 |
+| Odd, BA | 119.37 / 85.83 ms | 4 / 4 | 0 |
+| Odd, AB | 120.25 / 83.90 ms | 3 / 4 | 1 |
+| Even, BA | 122.96 / 87.20 ms | 3 / 4 | 1 |
+
+Pooling the original four runs gave **122.75 / 85.52 ms** over 31.99 socket-seconds per arm. Display and State payload rose from 277,677 to 302,940 B (+9.1%). All 960 reliable poses arrived in each arm. The rescue delivered 475 extra datagrams and supplied 310 first applications. The generic consumer saw 911 distinct ticks with the rescue and 960 with ordinary projection. The earlier seed-42 run gave 125.84 / 94.05 ms and +8.0% bytes. Both estimates compare simultaneous readers observing the same two-region game.
+
+The stock control scored four times. The candidate scored 14 times in 16 attempts. In both failed cells the fourth shot returned `view tick expired`; the shooter used the ordinary player connection in every cell. All six clients saw each committed point, both players received their 192 input acknowledgements, and the score journal contained the exact view tick and result or rejection for all 20 attempts including the control. For the two rejections, preparation of the viewed tick to the SDK callback that triggered the shot took 96.907 and 48.007 ms. That callback to reading the reply took 246.587 and 272.950 ms. These intervals include work on both sides of the shot and do not isolate the instant of adjudication. The first attempts and both failures remain in the report. A future trace can timestamp action ingress and the history lookup before evaluating a change to the shot path.
+
+Use a fresh output directory for each seed. The normal audit still requires four scored shots. The optional report accepts a recorded view expiry only after checking every receipt and all six score histories. Both modes check the full projection, datagram and acknowledgement criteria.
+
+```sh
+OSAGE_CAPTURE_MIRROR_WORLDS=1 python3 worlds/ville-paris/check-mirror-rescue-s5.py \
+    --manifest "$MANIFEST" --out "$OUT" --baseline "$STOCK" --server "$CANDIDATE" \
+    --readers "$READERS" --seed 73 --record-expiries
+node worlds/ville-paris/check-mirror-worlds.mjs "$OUT" "$OUT/worlds.json" --record-expiries
+```
+
+Local receipts are in `bench/out/agent-roadmap/grenelle-mirror-worlds-73/`. The observations use software clocks on one machine and the rescue remains a gateway experiment.

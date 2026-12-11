@@ -31,6 +31,45 @@ fn event(log: &mut BufWriter<File>, v: Value) -> Result<()> {
     writeln!(log)?;
     Ok(())
 }
+
+// Preserve the opaque component bytes and the consumer's receive order. The
+// outer protobuf is encoded again after transport decoding; this is a World
+// replay, not a record of the original QUIC frames.
+struct WorldCapture {
+    file: BufWriter<File>,
+    coalesced: World,
+}
+
+impl WorldCapture {
+    fn new(file: File, welcome: &osage_sdk::v0::Welcome) -> Result<Self> {
+        let mut file = BufWriter::new(file);
+        file.write_all(b"OWC1")?;
+        Self::payload(&mut file, welcome)?;
+        Ok(Self { file, coalesced: World::new(welcome).with_coalesced_mirror_transforms() })
+    }
+
+    fn payload(file: &mut BufWriter<File>, message: &impl prost::Message) -> Result<()> {
+        let bytes = message.encode_to_vec();
+        file.write_all(&u32::try_from(bytes.len())?.to_le_bytes())?;
+        file.write_all(&bytes)?;
+        Ok(())
+    }
+
+    fn record(&mut self, packet: &osage_sdk::v0::ServerMessage, read: u64, ordinary: &[WorldEvent]) -> Result<()> {
+        let compact = self.coalesced.apply(packet);
+        let transform =
+            |e: &&WorldEvent| matches!(e, WorldEvent::Changed { type_name, .. } if type_name == types::TRANSFORM);
+        ensure!(
+            ordinary.iter().filter(|e| !transform(e)).eq(compact.iter().filter(|e| !transform(e))),
+            "coalescing changed another Rust event"
+        );
+        self.file.write_all(&read.to_le_bytes())?;
+        for events in [ordinary, compact.as_slice()] {
+            self.file.write_all(&u32::try_from(events.iter().filter(transform).count())?.to_le_bytes())?;
+        }
+        Self::payload(&mut self.file, packet)
+    }
+}
 fn xyz(world: &World, entity: u64) -> Option<[f32; 3]> {
     let t = world.get::<components::Transform>(entity, types::TRANSFORM)?.translation?;
     Some([t.x, t.y, t.z])
@@ -86,6 +125,11 @@ impl Reader {
         );
         ensure!(welcome.projected_transform_source == if self.projected { display } else { 0 }, "unexpected Welcome");
         let principal = &welcome.identity.as_ref().unwrap().per_world_id;
+        let mut capture = if std::env::var_os("OSAGE_CAPTURE_MIRROR_WORLDS").is_some() {
+            Some(WorldCapture::new(File::create_new(self.file.with_extension("world"))?, &welcome)?)
+        } else {
+            None
+        };
         let mut log = BufWriter::new(File::create_new(self.file)?);
         event(
             &mut log,
@@ -97,6 +141,9 @@ impl Reader {
             let read = now();
             let applied = world.apply(&packet);
             let applied_us = now();
+            if let Some(capture) = &mut capture {
+                capture.record(&packet, read, &applied)?;
+            }
             if self.player && own.is_none() {
                 own = world.controlled_by(principal);
             }
@@ -163,6 +210,9 @@ impl Reader {
                         }
                     }
                     if tick > last + 20 && timed.pose.is_none() {
+                        if let Some(capture) = &mut capture {
+                            capture.file.flush()?;
+                        }
                         let scores: Vec<_> = world
                             .entities()
                             .filter_map(|id| {

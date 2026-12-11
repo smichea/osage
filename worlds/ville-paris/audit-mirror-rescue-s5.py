@@ -29,7 +29,7 @@ def socket(rows, mirror, target, receipts, starts, phase, label):
         if r.get("kind") == "score" and r["id"] == target and r["points"]
     }
     require(
-        scores == receipts and [target, len(receipts), max(receipts)] in end["scores"], "score disagreement"
+        scores == receipts and [target, len(receipts), max(receipts, default=0)] in end["scores"], "score disagreement"
     )
     require(all(t in starts for t in range(first, last + 2)), "missing prepare timestamp")
     images = {
@@ -138,7 +138,7 @@ def socket(rows, mirror, target, receipts, starts, phase, label):
     )
 
 
-def audit(directory, campaign_segments=None):
+def audit(directory, campaign_segments=None, record_expiries=False):
     cell = json.loads((directory / "cell.json").read_bytes())
     require(cell["complete"] and cell["transport"] == "webtransport", "incomplete WT cell")
     phase = int(cell["reader_args"][0])
@@ -151,7 +151,7 @@ def audit(directory, campaign_segments=None):
     before, after = q("before"), q("after")
     settings = after["options"]
     require(
-        settings["seed"] == 42
+        settings["seed"] == cell.get("netem_seed", 42)
         and settings["delay"]["delay"] == 0.04
         and settings["delay"]["jitter"] == 0.01
         and settings["loss-random"]["loss"] == 0.02,
@@ -171,9 +171,12 @@ def audit(directory, campaign_segments=None):
     require([r["request"] for r in results] == [1, 2, 3, 4], "four action receipts required")
     receipts = {}
     for r in results:
+        if record_expiries and r["status"] == 2 and r["detail"] == "view tick expired" and r["outcome"] == [0, 0, 0, 0]:
+            continue
         decision, actor, revision, _ = r["outcome"]
         require(
-            decision == 1 and actor == actors["B"] and revision == len(receipts) + 1, "failed sporting round"
+            r["status"] == 1 and decision == 1 and actor == actors["B"] and revision == len(receipts) + 1,
+            "failed sporting round",
         )
         receipts[revision] = len(receipts) + 1
     metrics = {}
@@ -191,6 +194,8 @@ def audit(directory, campaign_segments=None):
                 for ((sid, t, lane, _), stage), v in traces.items()
                 if sid == rows[0]["session"] and lane == "state" and stage == "offer"
             }
+            if label == "A-player":
+                shooter_starts = starts
             metrics[label], segments, xyz = socket(
                 rows,
                 actors["B" if r == "A" else "A"],
@@ -214,23 +219,40 @@ def audit(directory, campaign_segments=None):
         udp_qdisc_drops=drops,
         results=results,
     )
-    (directory / "audit.json").write_text(json.dumps(report, indent=2) + "\n")
+    if record_expiries:
+        player = logs["A-player"]
+        triggers = [row for row in player if "shot" in row]
+        require([row["shot"] for row in triggers] == [1, 2, 3, 4], "missing action trigger")
+        report["action_timing"] = []
+        for trigger, answer in zip(triggers, results, strict=True):
+            tick = trigger["tick"]
+            applied, returned = trigger["applied_us"], answer["read_us"]
+            require(shooter_starts[tick] <= applied <= returned, "action clocks disagree")
+            report["action_timing"].append(dict(
+                request=answer["request"], view_tick=tick, outcome=answer["detail"] or "scored",
+                region_prepare_to_sdk_trigger_us=applied-shooter_starts[tick], sdk_trigger_to_reply_us=returned-applied,
+            ))
+    name = "observed.json" if record_expiries else "audit.json"
+    (directory / name).write_text(json.dumps(report, indent=2) + "\n")
     return report
 
 
 if __name__ == "__main__":
     path = Path(sys.argv[-1])
-    if sys.argv[1] == "--campaign":
+    if sys.argv[1] in ("--campaign", "--campaign-with-expiries"):
+        record_expiries = sys.argv[1] == "--campaign-with-expiries"
         control = audit(path / "control")
         control_receipt = json.loads((path / "control/cell.json").read_bytes())
         candidate = None
         totals = {role: Counter() for role in ("new", "rescue")}
         comparisons = {}
+        actions = {}
         combined = {"new": [], "rescue": []}
         for name in ("even-ab", "odd-ba", "odd-ab", "even-ba"):
             receipt = json.loads((path / name / "cell.json").read_bytes())
             require(
-                all(receipt[k] == control_receipt[k] for k in ("manifest", "readers")),
+                all(receipt[k] == control_receipt[k] for k in ("manifest", "readers"))
+                and receipt.get("netem_seed", 42) == control_receipt.get("netem_seed", 42),
                 "capture generation differs",
             )
             require(
@@ -238,7 +260,8 @@ if __name__ == "__main__":
                 "wrong candidate binary",
             )
             candidate = receipt["server"]
-            report = audit(path / name, combined)
+            report = audit(path / name, combined, record_expiries)
+            actions[name] = [row["detail"] or "scored" for row in report["results"]]
             comparisons[name] = report["continuous"]
             for role, counts in totals.items():
                 for region in "AB":
@@ -260,7 +283,10 @@ if __name__ == "__main__":
             cell=comparisons,
             pooled={k: distribution(v) for k, v in combined.items()},
         )
-        (path / "comparison.json").write_text(json.dumps(summary, indent=2) + "\n")
+        if record_expiries:
+            summary["sporting_actions"] = actions
+        name = "observed-comparison.json" if record_expiries else "comparison.json"
+        (path / name).write_text(json.dumps(summary, indent=2) + "\n")
         print(summary)
     else:
-        print(path, audit(path)["continuous"])
+        print(path, audit(path, record_expiries=sys.argv[1] == "--record-expiries")["continuous"])

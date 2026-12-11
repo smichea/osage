@@ -32,7 +32,7 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
 
 
-def netem(services=SERVICES):
+def netem(services=SERVICES, seed=42):
     run("ip", "link", "set", "lo", "up")
     run("tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio",
         "bands", "4", "priomap", *(["0"] * 16))
@@ -43,7 +43,7 @@ def netem(services=SERVICES):
         if WT in ports:
             settings = ["loss", "random", "2%"]
         run("tc", "qdisc", "add", "dev", "lo", "parent", f"1:{band}", "handle",
-            f"{band}0:", "netem", "delay", "40ms", "10ms", *settings, "seed", "42")
+            f"{band}0:", "netem", "delay", "40ms", "10ms", *settings, "seed", str(seed))
         for port in ports:
             for direction in ("src_port", "dst_port"):
                 run("tc", "filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip",

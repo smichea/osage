@@ -28,13 +28,18 @@ def main():
         parser.add_argument("--" + k, required=True, type=lambda s: Path(s).resolve())
     parser.add_argument("--inside", choices=CELLS, help=argparse.SUPPRESS)
     parser.add_argument("--control-only", action="store_true")
+    parser.add_argument("--seed", type=int, default=42, help="shared netem seed for all five cells")
+    parser.add_argument("--record-expiries", action="store_true", help="retain expired shot results in a separate campaign report")
     args = parser.parse_args()
+    if not 1 <= args.seed <= 0xffffffff:
+        parser.error("netem seed must be a nonzero unsigned 32-bit integer")
     if args.inside:
         order, phase = CELLS[args.inside]
         if args.inside == "control":
             args.server = args.baseline
-        runner["run_cell"](args, args.out / args.inside, "webtransport", order, [str(phase)])
-        subprocess.run([sys.executable, audit, args.out / args.inside], check=True)
+        runner["run_cell"](args, args.out / args.inside, "webtransport", order, [str(phase)], args.seed)
+        observe = ["--record-expiries"] if args.record_expiries and args.inside != "control" else []
+        subprocess.run([sys.executable, audit, *observe, args.out / args.inside], check=True)
         return
     args.out.mkdir(exist_ok=True, parents=True)
     if runner["wire"]["digest"](args.baseline) == runner["wire"]["digest"](args.server):
@@ -44,6 +49,8 @@ def main():
         if cell == "control" and (args.out / "control").exists():
             require_control()
             receipt = json.loads((args.out / "control/cell.json").read_bytes())
+            if receipt.get("netem_seed", 42) != args.seed:
+                raise ValueError("wrong control netem seed")
             for key, path in [
                 ("server", args.baseline),
                 ("readers", args.readers),
@@ -75,12 +82,16 @@ def main():
                 args.readers,
                 "--inside",
                 cell,
+                "--seed",
+                str(args.seed),
+                *(["--record-expiries"] if args.record_expiries else []),
             ],
             check=True,
         )
 
     if not args.control_only:
-        subprocess.run([sys.executable, audit, "--campaign", args.out], check=True)
+        mode = "--campaign-with-expiries" if args.record_expiries else "--campaign"
+        subprocess.run([sys.executable, audit, mode, args.out], check=True)
 
 
 if __name__ == "__main__":
