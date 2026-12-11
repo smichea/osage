@@ -5626,12 +5626,16 @@ name = "osage-world-paris"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "crossbeam-channel",
+ "libc",
  "osage-world-module-api",
  "prost",
  "prost-build",
  "protox",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tokio",
  "tracing",
 ]
 

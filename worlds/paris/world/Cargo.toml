@@ -19,6 +19,12 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+crossbeam-channel.workspace = true
+libc.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+
 [build-dependencies]
 prost-build.workspace = true
 protox.workspace = true
