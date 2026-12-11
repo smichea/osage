@@ -57,6 +57,15 @@ The Grenelle corridor oracle runs two players and an observer through the live g
 
 The corridor's unanchored spatial observer checks the entity ID in each decoded enter, leave, component change and each individual state value before applying the envelope to its replica. Its allowlist comes from the two authoritative entities carrying the selected visit manifest digest and the Grenelle door component. Validation after the observation interval admits a legitimate state datagram delivered before its reliable enter. A unit regression feeds an early foreign ID that an empty replica would silently discard. The region's membership tests cover per-player permission changes and motion. The observer's fixed allowlist applies only to its own connection.
 
+On 11 December 2026, with two players and 32 moving passers on the populated S3 quay bend, the audit checked every decoded v0 entity reference from the unanchored observer's first post-Welcome message through disconnect or the 400 ms drain. Across both S5 netem trials the authoritative visit descriptor was entity 1 and the door was entity 34.
+
+| S5 transport | Post-Welcome envelopes | Reliable enters | State value references | Foreign references |
+|---|---:|---:|---:|---:|
+| WebSocket | 45 | 2 | 86 | 0 |
+| WebTransport | 43 | 2 | 82 | 0 |
+
+Each global accounted for one enter and 43 state values on WS, or 41 on WT. The observer stayed at two entities throughout both measured phases. The WT traffic class dropped 99 packets across all sessions. Independently, the negative unit control feeds a foreign early state to the same inspector. The observer results cover the observer’s actual connection. Moving-player revocations and per-player filtering are exercised by the deterministic region oracle. The release executable from `606fc81` has SHA-256 `bdf3468be821833986e8b8c553420bc87c0e7f365c87db319a3ee4482a4626cc`, and the runner from `ed10c4a` produced receipt SHA-256 `473230bb583a9ea0966fd7e8c18a095e35821ac3afc99646b19874344d52de85`.
+
 # Reuse
 
 A world can set its own cell width, radius, allowed audience and follow policy through the world module API.
