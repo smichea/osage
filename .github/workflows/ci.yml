@@ -81,6 +81,7 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: python3 -m unittest discover -s worlds/ville-paris -p test_visit_bundle.py
+      - run: python3 -m unittest discover -s worlds/ville-paris -p 'test_paging*.py'
       - run: |
           node_modules/.bin/buf build worlds/paris/world/proto --as-file-descriptor-set -o "$RUNNER_TEMP/paris.protoset"
           node worlds/ville-paris/visit/route/check-shared.mjs "$RUNNER_TEMP/paris.protoset"
