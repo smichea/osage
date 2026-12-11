@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // OSAGE_VISIT_CREDENTIAL (local dev player A1+) authorises two actions in the supplied pilot.
+// OSAGE_VISIT_RELOAD=1 exercises tab reload and reauthentication before collecting the result.
 // node check-shared-live.mjs CDP_BASE VISIT_BASE GATEWAY [websocket|webtransport]
 import assert from 'node:assert/strict';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -54,29 +55,37 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     await call('Page.navigate',{url:route.href});
     await waitFor("document.querySelector('#join-visit')?.hidden === false");
     // Disconnect the live SDK after the server commits but before the application receives the acknowledgement.
-    await evaluate(`(async () => {
+    async function instrument(dropReceipt) {
+      await evaluate(`(async () => {
       const {Session} = await import('@osage/sdk');
       const deliver = Session.prototype.deliver;
       window.receiptAudit = {dropped:0, sends:0};
       const send = Session.prototype.send;
       Session.prototype.send = function(msg) {
-        if (msg.case === 'actionRequest') window.receiptAudit.sends++;
+        if (msg.case === 'actionRequest') {
+          window.receiptAudit.sends++;
+          window.receiptAudit.last = [String(msg.value.requestId), Array.from(msg.value.arguments)];
+        }
         return send.call(this,msg);
       };
       Session.prototype.deliver = function(envelope) {
-        if (envelope.message.case === 'actionResult' && !window.receiptAudit.dropped) {
+        if (${dropReceipt} && envelope.message.case === 'actionResult' && !window.receiptAudit.dropped) {
           window.receiptAudit.dropped++;
           this.close();
           return;
         }
         return deliver.call(this,envelope);
       };
-    })()`);
+      })()`);
+    }
+    await instrument(true);
+    const authenticate = () => evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
     const start = performance.now();
-    await evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
+    await authenticate();
     await waitFor("window.routeAudit && !document.querySelector('#door-action').disabled");
     await evaluate('routeAudit.ready()');
     const joinMs = Math.round(performance.now()-start);
+    const assetBytes = await evaluate("performance.getEntriesByType('resource').filter(e=>/\\/(manifests|objects)\\//.test(e.name)).reduce((n,e)=>n+e.transferSize,0)");
     const info = () => evaluate("({...document.querySelector('#door-status').dataset,status:document.querySelector('#door-status').textContent})");
     const before = await info();
     assert.equal(before.object,'grenelle-door');
@@ -84,25 +93,36 @@ for (const transport of selected ? [selected] : ['websocket','webtransport']) {
     assert(before.status.includes(transport));
     const routeResult = await evaluate('routeAudit.advance(routeAudit.fixture.end)');
     await evaluate("document.querySelector('#door-action').click()");
-    await waitFor("receiptAudit.dropped === 1 && !document.querySelector('#door-action').disabled && document.querySelector('#door-action').textContent.includes('Vérifier')");
+    await waitFor("receiptAudit.dropped === 1");
+    const originalRequest = await evaluate('receiptAudit.last');
+    const reloaded = process.env.OSAGE_VISIT_RELOAD === '1';
+    if (reloaded) {
+      await call('Page.reload');
+      await waitFor("document.querySelector('#join-visit')?.hidden === false");
+      assert.equal(await evaluate("document.querySelector('#credential').value"), '');
+      assert.equal(await evaluate("Object.keys(sessionStorage).some(k => sessionStorage.getItem(k).includes("+JSON.stringify(credential)+"))"), false);
+      await instrument(false);
+      await authenticate();
+    }
+    await waitFor("!document.querySelector('#door-action').disabled && document.querySelector('#door-action').textContent.includes('Vérifier')");
     const after = await info();
     assert.equal(after.manifest, before.manifest);
     assert.equal(after.open, before.open === 'true' ? 'false' : 'true');
     assert.equal(BigInt(after.revision), BigInt(before.revision)+1n);
-    assert.equal(await evaluate('receiptAudit.sends'), 1);
+    assert.equal(await evaluate('receiptAudit.sends'), reloaded ? 0 : 1);
     await evaluate("document.querySelector('#door-action').click()");
     await waitFor("document.querySelector('#door-status').textContent.includes('Confirmé')");
     const confirmed = await info();
     assert.equal(confirmed.revision,after.revision);
     assert.equal(confirmed.open,after.open);
-    assert.equal(await evaluate('receiptAudit.sends'), 2);
+    assert.equal(await evaluate('receiptAudit.sends'), reloaded ? 1 : 2);
+    assert.deepEqual(await evaluate('receiptAudit.last'), originalRequest);
     if (process.env.OSAGE_VISIT_CAPTURE_DIR) {
       await evaluate('routeAudit.advance(routeAudit.fixture.end)');
       const {data} = await call('Page.captureScreenshot', {format:'png'});
       await writeFile(join(process.env.OSAGE_VISIT_CAPTURE_DIR,transport+'-confirmed.png'), Buffer.from(data,'base64'));
     }
-    const assetBytes = await evaluate("performance.getEntriesByType('resource').filter(e=>/\\/(manifests|objects)\\//.test(e.name)).reduce((n,e)=>n+e.transferSize,0)");
-    console.log(JSON.stringify({transport,cache,joinMs,assetBytes,before,after,confirmed,routeResult}));
+    console.log(JSON.stringify({transport,cache,reloaded,joinMs,assetBytes,before,after,confirmed,routeResult}));
   } finally {
     socket.close();
     await fetch(debug+'/json/close/'+tab.id);

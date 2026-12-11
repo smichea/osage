@@ -5,19 +5,46 @@
 import hashlib
 import json
 import math
+import os
 import runpy
 import struct
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.request import urlopen
 
-from visit_bundle import build
+from visit_bundle import build, immutable
 
 
 class VisitBundle(unittest.TestCase):
+    def test_repair_same_size_corruption_and_concurrent_cooks(self):
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as workers:
+            root = Path(tmp)
+            content = b"first published object"
+            def write_object(_):
+                return immutable(root, "objects", ".bin", content)
+
+            entries = list(workers.map(write_object, range(8)))
+            self.assertEqual(entries, [entries[0]] * len(entries))
+            path = root / entries[0]["path"]
+            before = path.stat()
+            self.assertEqual(path.read_bytes(), content)
+            path.write_bytes(b"X" * len(content))
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            with path.open("rb") as damaged:
+                for entry in workers.map(write_object, range(8)):
+                    self.assertEqual(entry, entries[0])
+                self.assertEqual(damaged.read(), b"X" * len(content))
+                self.assertNotEqual(os.fstat(damaged.fileno()).st_ino, path.stat().st_ino)
+            self.assertEqual(path.read_bytes(), content)
+            after = path.stat()
+            self.assertEqual(write_object(0), entries[0])
+            self.assertEqual((path.stat().st_ino, path.stat().st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+            self.assertEqual([path], list(path.parent.iterdir()))
+
     def test_selection_and_http_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             route = Path(tmp) / "route"
@@ -35,7 +62,10 @@ class VisitBundle(unittest.TestCase):
                  "indices": [0, 1, 2, 0, 2, 3]}]}
             (route / "contact.json").write_text(json.dumps(contact))
             path = build(route, output)
+            initial_files = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in output.rglob("*") if p.is_file()}
             self.assertEqual(build(route, output), path)
+            self.assertEqual(initial_files, {p: (p.stat().st_ino, p.stat().st_mtime_ns)
+                                             for p in output.rglob("*") if p.is_file()})
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), path.stem)
             handler = runpy.run_path(str(Path(__file__).with_name("serve-visit.py")))["Handler"]
             with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:

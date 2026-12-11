@@ -86,7 +86,16 @@ def walk_grid(route, contact):
 def immutable(root, folder, suffix, data):
     digest = hashlib.sha256(data).hexdigest()
     rel = f"{folder}/{digest}{suffix}"
+    entry = dict(path=rel, sha256=digest, bytes=len(data))
     dest = root / rel
+    try:
+        with dest.open("rb") as existing:
+            if (os.fstat(existing.fileno()).st_size == len(data)
+                    and hashlib.file_digest(existing, "sha256").hexdigest() == digest):
+                return entry
+    except FileNotFoundError:
+        pass
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
         try:
@@ -95,7 +104,7 @@ def immutable(root, folder, suffix, data):
             os.replace(tmp.name, dest)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
-    return dict(path=rel, sha256=digest, bytes=len(data))
+    return entry
 
 
 def build(route_dir, output):
