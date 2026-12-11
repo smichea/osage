@@ -160,3 +160,14 @@ python3 worlds/ville-paris/check-junction.py "$manifest" target/debug/examples/j
 For the stepped-roof manifest `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c`, the north road node is at local X/Z (94.658, 126.434) m and the opposite carriageway node at (82.508, 143.245) m. Both are outside the server grid, which ends at Z = 114.50 m. Starting at the north node, six of 136 points along the bridge axis had collision and grid support. The first supported sample was 16.16 m from the node. The quay had zero of 138 supported points over 17.04 m and the boulevard zero of 161 over 20 m. Axis samples are spaced at most 0.125 m apart. The reference lines identify road centres. They do not establish zebra-stripe locations, kerb heights or footway widths.
 
 On the mapped bridge control all 32 walkers crossed the gate within 60 simulated seconds, with a longest individual pause of 0.77 s. The proposed boulevard endpoint admitted zero walkers. Two runs on the i5-1335U produced identical traces, with control hash `4f6f0cfd6bb7a254d0b93c5b8d0ba882af2b87e287224c366777a5b696c6ecb4`. The two control runs took 8.04 and 6.03 s of wall time in the development build during concurrent compilation. These are whole-loop observations. Add `--require-junction` to make missing crossings at the mapped node fail the qualification. The S3 vehicle, animal and signal trials require supported lanes, kerbs and traffic geometry. [Local road axes](reference/block.geojson) · [Coverage check](../check-junction.py) · [Rust patrol simulation](../../paris/server/examples/junction_patrol.rs)
+
+The local block GeoJSON contains 73 road centrelines, 39 buildings, one hydrographic feature and one point of interest. Its source notice records removal of Z values. Across the four cached height directories below, 34 source files yielded 1,198 distinct LiDAR terrain sample positions, 14 city levelling positions and two height-bearing road-axis vertices. The nearest terrain readings to the two junction nodes were 36.61 m at 17.62 m distance and 36.59 m at 30.67 m. Neither node has a terrain reading within 10 m. The nearest city marks were 68.65 m and 76.06 m away. The cached roof orthophoto starts at local X = 116 m, east of both nodes. Extending the contact surface needs measurements covering the junction approaches, carriageway edges and kerbs. The nearby elevations cannot determine the grade or usable width at either crossing.
+
+To inspect the local evidence, append the following options to the check. Each node's receipt then includes the source path and hash, coordinates, height and distance of the closest observation by kind, and counts within 10 m and 20 m. The directories come from the height and roof studies above.
+
+```sh
+--altimetry bench/out/grenelle-route/altimetry \
+--altimetry bench/out/grenelle-correction/altimetry \
+--altimetry bench/out/grenelle-niveaux/reserved-altimetry \
+--altimetry bench/out/grenelle-niveaux/mns-samples
+```
