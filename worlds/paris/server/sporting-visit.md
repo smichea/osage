@@ -46,7 +46,8 @@ The action on the shooter's gateway requires its authenticated player and curren
 | Clear view | After 1,491 numbered target steps, the horizontal separation was 100.000 m. A's shot used view 851. By its commit at 855 the gate had closed and the target had moved 0.400 m laterally. The regional result and control both awarded the point. |
 | Obstructed view | View 875 produced a blocked result at 877 on both deployments. The action revision advanced to two and the target kept one point. |
 | Lost or unavailable evidence | Replaying the clear shot returned its original receipt. The expired shot and the shot with a missing neighbour frame were rejected. A killed shooter process left zero points before commit and exactly one after commit. |
-| Simulator change | After walker 1002 moved from A to B, its original SDK connection on A obtained the same result as the single-region control at tick 107. |
+| Transfer at 100 m | B handed target 1035 to A at tick 892 with one point. The original socket on B kept driving the target. For view 900 it again moved 0.400 m before the decision at 904. Revision three awarded its second point. Both players' regional views of the transferred actor, the observer on B and the control agreed. The first hit still replayed with its original commit tick 855. |
+| Shooter transfer | After walker 1002 moved from A to B, its original SDK connection on A obtained the same result as the single-region control at tick 107. |
 
 Run the [SDK trial](tests/support/tag_regional.rs) on the content-addressed bridge by setting `OSAGE_ID_TEST_MANIFEST` to its manifest. Leave it unset for the generated flat 100 m court.
 
