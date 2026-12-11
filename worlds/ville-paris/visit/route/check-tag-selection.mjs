@@ -104,5 +104,21 @@ nodes.get('#tag-action').dispatchEvent(new Event('click'));
 assert.equal(sent.length,4,'the button can use the freshly drawn recovered pose');
 assert.equal(args(sent[3]).viewTick,7n);
 assert.equal(args(sent[3]).origin.x,7);
+reply(v0.ActionStatus.REJECTED);
+
+// A camera cut between draws must first take effect on the next presented view.
+camera.rotation.y=Math.PI/2;
+now=1040; assemble(8n); space();
+assert.equal(sent.length,5);
+assert.equal(args(sent.at(-1)).viewTick,7n);
+assert.equal(args(sent.at(-1)).direction.z,-1);
+reply(v0.ActionStatus.REJECTED);
+draw(camera); space();
+assert.equal(sent.length,6);
+const cut=args(sent.at(-1));
+assert.equal(cut.viewTick,8n);
+assert.equal(cut.origin.x,8);
+assert.equal(cut.direction.x,-1);
+assert.ok(Math.abs(cut.direction.z)<1e-6);
 lifetime.abort();
 console.log('Draw/Space enforces the drawn image age and authority generation, with byte-exact pending replay.');

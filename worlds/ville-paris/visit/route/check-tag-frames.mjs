@@ -55,9 +55,9 @@ const scene=new Group(), camera=new PerspectiveCamera(), lifetime=new AbortContr
 const draw=installTagView({onTag:fn=>fn(game,true),tagReady:true},scene,new EventTarget(),lifetime.signal);
 const rotation={x:0.5,y:0.5,z:0.5,w:0.5}, nonUnit={x:1.0000001192092896,y:2,z:0.25};
 let previous;
-for(const [tick,scale] of [[10n,nonUnit],[11n,undefined]]) {
+for(const [tick,scale,orientation] of [[10n,nonUnit,rotation],[11n,undefined,rotation],[12n,undefined,undefined]]) {
   const stamp=pose(obstacle,tick);
-  stamp.pose.rotation=rotation;
+  if (orientation) stamp.pose.rotation=orientation;
   if (scale) stamp.pose.scale=scale;
   change(mine,display,pose(mine,tick));
   change(obstacle,display,stamp);
@@ -67,7 +67,7 @@ for(const [tick,scale] of [[10n,nonUnit],[11n,undefined]]) {
   if (previous) assert.equal(mesh,previous);
   previous=mesh;
   assert.deepEqual(mesh.position.toArray(),[4,0,Number(tick)]);
-  assert.deepEqual(mesh.quaternion.toArray(),[0.5,0.5,0.5,0.5]);
+  assert.deepEqual(mesh.quaternion.toArray(),orientation ? [0.5,0.5,0.5,0.5] : [0,0,0,1]);
   assert.deepEqual(mesh.scale.toArray(),scale ? [2*nonUnit.x,4,0.5] : [2,2,2]);
 }
 lifetime.abort();

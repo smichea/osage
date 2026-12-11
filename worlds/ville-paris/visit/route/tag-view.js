@@ -80,6 +80,7 @@ export function installTagView(visit,scene,canvas,signal) {
       const t=entity.transform, p=t.translation;
       m.position.set(p.x,p.y+(isGate ? 0 : .925),p.z);
       if (t.rotation) m.quaternion.set(t.rotation.x,t.rotation.y,t.rotation.z,t.rotation.w);
+      else m.quaternion.identity();
       if (isGate) {
         const e=entity.gate.halfExtents;
         m.scale.set(2*e.x*(t.scale?.x??1),2*e.y*(t.scale?.y??1),2*e.z*(t.scale?.z??1));
