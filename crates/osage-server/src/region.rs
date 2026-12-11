@@ -64,7 +64,6 @@ pub fn app(
     } else {
         ToGateway::Ready { schemas, tick_hz }
     };
-    let _ = link.to_gateway.send(ready);
     let mut app = App::new();
     let wait = if absolute { Duration::ZERO } else { tick };
     app.add_plugins(MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(wait)))
@@ -79,6 +78,10 @@ pub fn app(
         .init_resource::<Index>()
         .init_resource::<Tick>()
         .insert_resource(Keyframe(u64::from(tick_hz.max(1))))
+        // Startup systems may have to recover durable world objects before clients can join.
+        .add_systems(PostStartup, move |sessions: Res<Sessions>| {
+            let _ = sessions.gateway.send(ready.clone());
+        })
         .add_message::<Joined>()
         .add_message::<Left>()
         .add_message::<IntentReceived>()

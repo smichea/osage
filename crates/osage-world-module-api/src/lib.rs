@@ -98,6 +98,7 @@ pub struct Replicated(pub u64);
 /// Issues positive world entity IDs. By default a single region starts at one.
 #[derive(Resource)]
 pub struct EntityIds {
+    recovery: Option<([u8; 16], u64)>,
     issued: u64,
     through: u64,
     reserve: Option<Box<dyn FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync>>,
@@ -105,7 +106,7 @@ pub struct EntityIds {
 
 impl Default for EntityIds {
     fn default() -> Self {
-        Self { issued: 0, through: u64::MAX, reserve: None }
+        Self { recovery: None, issued: 0, through: u64::MAX, reserve: None }
     }
 }
 
@@ -115,9 +116,25 @@ impl EntityIds {
     pub fn with_reservations(
         reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let mut ids = Self { issued: 0, through: 0, reserve: Some(Box::new(reserve)) };
+        let mut ids = Self { recovery: None, issued: 0, through: 0, reserve: Some(Box::new(reserve)) };
         ids.refill()?;
         Ok(ids)
+    }
+
+    /// A durable provider also supplies its permanent identity, so a world can
+    /// validate a persisted ID against the range preceding the initial block.
+    pub fn with_durable_reservations(
+        namespace: [u8; 16],
+        reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let mut ids = Self::with_reservations(reserve)?;
+        ids.recovery = Some((namespace, ids.issued));
+        Ok(ids)
+    }
+
+    /// Durable ledger identity and inclusive limit for restoring IDs from earlier runs.
+    pub fn recovery_namespace(&self) -> Option<([u8; 16], u64)> {
+        self.recovery
     }
 
     fn refill(&mut self) -> io::Result<()> {

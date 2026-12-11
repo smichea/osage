@@ -90,6 +90,30 @@ fn final_short_block_and_damaged_ledger_fail_closed() {
     assert!(torn.open().is_err());
 }
 
+#[test]
+fn an_old_ledger_keeps_its_history_and_one_identity_across_refills() {
+    let ledger = Ledger::new("legacy");
+    fs::write(&ledger.0, "[\"osage-entity-ids/1\",\"q16\",100,2]\n102\n104\n").unwrap();
+    let mut first = ledger.open().unwrap();
+    let (namespace, through) = first.recovery_namespace().unwrap();
+    assert_eq!(through, 104);
+    for expected in 105..=107 {
+        assert_eq!(first.next_id().0, expected);
+    }
+    assert_eq!(first.recovery_namespace(), Some((namespace, 104)));
+    assert_eq!(ledger.open().unwrap().recovery_namespace(), Some((namespace, 108)));
+    let records = fs::read_to_string(&ledger.0).unwrap();
+    assert_eq!(records.lines().filter(|s| s.starts_with("namespace ")).count(), 1);
+    // Replacing the file with a separately initialized ledger of the same world
+    // must not let a live allocator refill from another namespace.
+    let other = Ledger::new("replacement");
+    entity_ids::initialize(&other.0, "q16", 1000, 2.try_into().unwrap()).unwrap();
+    other.open().unwrap();
+    fs::copy(&other.0, &ledger.0).unwrap();
+    assert_eq!(first.next_id().0, 108);
+    assert!(first.try_next_id().is_err());
+}
+
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {

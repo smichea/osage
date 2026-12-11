@@ -35,6 +35,12 @@ impl JournalFile {
         }
     }
 
+    pub(super) fn canonical_path(&self) -> io::Result<PathBuf> {
+        let parent = parent_directory(&self.path).canonicalize()?;
+        let name = self.path.file_name().ok_or_else(|| io::Error::other("missing journal filename"))?;
+        Ok(parent.join(name))
+    }
+
     pub(super) fn save(&self, value: &impl Serialize) -> io::Result<()> {
         let temporary = sibling(&self.path, ".pending");
         let mut file = File::create(&temporary)?;
@@ -42,8 +48,17 @@ impl JournalFile {
         file.flush()?;
         file.sync_all()?;
         drop(file);
-        fs::rename(temporary, &self.path)
+        let directory = File::open(parent_directory(&self.path))?;
+        fs::rename(temporary, &self.path)?;
+        // The renamed record is already visible. A sync failure is an ambiguous commit,
+        // so stop the writer instead of processing another request from stale memory.
+        directory.sync_all().expect("cannot synchronize committed visit journal directory");
+        Ok(())
     }
+}
+
+fn parent_directory(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {

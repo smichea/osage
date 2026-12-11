@@ -13,11 +13,14 @@ use std::{
     time::Duration,
 };
 
+use osage_credentials::{Level, TestIssuer};
 use osage_sdk::{
     World, connect_websocket, hello,
-    v0::{Role, Tier},
+    v0::{ActionRequest, ActionStatus, Role, Tier, client_message, server_message},
+    with_identity,
 };
 use osage_world_paris::{proto, types};
+use prost::Message;
 use serde_json::{Map, json};
 use sha2::{Digest, Sha256};
 use tokio::time::{sleep, timeout};
@@ -85,7 +88,7 @@ fn start(manifest: &Path, ledger: &Path, door: &Path, options: &[&str]) -> (Regi
     (Region(child), format!("ws://{addr}"))
 }
 
-async fn observed(server: &mut Region, url: &str, manifest: &Path) -> [u64; 3] {
+async fn observed(server: &mut Region, url: &str, manifest: &Path, revision: u64, open: bool) -> [u64; 3] {
     let expected = Sha256::digest(fs::read(manifest).unwrap());
     timeout(Duration::from_secs(15), async {
         let mut session = loop {
@@ -106,7 +109,7 @@ async fn observed(server: &mut Region, url: &str, manifest: &Path) -> [u64; 3] {
             let door = world.entities().find(|id| {
                 world
                     .get::<proto::DoorState>(*id, types::DOOR)
-                    .is_some_and(|d| d.id == "grenelle-door" && d.revision == 0)
+                    .is_some_and(|d| d.id == "grenelle-door" && d.revision == revision && d.open == open)
             });
             let avatar = world
                 .controlled_by(&identity)
@@ -120,10 +123,60 @@ async fn observed(server: &mut Region, url: &str, manifest: &Path) -> [u64; 3] {
     .expect("manifest, shared door and owned walker on the public SDK")
 }
 
-async fn refused(manifest: &Path, ledger: &Path, log: &Path, reason: &str) {
+async fn writer(url: &str, credential: &str) -> osage_sdk::Session {
+    let hello = with_identity(hello("recover-check", "1", Role::Player, Tier::T1Minimal), credential);
+    connect_websocket(url, hello).await.unwrap()
+}
+
+async fn set_door(
+    session: &mut osage_sdk::Session,
+    target: u64,
+    sequence: u64,
+    expected: u64,
+    open: bool,
+) -> proto::DoorState {
+    timeout(Duration::from_secs(8), async {
+        let args = proto::DoorSet {
+            id: "grenelle-door".into(),
+            open: Some(open),
+            expected_revision: Some(expected),
+            incarnation: "recovery".into(),
+        };
+        session
+            .send(client_message::Message::ActionRequest(ActionRequest {
+                target,
+                request_id: sequence,
+                action: osage_world_paris::door::SET.into(),
+                arguments: args.encode_to_vec(),
+            }))
+            .await
+            .unwrap();
+        loop {
+            if let Some(server_message::Message::ActionResult(reply)) =
+                session.next_message().await.unwrap().unwrap().message
+            {
+                assert_eq!(reply.request_id, sequence);
+                assert_eq!(reply.status(), ActionStatus::Ok, "{}", reply.reason);
+                break proto::DoorState::decode(reply.result.as_slice()).unwrap();
+            }
+        }
+    })
+    .await
+    .expect("durable door action response")
+}
+
+async fn refused(manifest: &Path, ledger: Option<&Path>, log: &Path, door: Option<&Path>, reason: &str) {
     let mut cmd = visit(manifest);
-    cmd.arg("--entity-id-ledger").arg(ledger).args(["--listen", "127.0.0.1:0"]);
-    let mut child = Region(cmd.stderr(fs::File::create(log).unwrap()).stdout(Stdio::null()).spawn().unwrap());
+    cmd.args(["--listen", "127.0.0.1:0"]);
+    if let Some(ledger) = ledger {
+        cmd.arg("--entity-id-ledger").arg(ledger);
+    }
+    if let Some(door) = door {
+        cmd.arg("--visit-door-store").arg(door);
+    }
+    let output = log.with_extension("stdout");
+    cmd.env("RUST_LOG", "info").stderr(fs::File::create(log).unwrap()).stdout(fs::File::create(&output).unwrap());
+    let mut child = Region(cmd.spawn().unwrap());
     let status = timeout(Duration::from_secs(8), async {
         loop {
             if let Some(status) = child.0.try_wait().unwrap() {
@@ -137,6 +190,7 @@ async fn refused(manifest: &Path, ledger: &Path, log: &Path, reason: &str) {
     assert!(!status.success());
     let error = fs::read_to_string(log).unwrap();
     assert!(error.contains(reason), "{error}");
+    assert!(!fs::read_to_string(output).unwrap().contains("gateway listening"));
 }
 
 #[tokio::test]
@@ -148,10 +202,10 @@ async fn paris_visits_publish_disjoint_world_door_and_avatar_ids() {
     let created = visit(&manifest).arg("--create-entity-id-ledger").arg(&ledger).args(["1000", "32"]).output().unwrap();
     assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
     let (mut a, first_url) = start(&manifest, &ledger, &root.join("a.door"), &[]);
-    let first = observed(&mut a, &first_url, &manifest).await;
+    let first = observed(&mut a, &first_url, &manifest, 0, false).await;
     let (mut b, second_url) =
         start(&manifest, &ledger, &root.join("b.door"), &["--visit-spatial-interest", "--visit-fixed-walk"]);
-    let second = observed(&mut b, &second_url, &manifest).await;
+    let second = observed(&mut b, &second_url, &manifest, 0, false).await;
     assert!(first.iter().all(|id| (1001..=1032).contains(id)));
     assert!(second.iter().all(|id| (1033..=1064).contains(id)));
     assert_eq!(first.into_iter().chain(second).collect::<BTreeSet<_>>().len(), 6);
@@ -162,12 +216,62 @@ async fn paris_visits_publish_disjoint_world_door_and_avatar_ids() {
 
     let other = root.join("other.ids");
     osage_server::entity_ids::initialize(&other, "other-world", 1000, 32.try_into().unwrap()).unwrap();
-    refused(&manifest, &other, &root.join("wrong.log"), "world mismatch").await;
+    refused(&manifest, Some(&other), &root.join("wrong.log"), None, "world mismatch").await;
     let missing = root.join("missing.ids");
-    refused(&manifest, &missing, &root.join("missing.log"), "missing.ids").await;
+    refused(&manifest, Some(&missing), &root.join("missing.log"), None, "missing.ids").await;
     assert!(!missing.exists());
     let damaged = root.join("damaged.ids");
     fs::copy(&ledger, &damaged).unwrap();
     fs::OpenOptions::new().append(true).open(&damaged).unwrap().write_all(b"109").unwrap();
-    refused(&manifest, &damaged, &root.join("damaged.log"), "incomplete entity ID reservation").await;
+    refused(&manifest, Some(&damaged), &root.join("damaged.log"), None, "incomplete entity ID reservation").await;
+}
+
+#[tokio::test]
+async fn killed_paris_restores_its_door_and_replays_the_original_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = std::env::var_os("OSAGE_ID_TEST_MANIFEST").map(PathBuf::from).unwrap_or_else(|| fixture(root));
+    let ledger = root.join("paris.ids");
+    let door = root.join("door.json");
+    // Previous versions stored the state and writers, without an entity identity.
+    fs::write(&door, br#"{"revision":9,"open":false,"writers":{}}"#).unwrap();
+    osage_server::entity_ids::initialize(&ledger, "osage-paris", 1000, 32.try_into().unwrap()).unwrap();
+    let opts = ["--trust-dev-issuer", "--visit-spatial-interest", "--visit-fixed-walk"];
+    let credential =
+        TestIssuer::insecure_dev().issue("osage-paris", "door-writer", Level::A1, Duration::from_secs(300)).unwrap();
+    let (mut a, url) = start(&manifest, &ledger, &door, &opts);
+    let first = observed(&mut a, &url, &manifest, 9, false).await;
+    let mut original = writer(&url, &credential).await;
+    let opened = set_door(&mut original, first[1], 1, 9, true).await;
+    assert_eq!((opened.revision, opened.open), (10, true));
+    drop(a); // SIGKILL; the writer did not run a graceful shutdown.
+    let (mut b, url) = start(&manifest, &ledger, &door, &opts);
+    let recovered = observed(&mut b, &url, &manifest, 10, true).await;
+    assert_eq!(first[1], recovered[1]);
+    assert!(recovered[0] > 1032 && recovered[2] > 1032);
+    let mut returning = writer(&url, &credential).await;
+    let closed = set_door(&mut returning, first[1], 2, 10, false).await;
+    assert_eq!((closed.revision, closed.open), (11, false));
+    assert_eq!(set_door(&mut returning, first[1], 1, 9, true).await, opened);
+    assert_eq!(observed(&mut b, &url, &manifest, 11, false).await[1], first[1]);
+    println!(
+        "recovered door {} at revision 10; retry returned 10 after close at 11. World/door/avatar {first:?} -> {recovered:?}",
+        first[1]
+    );
+    drop(b);
+    let other = root.join("independent.ids");
+    osage_server::entity_ids::initialize(&other, "osage-paris", 10000, 32.try_into().unwrap()).unwrap();
+    refused(&manifest, Some(&other), &root.join("independent.log"), Some(&door), "door journal does not belong").await;
+    refused(&manifest, None, &root.join("no-ledger.log"), Some(&door), "requires its original entity ID ledger").await;
+    let copy = root.join("forked-door.json");
+    fs::copy(&door, &copy).unwrap();
+    refused(&manifest, Some(&ledger), &root.join("forked.log"), Some(&copy), "door journal does not belong").await;
+    let mut out_of_range: serde_json::Value = serde_json::from_slice(&fs::read(&door).unwrap()).unwrap();
+    out_of_range["identity"]["entity"] = json!(u64::MAX);
+    fs::write(&door, serde_json::to_vec(&out_of_range).unwrap()).unwrap();
+    refused(&manifest, Some(&ledger), &root.join("range.log"), Some(&door), "door journal does not belong").await;
+    let blocked = root.join("unwritable.json");
+    fs::create_dir(root.join("unwritable.json.pending")).unwrap();
+    refused(&manifest, Some(&ledger), &root.join("io.log"), Some(&blocked), "cannot publish durable visit door").await;
+    assert!(!blocked.exists());
 }
