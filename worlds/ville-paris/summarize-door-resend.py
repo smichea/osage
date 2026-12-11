@@ -83,6 +83,8 @@ def cell(folder, record, matrix):
     fixed = cost["windows"]["cut_first_2s"]
     return {
         "arm": arm,
+        "approach_guard_ms": record["approach_guard_ms"],
+        "driver_inputs": record.get("driver_inputs", "frozen matrix driver"),
         "outage_ms": restored - audit["cut_installed_unix_ms"],
         "settled_ms": court["restoration_to_settled_ms"],
         "until_authoritative_crossing_ms": court["commit_unix_ms"]
@@ -113,6 +115,12 @@ def cell(folder, record, matrix):
 
 def summarize(folder):
     matrix = read(folder / "paired-trials.json")
+    for key in ("attempt_order", "probe_files_by_variant"):
+        if key in matrix:
+            require(
+                digest(folder / matrix[key]) == matrix[key + "_sha256"],
+                f"changed {key} receipt",
+            )
     expected = {
         (p, t) for p in ("page", "worker") for t in ("websocket", "webtransport")
     }
@@ -133,6 +141,15 @@ def summarize(folder):
         and all(set(v) == {"single", "double"} for v in pairs.values()),
         "eight counterbalanced visits required",
     )
+    for variant in pairs.values():
+        guard = variant["single"]["approach_guard_ms"]
+        require(
+            guard > 0
+            and guard == variant["double"]["approach_guard_ms"]
+            and variant["single"]["driver_inputs"]
+            == variant["double"]["driver_inputs"],
+            "approach deadline or driver differs within the pair",
+        )
     return {
         "matrix_sha256": digest(folder / "paired-trials.json"),
         "time_origin": "Confirmed filter removal on the same host",

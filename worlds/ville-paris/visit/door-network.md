@@ -65,3 +65,41 @@ done
 ```
 
 The raw trials live in `bench/out/agent-roadmap/grenelle-door-network/`. In each directory, `network-trace.json` contains the predictor events, `network-client.json` the two tabs' controls and state histories, `region.log` the consumed inputs and durable decisions, and `network.json` the gateway, packet and timing evidence. The capture uses software rendering on a shared machine.
+
+## Comparing one and two packets per send
+
+The default browser repeats up to 24 consecutive pending steps. With `walk-send=two-packets`, the same sender offers a second packet for steps 25 through 48 whenever its queue has that many entries. It retries the oldest packet first. The operator uses the default sender throughout. The page and dedicated worker use the same movement code and the region uses the same FIFO in both arms.
+
+The paired runner freezes the served application, worker, Wasm, observer and region before the first visit. It runs each page/worker and WebSocket/WebTransport pair sequentially, alternating which arm goes first across pairs. The network delay and loss settings are identical, with a fresh random realization for each visit. Each measurement on a given combination comes from one traversal. The recorder observes a native write per offered buffer, so a second offer also produces another instrumentation event.
+
+Using the build and manifest variables above, run the matrix into a fresh directory on the same Linux host. The archived region used for both arms has SHA-256 `68e69bc155b94c1287d5e3a64432c3b7c0f96dee398cdf9c58ada1e8407cfbe0`. With a new build, set `server` to the locally built executable and retain its recorded digest.
+
+```sh
+server="$bench/grenelle-door-network/paris-door-network"
+out="$bench/grenelle-door-resend-repeat"
+python3 worlds/ville-paris/check-door-resend-matrix.py "$built" "$server" "$manifest" "$out"
+python3 worlds/ville-paris/summarize-door-resend.py "$out" "$out/comparison.json"
+```
+
+For each arm, `walk-bytes.json` measures the serialized movement offered to the browser transport API. Its two-second window starts at confirmed filter installation. The count includes repeated inputs, protobuf envelopes and application stream framing. `network.json` carries independent IP counters in each direction on the gateway port. It also covers messages for other purposes and transport retransmission. `positions-and-latency.json` matches the two uninterrupted crossings to regional inputs and public acknowledgements. Sustained agreement uses the 10 mm criterion defined above. An empty agreement time means the captured acknowledgements did not qualify.
+
+### Results on the mapped courtyard
+
+Each arrow goes from one packet to the two-packet option. Both times start at confirmed network restoration. The first column of times ends when the region consumes the last moving command created before restoration. The second ends when fresh moving predictions reach sustained agreement at the same command number.
+
+| Predictor and transport | Last old move applied (s) | Sustained agreement (s) | First two seconds of outage (walking bytes) | Whole captured visit (walking bytes) |
+|---|---:|---:|---:|---:|
+| Page / WebSocket | 1.03 → 1.20 | 1.34 → 1.47 | 31,724 → 50,152 | 1,230,697 → 1,351,311 |
+| Page / WebTransport | 2.49 → 2.17 | 6.11 → 13.44 | 29,740 → 50,574 | 1,480,657 → 6,220,106 |
+| Worker / WebSocket | 1.25 → 2.74 | 1.58 → 3.03 | 34,804 → 69,347 | 1,321,765 → 1,695,030 |
+| Worker / WebTransport | 5.80 → 0.54 | 11.50 → 4.08 | 36,168 → 69,619 | 1,898,681 → 2,458,028 |
+
+All eight qualified visits crossed from both sides with the key held. The region applied 2,226 moving inputs across the measured presses, including 1,035 with an exact public acknowledgement. Each visit retained both identities and completed four durable door changes. The walker blackout lasted 2.036–2.053 s.
+
+For each variant, 24 inputs per configuration still needed an acknowledgement to become eligible for the original 24-input packet. The second packet offered all 96 before that acknowledgement. Of those, the region admitted 62 before it, compared with zero in the single-packet controls. In the fixed two-second windows the controls offered 24 distinct numbers and the candidates offered 48. The cost increased by 58–99% in those windows. Full-visit counts also include the approach. On page/WebTransport the control ran for 126.8 s and the candidate for 294.0 s, as measured between the first and last browser offers.
+
+The captured series had 15 attempts. The four WebSocket runs used a 30 s approach deadline. After four WebTransport approaches timed out before the measured crossing, both WebTransport pairs were qualified with a 90 s approach deadline. An earlier page/WebTransport candidate that completed under the original deadline reached sustained agreement in 5.19 s. Its qualified counterpart took 13.44 s. One worker/WebTransport visit completed without native write instrumentation, and another was stopped during the approach while the probe was being fixed. The corrected worker probe checks a real Hello and walking intent before departure. Each pair used matching driver code, the same movement binary and the same geometry.
+
+Keep the original sender as the default. With two packets the worker/WebTransport visit stabilized 7.42 s sooner, while the other three pairs stabilized later. The next experiment should test whether spacing retries of an unchanged suffix can preserve early admission with fewer offered bytes. Repeat paired trials in both orders per transport, beginning with the two WebTransport predictors. Compare fixed-duration bytes, time to apply the last old move and sustained agreement after restoration. Retain the FIFO, door-state and identity checks.
+
+The raw attempts, write receipts, equal-input positions and kernel counts live in `bench/out/agent-roadmap/grenelle-door-resend/`. The qualified pairs are in `comparison.json`, the chronological attempts in `attempt-order.json` and the gateway/FIFO timing in `backlog-comparison.json`. [Paired runner](../check-door-resend-matrix.py) · [Native byte accounting](../check-door-walk-bytes.py) · [Comparison](../summarize-door-resend.py)
