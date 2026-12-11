@@ -22,3 +22,45 @@ Today a join in `receive` sends every indexed entity. The replication phase broa
 - Advance the test region across ordinary frames and the periodic keyframe. Revoke an observed entity, issue an explicit subscription while permission is absent, then grant access and re-enter using the same ID. Capture every envelope addressed to each test session. After revocation its only permitted reference to the former entity is the reliable leave until a new grant. Verify hidden components cannot appear in the fallback for an oversized payload.
 - Replay the resulting lifecycle on Rust and TypeScript with a delayed previous-incarnation datagram, two current components arriving in different orders, and a real disconnection. Verify final decoded state. For legacy WebTransport inspect the actual stream/datagram path. Measure peak queue bytes and progress of a fast peer alongside a slow peer.
 - Run S3 and S5 under WebTransport and WebSocket. Record relevant populations, bandwidth, tick time and observer lifecycles. Character prediction and the 10 cm p95 target need the character controller and their own replay evidence. [Q14 acceptance criteria](07-city-scale-quality.md#q14--interest-snapshots-and-prediction)
+
+
+## Populated quay baseline, 11 December 2026
+
+Two anonymous SDK players and an unanchored observer shared the release Paris server at 30 Hz. The S3 check admitted all 32 bidirectional passers through the mapped bridge-to-quay bend, and zero through the incomplete road junction. The measurement replaces only the selected walk header's patrol list with the same seeded endpoints and radius. The region contained 36 replicated entities on every measured tick (32 passers, two players, scene and door). Each trial warmed up for three seconds after the last join, held both players still for 20 seconds, then sent ordinary Paris running intents along the route for 20 seconds. Both players moved 59.46–59.97 m net. The host was a shared 12-logical-CPU i5-1335U. Each link/transport/policy cell ran once.
+
+The two values in each flow cell are the stationary and moving phases in bytes per second. Session rates count decoded protobuf envelopes. The last column takes the larger of the two players’ p95 state-envelope rates over 20 one-second receive windows per phase. Reliable lifecycle envelopes added up to 816 bytes per session per phase. Player input used 244–245 bytes/s while running. Content transfer, transport framing and handshakes are outside these phase rates.
+
+| Link | Transport | Policy | Player 1 B/s | Player 2 B/s | Observer B/s | Worst player state p95 B/s |
+|---|---|---|---:|---:|---:|---:|
+| local | WS | public | 56815 → 56560 | 56815 → 56560 | 56815 → 56560 | 57357 → 57657 |
+| local | WS | spatial | 53512 → 56593 | 53512 → 56593 | 101 → 101 | 57357 → 57632 |
+| local | WT | public | 57470 → 57808 | 57470 → 57808 | 57470 → 57808 | 57807 → 58107 |
+| local | WT | spatial | 54486 → 56925 | 54486 → 56925 | 101 → 96 | 57807 → 58107 |
+| s5 | WS | public | 56741 → 57405 | 56264 → 57787 | 56741 → 57309 | 61175 → 59451 |
+| s5 | WS | spatial | 53735 → 56900 | 53651 → 56984 | 101 → 101 | 61170 → 61495 |
+| s5 | WT | public | 56114 → 55380 | 56503 → 56421 | 56560 → 56721 | 57807 → 66978 |
+| s5 | WT | spatial | 53521 → 54692 | 53714 → 56260 | 101 → 101 | 57807 → 60530 |
+
+The public region delivered all 36 entities to each peer. Scoped players saw 26–36, depending on the patrol positions and their own progress. The scoped observer retained the two global entities throughout. S5 imposed 40 ± 10 ms delay per direction and configured 2% random UDP loss, seed 42. No blackout was scheduled. The S5 UDP qdisc recorded 186 drops in the public trial and 123 in the scoped trial. Both scoped players coalesced 34 queued values on S5/WT. The other scoped trials recorded zero, and all scoped queues recorded zero purges and zero admission drops, with a peak charge of 42,988 bytes per peer over the entire session, including the welcome.
+
+| Link | Transport | Policy | Ticks, plateau → moving | Plateau p95 / p99 ms | Moving p95 / p99 ms |
+|---|---|---|---:|---:|---:|
+| local | WS | public | 595 → 589 | 7.31 / 17.10 | 13.70 / 24.98 |
+| local | WS | spatial | 591 → 598 | 9.13 / 24.90 | 3.65 / 6.51 |
+| local | WT | public | 597 → 597 | 4.29 / 7.40 | 5.55 / 12.38 |
+| local | WT | spatial | 598 → 595 | 2.38 / 4.13 | 11.02 / 15.53 |
+| s5 | WS | public | 594 → 597 | 6.10 / 14.63 | 2.58 / 4.22 |
+| s5 | WS | spatial | 598 → 594 | 3.52 / 5.72 | 7.29 / 12.48 |
+| s5 | WT | public | 596 → 596 | 5.04 / 7.88 | 5.11 / 9.04 |
+| s5 | WT | spatial | 595 → 595 | 6.08 / 12.76 | 6.12 / 12.43 |
+
+The clock spans Bevy First through Last on the region thread and excludes the sleep between updates. The 128 kbit/s volatile budget is 16,000 bytes/s. Every player exceeded it in both phases and on both transports. The observer stayed below it with spatial interest. The full acceptance fixture still requires 32 simulated clients on four dedicated vCPUs and two 60 Hz substeps. The baseline records no per-passer transform cadence.
+
+The release executable was built at `85041b2` (SHA-256 `766285e20530e0dc7e90426f375f82c7683e8632660c13a8731f66dc5241325a`).
+The original manifest was `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c`, the derived manifest `2e338cb7cfcc581cd64336d48a63a4aeb119b6b7a614db62d224bcbcc4aa5dbc`, and the complete `run.json` SHA-256 `3ff8b7b61b40e4d935b08ce3f1dd7dfd28d1227625df5895ba2dcad7d2b0c9bc`. Build and replay from the repository root with a cached bundle and its S3 receipt.
+
+```sh
+cargo build --release -p osage-paris-server --example corridor_replication
+python worlds/ville-paris/check-replication.py "$visit_manifest" "$junction_receipt" \
+    target/release/examples/corridor_replication bench/out/corridor-baseline
+```
