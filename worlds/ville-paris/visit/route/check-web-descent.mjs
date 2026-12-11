@@ -17,12 +17,118 @@ const separation = (a,b) => {
   return Math.hypot(...a.map((x,i)=>x-b[i]));
 };
 const responses = new Map(), requests = [], connections = [], failures = [];
+const paging=fixture.pages, pageBase=new URL('/pages/',assets).href;
+const pageRequests=new Map(), fineFlights=new Set();
+let networkPeak=0;
 const tab = await openTab(debug,(method,p)=>{
-  if (method==='Network.requestWillBeSent') requests.push(p.request.url);
+  if (method==='Network.requestWillBeSent') {
+    const url=p.request.url;
+    requests.push(url);
+    if (paging && url.startsWith(pageBase)) {
+      const file=url.slice(pageBase.length);
+      pageRequests.set(p.requestId,{file,url,id:p.requestId});
+      if (paging.assets[file]?.kind==='fine') fineFlights.add(p.requestId);
+      networkPeak=Math.max(networkPeak,fineFlights.size);
+    }
+  }
+  const page=pageRequests.get(p.requestId);
+  if (page && method==='Network.responseReceived') Object.assign(page,{status:p.response.status,disk:p.response.fromDiskCache});
+  if (page && (method==='Network.loadingFinished'||method==='Network.loadingFailed')) {
+    fineFlights.delete(p.requestId);
+    Object.assign(page,method==='Network.loadingFinished'?{finished:true,wireBytes:p.encodedDataLength}:{failed:p.errorText,cancelled:p.canceled});
+  }
   if (method==='Network.responseReceived') responses.set(p.response.url,{id:p.requestId,...p.response});
   if (['Network.webSocketCreated','Network.webTransportCreated'].includes(method)) connections.push(p.url);
   if (method==='Runtime.exceptionThrown') failures.push(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text);
 });
+
+// Observe Three's actual scene graph just before rendering. A fine group must
+// replace precisely its indexed parent children on every captured draw.
+function observeReplacements(tiles) {
+  const tools = window.__THREE_DEVTOOLS__ = new EventTarget();
+  const audit=window.pageDraws={count:0,withFine:0,combined:0,issues:[],last:null,owners:{parent:null,tiles:{}}};
+  const issue=s=>{if (audit.issues.length<10) audit.issues.push(s);};
+  tools.addEventListener('observe',({detail:renderer})=>{
+    if (!renderer.isWebGLRenderer) return;
+    const render=renderer.render;
+    renderer.render=function(scene,camera) {
+      const parents=scene.children.filter(g=>g.name==='osage/visual-parent');
+      const fine=scene.children.filter(g=>g.name.startsWith('osage/visual-tile/'));
+      const ids=fine.map(g=>g.name.slice('osage/visual-tile/'.length));
+      const keys=[...new Set(ids)].sort();
+      if (parents.length!==1 || !parents[0]?.visible) issue('missing/duplicate visible parent');
+      if (keys.length!==fine.length || fine.some(g=>!g.visible)) issue('duplicate or invisible fine group');
+      const nodes=g=>g.children.map(child=>child.userData.osage_source_node);
+      if (parents[0] && !audit.owners.parent) audit.owners.parent=nodes(parents[0]);
+      fine.forEach((group,i)=>{
+        const ownerIds=nodes(group),key=ids[i], prior=audit.owners.tiles[key];
+        if (!ownerIds.every(Number.isInteger)) issue('missing source owner '+key);
+        if (prior && (ownerIds.length!==prior.length || ownerIds.some((n,j)=>n!==prior[j]))) issue('owner changed on reload '+key);
+        if (!prior) audit.owners.tiles[key]=ownerIds;
+      });
+      const hidden=new Set();
+      for (const key of keys) {
+        const t=tiles[key];
+        if (!t) { issue('unknown tile '+key); continue; }
+        for(let i=t.first;i<t.first+t.count;i++) {
+          if (hidden.has(i)) issue('overlapping placement '+i);
+          hidden.add(i);
+        }
+      }
+      const children=parents[0]?.children??[];
+      if ([...hidden].some(i=>i<0||i>=children.length)) issue('parent range missing from render tree');
+      if (children.some((child,i)=>child.visible===hidden.has(i))) issue('double or missing tile replacement');
+      audit.count++;
+      if (fine.length) audit.withFine++;
+      if (fine.length && children.length>hidden.size) audit.combined++;
+      audit.last={tiles:keys,hidden:hidden.size,parentSize:children.length};
+      return render.call(this,scene,camera);
+    };
+  });
+}
+
+async function pageBodies(routes) {
+  assert.equal(fineFlights.size,0);
+  assert(networkPeak>0 && networkPeak<=4,'actual concurrent fine-page requests exceeded four');
+  const completed=[],aborted=[];
+  for (const request of pageRequests.values()) {
+    const source=paging.assets[request.file];
+    assert(source,'unexpected page resource '+request.file);
+    if (request.failed) {
+      assert(request.cancelled || request.failed==='net::ERR_ABORTED','unexpected page failure '+request.failed);
+      aborted.push({file:request.file,reason:request.failed});
+      continue;
+    }
+    assert(request.finished && request.status===200,request.file);
+    const body=await tab.call('Network.getResponseBody',{requestId:request.id});
+    const bytes=Buffer.from(body.body,body.base64Encoded?'base64':'utf8');
+    assert.equal(bytes.length,source.bytes);
+    assert.equal(sha(bytes),source.sha256,request.file);
+    completed.push({kind:source.kind,file:request.file,bytes:bytes.length,sha256:source.sha256,
+                    disk:request.disk,wireBytes:request.wireBytes});
+  }
+  for (const name of [paging.index,paging.parent])
+    assert.equal(completed.filter(x=>x.file===name).length,1,'expected one complete '+name);
+  const fine=new Set(completed.filter(x=>x.kind==='fine').map(x=>x.file));
+  assert(fine.size>=2,'expected multiple distinct fine pages');
+  for (const route of Object.values(routes)) {
+    const snap=route.result.visualPages;
+    assert.equal(snap.index,pageBase+paging.index);
+    assert.deepEqual(snap.errors,[]);
+    assert(snap.maxInFlight>=1 && snap.maxInFlight<=4);
+    const tiles=snap.residentTiles.map(v=>v.join('/')).sort();
+    assert.equal(new Set(tiles).size,snap.resident);
+    assert.equal(tiles.length,snap.resident);
+    assert(tiles.length>0);
+    for (const key of tiles) assert(fine.has(paging.tiles[key].file),'resident without a measured response: '+key);
+    assert.equal(snap.parentPlacementsHidden,tiles.reduce((n,key)=>n+paging.tiles[key].count,0));
+    assert.deepEqual(route.draws.last.tiles,tiles);
+    assert.equal(route.draws.last.hidden,snap.parentPlacementsHidden);
+    assert.deepEqual(route.draws.issues,[]);
+    assert(route.draws.count>0 && route.draws.combined>0);
+  }
+  return {maxConcurrentFine:networkPeak,distinctFine:fine.size,completed,aborted};
+}
 
 async function completed(id,ticks) {
   const deadline = Date.now()+Math.max(90000, 8000*ticks/fixture.tick_hz);
@@ -73,10 +179,15 @@ async function capture(id) {
 try {
   await tab.call('Network.enable',{maxTotalBufferSize:64000000,maxResourceBufferSize:20000000});
   await tab.call('Runtime.enable');
+  if (paging) {
+    await tab.call('Page.enable');
+    await tab.call('Page.addScriptToEvaluateOnNewDocument',{source:'('+observeReplacements.toString()+')('+JSON.stringify(paging.tiles)+')'});
+  }
   await tab.call('Emulation.setDeviceMetricsOverride',{width:1280,height:880,deviceScaleFactor:1,mobile:false});
   await tab.call('Page.bringToFront');
   const url = new URL('/descent.html',site);
   url.search = new URLSearchParams({manifest:manifestUrl,route:'rail',audit:'1'});
+  if (paging) url.searchParams.set('pages',pageBase+paging.index);
   await tab.call('Page.navigate',{url:url.href});
   await tab.waitFor("!!document.querySelector('canvas')");
   await tab.evaluate(`(() => {
@@ -105,6 +216,7 @@ try {
     assert(result.firstContact,'missing first contact on '+id);
     const error = separation(result.firstContact.point,expected.point);
     routes[id] = {result,expected,point_error_m:error,camera_error_m:camera,screenshot:photo};
+    if (paging) routes[id].draws=await tab.evaluate('window.pageDraws');
     await writeFile(join(out,id+'-result.json'),JSON.stringify(routes[id],null,2)+'\n');
     assert.equal(result.firstContact.surface,'collider/'+expected.support);
     assert.equal(result.firstContact.tick,expected.tick,'first contact tick differs on '+id);
@@ -117,7 +229,9 @@ try {
   const liveRequests = requests.filter(u=>/^\/(?:\.well-known\/|osage-sdk\/|state$|door$)/.test(new URL(u).pathname));
   assert.deepEqual(liveRequests,[]);
   const wanted = Object.fromEntries(Object.entries(fixture.objects).map(([role,f])=>[role,new URL(f.path,assets+'/').href]));
-  assert.deepEqual(requests.filter(u=>new URL(u).origin===assets).sort(),Object.values(wanted).sort());
+  const immutable=requests.filter(u=>new URL(u).origin===assets && !(paging && u.startsWith(pageBase)));
+  assert.deepEqual(immutable.sort(),Object.values(wanted).sort());
+  const pageNetwork=paging?await pageBodies(routes):undefined;
   const bodies = {};
   for (const [role,url] of [...Object.entries(wanted),['wasm',site+'/route/descent.wasm']]) {
     assert.equal(requests.filter(x=>x===url).length,1);
@@ -131,7 +245,7 @@ try {
     assert.equal(sha(data),expected.sha256);
     bodies[role]={url,bytes:data.length,sha256:sha(data),disk:response.fromDiskCache};
   }
-  console.log(JSON.stringify({routes,bodies,connections,requests,liveRequests}));
+  console.log(JSON.stringify({routes,bodies,connections,requests,liveRequests,pageNetwork}));
 } finally {
   await tab.close();
 }
