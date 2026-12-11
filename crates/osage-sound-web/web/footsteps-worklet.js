@@ -12,22 +12,55 @@ class FootstepProcessor extends AudioWorkletProcessor {
     this.generation = 0;
     this.last = -1;
     this.events = [];
+    this.worker = undefined;
+    this.disposed = false;
     this.port.onmessage = ({data}) => {
-      if (!Number.isSafeInteger(data.generation)) return;
+      if (data.type === 'dispose') {
+        this.disposed = true;
+        this.clear();
+        return;
+      }
+      if (data.type === 'workerPort') {
+        const {generation,workerGeneration,port} = data;
+        if (this.disposed || generation !== this.generation || this.worker || this.last >= 0 ||
+            !Number.isSafeInteger(workerGeneration) || workerGeneration < 0) {
+          port.close();
+          return;
+        }
+        this.worker = port;
+        this.workerGeneration = workerGeneration;
+        port.onmessage = ({data:event}) => {
+          if (this.worker === port && event?.generation === workerGeneration) this.admit(event,'worker');
+        };
+        return;
+      }
+      if (this.disposed || !Number.isSafeInteger(data.generation)) return;
       if (data.type === 'reset' && data.generation > this.generation) {
+        this.clear();
         this.generation = data.generation;
-        this.events.length = 0;
-        this.last = -1;
-        this.api.footsteps_reset();
       }
-      if (data.type === 'strike' && data.generation === this.generation && this.events.length < 32 &&
-          Number.isSafeInteger(data.id) && data.id > this.last &&
-          Number.isFinite(Math.fround(data.speed)) && Math.fround(data.speed) > 0) {
-        this.last = data.id;
-        this.events.push(data);
-      }
+      if (data.type === 'strike' && data.generation === this.generation && !this.worker) this.admit(data,'page');
     };
     this.port.postMessage({type: 'ready'});
+  }
+
+  clear() {
+    if (this.worker) {
+      this.worker.onmessage = null;
+      this.worker.close();
+      this.worker = undefined;
+    }
+    this.events.length = 0;
+    this.last = -1;
+    this.api.footsteps_reset();
+  }
+
+  admit(event, source) {
+    const {id,atUnixMs} = event, speed = Math.fround(event.speed);
+    if (this.events.length >= 32 || !Number.isSafeInteger(id) || id <= this.last ||
+        !Number.isFinite(speed) || speed <= 0) return;
+    this.last = id;
+    this.events.push({id,speed,source,atUnixMs,receivedFrame:currentFrame});
   }
 
   process(_inputs, outputs) {
@@ -48,11 +81,17 @@ class FootstepProcessor extends AudioWorkletProcessor {
         if (onset < 0) throw Error('Rendered step has no audible onset');
         this.events.shift();
         const frame = currentFrame + offset;
-        this.port.postMessage({type:'strike', generation:this.generation, id:next.id,
-          frame, firstNonzeroFrame:frame + onset, sampleRate});
+        const {id, source, atUnixMs, receivedFrame} = next;
+        const receipt = {type:'strike', generation:this.generation, id, source, atUnixMs, receivedFrame,
+          frame, firstNonzeroFrame:frame + onset, sampleRate};
+        if (source === 'worker') {
+          receipt.workerGeneration = this.workerGeneration;
+          this.worker.postMessage({type:'rendered',generation:this.workerGeneration,id});
+        }
+        this.port.postMessage(receipt);
       }
     }
-    return true;
+    return !this.disposed;
   }
 }
 

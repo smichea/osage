@@ -46,4 +46,23 @@ for(let i=0;i<64;i++) strike(i+2,1);
 for(let i=0;i<2000;i++) block();
 assert.deepEqual(replies.filter(e=>e.generation===1).map(e=>e.id),Array.from({length:33},(_,i)=>i+1));
 assert.deepEqual(block(),silence);
+// Inject queued callbacks across a reset deliberately. MessagePort delivery ordering
+// is per port, so receiving the new control message cannot rely on the old port draining first.
+const remote = {closed:false,close(){this.closed=true;},postMessage(){}};
+reset(2);
+send({type:'workerPort',generation:2,workerGeneration:241,port:remote});
+const late=remote.onmessage;
+late({data:{generation:241,id:1,speed:1.4}});
+reset(3);
+assert(remote.closed);
+late({data:{generation:241,id:2,speed:1.4}});
+assert.deepEqual(block(),silence);
+const stale={close(){this.closed=true;}};
+send({type:'workerPort',generation:2,workerGeneration:241,port:stale});
+assert(stale.closed);
+send({type:'dispose'});
+send({type:'workerPort',generation:3,workerGeneration:242,port:stale});
+const after=[new Float32Array(128),new Float32Array(128)];
+assert.equal(processor.process([],[after]),false);
+assert.deepEqual(after[0],silence);
 console.log('Worklet: isolated stereo PCM, duplicate/stale/invalid strikes, reset, queued strikes and silence passed.');

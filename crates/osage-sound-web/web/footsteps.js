@@ -5,13 +5,18 @@
 // its sole. The page owns distance/cadence and can drop a generation on session change.
 export function createFootstepAudio({onStrike, onError} = {}) {
   let context, node, opening, load, disposed = false;
-  let generation = 0, last = -1, outstanding = 0;
+  let generation = 0, last = -1, outstanding = 0, workerBound = false;
 
   function release() {
     load?.abort();
+    if (node) {
+      node.onprocessorerror = null;
+      node.port.postMessage({type:'dispose'});
+    }
     node?.disconnect();
     node?.port.close();
     node = undefined;
+    workerBound = false;
     const closing = context;
     context = undefined;
     outstanding = 0;
@@ -50,7 +55,7 @@ export function createFootstepAudio({onStrike, onError} = {}) {
           node.port.onmessage = ({data}) => {
             if (data.type === 'ready') resolve();
             if (data.type === 'strike' && data.generation === generation) {
-              outstanding--;
+              if (data.source === 'page') outstanding--;
               onStrike?.(data);
             }
           };
@@ -71,11 +76,21 @@ export function createFootstepAudio({onStrike, onError} = {}) {
 
   return {
     activate,
+    // The control port is FIFO: a preceding reset is consumed before the transferred
+    // endpoint is installed, even if the worker already posted its first new strike.
+    workerPort(workerGeneration) {
+      if (!node || opening || context.state !== 'running' || workerBound || last >= 0 ||
+          !Number.isSafeInteger(workerGeneration) || workerGeneration < 0) return undefined;
+      const {port1,port2} = new MessageChannel();
+      node.port.postMessage({type:'workerPort',generation,workerGeneration,port:port1},[port1]);
+      workerBound = true;
+      return port2;
+    },
     strike(id, speed = 1.4) {
       speed = Math.fround(speed);
-      if (!node || opening || context.state !== 'running' || outstanding >= 32 ||
+      if (!node || opening || context.state !== 'running' || workerBound || outstanding >= 32 ||
           !Number.isSafeInteger(id) || id <= last || !Number.isFinite(speed) || speed <= 0) return false;
-      node.port.postMessage({type:'strike',generation,id,speed});
+      node.port.postMessage({type:'strike',generation,id,speed,atUnixMs:performance.timeOrigin+performance.now()});
       last = id;
       outstanding++;
       return true;
@@ -84,6 +99,7 @@ export function createFootstepAudio({onStrike, onError} = {}) {
       generation++;
       last = -1;
       outstanding = 0;
+      workerBound = false;
       node?.port.postMessage({type:'reset',generation});
     },
     dispose() {
