@@ -32,7 +32,7 @@ use std::{
 
 use bevy::prelude::*;
 use osage_world_module_api::{
-    Discrete, EntityIds, IntentReceived, RegionSet, Replicated, Schema, TypeSpec, Volatile, WorldModule,
+    Discrete, EntityIds, IntentReceived, RegionSet, Replicated, Schema, Tick, TypeSpec, Volatile, WorldModule,
     osage_proto::types as core,
 };
 use prost::Message as _;
@@ -229,16 +229,22 @@ fn ids(mut commands: Commands, schema: Res<Schema>, mut entity_ids: ResMut<Entit
 fn stroll(
     time: Res<Time>,
     ids: Res<Ids>,
+    tick: Option<Res<Tick>>,
     mut intents: MessageReader<IntentReceived>,
-    mut walkers: Query<&mut Striding>,
+    mut walkers: Query<(&mut Striding, Option<&Replicated>)>,
 ) {
     for intent in intents.read() {
-        let Ok(mut striding) = walkers.get_mut(intent.entity) else { continue };
+        let Ok((mut striding, id)) = walkers.get_mut(intent.entity) else { continue };
         if intent.type_id == ids.walk_steps {
             if let Ok(packet) = proto::WalkSteps::decode(intent.value.as_slice())
                 && striding.steps.receive(packet, intent.sequence)
             {
                 striding.sequenced = true;
+                tracing::trace!(
+                    target: "osage_input_timing", stage = "queued", tick = tick.as_ref().map(|t| t.0),
+                    session = intent.session, actor = id.map(|id| id.0), last = intent.sequence,
+                    applied = striding.steps.applied, pending = striding.steps.pending_count()
+                );
             }
             continue;
         }
@@ -264,11 +270,12 @@ fn step(
     time: Res<Time>,
     grid: Res<Grid>,
     ids: Res<Ids>,
-    mut walkers: Query<(&mut Striding, &mut Transform, &mut Volatile)>,
+    mut walkers: Query<(&mut Striding, &mut Transform, &mut Volatile, Option<&Replicated>)>,
     mut fixed: Option<ResMut<WalkTick>>,
+    tick: Option<Res<Tick>>,
 ) {
     let dt = if fixed.is_some() { walk_steps::DT } else { time.delta_secs() };
-    for (mut striding, mut transform, mut volatile) in &mut walkers {
+    for (mut striding, mut transform, mut volatile, id) in &mut walkers {
         let from = transform.translation;
         if striding.sequenced {
             let steps = &mut striding.steps;
@@ -281,6 +288,11 @@ fn step(
             } else {
                 steps.advance(&grid.0, &mut transform.translation, &mut heading, dt);
             }
+            tracing::trace!(
+                target: "osage_input_timing", stage = "applied", tick = tick.as_ref().map(|t| t.0),
+                actor = id.map(|id| id.0), first = before.saturating_add(1), last = steps.applied,
+                pending = steps.pending_count()
+            );
             if steps.applied != before {
                 transform.rotation = Quat::from_rotation_y(heading);
                 volatile.set(ids.walk_pose, &walk_steps::pose(steps.applied, transform.translation));
