@@ -104,6 +104,17 @@ def managed(stack, log, *args, **kwargs):
     return proc
 
 
+def start_browser(stack, args, tmp, profile):
+    chrome = managed(stack, args.output / f"chrome-{profile}.log", args.browser,
+                     "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+                     "--disable-background-networking", "--no-first-run",
+                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                     "--window-size=640,480", f"--remote-debugging-port={DEBUG}",
+                     "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / profile}",
+                     "about:blank")
+    wait_http(DEBUGGER + "/json/version", chrome)
+
+
 def handshake_samples():
     values = []
     for _ in range(8):
@@ -193,14 +204,15 @@ def measure(args):
                   "git", "-C", args.source, "rev-parse", "HEAD", capture_output=True).stdout.strip(),
               "browser": run(args.browser, "--version", capture_output=True).stdout.strip(),
               "seed": 42, "runs": [], "complete": False}
-    report["server_binary_sha256"] = file_digest(args.bin_dir / "paris-server")
+    if not args.static_replay:
+        report["server_binary_sha256"] = file_digest(args.bin_dir / "paris-server")
     report["source_has_local_changes"] = bool(run(
         "git", "-C", args.source, "status", "--porcelain", capture_output=True).stdout)
     content_site = f"http://127.0.0.1:{ASSETS}" if args.split_content_origin else SITE
     report["scope"] = {
         "route": "cooked Grenelle ground route",
         "page_origin": SITE, "content_origin": content_site,
-        "region_interest": "spatial" if args.spatial_interest else "public",
+        "region_interest": None if args.static_replay else ("spatial" if args.spatial_interest else "public"),
         "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
         "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
         "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
@@ -227,6 +239,15 @@ def measure(args):
                                  "--port", str(ASSETS), "--content-dir", content_dir,
                                  "--allow-content-origin", SITE, "--state-file", tmp / "assets-state.json")
                 wait_http(f"{content_site}/manifests/{digest}.json", assets)
+            if args.static_replay:
+                start_browser(stack, args, tmp, "static")
+                check = args.source / "worlds/ville-paris/visit/route/check-static-replay.mjs"
+                result = run("node", check, DEBUGGER, SITE, f"{content_site}/manifests/{digest}.json",
+                             capture_output=True, timeout=150)
+                report["runs"].append(json.loads(result.stdout))
+                report["complete"] = True
+                return
+
             def start_region(manifest, log):
                 server = managed(stack, log, args.bin_dir / "paris-server",
                                  *(["--visit-spatial-interest"] if args.spatial_interest else []),
@@ -258,14 +279,7 @@ def measure(args):
             report["tcp_handshake_ms"] = {"samples": values, "median": statistics.median(values)}
             for transport in ("websocket", "webtransport"):
                 with ExitStack() as browser_stack:
-                    chrome = managed(browser_stack, args.output / f"chrome-{transport}.log", args.browser,
-                                     "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
-                                     "--disable-background-networking", "--no-first-run",
-                                     "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-                                     "--window-size=640,480", f"--remote-debugging-port={DEBUG}",
-                                     "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / transport}",
-                                     "about:blank")
-                    wait_http(DEBUGGER + "/json/version", chrome)
+                    start_browser(browser_stack, args, tmp, transport)
                     if args.replace_with:
                         replacement = args.replace_with if current == args.manifest else args.manifest
                         old_visual = json.loads(current.read_text())["files"]["visual"]["path"]
@@ -335,12 +349,14 @@ def measure(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("source", "manifest", "bin-dir", "output"):
+    for name in ("source", "manifest", "output"):
         parser.add_argument("--"+name, required=True, type=lambda path: Path(path).resolve())
+    parser.add_argument("--bin-dir", type=lambda p: Path(p).resolve(), help="Built executables for the live region")
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
     parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--static-replay", action="store_true", help="Walk a pinned manifest without starting a gateway or region")
     mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
     mode.add_argument("--replace-with", type=lambda p: Path(p).resolve(), metavar="MANIFEST",
                       help="Replace the live region while its visual is in flight, then rejoin")
@@ -348,6 +364,8 @@ if __name__ == "__main__":
     mode.add_argument("--observers", action="store_true", help="Compare each browser visit with native and MCP observers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not args.static_replay and not args.bin_dir:
+        parser.error("--bin-dir is required for live visits")
     if args.inside:
         measure(args)
     else:

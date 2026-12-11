@@ -9,6 +9,7 @@ import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protob
 import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt';
 import {v0} from '@osage/sdk';
 import {joinVisit, openContent} from './shared.js';
+import {openReplay} from './content.js';
 
 const descriptors = fromBinary(FileDescriptorSetSchema, await readFile(process.argv[2]));
 const registry = createFileRegistry(descriptors);
@@ -174,6 +175,9 @@ const resources = new Map([[base+'manifests/'+manifestDigest+'.json',manifest],[
 const browserFetch = globalThis.fetch;
 globalThis.fetch = async url => new Response(resources.get(String(url)));
 const content = await openContent(base, manifestDigest);
+const replayUrl = new URL('manifests/'+manifestDigest+'.json',base);
+assert.equal((await (await openReplay(replayUrl)).json('door')).id,id);
+assert.throws(()=>openReplay(new URL('objects/'+manifestDigest+'.json',base)), /manifeste invalide/);
 assert.equal((await content.json('door')).id, id);
 resources.set(base+'door.json',new Uint8Array(file.length));
 await assert.rejects(content.json('door'), /divergent/);

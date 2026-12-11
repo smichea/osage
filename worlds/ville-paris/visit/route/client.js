@@ -34,6 +34,7 @@ async function start() {
     sceneStatus=message;
     if (!graphicsLost) status.textContent=message;
   }
+  if (query.has('world') && query.has('manifest')) throw Error('Choisissez une visite partagée ou un manifeste de relecture.');
   if (query.has('world')) {
     const gateway = new URL(query.get('world'));
     if (!['ws:', 'wss:', 'https:'].includes(gateway.protocol) || gateway.username || gateway.password) {
@@ -83,6 +84,9 @@ async function start() {
     document.querySelector('#reload-visit').onclick = () => location.reload();
     const {base, digest} = await visitSession.descriptor;
     content = await openContent(base, digest, signal);
+  } else if (query.has('manifest')) {
+    const {openReplay} = await import('./content.js');
+    content = await openReplay(new URL(query.get('manifest'),location.href), signal);
   }
   const [path,mesh,door] = await Promise.all(content
     ? [content.json('route'),content.json('contact'),content.json('door')]
@@ -114,9 +118,9 @@ async function start() {
   if (doorSpec) {
     if (doorSpec.id !== 'grenelle-door') throw Error('Objet de porte incompatible.');
     doorLeaf = installDoor(scene, doorSpec);
-    doorLeaf.visible = Boolean(doorState);
+    doorLeaf.visible = !visitSession || Boolean(doorState);
     if (doorState?.open) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorSpec.angle_deg);
-    visitSession.ready();
+    visitSession?.ready();
   }
   const camera=new THREE.PerspectiveCamera(64,1,.1,900);
   camera.rotation.order='YXZ';

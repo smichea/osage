@@ -111,6 +111,15 @@ The page and the immutable files can use separate origins. For example, serve th
 
 Run `check-s5.py` with `--split-content-origin --observers` to exercise this layout in private loopback. Chromium fetched five immutable resources from the asset origin on the first visit over each transport, measuring 2,008,704 transfer bytes. Its warm visits recorded zero transfer bytes. The browser, native observer and delegated agent agreed on four consecutive door revisions across an outage per visit. The browser also checked that the asset host's demo state was unreadable from the visit page and that a different page origin could not read the manifest.
 
+For a static visit, open `/route.html?manifest=<encoded-manifest-URL>` with the URL of the published `manifests/<sha256>.json`. Relative URLs resolve against the page. The browser verifies the manifest and four scene objects, shows the door in its authored position, and accepts ordinary walking controls. For the region-backed visit, use `?world=…` as above.
+
+The `--static-replay` mode needs the source tree, manifest and output directory. With `--split-content-origin`, the captured browser traffic showed five immutable resources, zero gateway connections and zero requests to legacy route files. The 93.46 m walk maintained support for all 3,399 steps. Its input and contact trace hashes matched all four live S5 visits. A keyboard walk on the ordinary page also advanced on the road deck. Reproduce both hosting arrangements with the same manifest.
+
+```sh
+python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" \
+    --static-replay --split-content-origin --output "$out/static"
+```
+
 ## Join the shared ground route
 
 From the repository root, build the browser SDK with `npm run build -w @osage/sdk`. Start the content server after the build so it can serve the SDK modules alongside Three.js. With a cooked route under `bench/out/grenelle-route`, prepare a local pilot:
