@@ -87,6 +87,10 @@ python3 worlds/ville-paris/visit/route/check-walk-recovery.py "$before_s5" "$aft
 
 A default-clock compatibility run on integrated client `889dd63` used the same executable, public interest and same-origin content. WebSocket and WebTransport both confirmed the complete 48-step window before producing new input. The physical holds were 2.31 and 2.43 s. Ordinary pre-cut same-time p95 was 9.3 and 11.6 cm, and measured 7.0 and 9.3 cm after the new steps began. The local `drain-default/receipt.json` SHA-256 is `3fc31a76bece3719609c09f36d435339dc9a13629e8adefef900abff4e81c3a0`.
 
+### Sustained walking after the last outstanding input
+
+The two-second recovery interval can leave few moving samples after the queue empties. With `--prediction --sustained-recovery`, the browser keeps W held until it receives at least 60 distinct post-restart acknowledgements. In the fixed-clock S5 run at `389f409`, the observed physical holds were 2.74 s on WebSocket and 2.75 s on WebTransport including the link outage. During sustained movement after the hold, p95 capsule distance from the region at the same timestamp was **18.55 cm on WebSocket** (65 samples) and **13.93 cm on WebTransport** (63 samples). Both exceeded the 10 cm goal. The final stationary capsule converged on both transports. Use the same server executable and manifest as the earlier comparison.
+
 ### Input submission before the outage
 
 The colocated S5 captures record the local numbered physics step, the first SDK send containing it, the region timestamp on the corresponding authoritative pose and the time the browser receives that pose. The packet carries the interval from the current acknowledgement plus one through its last numbered input. Count each matching sequence once, before the outage, while W is held. The first send timestamp is taken at the SDK call. The interval to the region timestamp includes uplink, scheduling and queued simulation work.
