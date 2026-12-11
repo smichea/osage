@@ -16,7 +16,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-09 and 2026-11-10"
     title: osage design
-generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:22:36Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T03:53:39Z" }
 ---
 
 # Problem
@@ -87,3 +87,6 @@ Any server-authoritative game with a deterministic simulation can use it. The ru
 [^fiedler]: Networked Physics
 [^gambetta]: Client-Side Prediction and Server Reconciliation
 [^own]: osage design
+
+
+The Paris browser offers a measured opt-in policy for a confirmed standstill. It numbers the stop and each new heading. Once the stop is acknowledged and a Rapier support sweep shows grounded movement under 1 mm, the producer suspends identical neutral commands and keeps retransmitting the outstanding suffix. An authoritative correction rechecks support. Resumed movement takes the next contiguous number. The measured benefit concerns starting from rest on the fixed clock. [Start, stop and restart trial](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/prediction.md#numbering-input-at-a-confirmed-standstill)

@@ -86,3 +86,35 @@ python3 worlds/ville-paris/visit/route/check-walk-recovery.py "$before_s5" "$aft
 | Drain 2 | `3dcf62547a82f6bf43aa30cc13e6cab886dbf5d230d9019d63af4c883cf63dc7` |
 
 A default-clock compatibility run on integrated client `889dd63` used the same executable, public interest and same-origin content. WebSocket and WebTransport both confirmed the complete 48-step window before producing new input. The physical holds were 2.31 and 2.43 s. Ordinary pre-cut same-time p95 was 9.3 and 11.6 cm, and measured 7.0 and 9.3 cm after the new steps began. The local `drain-default/receipt.json` SHA-256 is `3fc31a76bece3719609c09f36d435339dc9a13629e8adefef900abff4e81c3a0`.
+
+## Numbering input at a confirmed standstill
+
+The shared route accepts the experimental query parameter `confirmed-idle=1`. A change to neutral input or a new heading starts a numbered command. The producer continues numbering until the authority acknowledges the first identical neutral and a real Rapier support sweep reports a grounded displacement below 1 mm. Further identical neutral samples consume no sequence numbers. The clock continues retransmitting any remaining numbered commands. A fresh direction, heading, run flag or corrected support wakes the controller. The shared route’s support mesh is static for a given manifest.
+
+A matched S5 trial used the same public manifest, spatial interest, split content origin and instrumented release server as the queue experiment. The headless browser walked for 1.8 s, released the key, turned the actor on the spot by 0.08 rad, then walked for 2.6 s before the usual two-second transport cut. Each duration pair below is initial movement / movement after the stop. Application age runs from the first SDK submission to the actual Paris application of the matching input. The steady queue median uses the moving inputs from 0.5 s into each bout.
+
+| Clock | Transport | Browser policy | Inputs ahead at start / restart | First application age (ms) | Steady queue wait p50 (ms) |
+|---|---|---|---:|---:|---:|
+| Fixed | WS | Continuous neutral | 1 / 3 | 62.8 / 87.6 | 67.1 / 100.8 |
+| Fixed | WS | Confirmed standstill | 0 / 0 | 65.0 / 55.0 | 100.5 / 33.6 |
+| Fixed | WT | Continuous neutral | 4 / 7 | 101.9 / 148.8 | 95.7 / 134.1 |
+| Fixed | WT | Confirmed standstill | 0 / 0 | 65.6 / 56.4 | 36.5 / 33.9 |
+| Ordinary | WS | Continuous neutral | 0 / 0 | 67.3 / 48.9 | 33.4 / 0.2 |
+| Ordinary | WS | Confirmed standstill | 0 / 0 | 77.5 / 62.4 | 0.1 / 0.1 |
+| Ordinary | WT | Continuous neutral | 0 / 0 | 74.5 / 54.1 | 0.1 / 0.1 |
+| Ordinary | WT | Confirmed standstill | 0 / 0 | 68.7 / 60.3 | 0.1 / 0.1 |
+
+In the last 500 ms before each start, the four control cells numbered 30–31 neutral inputs and submitted 24–30 packets. The four opt-in cells numbered and submitted zero. They still confirmed the actual stop in 86–182 ms and the stationary turn in 92–197 ms at the client. The independent SDK replica verified the actor’s yaw to 0.001 rad and measured zero authority displacement after the stop acknowledgement and before restart. All four opt-in final sequences reached authority, including those sent before the blackout. The SDK fixture also changes heading during an idle interval, retransmits a partially acknowledged suffix, corrects the stationary capsule to an unsupported height and checks continued vertical motion after an acknowledged horizontal stop.
+
+Repeating the opt-in policy on the final code yielded zero commands ahead on all eight starts. The four fixed first-input queue waits were 0.2–0.7 ms. Fixed WS application ages were 55.8 / 82.3 ms and WT 68.6 / 57.7 ms. Ordinary WS gave 65.8 / 49.1 ms and WT 68.2 / 49.2 ms. All stationary turn, stop and sequence checks passed again. The fixed queue returned to 33.5–68.6 ms median in these moving intervals. The policy remains opt-in. It empties the stationary queue and permits prompt restart, but does not establish the 10 cm prediction target under continuous movement or during recovery. The fixed WS repeat had no matching server sample in the probe's two-second post-restoration interval.
+
+Run the S5 prediction command above with `--walk-start-stop --spatial-interest --split-content-origin` and `RUST_LOG=info,osage_input_timing=trace`. Add `--confirmed-idle` for the opt-in policy and `--fixed-walk` for the two-substep authority. Process each receipt with `python3 worlds/ville-paris/visit/route/check-walk-idle.py OUTPUT`. The initial matched browser source was `4bd62b6` and the repeat was `51207a6`. Both used the pinned server SHA-256 `227a288247929598f1f0c7c605bf331f5f21e8af1a896cba8cabbd4b8558f39c`.
+
+| Receipt | SHA-256 |
+|---|---|
+| Fixed control | `394259bde85f03f47f642a4d3083e2c62f2d4f1637697c94acbbab4f3d9bd483` |
+| Fixed confirmed | `e40e380eda80822c02d70cff498a1e14bb5c196bab00da18ac382d945c79a7a4` |
+| Ordinary confirmed | `e3c7576153e12baa947636e15bfe8123450c56bd03a35af4a1c94273f1ce4fb6` |
+| Ordinary control | `2724b50e70a1c113e588b2cd29635c7341670d4b812d5769133a8a219fb32c62` |
+| Fixed confirmed repeat | `dcebde75f8f7bdaff93b6eff82fb5d8b1b104b18f80c22b7e489251e947da3d2` |
+| Ordinary confirmed repeat | `4b06f3b8927f69643e0f91f8969d36e134ef8814fe9ff1cd8fa3298477c81cf9` |
