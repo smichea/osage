@@ -9,6 +9,7 @@ export class WalkPrediction {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
+    this.draining = false;
     this.applied = pose.applied;
     this.lastPose = pose;
     this.offset = {x:0,y:0,z:0};
@@ -26,9 +27,12 @@ export class WalkPrediction {
   }
 
   step(input) {
-    if (this.pending.length >= 48) return;
+    if (this.draining) return;
     this.pending.push(input);
     this.move(input);
+    // At capacity, let the region consume the entire old window. A partial
+    // acknowledgement frees packet space but does not resume production.
+    if (this.pending.length === 48) this.draining = true;
   }
 
   send(session) {
@@ -43,6 +47,7 @@ export class WalkPrediction {
     const previous = this.position;
     this.applied = pose.applied;
     this.pending.splice(0, Number(count));
+    if (!this.pending.length) this.draining = false;
     this.walker.reset(pose);
     this.position = {...pose, support:previous.support, grounded:previous.grounded};
     for (const input of this.pending) this.move(input);
