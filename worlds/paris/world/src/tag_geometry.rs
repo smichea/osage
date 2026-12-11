@@ -142,12 +142,11 @@ pub struct TagHistory {
     expired_through: Option<u64>,
 }
 
-type Simulators = (With<Striding>, Without<WalkerProxy>);
-type WalkerPose<'w> = (&'w Replicated, Option<&'w Owner>, &'w Transform, Option<&'w Discrete>);
+type WalkerPose<'w> = (&'w Replicated, Option<&'w Owner>, &'w Transform, Option<&'w Discrete>, Has<WalkerProxy>);
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct GeometrySources<'w, 's> {
-    avatars: Query<'w, 's, WalkerPose<'static>, Simulators>,
+    avatars: Query<'w, 's, WalkerPose<'static>, With<Striding>>,
     blockers: Query<'w, 's, (&'static Transform, &'static TagBlocker, Option<&'static Owner>)>,
     ids: Option<Res<'w, EntityIds>>,
     schema: Option<Res<'w, Schema>>,
@@ -160,7 +159,10 @@ impl GeometrySources<'_, '_> {
         let mut avatars: Vec<_> = self
             .avatars
             .iter()
-            .filter_map(|(id, owner, pose, discrete)| {
+            .filter_map(|(id, owner, pose, discrete, proxy)| {
+                if regional && proxy {
+                    return None;
+                }
                 let principal = controller
                     .and_then(|c| discrete?.get::<Controller>(c))
                     .filter(|c| matches!(c.kind(), ControllerKind::Human | ControllerKind::Agent))

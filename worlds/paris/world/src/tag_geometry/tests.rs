@@ -95,6 +95,19 @@ fn moving_players_use_owned_historic_eyes_and_exact_time_window() {
 }
 
 #[test]
+fn a_solo_gateway_retains_the_owned_proxy_as_historical_shooter_and_target() {
+    let mut course = Course::new();
+    course.app.world_mut().entity_mut(course.actor).insert(WalkerProxy);
+    course.app.world_mut().entity_mut(course.target).insert(WalkerProxy);
+    course.tick(Duration::from_millis(20));
+    assert_eq!(course.resolve(2, 0.), Ok(TagFocus::Avatar(22)));
+    course.app.world_mut().entity_mut(course.actor).remove::<Owner>();
+    course.tick(Duration::from_millis(20));
+    assert_eq!(course.resolve(3, 0.), Err(TagError::Actor));
+    assert_eq!(course.resolve(2, 0.), Ok(TagFocus::Avatar(22)));
+}
+
+#[test]
 fn nearest_eligible_id_wins_and_the_claim_does_not_shift_the_selection() {
     let mut c = Course::new();
     // A decorative entity has no player controller.
