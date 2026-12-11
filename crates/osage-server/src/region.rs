@@ -48,7 +48,14 @@ const BRIDGE_TYPES: [u32; 4] = [schema::DEVICE, schema::MEASUREMENTS, schema::TR
 /// A region on its end of a link to the gateway (`osage-region-link`): it
 /// tells the gateway it is ready, then reads what the gateway sends once a
 /// tick and answers with messages addressed to sessions.
-pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModule, absolute: bool) -> App {
+pub fn app(
+    link: RegionEnd,
+    tick_hz: u32,
+    schema: Schema,
+    world: impl WorldModule,
+    absolute: bool,
+    ids: EntityIds,
+) -> App {
     let tick = Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
     let spatial = world.spatial_interest().map(Spatial::new);
     let schemas = schema.bundle();
@@ -68,7 +75,7 @@ pub fn app(link: RegionEnd, tick_hz: u32, schema: Schema, world: impl WorldModul
         .init_resource::<InterestAnchors>()
         .init_resource::<Devices>()
         .init_resource::<PendingCommands>()
-        .init_resource::<EntityIds>()
+        .insert_resource(ids)
         .init_resource::<Index>()
         .init_resource::<Tick>()
         .insert_resource(Keyframe(u64::from(tick_hz.max(1))))

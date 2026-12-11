@@ -11,6 +11,7 @@
 pub mod cli;
 mod deadline;
 pub mod demo;
+pub mod entity_ids;
 mod gateway;
 mod identity;
 mod outbox;
@@ -101,9 +102,19 @@ pub fn run(listener: TcpListener, config: Config) -> Result<()> {
 /// Serves `world` on `listener` until the process ends: the gateway on a
 /// thread of its own, the region on the calling thread, linked in the process.
 pub fn serve(listener: TcpListener, config: Config, world: impl world::WorldModule) -> Result<()> {
+    serve_with_entity_ids(listener, config, world, world::EntityIds::default())
+}
+
+/// Serve a world with a supplied entity allocator, such as one from [`entity_ids::allocator`].
+pub fn serve_with_entity_ids(
+    listener: TcpListener,
+    config: Config,
+    world: impl world::WorldModule,
+    ids: world::EntityIds,
+) -> Result<()> {
     let (gateway, region) = osage_region_link::in_process();
     spawn_gateway(listener, config.clone(), gateway)?;
-    run_region_with_clock(region, config.tick_hz, world, config.absolute_region_deadlines);
+    run_region_with_entity_ids(region, &config, world, ids);
     Ok(())
 }
 
@@ -127,7 +138,17 @@ pub fn spawn_gateway(
 /// A region alone, running `world` on the calling thread until the process
 /// ends, for the gateway at the other end of `link`.
 pub fn run_region(link: osage_region_link::RegionEnd, tick_hz: u32, world: impl world::WorldModule) {
-    run_region_with_clock(link, tick_hz, world, false);
+    run_region_with_clock(link, tick_hz, world, false, world::EntityIds::default());
+}
+
+/// Run a separately hosted region with a supplied entity allocator and configured clock.
+pub fn run_region_with_entity_ids(
+    link: link::RegionEnd,
+    config: &Config,
+    world: impl world::WorldModule,
+    ids: world::EntityIds,
+) {
+    run_region_with_clock(link, config.tick_hz, world, config.absolute_region_deadlines, ids);
 }
 
 fn run_region_with_clock(
@@ -135,9 +156,10 @@ fn run_region_with_clock(
     tick_hz: u32,
     world: impl world::WorldModule,
     absolute: bool,
+    ids: world::EntityIds,
 ) {
     let schema = schema::Schema::new(&world);
-    region::app(link, tick_hz, schema, world, absolute).run();
+    region::app(link, tick_hz, schema, world, absolute, ids).run();
 }
 
 fn random_secret() -> Vec<u8> {
