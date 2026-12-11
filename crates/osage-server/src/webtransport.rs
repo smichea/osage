@@ -93,7 +93,9 @@ async fn session(incoming: IncomingSession, gateway: &Gateway) -> Result<()> {
     let (to_session, incoming) = mpsc::channel(INBOX);
     let (out, outbox) = gateway.outbox();
     let reader = tokio::spawn(read(connection.clone(), recv, to_session));
-    let writer = tokio::spawn(write(connection.clone(), send, outbox));
+    let trace =
+        gateway.traced_component.filter(|_| tracing::enabled!(target: "osage_stream_write", tracing::Level::TRACE));
+    let writer = tokio::spawn(write(connection.clone(), send, outbox, trace));
     let result = gateway.run("webtransport", incoming, out, reader, writer).await;
     connection.close(VarInt::from_u32(0), b"");
     result
@@ -134,8 +136,16 @@ async fn read(connection: Connection, mut stream: RecvStream, to_session: Sender
 }
 
 /// Carries the session's messages until every sender is gone.
-async fn write(connection: Connection, mut stream: SendStream, mut outbox: crate::outbox::Outgoing) {
+async fn write(
+    connection: Connection,
+    mut stream: SendStream,
+    mut outbox: crate::outbox::Outgoing,
+    trace: Option<u32>,
+) {
+    let mut offset = 0u64;
+    let mut session = 0u64;
     while let Some(delivery) = outbox.recv().await {
+        let dequeue = trace.map(|_| crate::now_us());
         let automatic = matches!(delivery, Delivery::Automatic(_));
         let mut message = ServerMessage::from(delivery);
         if automatic
@@ -158,7 +168,33 @@ async fn write(connection: Connection, mut stream: SendStream, mut outbox: crate
             }
             message = ServerMessage { message: Some(server_message::Message::State(rest)) };
         }
-        if stream.write_all(&frame(&message)).await.is_err() {
+        let bytes = frame(&message);
+        // On a remotely opened bidirectional WebTransport stream, the session header
+        // is in the opposite direction. Welcome starts the server's byte range at zero.
+        let welcome = matches!(message.message, Some(server_message::Message::Welcome(_)));
+        let score = trace.and_then(|id| crate::gateway::publication(&message, id));
+        let before = dequeue.filter(|_| welcome || score.is_some()).map(|_| crate::now_us());
+        let result = stream.write_all(&bytes).await;
+        if let (Some(dequeued_us), Some(before_us)) = (dequeue, before) {
+            let after_us = crate::now_us();
+            let (entity, kind, digest) = match score {
+                Some((entity, kind, value)) => (entity, kind, crate::gateway::component_digest(value)),
+                None => {
+                    if let Some(server_message::Message::Welcome(w)) = &message.message {
+                        session = w.session_id;
+                    }
+                    (0, "welcome", String::new())
+                }
+            };
+            tracing::trace!(target: "osage_stream_write", session, stream = stream.id().into_u64(),
+                peer = %connection.remote_address(), entity, kind, %digest, start = offset,
+                end = offset + bytes.len() as u64, frame_digest = %crate::gateway::component_digest(&bytes),
+                dequeued_us, before_us, after_us, accepted = result.is_ok());
+        }
+        if trace.is_some() {
+            offset += bytes.len() as u64;
+        }
+        if result.is_err() {
             return;
         }
     }

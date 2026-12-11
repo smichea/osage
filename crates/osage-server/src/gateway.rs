@@ -60,7 +60,7 @@ pub(crate) struct Gateway {
     /// What the region said of its world when it was ready.
     scoped: bool,
     schemas: SchemaBundle,
-    traced_component: Option<u32>,
+    pub(crate) traced_component: Option<u32>,
     synchronous_trace: bool,
     tick_hz: u32,
     next_session: AtomicU64,
@@ -171,7 +171,7 @@ async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGatew
 }
 
 /// A public component has the same bytes for every recipient. Hash it once before taking the route lock.
-fn publication(message: &ServerMessage, id: u32) -> Option<(u64, &'static str, &[u8])> {
+pub(crate) fn publication(message: &ServerMessage, id: u32) -> Option<(u64, &'static str, &[u8])> {
     let (entity, kind, component) = match message.message.as_ref()? {
         server_message::Message::EntityEnter(e) => (e.entity, "enter", e.components.iter().find(|c| c.r#type == id)?),
         server_message::Message::ComponentChanged(c) if !c.removed => {
