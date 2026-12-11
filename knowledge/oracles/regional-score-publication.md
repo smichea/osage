@@ -1,0 +1,24 @@
+---
+type: Attested Computation
+title: Regional score publication
+description: Measures when the two sporting gateways enqueue a committed score and when each public SDK connection reads it.
+status: draft
+tags: [oracle, replication, transport, gateway]
+runtime: shell
+parameters:
+  - { name: cell, type: string, required: true }
+executor:
+  resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-tag-publication.py
+  receipt: [trace_sha256, transport, summary, rows, rejected_enqueues]
+attester:
+  resource: https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-tag-wire.py
+generated: { by: "codex/gpt-6", at: "2026-12-11T10:41:00Z" }
+---
+
+# Computation
+
+Run the regional tag wire probe with a Grenelle manifest, server, development credential issuer and output directory. Pass `--regional --bridge-100m --score-commit-trace --quic-trace --score-background-players 4 --score-rounds 96` to collect 48 ordinary points and one lost-reply control per transport. The report includes the first successful publication on each gateway, and the publication and first typed score read on each measured session. Inspect the underlying rows in `score-publication.json`. Rebuild the report from a transport directory using `python3 worlds/ville-paris/check-tag-publication.py CELL`.
+
+Both gateways select the reliable `paris.tag_player/1` type from their negotiated schema. The router fingerprints the component from `EntityEnter` or `ComponentChanged`, timestamps both sides of the public FIFO send and records whether it succeeded. The analysis joins the original region, actor, sequence and durable revision to the receiving session, entity and component digest. The disclosed interval after enqueue includes gateway buffering, transport, browser scheduling and application to the SDK world. A reconnected session can first observe the score through a later snapshot.
+
+The reciprocal clocks share one Linux host. The oracle expands the browser's millisecond bounds and retains all readers that could have finished last. Ordinary revisions and the recovered point have separate rows. TCP's quiet predicate covers the namespace from submission through all three reads. QUIC checks each original connection from commit to its own read. Missing or causally impossible joins fail the audit, and rejected FIFO sends remain visible.

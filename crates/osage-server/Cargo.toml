@@ -22,6 +22,7 @@ crossbeam-channel.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 same-file.workspace = true
+sha2.workspace = true
 prost.workspace = true
 prost-types.workspace = true
 tokio.workspace = true

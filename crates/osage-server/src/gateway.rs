@@ -28,6 +28,7 @@ use osage_proto::{
     },
 };
 use osage_region_link::{Delivery, GatewayEnd, Member, Router, ToGateway, ToRegion};
+use sha2::{Digest, Sha256};
 use tokio::{
     net::TcpListener,
     sync::mpsc::{Receiver, UnboundedReceiver},
@@ -59,6 +60,7 @@ pub(crate) struct Gateway {
     /// What the region said of its world when it was ready.
     scoped: bool,
     schemas: SchemaBundle,
+    traced_component: Option<u32>,
     tick_hz: u32,
     next_session: AtomicU64,
     next_delegation: AtomicU64,
@@ -78,6 +80,21 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
         Some(_) => return Err(anyhow!("the region spoke before it was ready")),
         None => return Err(anyhow!("the region stopped before it was ready")),
     };
+    // This diagnostic measures acceptance by a public FIFO. Scoped queues have their own coalescing/overload rules.
+    let traced_component = std::env::var("OSAGE_TRACE_PUBLIC_COMPONENT")
+        .ok()
+        .map(|name| {
+            if scoped {
+                return Err(anyhow!("public component tracing requires public replication"));
+            }
+            schemas
+                .types
+                .iter()
+                .find(|ty| ty.name == name && !ty.volatile)
+                .map(|ty| ty.id)
+                .ok_or_else(|| anyhow!("unknown reliable component for publication trace: {name}"))
+        })
+        .transpose()?;
     let listener = TcpListener::from_std(listener)?;
     let endpoint = match &config.webtransport {
         Some(webtransport) => Some(webtransport::bind(webtransport).await?),
@@ -89,6 +106,7 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
         region: to_region,
         router: Mutex::default(),
         scoped,
+        traced_component,
         schemas,
         tick_hz,
         next_session: AtomicU64::new(1),
@@ -111,6 +129,19 @@ async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGatew
     while let Some(message) = from_region.recv().await {
         gateway.router.lock().expect("router").deliver(message);
     }
+}
+
+/// Fingerprint the exact discrete bytes offered to one session, outside the timed enqueue.
+fn publication(delivery: &Delivery, id: u32) -> Option<(u64, &'static str, String)> {
+    let Delivery::Automatic(message) = delivery else { return None };
+    let (entity, kind, component) = match message.message.as_ref()? {
+        server_message::Message::EntityEnter(e) => (e.entity, "enter", e.components.iter().find(|c| c.r#type == id)?),
+        server_message::Message::ComponentChanged(c) if !c.removed => {
+            (c.entity, "change", c.component.as_ref().filter(|c| c.r#type == id)?)
+        }
+        _ => return None,
+    };
+    Some((entity, kind, Sha256::digest(&component.value).iter().map(|b| format!("{b:02x}")).collect()))
 }
 
 impl Gateway {
@@ -174,8 +205,16 @@ impl Gateway {
         };
         // The route first: the region may answer as soon as it hears of the session.
         let route = out.clone();
+        let traced = self.traced_component;
         self.router.lock().expect("router").open_with_sink(session, snapshot_tick_floor, move |message| {
-            let _ = route.send(message);
+            if let Some((entity, kind, digest)) = traced.and_then(|id| publication(&message, id)) {
+                let before_us = now_us();
+                let accepted = route.send(message).is_ok();
+                let after_us = now_us();
+                tracing::trace!(target: "osage_publication", session, entity, kind, %digest, before_us, after_us, accepted);
+            } else {
+                let _ = route.send(message);
+            }
         });
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");

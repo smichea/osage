@@ -159,6 +159,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 ## Oracles
 
+* [Regional score publication](oracles/regional-score-publication.md) - Pairs durable score revisions, gateway enqueue times and observations on individual public SDK connections.
+
 * [The render bench](oracles/render-bench.md) - Proves that a fidelity tier holds its frame-time budget on a machine, and records what was drawn.
 * [Pedestrian impact](oracles/pedestrian-impact.md) - Measures contact time, penetration and rebound on a moving or stationary bonnet.
 * [Physics golden file](oracles/physics-golden.md) - Proves that the kart physics gives the same bits natively and in WebAssembly, which exact prediction relies on.

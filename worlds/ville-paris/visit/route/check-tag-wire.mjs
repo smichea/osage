@@ -11,6 +11,7 @@ import {walkToWaypoint} from './tag-wire-walk.mjs';
 const [debug, site, gateway, transport, routeFile, journalFile] = process.argv.slice(2);
 const route = JSON.parse(await readFile(routeFile, 'utf8'));
 const tab = await openTab(debug);
+const attempts = Number(process.env.OSAGE_TAG_ROUNDS ?? 24);
 const tracingQuic = process.env.OSAGE_TAG_QUIC_TRACE === '1';
 const credentials = JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
 const nft = (...args) => execFileSync('nft', args, {encoding: 'utf8'});
@@ -172,10 +173,15 @@ async function openClients(gateway, transport, credentials, playground, peerGate
           if (event.kind !== 'entered' && !(event.kind === 'changed' && event.typeName === 'paris.tag_player/1')) continue;
           const score = peer.player(event.entity);
           if (!score) continue;
+          const afterReadMs = Date.now();
+          const component = m.case === 'entityEnter'
+            ? m.value.components.find(c => c.type === world.typeId('paris.tag_player/1'))
+            : m.value.component;
           for (const [key,value] of [['action',score.lastActionRevision],['target',score.lastTagRevision]]) {
             const receipt = [event.entity,key,value].join('/');
             if (!peer.scoreArrivals.has(receipt)) peer.scoreArrivals.set(receipt, {
-              startOfCallbackMs: performance.timeOrigin + at, beforeApplyMs, afterReadMs:Date.now()
+              startOfCallbackMs: performance.timeOrigin + at, beforeApplyMs, afterReadMs,
+              session:row.sessionId,entity:String(event.entity),scoreBytes:Array.from(component.value)
             });
           }
         }
@@ -553,7 +559,7 @@ try {
   if (moving) await tab.evaluate('tag.beginMotion()');
   const rounds = [], expiredDuringPlay = [];
   const windowStart = actorPort && socketWindow(actorPort, wsPort);
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < attempts; i++) {
     const mode = i % 6 === 5 ? 'miss' : 'aim', desired = mode === 'miss' ? 0 : i % 2 === 0 ? 1 : 2;
     const before = actorPort && await tcpRetransmits();
     const round = await tab.evaluate('tag.play(' + [
@@ -563,7 +569,7 @@ try {
       round.namespaceTcpRetransmits = await tcpRetransmits() - before;
       round.socketSrttMs = socketInfo(actorPort, wsPort).srttMs;
     }
-    if ((tracingQuic || route.playground || route.peerGateway) && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < 4) {
+    if ((tracingQuic || route.playground || route.peerGateway) && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < Math.ceil(attempts / 6)) {
       expiredDuringPlay.push(round);
       i--;
       await sleep(125);
