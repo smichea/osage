@@ -19,6 +19,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use crate::{
     Options,
     light::{LightServer, WalkerId},
+    remote_motion::RemoteMotion,
     walker::Me,
 };
 
@@ -57,6 +58,7 @@ struct Replica {
     me: String,
     sequence: u64,
     since: f32,
+    remote: RemoteMotion,
     /// The other walkers' people, by entity.
     people: HashMap<u64, Entity>,
 }
@@ -120,7 +122,47 @@ fn to_bevy(t: Option<components::Transform>) -> Transform {
     }
 }
 
+/// Keep accepted transforms as they arrive, including multiple packets in one render frame.
+fn buffer_remote(
+    world: &World,
+    identity: &str,
+    remote: &mut RemoteMotion,
+    event: &WorldEvent,
+    message: &ServerMessage,
+    state: Option<(u64, f64)>,
+) {
+    use osage_sdk::v0::server_message::Message;
+    let id = match event {
+        WorldEvent::Entered(id) => *id,
+        WorldEvent::Changed { entity, type_name } if type_name == types::TRANSFORM => *entity,
+        _ => return,
+    };
+    if world.get::<proto::Walker>(id, paris::WALKER).is_none()
+        || world.get::<components::Controller>(id, types::CONTROLLER).is_some_and(|c| c.per_world_id == identity)
+    {
+        remote.leave(id);
+        return;
+    }
+    let Some(pose) = world.get(id, types::TRANSFORM) else {
+        remote.leave(id);
+        return;
+    };
+    let pose = to_bevy(Some(pose));
+    if let Some((tick, stamp)) = state {
+        remote.push(id, tick, stamp, pose);
+    } else {
+        let floor = match &message.message {
+            Some(Message::EntityEnter(e)) => e.snapshot_tick,
+            _ => None,
+        };
+        remote.enter(id, floor, pose);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn replicate(
+    mut commands: Commands,
+    clock: Res<Time<Real>>,
     link: Option<Res<Link>>,
     mut replica: ResMut<Replica>,
     mut light: ResMut<LightServer>,
@@ -130,6 +172,7 @@ fn replicate(
     mut trace: Option<ResMut<crate::walk_trace::WalkTrace>>,
 ) {
     let Some(link) = link else { return };
+    let replica = &mut *replica;
     for net in link.inbox.try_iter() {
         match net {
             Net::Welcome(welcome, transport) => {
@@ -139,18 +182,41 @@ fn replicate(
                 walker.0 = None;
                 me.prediction = None;
                 replica.me = welcome.identity.clone().unwrap_or_default().per_world_id;
+                for (_, actor) in replica.people.drain() {
+                    commands.entity(actor).despawn();
+                }
+                replica.remote = RemoteMotion::new(welcome.world.as_ref().map_or(30, |w| w.tick_rate_hz));
                 replica.world = Some(World::new(&welcome));
                 info!("paris: in the world as {}", replica.me);
             }
             Net::Closed(reason) => {
                 warn!("paris: disconnected: {reason}");
+                for (_, actor) in replica.people.drain() {
+                    commands.entity(actor).despawn();
+                }
+                replica.remote = RemoteMotion::default();
                 replica.world = None;
                 walker.0 = None;
                 me.prediction = None;
             }
             Net::Message(message) => {
                 let Some(world) = replica.world.as_mut() else { continue };
+                use osage_sdk::v0::server_message::Message;
+                let state = match &message.message {
+                    Some(Message::State(s)) => {
+                        Some((s.tick, replica.remote.observe(s.tick, s.server_time_us, clock.elapsed_secs_f64())))
+                    }
+                    _ => None,
+                };
                 for event in world.apply(&message) {
+                    if let WorldEvent::Left(id) = &event {
+                        replica.remote.leave(*id);
+                        if let Some(actor) = replica.people.remove(id) {
+                            commands.entity(actor).despawn();
+                        }
+                    } else {
+                        buffer_remote(world, &replica.me, &mut replica.remote, &event, &message, state);
+                    }
                     if let WorldEvent::Left(entity) = event
                         && walker.0 == Some(entity)
                     {
@@ -242,7 +308,7 @@ fn stroll(time: Res<Time>, link: Option<Res<Link>>, me: Res<Me>, mut replica: Re
     let _ = link.outbox.send(intent(replica.sequence, mine, type_id, &value));
 }
 
-/// Move the replica towards its latest target, then match the feet to the horizontal
+/// Apply the sampled presentation pose and match the feet to the horizontal
 /// distance it actually travelled during this frame. Turning and height corrections
 /// alone leave a walker idle.
 fn advance_walker(
@@ -253,7 +319,7 @@ fn advance_walker(
 ) -> (osage_humans::Move, f32, osage_humans::StrideHeading) {
     use osage_humans::Move;
     let previous = place.translation;
-    place.translation = previous.lerp(target.translation, (dt * 10.0).min(1.0));
+    place.translation = target.translation;
     place.rotation = target.rotation * Quat::from_rotation_y(std::f32::consts::PI);
     let velocity = (place.translation - previous).xz() / dt;
     let speed = velocity.length();
@@ -282,7 +348,7 @@ fn others(
         Has<osage_humans::PlannedHumanSteps>,
     )>,
     cameras: Query<(&Camera, &Projection, &Transform), WalkerCamera>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
 ) {
     let Some(world) = replica.world.as_ref() else { return };
     let mine = world.controlled_by(&replica.me);
@@ -290,7 +356,12 @@ fn others(
         .entities()
         .filter(|&e| Some(e) != mine)
         .filter_map(|e| {
-            world.get::<proto::Walker>(e, paris::WALKER).map(|w| (e, to_bevy(world.get(e, types::TRANSFORM)), w.look))
+            let walker = world.get::<proto::Walker>(e, paris::WALKER)?;
+            let pose = replica
+                .remote
+                .at(e, time.elapsed_secs_f64())
+                .or_else(|| world.get(e, types::TRANSFORM).map(|t| to_bevy(Some(t))))?;
+            Some((e, pose, walker.look))
         })
         .collect();
     let present: std::collections::HashSet<u64> = walkers.iter().map(|w| w.0).collect();
@@ -372,10 +443,15 @@ mod tests {
                 for (speed, expected) in [(1.4, Move::WALK), (-1.4, Move::WALK), (4., Move::JOG), (-4., Move::JOG)] {
                     let dt = 1.0 / hz as f32;
                     let mut place = Transform::IDENTITY;
+                    let mut track = RemoteMotion::new(packet_hz);
                     for frame in 1..=3 * hz {
                         let packet = frame * packet_hz / hz;
                         let target = Transform::from_xyz(0., 0., speed * packet as f32 / packet_hz as f32)
                             .with_rotation(Quat::from_rotation_y(std::f32::consts::PI));
+                        let stamp = packet as f64 / f64::from(packet_hz);
+                        track.observe(packet.into(), (stamp * 1e6).round() as u64, f64::from(frame) / f64::from(hz));
+                        track.push(17, packet.into(), stamp, target);
+                        let target = track.at(17, f64::from(frame) / f64::from(hz)).unwrap();
                         let before = place.translation;
                         let (act, pace, _) = advance_walker(&mut place, target, dt, 1.);
                         if frame > hz {
@@ -418,3 +494,6 @@ mod tests {
         assert_ne!(place.rotation, Quat::IDENTITY);
     }
 }
+
+#[cfg(test)]
+mod remote_replay;
