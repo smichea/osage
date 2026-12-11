@@ -13,9 +13,9 @@ async function watchTarget() {
   document.querySelector('#walk').addEventListener('keydown',event=>{
     if(event.code==='KeyS' && !event.repeat)observer.keys.push({code:event.code,trusted:event.isTrusted});
   },true);
-  const deliver=Session.prototype.deliver;
+  const subscribe=Session.prototype.onMessage;
   let world,pose,player;
-  Session.prototype.deliver=function(msg) {
+  Session.prototype.onMessage=function(listener) {
     if(!observer.session){
       observer.session=this;
       this.closed().then(()=>{observer.closed=true;});
@@ -25,24 +25,26 @@ async function watchTarget() {
       world=new World(this.welcome);
     }
     if(this!==observer.session)observer.replaced=true;
-    world.apply(msg);
-    const id=world.controlledBy(this.welcome.identity.perWorldId);
-    if(id){
-      parent.court.target=String(id);
-      const p=world.get(id,'paris.walk_pose/1',pose);
-      const s=world.get(id,'paris.tag_player/1',player);
-      if(p && p.applied){
-        const row={actor:String(id),applied:Number(p.applied),feet:[p.x,p.y,p.z]};
-        const line=observer.line;
-        if(line){
-          row.signed=(p.x-line.point[0])*line.normal[0]+(p.z-line.point[1])*line.normal[1];
-          if(!observer.crossing && observer.pose?.signed<0 && row.signed>=0)observer.crossing=[observer.pose,row];
+    return subscribe.call(this,msg=>{
+      world.apply(msg);
+      const id=world.controlledBy(this.welcome.identity.perWorldId);
+      if(id){
+        parent.court.target=String(id);
+        const p=world.get(id,'paris.walk_pose/1',pose);
+        const s=world.get(id,'paris.tag_player/1',player);
+        if(p && p.applied){
+          const row={actor:String(id),applied:Number(p.applied),feet:[p.x,p.y,p.z]};
+          const line=observer.line;
+          if(line){
+            row.signed=(p.x-line.point[0])*line.normal[0]+(p.z-line.point[1])*line.normal[1];
+            if(!observer.crossing && observer.pose?.signed<0 && row.signed>=0)observer.crossing=[observer.pose,row];
+          }
+          observer.pose=row;
         }
-        observer.pose=row;
+        if(s)observer.score=[Number(s.timesTagged),Number(s.lastTagRevision)];
       }
-      if(s)observer.score=[Number(s.timesTagged),Number(s.lastTagRevision)];
-    }
-    return deliver.apply(this,arguments);
+      return listener(msg);
+    });
   };
 }
 
