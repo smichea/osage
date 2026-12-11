@@ -146,7 +146,8 @@ async function start() {
   }
   if (visitSession && content?.has('bollard')) {
     const {installBollard} = await import('./bollard-view.js');
-    const apply = await installBollard(content,walker,scene,signal,thread);
+    const {loadBollardKernel} = await import('./bollard-motion.js');
+    const apply = await installBollard(content,walker,scene,signal,thread,await loadBollardKernel(signal));
     const panel = document.querySelector('#bollard'), detach = document.querySelector('#detach-bollard');
     const label = document.querySelector('#bollard-status');
     detach.onclick = () => visitSession.detachBollard();

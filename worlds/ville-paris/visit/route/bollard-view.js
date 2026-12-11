@@ -3,7 +3,7 @@
 import {bollardPlacement} from './bollard-pose.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
-export async function installBollard(content, walker, scene, signal, thread) {
+export async function installBollard(content, walker, scene, signal, thread, module) {
   const [spec, bytes] = await Promise.all([content.json('bollard'), content.file('bollardModel')]);
   const finite = (v, size) => Array.isArray(v) && v.length === size && v.every(Number.isFinite);
   if (spec.version !== 1 || spec.id !== 'grenelle-bollard' || spec.model_sha256 !== content.sha256('bollardModel') ||
@@ -27,7 +27,13 @@ export async function installBollard(content, walker, scene, signal, thread) {
   for (let i = 0; i < positions.count; i++) {
     vertices.set([positions.getX(i), positions.getY(i), positions.getZ(i)], i*3);
   }
-  const shape = {spec, vertices, indices:Uint32Array.from(mesh.geometry.index.array)};
+  const shape = {spec, vertices, indices:Uint32Array.from(mesh.geometry.index.array),module};
+  if (module) {
+    const [grid,bytes] = await Promise.all([content.json('walkHeader'),content.file('walkHeights')]);
+    signal.throwIfAborted();
+    const {cell,columns,rows,origin}=grid;
+    shape.floor = {cell,columns,rows,origin,heights:new Float32Array(bytes)};
+  }
   thread?.bollardGeometry(shape);
   const update = bollardPlacement(walker,shape,(position,rotation,revision)=>{
     root.visible = Boolean(position);

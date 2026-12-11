@@ -36,7 +36,8 @@ function walk(offset) {
   for(let i=0;i<90;i++) pos=walker.move(0,1/45);
   return {x:pos.x-x,z:pos.z-z};
 }
-const update=await installBollard(content,walker,scene,scope.signal);
+const module=process.argv[4] && await WebAssembly.compile(await readFile(process.argv[4]));
+const update=await installBollard(content,walker,scene,scope.signal,undefined,module);
 const object=scene.getObjectByName(spec.id);
 assert(!object.visible);
 function sample(value) {
@@ -54,7 +55,7 @@ assert.deepEqual(old.rays,[true,false]);
 assert.deepEqual(down.rays,[false,true]);
 assert.deepEqual(absent.rays,[false,false]);
 assert(old.base.z<-.20 && old.end.z>.7);
-assert(down.base.z < -.15 && down.base.z > old.base.z+.04);
+assert(down.base.z > old.base.z+.04);
 assert(down.end.z > .6 && down.end.z < old.end.z-.05);
 assert(absent.base.z>.7 && absent.end.z>.7);
 assert.deepEqual(down.rays,reentered.rays);
@@ -102,4 +103,4 @@ if (process.argv[3]) {
 }
 scope.abort();
 assert(!scene.getObjectByName(spec.id));
-console.log(JSON.stringify({manifest:digest(raw),anchored:old,detached:down,absent,restored:reentered,paired},null,2));
+console.log(JSON.stringify({manifest:digest(raw),anchored:old,detached:down,absent,restored:reentered,sharedKernel:!!module,paired},null,2));

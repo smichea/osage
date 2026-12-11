@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import RAPIER from '@dimforge/rapier3d-compat';
 
+import {createBollardMotion} from './bollard-motion.js';
 import {stepTime} from './prediction.js';
 export {stepTime};
 export const speed = 1.65;
@@ -38,7 +39,28 @@ export async function createWalker(path, mesh) {
     return normal;
   }
 
+  function supportAt(position) {
+    const ray = new RAPIER.Ray(position,{x:0,y:-1,z:0});
+    return world.castRay(ray,foot+.09,true,undefined,undefined,capsule,body);
+  }
+  let motion, feet;
   function move(dx, dz) {
+    const shared = feet && motion?.step(feet,dx,dz);
+    if (shared) {
+      // The two dedicated colliders are the bridge road and post. Preserve collisions with
+      // any other visit object that overlaps this capsule's swept volume.
+      const margin = Math.hypot(shared.x-feet.x,shared.z-feet.z);
+      const mid = {x:(feet.x+shared.x)/2,y:(feet.y+shared.y)/2+foot,z:(feet.z+shared.z)/2};
+      const shell = new RAPIER.Capsule(halfSegment+Math.abs(shared.y-feet.y)/2,radius+margin/2+.008);
+      const other = world.intersectionWithShape(mid,{x:0,y:0,z:0,w:1},shell,undefined,undefined,capsule,body,
+        c=>owners.get(c.handle)!=='collider/road' && owners.get(c.handle)!=='grenelle-bollard');
+      if (!other) {
+        reset(shared);
+        const hit = supportAt(body.translation());
+        return {...feet,grounded:Boolean(hit),support:hit ? owners.get(hit.collider.handle) : null,
+                clearance:hit ? hit.toi-foot : null};
+      }
+    }
     downward = Math.max(downward - 9.81 * stepTime, -30);
     control.computeColliderMovement(capsule, {x:dx, y:downward*stepTime, z:dz});
     let m = control.computedMovement();
@@ -59,14 +81,15 @@ export async function createWalker(path, mesh) {
     if (grounded) downward = -.6;
     const position = body.translation();
     // Identify the supporting mesh from the foot axis after the capsule's actual sweep.
-    const ray = new RAPIER.Ray(position, {x:0,y:-1,z:0});
-    const hit = world.castRay(ray, foot+.09, true, undefined, undefined, capsule, body);
-    return {x:position.x, y:position.y-foot, z:position.z, grounded,
+    const hit = supportAt(position);
+    feet = {x:position.x, y:position.y-foot, z:position.z};
+    return {...feet, grounded,
             support:hit ? owners.get(hit.collider.handle) : null,
             clearance:hit ? hit.toi-foot : null};
   }
   for (let i=0; i<12; i++) move(0,0);
-  function reset(feet) {
+  function reset(nextFeet) {
+    feet = {x:nextFeet.x,y:nextFeet.y,z:nextFeet.z};
     const centre = {x:feet.x, y:feet.y+foot, z:feet.z};
     body.setTranslation(centre, true);
     body.setNextKinematicTranslation(centre);
@@ -96,7 +119,13 @@ export async function createWalker(path, mesh) {
       },
     };
   }
-  return {move, reset, movableMesh, get position(){return body.translation()}, foot, version:RAPIER.version()};
+  function installBollardMotion(shape) {
+    const road=mesh.shapes.find(c=>c.name==='collider/road');
+    if (!road) throw Error('Chaussée de la borne absente.');
+    motion=createBollardMotion(shape,road,radius);
+    return motion;
+  }
+  return {move, reset, movableMesh, installBollardMotion, get position(){return body.translation()}, foot, version:RAPIER.version()};
 }
 
 export function pointOnRoute(path, metres) {
