@@ -79,6 +79,23 @@ impl RegionalTag {
     }
 }
 
+/// A scoring hit advances the shooter's action revision and the target's hit revision.
+pub(super) const SCORE_PAIR: osage_server::IndependentPairing = osage_server::IndependentPairing {
+    component: "paris.tag_player/1",
+    identify: |bytes| {
+        use osage_server::PublicationPart;
+        use prost::Message as _;
+        let score = osage_world_paris::proto::TagPlayer::decode(bytes).ok()?;
+        let action = score.last_action_revision;
+        let hit = score.last_tag_revision;
+        match action.cmp(&hit) {
+            std::cmp::Ordering::Greater => Some(PublicationPart::First { epoch: score.epoch, revision: action }),
+            std::cmp::Ordering::Less => Some(PublicationPart::Second { epoch: score.epoch, revision: hit }),
+            std::cmp::Ordering::Equal => None,
+        }
+    },
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;

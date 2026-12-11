@@ -92,3 +92,14 @@ class MissingPrefix(unittest.TestCase):
         self.assertEqual(score,dict(epoch=1,times_tagged=3,last_tag_revision=25,last_action_revision=140))
         with self.assertRaisesRegex(ValueError,'incomplete score revision'):
             channel['player'](bytes([32,128]))
+
+    def test_two_frames_in_one_write_need_consecutive_ranges_and_the_same_call_interval(self):
+        groups=runpy.run_path(str(Path(__file__).with_name('check-score-pair-writes.py')))['group_bounds']
+        common=dict(call_start=11,call_end=47,before_us=300,after_us=310,gather_start_us=195,gather_end_us=290,
+                    lookup='waited',accepted='true')
+        a=dict(common,start=11,end=31)
+        b=dict(common,start=31,end=47)
+        self.assertEqual(groups([b,a]),[a,b])
+        for invalid in (dict(b,start=32),dict(b,before_us=301),dict(b,end=46)):
+            with self.assertRaises(ValueError):
+                groups([a,invalid])

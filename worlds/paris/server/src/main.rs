@@ -90,6 +90,7 @@ fn main() -> anyhow::Result<()> {
     let mut ledger_path = None;
     let mut tag_history = None;
     let mut tag_region = None;
+    let mut pair_tag_changes = false;
     let mut tag_peer = None;
     let mut tag_gate_region = None;
     let mut tag_course: Option<PathBuf> = None;
@@ -130,6 +131,7 @@ fn main() -> anyhow::Result<()> {
                 anyhow::ensure!(tag_history.is_none(), "duplicate --visit-tag-history");
                 tag_history = Some(PathBuf::from(args.next().context("--visit-tag-history needs a file")?));
             }
+            "--visit-tag-pair-writes" => pair_tag_changes = true,
             "--visit-tag-region" => {
                 anyhow::ensure!(tag_region.is_none(), "duplicate --visit-tag-region");
                 tag_region = Some(args.next().context("--visit-tag-region needs a name")?);
@@ -193,6 +195,10 @@ fn main() -> anyhow::Result<()> {
         "tag requires both --visit-tag-course and --visit-tag-store"
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
+    anyhow::ensure!(
+        !pair_tag_changes || (tag_region.is_some() && tag_course.is_some()),
+        "--visit-tag-pair-writes needs a regional sporting visit"
+    );
     let regional_tag = regional_tag::RegionalTag::configured(
         tag_history,
         tag_region,
@@ -325,6 +331,7 @@ fn main() -> anyhow::Result<()> {
             content_base_url: content_url,
             absolute_region_deadlines: absolute_deadlines,
             websocket_nodelay: tag_course.is_some(),
+            independent_pairing: pair_tag_changes.then_some(regional_tag::SCORE_PAIR),
             ..Config::default()
         };
         if let (Some(course_path), Some(journal_path)) = (tag_course, tag_store) {

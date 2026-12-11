@@ -99,7 +99,13 @@ async fn session(incoming: IncomingSession, gateway: &Gateway) -> Result<()> {
     let trace =
         gateway.traced_component.filter(|_| tracing::enabled!(target: "osage_stream_write", tracing::Level::TRACE));
     let progress = trace.map(|_| WriteProgress::default());
-    let writer = tokio::spawn(write(connection.clone(), send, outbox, trace.zip(progress.clone())));
+    let writer = tokio::spawn(write(
+        connection.clone(),
+        send,
+        outbox,
+        trace.zip(progress.clone()),
+        gateway.independent_pairing(),
+    ));
     let result = gateway.run("webtransport", incoming, out, reader, writer, progress).await;
     connection.close(VarInt::from_u32(0), b"");
     result
@@ -145,6 +151,7 @@ async fn write(
     mut stream: SendStream,
     mut outbox: crate::outbox::Outgoing,
     trace: Option<(u32, WriteProgress)>,
+    pairing: Option<(u32, crate::IndependentPairing)>,
 ) {
     let mut offset = 0u64;
     let mut session = 0u64;
@@ -183,6 +190,7 @@ async fn write(
                 w.session_id,
                 w.independent_components.clone(),
                 trace.as_ref().map(|(id, _)| *id),
+                pairing,
             ));
         }
         if let Some(lane) = &mut lane {
@@ -233,6 +241,9 @@ async fn write(
         if result.is_err() {
             return;
         }
+    }
+    if let Some(lane) = lane {
+        lane.finish().await;
     }
     let _ = stream.finish().await;
 }

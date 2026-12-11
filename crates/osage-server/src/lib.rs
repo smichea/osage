@@ -37,6 +37,19 @@ pub use osage_proto::actions::{DELEGATE_AGENT, DELEGATE_BRIDGE};
 /// The messages between the gateway and a region (D-037), for serving them apart.
 pub use osage_region_link as link;
 
+/// A world may identify two ordered, absolute components of the same authoritative revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationPart {
+    First { epoch: u64, revision: u64 },
+    Second { epoch: u64, revision: u64 },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IndependentPairing {
+    pub component: &'static str,
+    pub identify: fn(&[u8]) -> Option<PublicationPart>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub world_name: String,
@@ -60,6 +73,8 @@ pub struct Config {
     pub webtransport: Option<WebTransportConfig>,
     /// Send small WebSocket frames immediately on worlds that prioritize interactive replies.
     pub websocket_nodelay: bool,
+    /// Co-write matching adjacent independent records, waiting up to one millisecond for a partner.
+    pub independent_pairing: Option<IndependentPairing>,
     /// Where the world's immutable content is served from (Q17). `""`: not hosted.
     pub content_base_url: String,
     /// The world's geodetic frame (Q17, OGC GeoPose-compatible), announced
@@ -91,6 +106,7 @@ impl Default for Config {
             delegation_secret: random_secret(),
             webtransport: None,
             websocket_nodelay: false,
+            independent_pairing: None,
             content_base_url: String::new(),
             earth_frame: None,
         }

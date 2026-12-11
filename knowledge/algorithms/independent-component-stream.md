@@ -10,7 +10,7 @@ sources:
   - id: wire
     title: osage v0 session and replication protocol
     resource: https://github.com/smichea/osage/blob/main/spec/README.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T13:46:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T14:20:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -38,6 +38,8 @@ The two endpoints retain one entry ordinal per visible entity on a negotiated co
 # Failure modes
 
 If the new stream stops making progress, its queue can fill. The writer closes the connection on queue exhaustion or a stream failure. A change received on the original stream for a selected type, a skipped update sequence or an admission belonging to a different entity makes that session unusable. A disk or network trace must identify the stream before comparing byte offsets.
+
+The optional gateway writer experiment lets a world classify absolute component bytes as the first or second record of one epoch and revision. Only two consecutive records for different entities on the negotiated stream can match. Any intervening entity admission, replacement snapshot or leave prevents the match. The writer first probes its own queue. If empty it requests a one-millisecond timeout. It sends a matching pair with one transport write containing the two original length-delimited records. On a mismatch the first is sent alone and the second remains first in line. On timeout or queue closure the last unpaired record is sent alone. The region and the other sessions keep their ordinary ordering. The wall-clock interval around gathering includes scheduling delays. This experiment has no transport or SDK capability of its own.
 
 # Alternatives
 

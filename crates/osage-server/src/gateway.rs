@@ -214,6 +214,12 @@ pub(crate) fn component_digest(bytes: &[u8]) -> String {
 }
 
 impl Gateway {
+    pub(crate) fn independent_pairing(&self) -> Option<(u32, crate::IndependentPairing)> {
+        let hint = self.config.independent_pairing?;
+        let t = self.schemas.types.iter().find(|t| t.name == hint.component && !t.volatile)?;
+        Some((t.id, hint))
+    }
+
     pub(crate) fn outbox(&self) -> (Outbox, Outgoing) {
         crate::outbox::channel(self.scoped)
     }

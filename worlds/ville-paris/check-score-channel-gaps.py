@@ -94,17 +94,30 @@ def writer_pair(shot, reader, sock, stamps, sent, wire):
             raise ValueError('ordered pair differs from its observed component bytes')
         emitted,arrived=sent.cover(3+start,3+end),wire.cover(3+start,3+end)
         CHANNEL['STREAM']['match_arrivals'](emitted,arrived,3)
-        bounds[field]=dict(start=start,end=end,dequeued_us=w['dequeued_us'],before_us=w['before_us'],after_us=w['after_us'],
+        if 'call_start' in w:
+            call = {k:int(w[k]) for k in ('call_start','call_end','gather_start_us','gather_end_us')}
+            if not (call['call_start'] <= start < end <= call['call_end'] and
+                    call['gather_start_us'] <= call['gather_end_us'] <= w['before_us']):
+                raise ValueError('invalid writer call scope or collection interval')
+            call['lookup']=w['lookup']
+        else:
+            call={}
+        bounds[field]=dict(**call,start=start,end=end,dequeued_us=w['dequeued_us'],before_us=w['before_us'],after_us=w['after_us'],
                            quinn_first_ms=emitted['first_ms'],quinn_complete_ms=emitted['complete_ms'],
                            netlog_first_ms=arrived['first_ms'],netlog_complete_ms=arrived['complete_ms'],
                            netlog_contiguous_ms=arrived['contiguous_ms'],sdk_read_ms=frame['readUnixMs'])
     first,second=sorted(bounds,key=lambda f:bounds[f]['start'])
     a,b=bounds[first],bounds[second]
-    if a['end']>b['start'] or a['after_us']>b['before_us']:
+    same_call=('call_start' in a and a['call_start']==b.get('call_start'))
+    if same_call:
+        if (a['call_start']!=a['start'] or a['end']!=b['start'] or b['end']!=a['call_end'] or
+                any(a[k]!=b[k] for k in ('call_end','before_us','after_us','lookup','gather_start_us','gather_end_us'))):
+            raise ValueError('co-written records disagree about their shared call')
+    elif a['end']>b['start'] or a['after_us']>b['before_us']:
         raise ValueError('overlapping pair on the single independent writer')
-    return dict(revision=shot['revision'],first=first,second=second,intervening_bytes=b['start']-a['end'],
+    return dict(revision=shot['revision'],first=first,second=second,same_write=same_call,intervening_bytes=b['start']-a['end'],
                 second_dequeue_minus_first_begin_us=b['dequeued_us']-a['before_us'],
-                second_begin_minus_first_end_us=b['before_us']-a['after_us'],frames=bounds)
+                second_begin_minus_first_end_us=0 if same_call else b['before_us']-a['after_us'],frames=bounds)
 
 
 def audit(cell):
