@@ -1,0 +1,54 @@
+---
+type: Algorithm
+title: Transferring a fixed walker at a shared region tick
+description: Two Paris regions stage a walker checkpoint, commit a tick boundary and continue its numbered inputs on the original public session.
+resource: https://github.com/smichea/osage/blob/main/worlds/paris/world/src/handoff/mod.rs
+licence: MIT OR Apache-2.0
+status: draft
+tags: [paris, region, replication, walking]
+sources:
+  - id: q16
+    title: Two regions with a single writer per object
+    resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
+generated: { by: "OpenAI/Codex", at: "2026-12-11T07:52:00Z" }
+---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Problem
+
+A live walker's pose alone cannot tell the next region which inputs the first region already admitted.[^q16] Reusing its numeric session ID on the destination could give another player control over the walker.
+
+# Idea
+
+Capture accepted input, identity and motion at a completed simulation tick. Commit only after a live destination acknowledges the last source-owned tick. Leave the socket and its control grant in their original region.
+
+# Method
+
+Both regions execute against an operator-released tick. A captures at the end of N, continues through N+1 and supplies a final checkpoint. The checkpoint includes the actor ID, manifest and ledger namespace, semantic components, transform, velocity, applied input and ordered pending strides. B validates the image and acknowledges its readiness. The coordinator commits the first target tick at the verified boundary. For each subsequent tick, A supplies the accepted numbered inputs and B runs the Paris movement systems. The returned pose is published through the original session.
+
+# Invariants
+
+There is one simulator for the transferred walker. Replicated identity and input ordering survive the handoff. The imported entity receives no local session ownership. A separate player in B keeps their session, even if the two gateways assigned the same numeric session ID.
+
+# Cost
+
+The pilot synchronizes a shared journal and exchanges data on each active transferred tick. Each fixed tick includes two Paris movement substeps. Holding the clock holds simulation while the gateways can receive messages.
+
+# Failure modes
+
+An incomplete or stale destination acknowledgement prevents a commit. A missing input queue can preserve the pose at the cut yet diverge on the very next tick. Source and destination require matching scene and allocator identities. The fixture assumes one trusted storage authority.
+
+# Alternatives
+
+A single process can exercise checkpoint decoding and queue resumption using a manually stepped ECS. Crossing a boundary with contacts between moving actors also requires neighbouring history and an identified owner for the contact solve.
+
+# Oracle
+
+Two live regions and a single-region SDK control compare poses and acknowledgements through the transition. The destination already hosts a locally controlled walker. On Linux, the test suspends the destination after the first input batch reaches the source journal. [SDK trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/walker_handoff.rs)
+
+# Reuse
+
+Use the operator-driven pilot for fixed Paris walkers on a shared local deployment. The static door has a separate [ownership protocol](/algorithms/door-ownership.md). [Operator procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/walker-handoff.md)
+
+[^q16]: [Q16 acceptance](https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md#q16--two-regions-with-a-single-writer-per-object).
