@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Replay the optional Grenelle sporting course using three live TS SDK sessions in a private S5 network."""
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+NETWORK = runpy.run_path(str(HERE / 'visit/route/check-s5.py'))
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + '\n')
+
+
+def percentile(values, fraction):
+    return sorted(values)[math.ceil(len(values) * fraction) - 1]
+
+
+def inputs(manifest, output):
+    data = json.loads(manifest.read_bytes())
+    if manifest.stem != digest(manifest):
+        raise ValueError('Selected manifest differs from its digest')
+    def role(key):
+        row = data['files'][key]
+        path = manifest.parent.parent / row['path']
+        if digest(path) != row['sha256'] or path.stat().st_size != row['bytes']:
+            raise ValueError(f'Corrupt {key} object')
+        return json.loads(path.read_bytes())
+    route, grid = role('route'), role('walkHeader')
+    # The gate and goal use two distinct authored points on the original straight bridge walk.
+    start, middle, goal = route['route'][:3]
+    x, z = middle['xz']
+    dx, dz = (b-a for a,b in zip(start['xz'],goal['xz'],strict=True))
+    length = math.hypot(dx,dz)
+    descriptions = dict(manifest_sha256=manifest.stem, gates=[dict(centre=[x,middle['y']+1.65,z],
+                        half_extents=[1.6,1.,1.6],travel=[6.*dz/length,0.,-6.*dx/length], period_ticks=48)])
+    write(output/'course.json', descriptions)
+    write(output/'waypoint.json', dict(goal=goal['xz'],wtPort=NETWORK['WT']))
+    return dict(manifest=manifest.stem, route_sha256=data['files']['route']['sha256'],
+                grid_header_sha256=data['files']['walkHeader']['sha256'], source_waypoints=[start,middle,goal],
+                grid_size_m=[grid['cell']*grid['columns'],grid['cell']*grid['rows']], course=descriptions)
+
+
+def run(args):
+    args.out.mkdir(parents=True,exist_ok=True)
+    NETWORK['isolate_network']()
+    if args.local:
+        subprocess.run(['ip','link','set','lo','up'],check=True)
+    else:
+        NETWORK['netem']()
+    report = dict(inputs=inputs(args.manifest,args.out),server_sha256=digest(args.server),
+                  probe_sha256=digest(HERE/'visit/route/check-tag-wire.mjs'),
+                  sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
+                  chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
+                  profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
+    report_path=args.out/'receipt.json'
+    write(report_path,report)
+    try:
+        with tempfile.TemporaryDirectory() as name, ExitStack() as suite:
+            tmp=Path(name)
+            server=tmp/'paris-server'
+            subprocess.run(['cp','--reflink=auto',args.server,server],check=True)
+            if digest(server)!=report['server_sha256']:
+                raise ValueError('Server executable replaced while staging')
+            site=NETWORK['SITE']
+            hosting=NETWORK['managed'](suite,args.out/'site.log',sys.executable,
+                    args.sdk_root/'worlds/ville-paris/serve-visit.py','--port',str(NETWORK['WEB']),
+                    '--content-dir',args.manifest.parent.parent,'--state-file',tmp/'http.json')
+            NETWORK['wait_http'](site+'/route.html',hosting)
+            NETWORK['wait_http'](site+'/osage-sdk/index.js',hosting)
+            for transport in args.transports:
+                cell_dir=args.out/transport
+                cell_dir.mkdir(exist_ok=True)
+                with ExitStack() as cell:
+                    state=tmp/(transport+'-journal.json')
+                    region=NETWORK['managed'](cell,cell_dir/'server.log',server,'--visit-manifest',args.manifest,
+                        '--content-url',site+'/','--visit-tag-course',args.out/'course.json','--visit-tag-store',state,
+                        '--trust-dev-issuer','--listen',f"127.0.0.1:{NETWORK['WS']}",
+                        '--webtransport',f"127.0.0.1:{NETWORK['WT']}")
+                    NETWORK['wait_http'](f"http://127.0.0.1:{NETWORK['WS']}/.well-known/osage/webtransport",region)
+                    credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
+                                 for principal in ('tag-wire-a','tag-wire-b')]
+                    NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport)
+                    queues=NETWORK['qdiscs']()
+                    env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials)}
+                    command=['node',HERE/'visit/route/check-tag-wire.mjs',NETWORK['DEBUGGER'],site,NETWORK['GATEWAY'],
+                             transport,args.out/'waypoint.json',state]
+                    with (cell_dir/'probe.log').open('w') as log:
+                        result=subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=150)
+                    if result.returncode:
+                        raise RuntimeError(f'Tag wire test failed; read {cell_dir}/probe.log')
+                    trial=json.loads((cell_dir/'probe.log').read_text().splitlines()[-1])
+                    rows=trial['rounds']
+                    summary={name:[round(percentile([r[k] for r in rows],frac),2) for frac in (.5,.95,1)]
+                             for name,k in [('action_ms','actionMs'),('echo_rtt_ms','rttMs')]}
+                    tick_ms=1000/30
+                    summary.update(rounds=len(rows), tag_count=sum(r['decision']==1 for r in rows),
+                                   blocked_count=sum(r['decision']==2 for r in rows), miss_count=sum(r['decision']==3 for r in rows),
+                                   paired_excess_p95_ms=round(percentile([r['actionMs']-r['rttMs'] for r in rows],.95),2),
+                                   known_commit_geometry=sum('expectedAtCommit' in r for r in rows),
+                                   historic_decision_differs_from_commit_geometry=sum(
+                                       r['expected'] != r['expectedAtCommit'] for r in rows if 'expectedAtCommit' in r),
+                                   samples_within_echo_plus_two_ticks=sum(r['actionMs']<=r['rttMs']+2*tick_ms for r in rows))
+                    if transport == 'websocket':
+                        clean = [r for r in rows if r['namespaceTcpRetransmits'] == 0]
+                        summary['tcp_no_retransmit_samples'] = len(clean)
+                        if clean:
+                            summary['socket_srtt_ms_p50_p95_max'] = [
+                                round(percentile([r['socketSrttMs'] for r in clean], f), 2) for f in (.5, .95, 1)]
+                            summary['tcp_action_minus_srtt_p95_ms'] = round(
+                                percentile([r['actionMs'] - r['socketSrttMs'] for r in clean], .95), 2)
+                            summary['within_socket_srtt_plus_two_ticks'] = sum(
+                                r['actionMs'] <= r['socketSrttMs'] + 2*tick_ms for r in clean)
+                    report['cells'].append(dict(summary=summary,trial=trial,queues_before=queues,queues_after=NETWORK['qdiscs']()))
+                    write(report_path,report)
+            report['complete']=True
+    finally:
+        write(report_path,report)
+    print(json.dumps([cell['summary'] for cell in report['cells']],indent=2))
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    for key in ('manifest','server','issuer','out'):
+        parser.add_argument(key,type=Path)
+    parser.add_argument('--sdk-root',type=Path,default=HERE.parents[1],help='Built checkout used only to serve the browser SDK')
+    parser.add_argument('--browser',default=shutil.which('chromium'))
+    parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
+    parser.add_argument('--local',action='store_true')
+    parser.add_argument('--inside',action='store_true',help=argparse.SUPPRESS)
+    args=parser.parse_args()
+    if args.inside:
+        for key in ('manifest','server','issuer','out','sdk_root'):
+            setattr(args,key,getattr(args,key).resolve())
+        run(args)
+    else:
+        subprocess.run(['unshare','--user','--map-root-user',sys.executable,__file__,*sys.argv[1:],'--inside'],check=True)
