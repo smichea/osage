@@ -49,7 +49,7 @@ def received(doc, source, stream, endpoints):
             yield offset + int(event['time']), packet, args['offset'], args['offset'] + args['length']
 
 
-def audit(cell):
+def replay(cell):
     receipt = json.loads((cell / 'score-channel.json').read_bytes())
     for name in ('probe.log', 'netlog.json', 'target-server.log'):
         if QUIC['digest'](cell / name) != receipt['inputs_sha256'][name]:
@@ -70,8 +70,9 @@ def audit(cell):
     handle = only([h for h, streams in handles.items() if any(
         welcome['before_us'] / 1000 - .002 <= t <= admission['endMs'] + 3 and any(a == 0 and b > a for a, b in spans)
         for t, spans, _ in streams.get(4, []))], 'target Quinn handle')
+    last_read = max(stamp['afterReadMs'] for shot in trial['rounds'] for stamp in shot['scoreObservations']['b'].values())
     send = [(t, None, lo, hi) for t, spans, _ in handles[handle][stream]
-            for lo, hi in spans if t >= admission['startMs'] - 3 and hi > lo]
+            for lo, hi in spans if admission['startMs'] - 3 <= t <= last_read + 3 and hi > lo]
     receive = list(received(json.loads((cell / 'netlog.json').read_bytes()), source, stream, peer))
     if not all(events[0][2:] == (0, 3) for events in (send, receive)):
         raise ValueError('missing isolated WebTransport stream preamble')
@@ -109,8 +110,16 @@ def audit(cell):
                           first_receive_packets=packets, target_prefix_wait_ms=prefix_wait))
     if len(pairs) * 2 != len(trial['rounds']):
         raise ValueError('expected alternating scoring and blocked rounds')
-    return dict(target_session=admission['sessionId'], netlog_source=source, quinn_handle=handle, stream=stream,
+    report = dict(target_session=admission['sessionId'], netlog_source=source, quinn_handle=handle, stream=stream,
                 source_sha256=receipt['inputs_sha256'], pairs=pairs)
+
+
+    return report, dict(send=send, seen=seen, writer=writer, states=states)
+
+
+def audit(cell):
+    report, _ = replay(cell)
+    return report
 
 
 if __name__ == '__main__':
