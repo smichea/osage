@@ -81,6 +81,8 @@ struct VisitWindow {
 pub(super) fn run(dir: &Path, inbox: Receiver<Update>) -> Result<()> {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..default() }))
+        // Match the daylight background of the browser's Grenelle ground route.
+        .insert_resource(ClearColor(Color::srgb_u8(0xaf, 0xc4, 0xd3)))
         .insert_resource(VisitWindow {
             inbox,
             district: None,
