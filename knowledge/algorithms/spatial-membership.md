@@ -51,6 +51,8 @@ Small public worlds can use the default region-wide broadcast path.
 
 The `region::spatial` server tests exercise negative cell coordinates, moving anchors and objects, opt-in subscriptions, an unclassified owned object, same-tick permission revocation and an oversized volatile refresh. The `outbox::tests` server oracle applies 512 state updates to two peers, drains one peer at every tick and drains the other after revocation. It records peak charged bytes, coalesced values, purged entries and age. An independent small-budget case checks the overload goodbye. The Paris server's `door` test starts the scoped visit with a player and an observer.
 
+The Grenelle corridor oracle runs two players and an observer through the live gateway. `worlds/ville-paris/check-replication.py` takes a validated visit manifest, its S3 junction receipt, the release `corridor_replication` example and an output directory. It derives a separately hashed visit with the same 32 bidirectional quay patrols, runs two 20-second phases on each transport and records the application payload per session, membership, region tick duration and scoped queue counters. Local loopback and S5 netem run in fresh network namespaces. The timings span Bevy’s First to Last schedules and exclude the sleep between ticks. Per-session bytes exclude framing and transport overhead. S5 queue counters cover both directions and handshakes.
+
 # Reuse
 
 A world can set its own cell width, radius, allowed audience and follow policy through the world module API.

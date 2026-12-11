@@ -203,6 +203,7 @@ impl Gateway {
         }
 
         self.region.send(ToRegion::Leave { session })?;
+        out.report(session);
         drop(admission);
         tracing::info!(session, "session left");
         Ok(())

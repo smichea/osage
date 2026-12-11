@@ -1,0 +1,248 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Three SDK sessions on a populated Grenelle visit. Driven by check-replication.py.
+#[path = "../src/visit.rs"]
+mod visit;
+
+use anyhow::{Context, Result, ensure};
+use osage_sdk::{
+    Session, World, connect_websocket, connect_webtransport, discover, hello, intent,
+    v0::{ClientMessage, Role, Tier, client_message, server_message},
+};
+use osage_server::{
+    Config,
+    world::{
+        Replicated, SpatialInterest, TypeSpec, WorldModule,
+        bevy::prelude::{App, First, Last, Plugin, Query, With},
+    },
+};
+use osage_world_paris::{ParisWorld, SpatialParis, TICK_HZ, Walkers, door::DoorStore, proto, types};
+use prost::Message;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::time::{sleep, sleep_until};
+
+struct TickSample {
+    end: Instant,
+    elapsed_us: u64,
+    entities: usize,
+}
+
+#[derive(Clone, Default)]
+struct Samples(Arc<Mutex<Vec<TickSample>>>);
+
+struct Measured<W> {
+    world: W,
+    samples: Samples,
+}
+
+impl<W: WorldModule> Plugin for Measured<W> {
+    fn build(&self, app: &mut App) {
+        self.world.build(app);
+        let start = Arc::new(Mutex::new(Instant::now()));
+        let before = start.clone();
+        let samples = self.samples.clone();
+        app.add_systems(First, move || *before.lock().unwrap() = Instant::now());
+        app.add_systems(Last, move |population: Query<(), With<Replicated>>| {
+            let end = Instant::now();
+            let elapsed_us = end.duration_since(*start.lock().unwrap()).as_micros() as u64;
+            samples.0.lock().unwrap().push(TickSample { end, elapsed_us, entities: population.iter().count() });
+        });
+    }
+}
+
+impl<W: WorldModule> WorldModule for Measured<W> {
+    fn actions(&self) -> &'static [&'static str] {
+        self.world.actions()
+    }
+    fn spatial_interest(&self) -> Option<SpatialInterest> {
+        self.world.spatial_interest()
+    }
+    fn component_types(&self) -> Vec<TypeSpec> {
+        self.world.component_types()
+    }
+    fn descriptors(&self) -> Vec<u8> {
+        self.world.descriptors()
+    }
+}
+
+fn start<W: WorldModule>(world: W, samples: Samples) {
+    std::thread::spawn(move || {
+        let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
+        osage_server::cli::run_with(Measured { world, samples }, config, []).expect("gateway and region");
+    });
+}
+
+fn position(world: &World, entity: Option<u64>) -> Option<[f32; 2]> {
+    let at = world.get::<osage_sdk::components::Transform>(entity?, osage_sdk::types::TRANSFORM)?.translation?;
+    Some([at.x, at.z])
+}
+
+async fn session_run(
+    session: Session,
+    role: Role,
+    start: Instant,
+    phase: Duration,
+    route: &[[f32; 2]],
+) -> Result<Value> {
+    let (welcome, mut tx, mut rx) = session.split();
+    let who = &welcome.identity.as_ref().context("identity")?.per_world_id;
+    let mut world = World::new(&welcome);
+    let stroll = world.types().id(types::STROLL).context("stroll type")?;
+    let mut sequence = 0;
+    let mut target = 1;
+    let mut rows = vec![];
+    let mut controlled = None;
+    let mut now = tokio::time::interval(Duration::from_millis(100));
+    now.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    for (name, end) in [("warmup", start), ("plateau", start + phase), ("movement", start + phase * 2)] {
+        let mut bytes_down = 0;
+        let mut bytes_up = 0;
+        let mut enters = 0;
+        let mut leaves = 0;
+        let mut states = 0;
+        let mut min_entities = world.entities().count();
+        let mut max_entities = min_entities;
+        let datagrams = rx.datagrams();
+        let origin = position(&world, controlled);
+        let deadline = sleep_until(end.into());
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut deadline => break,
+                _ = now.tick(), if name == "movement" && role == Role::Player => {
+                    let entity = controlled.context("missing controlled walker")?;
+                    let [x,z] = position(&world,Some(entity)).context("walker position")?;
+                    let [mut dx,mut dz] = [route[target][0]-x, route[target][1]-z];
+                    if dx.hypot(dz) < 1.0 && target + 1 < route.len() {
+                        target += 1;
+                        [dx,dz]=[route[target][0]-x, route[target][1]-z];
+                    }
+                    sequence += 1;
+                    let command = proto::Stroll { forward: 1., heading: (-dx).atan2(-dz), run: true, ..Default::default() };
+                    let action = intent(sequence, entity, stroll, &command);
+                    bytes_up+=ClientMessage {message:Some(action.clone())}.encoded_len();
+                    tx.send(action).await?;
+                }
+                frame = rx.next_message() => {
+                    let frame=frame.context("session closed")??;
+                    bytes_down+=frame.encoded_len();
+                    match frame.message {
+                        Some(server_message::Message::EntityEnter(_)) => enters+=1,
+                        Some(server_message::Message::EntityLeave(_)) => leaves+=1,
+                        Some(server_message::Message::State(_)) => states+=1,
+                        Some(server_message::Message::Goodbye(ref e))=>anyhow::bail!("gateway closed {e:?}"),
+                        _=>{}
+                    }
+                    world.apply(&frame);
+                    min_entities=min_entities.min(world.entities().count());
+                    max_entities=max_entities.max(world.entities().count());
+                    if controlled.is_none() && role==Role::Player {
+                        controlled=world.controlled_by(who);
+                    }
+                }
+            }
+        }
+        if name == "warmup" {
+            ensure!(controlled.is_some() == (role == Role::Player) && world.entities().count() >= 2, "unready peer");
+            continue;
+        }
+        let at = position(&world, controlled);
+        let displacement = origin.zip(at).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]));
+        if name == "movement" && role == Role::Player {
+            ensure!(
+                displacement.unwrap_or(0.) > phase.as_secs_f32().min(3.),
+                "walker did not move: {origin:?} -> {at:?}"
+            );
+        }
+        rows.push(json!({"phase":name,"down_bytes":bytes_down,"up_bytes":bytes_up,
+            "down_Bps":bytes_down as f64/phase.as_secs_f64(),"up_Bps":bytes_up as f64/phase.as_secs_f64(),
+            "min_entities":min_entities,"max_entities":max_entities,"end_entities":world.entities().count(),
+            "passers_at_end":world.entities().filter(|&e|world.get::<proto::Walker>(e,types::WALKER).is_some_and(|w|w.passer_by)).count(),
+            "enters":enters,"leaves":leaves,"states":states,"datagrams":rx.datagrams()-datagrams,
+            "from_xz":origin,"to_xz":at,"displacement_m":displacement, "last_waypoint_reached":controlled.map(|_| target-1)}));
+    }
+    tx.send(client_message::Message::Goodbye(Default::default())).await?;
+    sleep(Duration::from_millis(400)).await;
+    Ok(json!({"session":welcome.session_id,"role":format!("{role:?}"),"phases":rows}))
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    ensure!(args.len() == 5, "MANIFEST ROUTE_XZ_JSON public|spatial ws|wt SECONDS");
+    let scope = args[2].as_str();
+    let transport = args[3].as_str();
+    ensure!(["public", "spatial"].contains(&scope) && ["ws", "wt"].contains(&transport), "invalid policy or transport");
+    let phase = Duration::from_secs(args[4].parse()?);
+    ensure!(phase >= Duration::from_secs(2), "phase too short");
+    let route: Vec<[f32; 2]> = serde_json::from_slice(&std::fs::read(&args[1])?)?;
+    ensure!(route.len() >= 2, "route endpoints");
+    let visit = visit::load(Path::new(&args[0]))?;
+    let dir = tempfile::tempdir()?;
+    let world = ParisWorld {
+        walk: Arc::new(visit.walk),
+        walkers: Walkers::default(),
+        light_port: 0,
+        horizon: 0.,
+        door: Some(DoorStore::open(dir.path().join("door.json"))?.at_hinge(visit.hinge)),
+        manifest_sha256: Some(visit.digest),
+    };
+    let samples = Samples::default();
+    if scope == "spatial" {
+        start(SpatialParis(world), samples.clone());
+    } else {
+        start(world, samples.clone());
+    }
+    let url = "ws://127.0.0.1:7878";
+    let endpoint = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Ok(Some(e)) = discover(url).await {
+                break e;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await?;
+    let connect = |role| {
+        let endpoint = &endpoint;
+        async move {
+            let h = hello("corridor", "1", role, Tier::T0Headless);
+            if transport == "ws" { connect_websocket(url, h).await } else { connect_webtransport(endpoint, h).await }
+        }
+    };
+    let a = connect(Role::Player).await?;
+    let b = connect(Role::Player).await?;
+    let c = connect(Role::Observer).await?;
+    let start = Instant::now() + Duration::from_secs(3);
+    let (a, b, c) = tokio::try_join!(
+        session_run(a, Role::Player, start, phase, &route),
+        session_run(b, Role::Player, start, phase, &route),
+        session_run(c, Role::Observer, start, phase, &route)
+    )?;
+    let samples = samples.0.lock().unwrap();
+    let mut timing = vec![];
+    for (i, name) in ["plateau", "movement"].iter().enumerate() {
+        let begin = start + phase * i as u32;
+        let measured: Vec<_> = samples.iter().filter(|tick| tick.end >= begin && tick.end < begin + phase).collect();
+        ensure!(!measured.is_empty(), "no region ticks");
+        let mut micros: Vec<_> = measured.iter().map(|tick| tick.elapsed_us).collect();
+        micros.sort_unstable();
+        let pct = |p: usize| micros[(p * micros.len()).div_ceil(100) - 1];
+        let population = measured.iter().map(|tick| tick.entities).collect::<std::collections::BTreeSet<_>>();
+        ensure!(population.iter().copied().eq([36]), "wrong replicated population: {population:?}");
+        timing.push(json!({"phase":name,"ticks":micros.len(),"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99),
+          "max_us":micros.last(),"replicated_entities":population}));
+    }
+    println!(
+        "CORRIDOR {}",
+        json!({"policy":scope,"transport":transport,"phase_s":phase.as_secs(),"timing":timing,"sessions":[a,b,c]})
+    );
+    Ok(())
+}
