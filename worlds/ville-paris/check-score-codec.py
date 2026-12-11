@@ -159,7 +159,41 @@ def audit(cell, running_report=None):
                 sockets=sockets,summary=summary,points=rows)
 
 
+def compare(root):
+    cells,configuration={},None
+    previous_end=0
+    for name in ('off-1','mixed-1','mixed-2','off-2'):
+        directory=root/name
+        cell=directory/'webtransport'
+        receipt=json.loads((directory/'receipt.json').read_bytes())
+        settings={k:receipt[k] for k in ('server_sha256','sdk_session_sha256','sdk_framing_sha256','sdk_suffix_sha256',
+                  'probe_sha256','score_rounds','score_background_players','profile','chromium')}
+        settings['manifest']=receipt['inputs']['manifest']
+        if configuration is None:
+            configuration=settings
+        if settings!=configuration or receipt['score_reader_format']!=name.split('-')[0]:
+            raise ValueError('campaigns differ in generation, workload, profile or counterbalanced format')
+        out=audit(cell)
+        suffix='' if out['historical_control']=='qualified' else '-unconfirmed'
+        if out!=json.loads((cell/('score-codec'+suffix+'.json')).read_bytes()):
+            raise ValueError('saved codec metrics disagree with the trial and byte spans')
+        trial=json.loads((cell/'probe.log').read_bytes().splitlines()[-1])
+        window=trial['codecWindow']
+        if window['before']['unixMs']<=previous_end:
+            raise ValueError('ordinary measurement windows overlap or are out of order')
+        previous_end=window['after']['unixMs']
+        original=[s for s in out['sockets'] if 'counts' in s]
+        population={p:{k:v for k,v in s.items() if k in ('format','bytes','bytes_per_s','pose_bytes','poses',
+                        'pose_bytes_per_frame','counts')} for p in READERS for s in original if s['reader']==p}
+        cells[name]=dict(historical_control=out['historical_control'],duration_s=out['duration_s'],
+            receipt_sha256=QUIC['digest'](directory/'receipt.json'),codec_sha256=QUIC['digest'](cell/('score-codec'+suffix+'.json')),
+            population=population,points=out['summary'])
+    return dict(configuration=configuration,cells=cells)
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('cell',type=Path)
-    print(json.dumps(audit(parser.parse_args().cell),indent=2,allow_nan=False))
+    parser.add_argument('path',type=Path)
+    parser.add_argument('--compare',action='store_true',help='Verify and compare four counterbalanced cell directories')
+    args=parser.parse_args()
+    print(json.dumps(compare(args.path) if args.compare else audit(args.path),indent=2,allow_nan=False))
