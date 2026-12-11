@@ -8,13 +8,15 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import tempfile
 import tomllib
 import zipfile
 
 from visit_bundle import atomic_write, encoded
 
 
-def build(source, assets, out):
+def build(source, assets, out, *, lod=False):
     def publish(data, ext):
         digest = hashlib.sha256(data).hexdigest()
         path = f"objects/{digest}.{ext}"
@@ -74,6 +76,28 @@ def build(source, assets, out):
         for z in archives.values():
             z.close()
     catalog = dict(version=1,bodies=bodies,hair=hair,light=light,moves=moves,objects=objects,sources=sources)
+    if lod:
+        with tempfile.TemporaryDirectory() as scratch:
+            names = bodies + hair
+            script = Path(__file__).with_name("cluster-walker-lod.mjs")
+            audit = json.loads(subprocess.check_output(["node", script, assets, scratch, *names]))
+            for name, digest in audit["inputs"].items():
+                if digest != files[objects[name]]["sha256"]:
+                    raise ValueError(f"LOD cook read a different source object: {name}")
+            models = {}
+            for name in names:
+                model = audit["models"][name]
+                role = "district/lod/" + name
+                data = (Path(scratch) / model["basename"]).read_bytes()
+                files[role] = publish(data, "bin")
+                primitives = [{k: row[k] for k in ("mesh", "primitive", "start", "count", "vertices")}
+                              for row in model["primitives"]]
+                if sum(p["count"] for p in primitives) * 4 != len(data):
+                    raise ValueError(f"LOD index buffer length mismatch: {name}")
+                models[name] = dict(indices=role, primitives=primitives)
+            catalog["lod"] = dict(version=1, errorM=audit["errorM"], models=models,
+                                  proof="district/lod/proof")
+            files["district/lod/proof"] = publish(encoded(audit), "json")
     files["districtWalkers"] = publish(encoded(catalog), "json")
     raw = encoded(manifest)
     path = out / "manifests" / (hashlib.sha256(raw).hexdigest() + ".json")
@@ -85,5 +109,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for label in ("source_manifest", "assets", "output"):
         parser.add_argument(label, type=Path)
+    parser.add_argument("--lod", action="store_true", help="cook optional skinned geometry for far views")
     args = parser.parse_args()
-    print(build(args.source_manifest, args.assets, args.output))
+    print(build(args.source_manifest, args.assets, args.output, lod=args.lod))
