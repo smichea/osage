@@ -35,11 +35,13 @@ The region resolves anchors from its own transforms. Owner, anchor, global and s
 
 # Cost
 
-Each tick scans the region once to synchronize the cell index. Only entities whose membership in a cell, global set or owner set changed rewrite those entries. Per-session selection looks up the square of cells around the anchor and compares sorted ID sets. The region groups volatile values by entity before selecting the subset for each session.
+Each tick scans the region once to synchronize the cell index. Only entities whose membership in a cell, global set or owner set changed rewrite those entries. Per-session selection looks up the square of cells around the anchor and compares sorted ID sets. The region groups volatile values by entity before selecting the subset for each session. It orders continuing entities by squared horizontal distance to their anchor and offers changed transforms first. An observer without an anchor uses stable ID order.
+
+A scoped gateway charges each queued entry its encoded bytes and an allowance for indices and bookkeeping. The per-session limit is 4 MiB of charged entries. State is indexed by entity and component. A newer value replaces the previous one and retains its own tick, timestamp and delivery instruction. Under pressure old-tick volatile entries make way for the nearer current transforms. A leave purges pending state, snapshots and discrete values of that entity before queuing its reliable leave. A reliable message that exceeds the remaining capacity after shedding volatile backlog ends the session with the overload reason. The single in-flight write and network transport buffers are outside the queue accounting.
 
 # Failure modes
 
-A single replicated entity exposes all its components to every member of its audience. A world with differently authorized components can represent them as separate replicated entities. Authorization of an action remains a world rule. Backpressure on a slow session requires its own queue budget.
+A single replicated entity exposes all its components to every member of its audience. A world with differently authorized components can represent them as separate replicated entities. Authorization of an action remains a world rule. A peer that has already received a value while authorized can retain it. Lifecycle changes purge values still waiting in the gateway. An in-flight write can already be in the operating system or transport.
 
 # Alternatives
 
@@ -47,7 +49,7 @@ Small public worlds can use the default region-wide broadcast path.
 
 # Oracle
 
-The `region::spatial` server tests exercise negative cell coordinates, moving anchors and objects, opt-in subscriptions, an unclassified owned object, same-tick permission revocation and an oversized volatile refresh. The Paris server's `door` test starts the scoped visit with a player and an observer.
+The `region::spatial` server tests exercise negative cell coordinates, moving anchors and objects, opt-in subscriptions, an unclassified owned object, same-tick permission revocation and an oversized volatile refresh. The `outbox::tests` server oracle applies 512 state updates to two peers, drains one peer at every tick and drains the other after revocation. It records peak charged bytes, coalesced values, purged entries and age. An independent small-budget case checks the overload goodbye. The Paris server's `door` test starts the scoped visit with a player and an observer.
 
 # Reuse
 

@@ -21,6 +21,7 @@ pub(super) struct View {
     pub(super) subscriptions: HashMap<u64, u64>,
     visible: BTreeSet<u64>,
     entered: BTreeSet<u64>,
+    distance_order: Vec<u64>,
 }
 
 impl View {
@@ -34,7 +35,7 @@ impl View {
     }
 
     pub(super) fn continuing_ids(&self) -> impl Iterator<Item = &u64> {
-        self.visible.difference(&self.entered)
+        self.distance_order.iter()
     }
 
     pub(super) fn continues(&self, id: u64) -> bool {
@@ -152,9 +153,8 @@ pub(super) fn update(
                 .values()
                 .filter(|id| get(id).is_some_and(|(_, _, v, ..)| v.reach == Reach::NearbyOrSubscribed)),
         );
-        if let Some(anchor) = anchors.0.get(&session).filter(|id| permitted(id))
-            && let Some((x, z)) = scope.cells.locations.get(anchor).and_then(|p| p.cell)
-        {
+        let anchor = anchors.0.get(&session).filter(|id| permitted(id));
+        if let Some((x, z)) = anchor.and_then(|id| scope.cells.locations.get(id)).and_then(|p| p.cell) {
             let r = i64::from(scope.config.radius_cells);
             for dx in -r..=r {
                 for dz in -r..=r {
@@ -184,6 +184,22 @@ pub(super) fn update(
             send(enter(*id, transform, discrete, volatile, tick.0));
             view.entered.insert(*id);
         }
+        view.distance_order.clear();
+        view.distance_order.extend(visible.difference(&view.entered));
+        if let Some((_, t, ..)) = anchor.and_then(get) {
+            let origin = t.translation.xz();
+            view.distance_order.sort_by_cached_key(|id| {
+                // Positive squared distances sort in the same order as their bits.
+                get(id).map_or(u32::MAX, |(_, t, ..)| origin.distance_squared(t.translation.xz()).to_bits())
+            });
+        }
+        tracing::trace!(
+            session,
+            tick = tick.0,
+            visible = visible.len(),
+            entered = view.entered.len(),
+            "scoped region membership"
+        );
         view.visible = visible;
     }
 }

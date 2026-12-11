@@ -137,7 +137,7 @@ impl<T> Default for Router<T> {
 }
 
 struct Route<T> {
-    out: UnboundedSender<T>,
+    out: Box<dyn Fn(T) + Send>,
     joined: bool,
     snapshot_tick_floor: bool,
 }
@@ -149,11 +149,11 @@ impl<T: From<Delivery>> Route<T> {
         {
             enter.snapshot_tick = None;
         }
-        let _ = self.out.send(Delivery::Automatic(message).into());
+        (self.out)(Delivery::Automatic(message).into());
     }
 }
 
-impl<T: From<Delivery>> Router<T> {
+impl<T: From<Delivery> + Send + 'static> Router<T> {
     /// Where the session's messages go. The route closes when the region
     /// lets the session go, dropping its sender.
     pub fn open(&mut self, session: u64, out: UnboundedSender<T>) {
@@ -162,7 +162,14 @@ impl<T: From<Delivery>> Router<T> {
 
     /// Open a route with the snapshot capability offered by this session's Hello.
     pub fn open_with_snapshot_tick_floor(&mut self, session: u64, out: UnboundedSender<T>, enabled: bool) {
-        self.routes.insert(session, Route { out, joined: false, snapshot_tick_floor: enabled });
+        self.open_with_sink(session, enabled, move |message| {
+            let _ = out.send(message);
+        });
+    }
+
+    /// Install a transport-specific synchronous queue. The sink must never wait for network I/O.
+    pub fn open_with_sink(&mut self, session: u64, enabled: bool, sink: impl Fn(T) + Send + 'static) {
+        self.routes.insert(session, Route { out: Box::new(sink), joined: false, snapshot_tick_floor: enabled });
     }
 
     /// Carries one message from the region. `Ready` is not for sessions and
@@ -185,7 +192,7 @@ impl<T: From<Delivery>> Router<T> {
             }
             ToGateway::SendReliableState { session, state } => {
                 if let Some(route) = self.routes.get(&session) {
-                    let _ = route.out.send(Delivery::ReliableState(state).into());
+                    (route.out)(Delivery::ReliableState(state).into());
                 }
             }
             ToGateway::Broadcast { message } => {

@@ -30,7 +30,7 @@ use osage_proto::{
 use osage_region_link::{Delivery, GatewayEnd, Member, Router, ToGateway, ToRegion};
 use tokio::{
     net::TcpListener,
-    sync::mpsc::{Receiver, UnboundedReceiver, UnboundedSender},
+    sync::mpsc::{Receiver, UnboundedReceiver},
     task::JoinHandle,
     time::timeout,
 };
@@ -38,7 +38,9 @@ use tokio::{
 use crate::{
     Config,
     identity::{Identity, Refusal, Registry, SessionKind, credential_level, privileges},
-    now_us, websocket, webtransport,
+    now_us,
+    outbox::{Outbox, Outgoing},
+    websocket, webtransport,
 };
 
 pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -55,6 +57,7 @@ pub(crate) struct Gateway {
     /// their routes, and the task that delivers ([`route`]).
     router: Mutex<Router<Delivery>>,
     /// What the region said of its world when it was ready.
+    scoped: bool,
     schemas: SchemaBundle,
     tick_hz: u32,
     next_session: AtomicU64,
@@ -69,10 +72,9 @@ pub(crate) struct Gateway {
 /// once it says it is ready.
 pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -> Result<()> {
     let GatewayEnd { to_region, mut from_region } = link;
-    let (schemas, tick_hz) = match from_region.recv().await {
-        Some(ToGateway::Ready { schemas, tick_hz } | ToGateway::ReadySpatial { schemas, tick_hz }) => {
-            (schemas, tick_hz)
-        }
+    let (schemas, tick_hz, scoped) = match from_region.recv().await {
+        Some(ToGateway::Ready { schemas, tick_hz }) => (schemas, tick_hz, false),
+        Some(ToGateway::ReadySpatial { schemas, tick_hz }) => (schemas, tick_hz, true),
         Some(_) => return Err(anyhow!("the region spoke before it was ready")),
         None => return Err(anyhow!("the region stopped before it was ready")),
     };
@@ -86,6 +88,7 @@ pub async fn serve(listener: StdTcpListener, config: Config, link: GatewayEnd) -
         config,
         region: to_region,
         router: Mutex::default(),
+        scoped,
         schemas,
         tick_hz,
         next_session: AtomicU64::new(1),
@@ -110,13 +113,17 @@ async fn route(gateway: Arc<Gateway>, mut from_region: UnboundedReceiver<ToGatew
 }
 
 impl Gateway {
+    pub(crate) fn outbox(&self) -> (Outbox, Outgoing) {
+        crate::outbox::channel(self.scoped)
+    }
+
     /// Runs a session with a transport's two pumps: `reader` feeds `incoming`
     /// until the connection ends; `writer` drains `out`'s receiver.
     pub(crate) async fn run(
         &self,
         transport: &'static str,
         incoming: Receiver<ClientMessage>,
-        out: UnboundedSender<Delivery>,
+        out: Outbox,
         reader: JoinHandle<()>,
         mut writer: JoinHandle<()>,
     ) -> Result<()> {
@@ -131,12 +138,7 @@ impl Gateway {
     /// One session, whatever its transport: `incoming` ends when the
     /// connection does (or sends a malformed frame); `out` is carried to the
     /// client until every sender — this session's and the region's — is gone.
-    async fn session(
-        &self,
-        transport: &'static str,
-        mut incoming: Receiver<ClientMessage>,
-        out: UnboundedSender<Delivery>,
-    ) -> Result<()> {
+    async fn session(&self, transport: &'static str, mut incoming: Receiver<ClientMessage>, out: Outbox) -> Result<()> {
         let hello = match timeout(HELLO_TIMEOUT, incoming.recv()).await? {
             Some(ClientMessage { message: Some(client_message::Message::Hello(hello)) }) => hello,
             Some(_) => return Err(anyhow!("first client message must be Hello")),
@@ -170,13 +172,24 @@ impl Gateway {
             owner: identity.responsible.clone().unwrap_or_default(),
         };
         // The route first: the region may answer as soon as it hears of the session.
-        self.router.lock().expect("router").open_with_snapshot_tick_floor(session, out.clone(), snapshot_tick_floor);
+        let route = out.clone();
+        self.router.lock().expect("router").open_with_sink(session, snapshot_tick_floor, move |message| {
+            let _ = route.send(message);
+        });
         self.region.send(ToRegion::Join { session, member })?;
         tracing::info!(session, who = %identity.per_world_id, client = ?hello.client, transport, "session joined");
 
         // Whatever ends the connection — Goodbye, close, network error or a
         // malformed frame — the region is told the session left.
-        while let Some(message) = incoming.recv().await {
+        loop {
+            let message = tokio::select! {
+                biased;
+                _ = out.overloaded() => {
+                    tracing::warn!(session, transport, "ending overloaded scoped session");
+                    break;
+                },
+                message = incoming.recv() => match message {Some(message)=>message,None=>break},
+            };
             match message.message {
                 Some(client_message::Message::Goodbye(_)) => break,
                 Some(client_message::Message::ActionRequest(request))
@@ -197,7 +210,7 @@ impl Gateway {
 
     /// Issues a delegation to a human: for one agent (needs `run_agents`, A2
     /// by default) or for one device bridge (needs an account, A1).
-    fn delegate(&self, identity: &Identity, request: &ActionRequest, out: &UnboundedSender<Delivery>) {
+    fn delegate(&self, identity: &Identity, request: &ActionRequest, out: &Outbox) {
         let mut result = ActionResult { request_id: request.request_id, ..Default::default() };
         let (role, prefix, allowed, requirement) = if request.action == DELEGATE_AGENT {
             let allowed = privileges(identity.level).iter().any(|p| p == "run_agents");

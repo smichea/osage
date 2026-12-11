@@ -12,6 +12,7 @@ pub mod cli;
 pub mod demo;
 mod gateway;
 mod identity;
+mod outbox;
 mod region;
 mod websocket;
 mod webtransport;

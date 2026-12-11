@@ -59,4 +59,6 @@ The crate depends only on the protocol's types and on channels. It does not depe
 
 One gateway talks to one region, and a region serves one gateway connection: if it ends, the region does not wait for another. The link is not authenticated or encrypted (trust by default, D-038): it belongs on a private network. Public-region broadcasts go to every member. A spatial world sends its lifecycle, discrete changes and volatile state to individual sessions. [Spatial membership](/algorithms/spatial-membership.md) describes the region-side selection.
 
+For spatial worlds the gateway installs a bounded sink per route. The ordinary public route continues to use its existing output channel. The scoped sink replaces obsolete volatile values and keeps the delivery instruction of each surviving value. [Spatial membership](/algorithms/spatial-membership.md)
+
 A separately deployed gateway must understand the reliable-state region message before its region emits one. An older reader closes the link on an unknown message. Older joins decode with the snapshot floor capability cleared.
