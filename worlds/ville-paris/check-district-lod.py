@@ -23,7 +23,7 @@ def main():
     for name in ("manifest", "built_root", "output"):
         parser.add_argument(name, type=lambda value: Path(value).resolve())
     parser.add_argument("--source", type=Path, default=HERE.parents[1], help="Checkout serving the ordinary page")
-    parser.add_argument("--mode", choices=["frames", "pixels"], default="frames")
+    parser.add_argument("--mode", choices=["frames", "pixels", "draws"], default="frames")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--gpu", choices=["software","system"], default="software",
                         help="Run frame profiles on the requested backend and reject a fallback")
@@ -49,10 +49,11 @@ def main():
             stack, route, args.built_root/"target/debug/paris-server", manifest, env,
             tmp/"door.json", out/"site.log", out/"region.log")
         NET["start_browser"](stack,args,tmp,"district",software=args.gpu=="software")
-        probe = "check-district-live.mjs" if args.mode=="frames" else "check-district-lod-pixels.mjs"
+        probe = "check-district-live.mjs" if args.mode!="pixels" else "check-district-lod-pixels.mjs"
         with (out/"page.json").open("w") as capture:
             subprocess.run(["node",HERE/"visit/route"/probe,NET["DEBUGGER"],site,gateway,manifest.stem,"32",out],
-                           stdout=capture,env=dict(env,OSAGE_DISTRICT_FRAME_PROFILE="1",OSAGE_DISTRICT_GPU=args.gpu),check=True,timeout=220)
+                           stdout=capture,env=dict(env,OSAGE_DISTRICT_FRAME_PROFILE="1",OSAGE_DISTRICT_GPU=args.gpu,
+                                                   OSAGE_DISTRICT_DRAW_CENSUS="1" if args.mode=="draws" else "0"),check=True,timeout=220)
         if server.poll() is not None:
             raise RuntimeError("region exited during capture")
     inputs = [args.built_root/"target/debug/paris-server", args.built_root/"packages/sdk-ts/dist/session.js",

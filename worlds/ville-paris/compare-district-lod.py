@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Replay the absolute/reduced/reduced/absolute 32-pedestrian Chromium campaign."""
 import argparse
+from collections import Counter, defaultdict
 import hashlib
 import json
 import math
@@ -22,6 +23,48 @@ def quantile(values, ratio):
     return sorted(values)[math.ceil(len(values)*ratio)-1]
 
 
+def draw_census(raw):
+    """Partition actual WebGL submissions for each frame, including multipass materials."""
+    sources = raw["sources"]
+    counts, triangles, callback_deltas = [], [], []
+    materials = defaultdict(set)
+    geometries = defaultdict(set)
+    for frame in raw["rows"]:
+        frame_calls, frame_triangles = Counter(), Counter()
+        actor_triangles = Counter()
+        for key, calls, tris in frame["submissions"]:
+            src = sources[key]
+            if calls < 1 or tris < 0:
+                raise ValueError("invalid WebGL counter delta")
+            actor = src["actor"]
+            # Material names come from the loaded catalogue. Object paths
+            # distinguish static scene meshes which share a material.
+            label = ("pedestrian/" + src["mesh"] + "/" + (src["materialName"] or src["materialType"]) if actor is not None
+                     else "scene/" + "/".join(src["path"]))
+            frame_calls[label] += calls
+            frame_triangles[label] += tris
+            materials[label].add(src["material"])
+            geometries[label].add(src["geometry"])
+            if actor is not None:
+                actor_triangles[actor] += tris
+        if sum(frame_calls.values()) != frame["calls"] or sum(frame_triangles.values()) != frame["triangles"]:
+            raise ValueError("WebGL census does not cover the frame")
+        if set(actor_triangles) != set(frame["draws"]):
+            raise ValueError("pedestrian identities disagree with the independent skin callbacks")
+        # onAfterRender counts a mesh callback; grouped geometry and two-sided
+        # transparent passes can differ from its estimate of submitted triangles.
+        callback_deltas.extend(actor_triangles[actor] - value for actor, value in frame["draws"].items())
+        counts.append(frame_calls)
+        triangles.append(frame_triangles)
+    groups = {}
+    for label in sorted(materials):
+        calls = [row[label] for row in counts]
+        tris = [row[label] for row in triangles]
+        groups[label] = dict(calls=[min(calls), max(calls)], triangles=[min(tris), max(tris)],
+                             materials=len(materials[label]), geometries=len(geometries[label]))
+    return dict(groups=groups, actor_triangle_delta_against_callback=[min(callback_deltas), max(callback_deltas)])
+
+
 def reduce_cell(path):
     raw, pins = read(path/"page.json"), read(path/"inputs.json")
     assert raw["digest"] == pins["manifest"] and raw["count"] == 32 and not raw["audit"]
@@ -39,7 +82,10 @@ def reduce_cell(path):
         assert frame["width"]==1280 and frame["height"]==720
         assert all(frame[k]==frames[0][k] for k in ("eye","direction"))
         # The fixed entrance camera sees the whole measured cohort on this course.
-        triangles=sum(frame["draws"].values())
+        if "sources" in raw:
+            triangles = sum(tris for key, _, tris in frame["submissions"] if raw["sources"][key]["actor"] is not None)
+        else:
+            triangles = sum(frame["draws"].values())
         assert 0<triangles<=frame["triangles"]
         walkers.append(triangles)
     gpu=raw["gpu"]
@@ -60,6 +106,9 @@ def reduce_cell(path):
                 unresolved=gpu["unresolved"],disjoint=gpu["disjoint"],conflicts=gpu["conflicts"])
     common=dict(files=pins["files"],chromium=pins["chromium"],renderer=raw["device"],ids=sorted(ids),
                 eye=frames[0]["eye"],direction=frames[0]["direction"])
+    if "sources" in raw:
+        common["draw_census"] = True
+        result["draw_census"] = draw_census(raw)
     return common,result
 
 
@@ -82,4 +131,7 @@ def compare(root):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
-    print(json.dumps(compare(parser.parse_args().root),indent=2,allow_nan=False))
+    parser.add_argument("--cell", action="store_true", help="reduce one visit, including submission groups if captured")
+    args=parser.parse_args()
+    result=reduce_cell(args.root)[1] if args.cell else compare(args.root)
+    print(json.dumps(result,indent=2,allow_nan=False))

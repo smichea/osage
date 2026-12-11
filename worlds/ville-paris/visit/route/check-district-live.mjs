@@ -7,15 +7,44 @@ import {installGpuProfile} from './sport-viewport-profile.mjs';
 import {openTab} from './browser-tab.mjs';
 const [debug,site,gateway,digest,expected,output]=process.argv.slice(2);
 const count=Number(expected), profile=process.env.OSAGE_DISTRICT_FRAME_PROFILE==='1';
+const census=process.env.OSAGE_DISTRICT_DRAW_CENSUS==='1';
 const tab=await openTab(debug),{evaluate,waitFor,call}=tab;
 // Observe the application's own renderer and skinned draws without enabling the audit route.
-async function watch(profile) {
+async function watch(profile,census) {
   window.__THREE_DEVTOOLS__=new EventTarget();
   const state=window.quayMonitor={last:null,rows:[]};
   if(profile)window.renderWindow=state;
   const seen=new WeakSet();
   window.__THREE_DEVTOOLS__.addEventListener('observe',({detail:r})=>{
     if(!r.isWebGLRenderer)return;
+    // Count the submissions that actually advance Three's WebGL counters.
+    // One visible mesh can submit several groups or both material faces.
+    if(census){
+      state.sources={};
+      const direct=r.renderBufferDirect;
+      r.renderBufferDirect=function(camera,scene,geometry,material,object,group){
+        if(!state.submissions)return direct.apply(this,arguments);
+        const info=r.info.render, calls=info.calls, triangles=info.triangles;
+        const result=direct.apply(this,arguments);
+        if(info.calls>calls){
+          const key=[object.id,geometry.id,material.id,material.side,group?.start??''].join('/');
+          if(!state.sources[key]){
+            const path=[];
+            let actor=null;
+            for(let node=object;node;node=node.parent){
+              path.unshift(node.name||node.type);
+              if(node.name.startsWith('district-passer/'))actor=node.name.slice('district-passer/'.length);
+            }
+            state.sources[key]={path,actor,mesh:object.name||object.type,skinned:Boolean(object.isSkinnedMesh),
+              geometry:geometry.id,material:material.id,materialName:material.name,materialType:material.type,
+              side:material.side,transparent:material.transparent,alphaTest:material.alphaTest,
+              groupIndex:group?.materialIndex??null};
+          }
+          state.submissions.push([key,info.calls-calls,info.triangles-triangles]);
+        }
+        return result;
+      };
+    }
     const original=r.render;
     const gl=r.getContext(), info=gl.getExtension('WEBGL_debug_renderer_info');
     state.device=info&&gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
@@ -45,11 +74,14 @@ async function watch(profile) {
         const bone=root.getObjectByName('calf_l');
         pop[id]={skinned,feet:root.position.toArray(),leg:bone?.quaternion.toArray()};
       }
+      const submissions=census&&state.recording?[]:null;
+      if(census)state.submissions=submissions;
       const start=performance.now();
       const v=original.call(this,scene,camera);
       const submitMs=performance.now()-start;
       const row={at,pop,seen:[...ids],width:gl.drawingBufferWidth,height:gl.drawingBufferHeight,
         calls:r.info.render.calls,triangles:r.info.render.triangles,eye:camera.position.toArray()};
+      if(submissions){row.submissions=submissions;state.submissions=null;}
       if(profile)Object.assign(row,{submitMs,draws,direction:camera.quaternion.toArray()});
       state.last=row;
       if(state.recording){
@@ -70,7 +102,7 @@ try {
  url.search=new URLSearchParams({transport:'websocket',world:gateway});
  await call('Page.navigate',{url:url.href});
  await waitFor("document.querySelector('#join-visit')?.hidden===false");
- await evaluate('('+watch.toString()+')('+JSON.stringify(profile)+')');
+ await evaluate('('+watch.toString()+')('+JSON.stringify(profile)+','+JSON.stringify(census)+')');
  if(profile)await evaluate('('+installGpuProfile.toString()+')()');
  const point=await evaluate("(()=>{const r=document.querySelector('#join-visit button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
  for(const [type,button,clickCount] of [['mousePressed','left',1],['mouseReleased','left',1]])await call('Input.dispatchMouseEvent',{type,button,clickCount,...point});
@@ -97,6 +129,15 @@ try {
    if(raw.gpu.supported){
      assert.equal(raw.gpu.issued+raw.gpu.conflicts,frames.length);
      assert.equal(raw.gpu.samples.length+raw.gpu.disjoint+raw.gpu.unresolved,raw.gpu.issued);
+   }
+ }
+ if(census){
+   raw.sources=await evaluate('quayMonitor.sources');
+   for(const row of frames){
+     assert(row.submissions.every(([key])=>raw.sources[key]));
+     assert.equal(row.submissions.reduce((n,item)=>n+item[1],0),row.calls);
+     assert.equal(row.submissions.reduce((n,item)=>n+item[2],0),row.triangles);
+     assert.equal(new Set(row.submissions.map(([key])=>raw.sources[key].actor).filter(Boolean)).size,count);
    }
  }
  const moved=Object.keys(first).filter(id=>Math.hypot(...first[id].feet.map((v,i)=>v-last[id].feet[i]))>.05);
