@@ -159,6 +159,28 @@ def isolate_network():
         raise RuntimeError("the S5 oracle needs its own network namespace")
 
 
+def revision_store(directory, manifests):
+    """Expose only the immutable inputs from the two local visits."""
+    for manifest in manifests:
+        if file_digest(manifest) != manifest.stem:
+            raise ValueError(f"Invalid revision manifest {manifest}")
+        paths = [Path("manifests") / manifest.name]
+        for entry in json.loads(manifest.read_bytes())["files"].values():
+            path = Path(entry["path"])
+            if path.parent != Path("objects") or path.stem != entry["sha256"]:
+                raise ValueError(f"Invalid object path in {manifest}")
+            paths.append(path)
+        for path in paths:
+            source = manifest.parent.parent / path
+            if file_digest(source) != path.stem:
+                raise ValueError(f"Unexpected input bytes at {source}")
+            dest = directory / path
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            if not dest.exists():
+                dest.symlink_to(source)
+    return directory
+
+
 def measure(args):
     isolate_network()
     netem()
@@ -185,17 +207,27 @@ def measure(args):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             tmp = Path(tmp)
             world_state = tmp / "authority.json"
+            content_dir = args.manifest.parent.parent
+            if args.replace_with:
+                if args.replace_with.stem == digest:
+                    raise ValueError("The replacement must have a distinct content revision")
+                content_dir = revision_store(tmp / "public", (args.manifest, args.replace_with))
             site_proc = managed(stack, args.output / "site.log", sys.executable,
                                 args.source / "worlds/ville-paris/serve-visit.py",
-                                "--port", str(WEB), "--content-dir", args.manifest.parent.parent,
+                                "--port", str(WEB), "--content-dir", content_dir,
                                 "--state-file", tmp / "http.json")
             wait_http(SITE + "/route.html", site_proc)
-            server = managed(stack, args.output / "gateway.log", args.bin_dir / "paris-server",
-                             *(["--visit-spatial-interest"] if args.spatial_interest else []),
-                             "--visit-manifest", args.manifest, "--content-url", SITE+"/",
-                             "--visit-door-store", world_state, "--trust-dev-issuer",
-                             "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
-            wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
+            def start_region(manifest, log):
+                server = managed(stack, log, args.bin_dir / "paris-server",
+                                 *(["--visit-spatial-interest"] if args.spatial_interest else []),
+                                 "--visit-manifest", manifest, "--content-url", SITE+"/",
+                                 "--visit-door-store", world_state, "--trust-dev-issuer",
+                                 "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
+                wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
+                return server
+
+            current = args.manifest
+            server = start_region(current, args.output / "gateway.log")
             credential = run(args.bin_dir / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
                              capture_output=True).stdout.strip()
             compare = None
@@ -224,6 +256,28 @@ def measure(args):
                                      "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / transport}",
                                      "about:blank")
                     wait_http(DEBUGGER + "/json/version", chrome)
+                    if args.replace_with:
+                        replacement = args.replace_with if current == args.manifest else args.manifest
+                        old_visual = json.loads(current.read_text())["files"]["visual"]["path"]
+                        marker = tmp / f"{transport}-pending"
+                        test_log = args.output / f"{transport}-revision.log"
+                        proc = managed(browser_stack, test_log, "node", args.source / "worlds/ville-paris/visit/route/check-revision.mjs",
+                                       DEBUGGER, SITE, GATEWAY, transport, current.stem, replacement.stem, old_visual, marker,
+                                       env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential})
+                        limit = time.monotonic() + 60
+                        while not marker.exists():
+                            if proc.poll() is not None or time.monotonic() > limit:
+                                raise RuntimeError(f"Old visual request did not start; see {test_log}")
+                            time.sleep(.05)
+                        server.terminate()
+                        server.wait(timeout=10)
+                        current = replacement
+                        server = start_region(current, args.output / f"{transport}-replacement-gateway.log")
+                        if proc.wait(timeout=110):
+                            raise RuntimeError(f"Revision replacement failed; see {test_log}")
+                        report["runs"].append(json.loads(test_log.read_text().splitlines()[-1]))
+                        receipt.write_text(json.dumps(report, indent=2) + "\n")
+                        continue
                     if args.graphics:
                         viewer = run(args.bin_dir / "osage-dev-credential", "s5-viewer", "A2", "osage-paris", "60",
                                      capture_output=True).stdout.strip()
@@ -276,6 +330,8 @@ if __name__ == "__main__":
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    mode.add_argument("--replace-with", type=lambda p: Path(p).resolve(), metavar="MANIFEST",
+                      help="Replace the live region while its visual is in flight, then rejoin")
     mode.add_argument("--graphics", action="store_true", help="Recover a live browser scene after graphics loss and cache eviction")
     mode.add_argument("--observers", action="store_true", help="Compare each browser visit with native and MCP observers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)

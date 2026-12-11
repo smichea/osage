@@ -3,6 +3,8 @@
 // node check-shared.mjs DESCRIPTOR_SET (buf build worlds/paris/world/proto --as-file-descriptor-set -o FILE)
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
 import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protobuf';
 import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt';
 import {v0} from '@osage/sdk';
@@ -169,6 +171,7 @@ const manifest = new TextEncoder().encode(JSON.stringify({version:1,scene:'grene
   files:{door:{bytes:file.length,sha256:await hash(file),path:'door.json'}}}));
 const manifestDigest = await hash(manifest);
 const resources = new Map([[base+'manifests/'+manifestDigest+'.json',manifest],[base+'door.json',file]]);
+const browserFetch = globalThis.fetch;
 globalThis.fetch = async url => new Response(resources.get(String(url)));
 const content = await openContent(base, manifestDigest);
 assert.equal((await content.json('door')).id, id);
@@ -176,4 +179,33 @@ resources.set(base+'door.json',new Uint8Array(file.length));
 await assert.rejects(content.json('door'), /divergent/);
 resources.set(base+'manifests/'+manifestDigest+'.json',new Uint8Array(manifest.length));
 await assert.rejects(openContent(base,manifestDigest), /divergent/);
+globalThis.fetch = browserFetch;
+
+// Keep a real response body in flight. An abandoned content generation must close the stream.
+const connected = Promise.withResolvers();
+const interrupted = Promise.withResolvers();
+const http = createServer((req,res)=>{
+  if (req.url === '/manifests/'+manifestDigest+'.json') return res.end(manifest);
+  if (req.url !== '/door.json') { res.writeHead(404); return res.end(); }
+  res.writeHead(200,{'Content-Length':file.length});
+  res.write(file.subarray(0,4));
+  res.once('close',()=>interrupted.resolve(!res.writableEnded));
+  connected.resolve();
+});
+http.listen(0,'127.0.0.1');
+await once(http,'listening');
+try {
+  const superseded = new AbortController();
+  const deadline = AbortSignal.timeout(5000);
+  const expired = once(deadline,'abort').then(()=>{throw Error('Timed out cancelling the scene response');});
+  const localContent = await openContent(`http://127.0.0.1:${http.address().port}/`,manifestDigest,superseded.signal);
+  const pending = localContent.file('door');
+  await Promise.race([connected.promise,expired]);
+  superseded.abort();
+  await assert.rejects(Promise.race([pending,expired]), {name:'AbortError'});
+  assert.equal(await Promise.race([interrupted.promise,expired]),true);
+} finally {
+  http.closeAllConnections();
+  http.close();
+}
 console.log('Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');

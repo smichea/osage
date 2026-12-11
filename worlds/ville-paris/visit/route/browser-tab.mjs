@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import {setTimeout as pause} from 'node:timers/promises';
 
-export async function openTab(debug) {
+export async function openTab(debug, onEvent) {
   const tab = await (await fetch(debug+'/json/new?about:blank',{method:'PUT'})).json();
   const socket = new WebSocket(tab.webSocketDebuggerUrl);
   await new Promise((ok, fail) => {socket.onopen = ok; socket.onerror = fail;});
@@ -10,7 +10,7 @@ export async function openTab(debug) {
   const pending = new Map();
   socket.onmessage = ({data}) => {
     const event = JSON.parse(data);
-    if (!event.id) return;
+    if (!event.id) { onEvent?.(event.method,event.params); return; }
     const {resolve, reject} = pending.get(event.id);
     pending.delete(event.id);
     event.error ? reject(Error(event.error.message)) : resolve(event.result);

@@ -13,13 +13,19 @@ let visitSession;
 const keys=new Set();
 const pressed=['KeyW','KeyZ','KeyS','KeyA','KeyQ','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 
-async function readJson(name) {
-  const r=await fetch('/route/data/'+name);
+async function readJson(name, signal) {
+  const r=await fetch('/route/data/'+name,{signal});
   if (!r.ok) throw Error('Ressource indisponible : '+name);
   return r.json();
 }
 
 async function start() {
+  const loading = new AbortController();
+  const {signal} = loading;
+  window.addEventListener('pagehide',()=>{
+    loading.abort();
+    visitSession?.stop();
+  },{once:true});
   let content, doorSpec, doorLeaf, doorState;
   let graphicsLost=false, actionEnabled=false, sceneStatus='';
   let previous=performance.now(), accumulator=0;
@@ -56,6 +62,9 @@ async function start() {
         if (doorState) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorState.open ? doorSpec.angle_deg : 0);
       }
       if (update.reloadRequired) {
+        loading.abort();
+        keys.clear();
+        status.textContent = update.message;
         canvas.style.visibility = 'hidden';
         document.querySelector('#reload-visit').hidden = false;
       }
@@ -72,15 +81,15 @@ async function start() {
     });
     button.onclick = visitSession.submit;
     document.querySelector('#reload-visit').onclick = () => location.reload();
-    window.addEventListener('pagehide', () => visitSession.stop(), {once:true});
     const {base, digest} = await visitSession.descriptor;
-    content = await openContent(base, digest);
+    content = await openContent(base, digest, signal);
   }
   const [path,mesh,door] = await Promise.all(content
     ? [content.json('route'),content.json('contact'),content.json('door')]
-    : [readJson('route-path.json'),readJson('contact.json')]);
+    : [readJson('route-path.json',signal),readJson('contact.json',signal)]);
   doorSpec = door;
   const walker=await createWalker(path,mesh);
+  signal.throwIfAborted();
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!audit,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.5));
   const scene=new THREE.Scene();
@@ -122,7 +131,7 @@ async function start() {
   }
   const names={'collider/road':'Chaussée du pont','collider/quay':'Passage du quai','collider/rail':'Tablier du métro'};
   function draw() {
-    if (graphicsLost) return;
+    if (graphicsLost || signal.aborted) return;
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
     renderer.render(scene,camera);
@@ -139,12 +148,14 @@ async function start() {
   }
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
+    if (signal.aborted) return;
     graphicsLost=true;
     keys.clear();
     button.disabled=true;
     status.textContent='Affichage interrompu. La promenade reprendra à la restauration de l’image.';
   });
   canvas.addEventListener('webglcontextrestored',()=>{
+    if (signal.aborted) return;
     graphicsLost=false;
     previous=performance.now();
     accumulator=0;
@@ -163,16 +174,18 @@ async function start() {
     if (content) {
       bytes = await content.file('visual');
     } else {
-      const response = await fetch('/route/data/route.glb');
+      const response = await fetch('/route/data/route.glb',{signal});
       if (!response.ok) throw Error('Fichier GLB indisponible.');
       bytes = await response.arrayBuffer();
     }
     const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     const hex=Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
     if (hex!==path.scene_sha256) throw Error('Le décor a changé. Revenez au départ pour reprendre le trajet.');
+    signal.throwIfAborted();
     return new GLTFLoader().parseAsync(bytes,'/route/data/');
   }
   const load=loadVisual().then(gltf=>{
+    signal.throwIfAborted();
     scene.remove(preview);
     preview.children.forEach(child=>child.geometry.dispose());
     previewMaterials.forEach(material=>material.dispose());
@@ -180,7 +193,12 @@ async function start() {
     visual=true;
     showSceneStatus('Façade et quartier chargés.');
     draw();
-  }).catch(error=>{showSceneStatus('Chargement du décor interrompu. '+error.message);throw error;});
+  }).catch(error=>{
+    if (!signal.aborted) showSceneStatus('Chargement du décor interrompu. '+error.message);
+    throw error;
+  });
+  // A superseded generation can abort while the audit client is still joining.
+  load.catch(()=>{});
   if (audit) {
     const rows=[];
     let travelled=0;
@@ -209,7 +227,6 @@ async function start() {
     };
     return;
   }
-  load.catch(()=>{});
   canvas.addEventListener('keydown',event=>{
     if (graphicsLost || !pressed.includes(event.code)) return;
     keys.add(event.code);
@@ -226,6 +243,7 @@ async function start() {
     }
   });
   function frame(t) {
+    if (signal.aborted) return;
     if (graphicsLost) {
       requestAnimationFrame(frame);
       return;
@@ -247,6 +265,7 @@ async function start() {
   requestAnimationFrame(frame);
 }
 start().catch(error => {
+  if (error.name === 'AbortError') return;
   visitSession?.stop();
   status.textContent = error.message;
   window.routeLoadError = error.message;
