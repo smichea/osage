@@ -22,7 +22,56 @@ cache_dirs = ['grenelle-route/altimetry', 'grenelle-correction/altimetry', 'gren
               'grenelle-niveaux/mns-samples']
 
 
-def check(manifest_path, cache):
+def distance_to_quay(point, faces):
+    """Shortest horizontal distance to the existing cooked pedestrian support."""
+    if not faces:
+        raise ValueError('The supplied visit has no pedestrian quay triangles')
+    if junction['mesh_at'](point, faces):
+        return 0.0
+    best = math.inf
+    for x, z, bx, bz, cx, cz, _ in faces:
+        corners = ((x, z), (x + bx, z + bz), (x + cx, z + cz))
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            t = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / (dx * dx + dz * dz)
+            best = min(best, math.dist(point, junction['lerp'](a, b, max(0.0, min(1.0, t)))))
+    return best
+
+
+def survey_window(frame, profiles, route, surfaces, manifest, road_hash):
+    """WGS84 search transects and distances for the two candidate bank levels."""
+    lon, lat = frame['longitude_deg'], frame['latitude_deg']
+    east, south = junction['project']((lon + 1, lat + 1), frame)
+
+    def geographic(xz):
+        return [lon + xz[0] / east, lat + xz[1] / south]
+
+    def line(points, **properties):
+        return dict(type='Feature', properties=properties,
+                    geometry=dict(type='LineString', coordinates=[geographic(p) for p in points]))
+
+    features = [line([n['xz'] for n in route['route']], role='published_walk')]
+    for name, nodes in profiles.items():
+        station = lambda s: junction['route_point'](nodes, s)
+        axis = [n['xz'] for n in nodes if n['distance_m'] < 100] + [station(100)]
+        features.append(line(axis, role='search_axis', axis=name, source_ids=[key for key, _ in axes[name]]))
+        for s in range(101):
+            x, z = station(s)
+            before, after = station(max(0, s - 0.5)), station(min(100, s + 0.5))
+            length = math.dist(before, after)
+            nx, nz = (before[1] - after[1]) / length, (after[0] - before[0]) / length
+            ends = [(x + offset * nx, z + offset * nz) for offset in (-25, 25)]
+            features.append(line(ends, role='search_transect', axis=name, station_m=s,
+                                 centre_wgs84=geographic((x, z)),
+                                 centre_to_published_quay_m=round(distance_to_quay((x, z), surfaces['quay']), 3),
+                                 centre_overlaps_published_road=junction['mesh_at']((x, z), surfaces['road'])))
+    points = [pt for f in features for pt in f['geometry']['coordinates']]
+    xs, ys = zip(*points)
+    return dict(type='FeatureCollection', bbox=[min(xs), min(ys), max(xs), max(ys)], features=features,
+                manifest_sha256=manifest, road_extract_sha256=road_hash)
+
+
+def check(manifest_path, cache, survey_path=None):
     def sha(raw):
         return hashlib.sha256(raw).hexdigest()
 
@@ -66,6 +115,7 @@ def check(manifest_path, cache):
     sources = {}
     source_counts = {}
     results = {}
+    bank_profiles = {}
     for name, segments in axes.items():
         points = []
         for key, reverse in segments:
@@ -80,6 +130,8 @@ def check(manifest_path, cache):
         for a,b in zip(points,points[1:]):
             length += math.dist(a,b)
             nodes.append(dict(distance_m=length,xz=b))
+        if name in ('upper_quai_de_grenelle', 'lower_port_de_grenelle'):
+            bank_profiles[name] = nodes
         assert length>=100
         stations = [*range(math.ceil(length)),length]
         coords = {s:junction['route_point'](nodes,s) for s in stations}
@@ -104,6 +156,9 @@ def check(manifest_path, cache):
                         stations_with_terrain_within_10m=sum(r['terrain']<=10 for r in selected))
         results[name] = dict(segments=segments,length_m=round(length,3),first_100m=summary(rows[:101]),
                              entire_axis=summary(rows), checkpoints=[r for r in rows if r['station_m'] in (0,25,50,75,100)])
+    if survey_path is not None:
+        survey = survey_window(frame, bank_profiles, route, surfaces, manifest_path.stem, sha(block_raw))
+        survey_path.write_text(json.dumps(survey, indent=2, allow_nan=False) + '\n')
     upper_end = route['route'][-1]['distance_m']
     return dict(manifest=manifest_path.stem, frame=frame, block_sha256=sha(block_raw), block_request_bounds=block['bounds'],
                 block_source_date=block['retrieved'], input_sha256=sources, ortho_metadata_sha256=sha(ortho_raw),
@@ -118,5 +173,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest',type=Path)
     parser.add_argument('cache',type=Path,help='Root of the existing bench/out survey caches')
+    parser.add_argument('--survey-window', type=Path, help='Write WGS84 GeoJSON search transects for the southern bank')
     args=parser.parse_args()
-    print(json.dumps(check(args.manifest,args.cache), indent=2, allow_nan=False))
+    print(json.dumps(check(args.manifest,args.cache,args.survey_window), indent=2, allow_nan=False))

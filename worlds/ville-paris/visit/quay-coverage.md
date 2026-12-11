@@ -27,3 +27,16 @@ python3 worlds/ville-paris/check-quay-coverage.py "$manifest" "$cache" > quay-co
 ```
 
 The receipt produced on 11 December 2026 has SHA-256 `915c0fbe383ef0fa4552ffd9c6089d7cd0fcc3cba687fda271802337577b6cad`.
+
+## Locating the bank survey
+
+Add `--survey-window quay-survey-window.geojson` to the command above to generate a WGS84 layer for a GIS. It includes the published walk, each source road axis clipped at 100 m and a 50 m cross-section centred on every one-metre station on each axis. The cross-sections delimit a search area for the pavement edges. Their lengths convey no observed pedestrian width. The combined layer spans **2.287260–2.289089° E, 48.853607–48.855125° N** (rounded). The upper and lower alignments have separate identifiers throughout.
+
+| Distance from the station centre to the nearest published pedestrian quay triangle in plan | 0 m | 25 m | 50 m | 75 m | 100 m |
+|---|---:|---:|---:|---:|---:|
+| Upper Quai de Grenelle | 28.18 m | 49.98 m | 73.54 m | 97.81 m | 122.38 m |
+| Lower Port de Grenelle | 16.47 m | 37.59 m | 61.51 m | 85.73 m | 110.31 m |
+
+These distances measure the gap to the current collision geometry. Connecting either axis to the existing route also requires evidence of a walkable transition at the correct level. Seven lower-axis stations project onto the road deck at the crossing. A level observation or a classified 3D point is necessary to distinguish the floor below the deck there.
+
+The City of Paris pavement polygons are a candidate source for the two horizontal edges. The City describes the open extract as a reprojected planning map with incomplete updates. Each matched polygon still needs checking against its level and continuity. The IGN classified point cloud is a candidate for height at crossings. Its gridded terrain product derives from ground, water and virtual points. Record which heights have direct support, the vertical datum and any gaps under the deck. [City pavement footprints and source limitations](https://www.data.gouv.fr/datasets/plan-de-voirie-trottoirs-emprises) · [IGN classified points](https://www.data.gouv.fr/datasets/nuages-de-points-lidar-hd) · [IGN terrain model](https://www.data.gouv.fr/datasets/mnt-lidar-hd)
