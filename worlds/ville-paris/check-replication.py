@@ -82,8 +82,11 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, playe
         command = [binary, manifest, route, policy, transport, str(seconds)]
         if players != 2:
             command.append(str(players))
+        env = dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1")
+        if os.getenv("OSAGE_PASSER_TRACE"):
+            env["OSAGE_PASSER_TRACE"] = str(logfile.with_suffix(".poses.json"))
         result = subprocess.run(command,
-            env=dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1"),
+            env=env,
             stdout=log, stderr=subprocess.STDOUT, timeout=2*seconds+120)
     if result.returncode:
         raise RuntimeError(f"Cell {policy}/{transport}/{profile} failed. See {logfile}")
