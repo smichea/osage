@@ -62,6 +62,8 @@ A separate Linux SDK test transfers one walker between regions while its home is
 
 The delayed two-client trial opens the door while walking inputs are in flight. The server logs the actual panel and foot for every numbered fixed substep. Each browser records its original prediction and each replay. Compare positions at equal command numbers to distinguish an old prediction from the local foot after reconciliation. In the four S5 visits all 1,101 moving commands were accounted for, including substeps between the 504 published acknowledgements received for those inputs. [S5 procedure and measurements](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/door-network.md)
 
+A sixteen-visit replay follows the exact walker from packet arrival to FIFO admission, application and the delivered pose ACK. One missing prefix held an empty queue for eight observed substeps. [FIFO and recovery timing](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/door-fifo-wait.md)
+
 # Reuse
 
 Supply the hinge, leaf dimensions and frame angles in the same coordinate system as the foot positions. Pass the durable state applicable to the movement being evaluated, including during replay. The native and Wasm callers use the same solver. [Wasm interface](https://github.com/smichea/osage/blob/main/worlds/paris/walk-motion/src/web.rs)

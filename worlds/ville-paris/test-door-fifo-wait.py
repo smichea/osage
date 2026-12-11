@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Negative and boundary controls for the historical walker FIFO audit."""
+
+import runpy
+import unittest
+from pathlib import Path
+
+AUDIT = runpy.run_path(str(Path(__file__).with_name("check-door-fifo-wait.py")))
+
+
+def step(at, tick, head, last, pending):
+    return at, {
+        "stage": "applied",
+        "tick": tick,
+        "first": head + 1,
+        "last": last,
+        "pending": pending,
+    }
+
+
+def queue(at, head, last, pending):
+    return at, {
+        "stage": "queued",
+        "tick": 2,
+        "applied": head,
+        "last": last,
+        "pending": pending,
+    }
+
+
+def visits():
+    return [
+        step(10, 1, 0, 0, 0),
+        step(11, 1, 0, 0, 0),
+        queue(20, 0, 1, 1),
+        queue(21, 0, 2, 2),
+        queue(22, 0, 1, 2),
+        step(23, 2, 0, 1, 1),
+        step(24, 2, 1, 2, 0),
+    ]
+
+
+class FIFO(unittest.TestCase):
+    def test_queues_each_number_once_and_consumes_at_most_two(self):
+        fifo, applied, idle, _, _ = AUDIT["reconstruct"](visits())
+        self.assertEqual(fifo, {1: 20, 2: 21})
+        self.assertEqual(applied, {1: 23, 2: 24})
+        self.assertEqual(idle[1], [10, 11])
+        for events in (
+            visits()[:-1],
+            visits()[:-1] + [step(24, 2, 1, 1, 1)],
+            visits()[:2] + [queue(20, 0, 1, 2)],
+            visits() + [step(19, 3, 2, 2, 0)],
+        ):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                AUDIT["reconstruct"](events)
+
+    def test_duplicate_endpoints_bound_covers(self):
+        writes = [
+            {"first": "8", "last": "9", "count": 2, "atUnixMs": 1},
+            {"first": "6", "last": "9", "count": 4, "atUnixMs": 2},
+        ]
+        ranges, possible, certain = AUDIT["packet_ranges"](
+            writes, [(1.5, 9), (3, 9)], 0, 5
+        )
+        self.assertEqual(ranges, [(1.5, 8, 8, 9), (3, 6, 8, 9)])
+        self.assertEqual(possible[6], 3)
+        self.assertNotIn(6, certain)
+        self.assertEqual(certain[8], 1.5)
+        for invalid in ([(0.9, 9)], [(3, 11)]):
+            with self.assertRaisesRegex(ValueError, "no preceding"):
+                AUDIT["packet_ranges"](writes, invalid, 0, 5)
+
+    def test_queue_and_clock_bounds_do_not_invent_an_absent_prefix(self):
+        fifo, applied, idle, samples, _ = AUDIT["reconstruct"](visits())
+
+        def measure(first, ranges=((10.5, 2, 2, 2),), start=(10, 10.2)):
+            return AUDIT["timeline"](
+                fifo,
+                applied,
+                idle,
+                samples,
+                ranges,
+                {1: first, 2: 10.5},
+                {1: 19, 2: 10.5},
+                start,
+                (30, 31),
+                2,
+            )
+
+        actual = measure(18)
+        self.assertEqual(
+            actual["time_budget_ms"]["nonempty_fifo_before_target"], [4, 4]
+        )
+        self.assertEqual(
+            actual["time_budget_ms"]["empty_fifo_before_target"], [9.8, 10]
+        )
+        self.assertEqual(actual["target_wait_for_predecessors_ms"], 2)
+        gap = actual["gap_witnesses"][0]
+        self.assertEqual(gap["gateway_missing_ms"], [18, 19])
+        self.assertEqual(gap["missed_substeps_before_any_possible_cover"], 1)
+        self.assertEqual(gap["proven_empty_without_cover_ms"], 7)
+        self.assertEqual(
+            measure(9)["gap_witnesses"][0]["proven_empty_without_cover_ms"], 0
+        )
+        self.assertEqual(measure(9, [(10.5, 1, 2, 2)])["gap_witnesses"], [])
+        self.assertEqual(measure(9, [(10.5, 49, 49, 49)])["gap_witnesses"], [])
+        post = measure(18, start=(25, 26))
+        self.assertEqual(post["time_budget_ms"]["applied_target_to_public_ack"], [4, 6])
+        self.assertEqual(post["time_budget_ms"]["empty_fifo_before_target"], [0, 0])
+
+
+if __name__ == "__main__":
+    unittest.main()

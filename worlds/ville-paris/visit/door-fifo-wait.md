@@ -1,0 +1,54 @@
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+
+# Where the walker waits after the S5 door blackout
+
+The default and paced-suffix comparison produced sixteen complete visits on one local Linux host, with a single actor and a separate door operator per visit. In every visit the walker's regional input FIFO was empty at both ends of the clock bracket for filter removal. The queue only began to fill again after connectivity returned. Across the sixteen recordings, the target command used to establish sustained agreement spent **1.218–9.153 ms** in this FIFO. It had zero or one unconsumed predecessor when admitted. The total wait behind those predecessors was **17.498 ms**, with a maximum of 2.233 ms per visit. [Route, input policies and original position oracle](door-network.md)
+
+## Measuring occupied and empty time
+
+Start at the bracket for Linux filter removal. Identify the first input number in the terminal run of at least four delivered movement ACKs spanning at least 100 ms with original predictions within 10 mm of the authoritative foot. Both sides must already have observed the open panel for the input. End at the actual public ACK for that input. The last three supporting ACKs validate the run retrospectively. Sum each time interval between regional observations according to whether at least one command was ready at its beginning. Stop integrating the queue when the region applies the target. The last column measures the interval from this application to the public ACK.
+
+| Transport | Visits | Restoration to agreement, s | FIFO empty, s | FIFO occupied, s | Application to public ACK, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| WebSocket | 8 | 9.994–10.193 | 4.696–4.821 | 4.389 | 0.909–0.983 |
+| WebTransport | 8 | 57.886–58.238 | 31.595–31.733 | 3.157 | 23.133–23.348 |
+| Both | 16 | 67.880–68.432 | 36.291–36.554 | 7.546 | 24.043–24.331 |
+
+The occupied interval includes **7.151 s** at a depth of at least two. The 7.546 s accounts for **11.0–11.1%** of the cumulative interval from restoration to agreement. All that work was admitted after restoration. This upper bound on time spent with a runnable queue includes orderly simulation of required fixed substeps. Its elimination would require a separate experiment preserving the trajectory and clock. The empty interval includes both loss and ordinary gaps between inputs. The public ACK interval includes regional publication, network delivery and browser processing. These traces cannot separate those contributions.
+
+The oracle rebuilds admissions and consumption for the exact walker from ordered regional events. It requires two observed substeps per tick with continuous ticks, a strictly consecutive applied sequence, a 48-step queue bound and admissions of at most 24 new inputs. It checks the actor, authenticated session, predictor generation, visited manifest, transport and hashes of the sources. The time intervals cover the kernel's filter-removal bracket and the measured difference between the predictor and local host clocks, including the gateway timestamp tolerance of 1 ms.
+
+## Which missing prefix held up the FIFO?
+
+The gateway records a packet's last sequence. It can receive several offers with that endpoint. For every dequeue, the oracle retains all previously possible serialized ranges with that endpoint, using the clock bounds. A later number provides evidence of a gap only when **every** possible range starts past the next admissible number. A blocked substep additionally requires an actual empty regional substep with that head, after this dequeue and before any compatible gateway arrival covering the missing number. This defines the first measurable wait at the server. It leaves ambiguous duplicates and unsampled time unassigned.
+
+Seven distinct future ranges arrived ahead of the queue tail. In six, the gateway had already dequeued an offer containing the needed prefix and the next substep consumed it. The seventh occurred in the worker WebTransport paced-suffix BA visit. The gateway saw 6207–6217 while the empty FIFO needed 6199.
+
+| Event | Time after the future range reached the gateway |
+| --- | ---: |
+| First recorded empty substep waiting for 6199 | 26.095 ms |
+| First possible and certain arrival covering 6199 | 155.797 ms |
+| Input 6199 admitted | 157.491 ms |
+| Input 6217 admitted | 157.605 ms |
+| Input 6199 applied | 159.043 ms |
+| Input 6217 applied | 462.110 ms |
+
+Eight empty fixed substeps observed a missing prefix over a bounded **129.702 ms**. The FIFO admitted 6217 just 0.114 ms after 6199. Buffering the future range would still require 6199 and there is no observed fixed substep between those admissions. The log lacks per-datagram identifiers and reasons for rejected input. It cannot identify which retransmission provided a successful admission or establish the counterfactual gain of a reorder buffer.
+
+## Offered suffix bytes and next test
+
+From filter removal to that same public ACK, the eight paced visits offered **59,447** bytes in the second packet of their predictor calls, including 6,149 bytes on WebSocket and 53,298 bytes on WebTransport. Their first packets accounted for **406,389–409,161** additional bytes. The default visits offered zero second packets. These are byte counts at the actual browser API. Differences in recovery duration, ACK progression, packetization and retransmissions prevent treating the difference between separate visits' total bytes as the causal marginal cost.
+
+A narrow follow-up is to reduce redundant offers of an unchanged *first* packet while the 48-step client window is completely full. Keep the first full-window offer and any changed prefix immediately eligible, never skip simulation substeps, and test a bounded retry interval across both transports with the same two-second blackout. Judge the admitted range, agreement and all exact-position ACKs alongside offered bytes. This experiment can reduce traffic regardless of whether a future packet arrives first.
+
+## Reproduction
+
+Run the reducer against the archived sixteen-cell matrix and its established positional and byte reports. It writes the timing of each positive or ambiguous observation with host clock bounds, the duration partitions, sequence numbers, counts and raw input digests.
+
+```sh
+r=../osage/bench/out/agent-roadmap/grenelle-default-paced
+python3 worlds/ville-paris/test-door-fifo-wait.py
+python3 worlds/ville-paris/check-door-fifo-wait.py "$r" "$r/fifo-wait.json"
+```
+
+The tests include conflicting packet ranges with the same endpoint, loss of a regional substep, invented commands, an inverted clock, an already-applied target and an apparent gap that was covered before the idle substep. Substituting a changed network receipt for one archived visit also fails its hash check. [FIFO reducer](../check-door-fifo-wait.py) · [Adversarial inputs](../test-door-fifo-wait.py)

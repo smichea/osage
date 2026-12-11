@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Reconstruct the fixed walker FIFO between network restoration and matched agreement."""
+
+import argparse
+import hashlib
+import json
+import re
+import runpy
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TRACE = runpy.run_path(str(HERE / "check-door-network-trace.py"))
+FIELDS = re.compile(r'(\w+)=("[^"]*"|\S+)')
+require = TRACE["require"]
+
+
+def read(p):
+    return json.loads(p.read_bytes())
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def regional(path, actor, session):
+    events = []
+    with path.open() as source:
+        for line in source:
+            if "osage_input_timing:" not in line:
+                continue
+            row = dict(FIELDS.findall(line))
+            if row["actor"] == actor:
+                require(
+                    row.get("session", session) == session,
+                    "region actor changed session",
+                )
+                at = datetime.fromisoformat(line.split()[0]).timestamp() * 1000
+                events.append((at, row))
+    return reconstruct(events)
+
+
+def reconstruct(events):
+    # State is sampled AFTER each successful receive or each of the two scheduled
+    # substeps. A duplicate accepted packet can leave the tail unchanged.
+    head = tail = 0
+    fifo, applied, snapshots, gateway = {}, {}, [], []
+    ticks = Counter()
+    idle = defaultdict(list)
+    for at, row in events:
+        stage, last = row["stage"].strip('"'), int(row["last"])
+        if stage == "gateway":
+            gateway.append((at, last))
+            continue
+        tick, pending = int(row["tick"]), int(row["pending"])
+        require(
+            not snapshots or snapshots[-1][0] <= at, "region writer clock regressed"
+        )
+        if stage == "queued":
+            end = head + pending
+            require(
+                int(row["applied"]) == head
+                and head < last <= end
+                and 0 <= end - tail <= 24
+                and pending <= 48,
+                "invalid FIFO extension or head",
+            )
+            if end > tail:
+                require(end == last, "unexplained FIFO tail")
+                for n in range(tail + 1, end + 1):
+                    fifo[n] = at
+                tail = end
+        else:
+            require(
+                stage == "applied" and int(row["first"]) == head + 1,
+                "wrong substep or head",
+            )
+            require(
+                last == head + int(tail > head) and pending == tail - last,
+                "lost or fabricated substep",
+            )
+            ticks[tick] += 1
+            if last == head:
+                idle[head + 1].append(at)
+            else:
+                head = last
+                applied[head] = at
+        snapshots.append((at, head, tail))
+    require(
+        ticks
+        and set(ticks.values()) == {2}
+        and len(ticks) == max(ticks) - min(ticks) + 1,
+        "incomplete fixed two-substep trace",
+    )
+    require(gateway == sorted(gateway, key=lambda e: e[0]), "gateway clock regressed")
+    return fifo, applied, idle, snapshots, gateway
+
+
+def packet_ranges(writes, gateway, clock_lo, cap):
+    # A gateway record has an endpoint, not an identifier of a unique send.
+    # Keep ALL possibly preceding offers with that endpoint. min/max first
+    # bound the union/intersection; previously considered duplicates stay possible.
+    offers = defaultdict(list)
+    for w in writes:
+        first, last, count = int(w["first"]), int(w["last"]), w["count"]
+        require(
+            1 <= count <= 24 and first == last - count + 1, "malformed walking packet"
+        )
+        require(
+            not offers[last] or offers[last][-1][0] <= w["atUnixMs"] + clock_lo,
+            "offer clock regressed",
+        )
+        offers[last].append((w["atUnixMs"] + clock_lo, first))
+    progress = {}
+    first_possible, first_certain, ranges = {}, {}, []
+    for at, last in gateway:
+        if at > cap:
+            break
+        group = offers[last]
+        i, low, high = progress.get(last, (0, last + 1, 0))
+        while i < len(group) and group[i][0] <= at:
+            low, high = min(low, group[i][1]), max(high, group[i][1])
+            i += 1
+        require(i, "gateway endpoint has no preceding offered range")
+        progress[last] = i, low, high
+        ranges.append((at, low, high, last))
+        for n in range(low, last + 1):
+            first_possible.setdefault(n, at)
+            if n >= high:
+                first_certain.setdefault(n, at)
+    return ranges, first_possible, first_certain
+
+
+def duration(start, end):
+    """Elapsed interval from two brackets, clipped at zero."""
+    return [round(max(0, end[0] - start[1]), 3), round(max(0, end[1] - start[0]), 3)]
+
+
+def timeline(
+    fifo, applied, idle, snapshots, ranges, possible, certain, start, end, target
+):
+    times = [r[0] for r in snapshots]
+
+    def state(at):
+        index = bisect_right(times, at) - 1
+        require(index >= 0, "no preceding regional sample")
+        return snapshots[index][1:]
+
+    def budget(a, b):
+        head, tail = state(a)
+        require(
+            a <= b and target in applied and applied[target] <= b,
+            "agreement outside application interval",
+        )
+        mid = applied[target]
+        if mid <= a:
+            return 0.0, 0.0, b - a, 0.0
+        busy = 0.0
+        backlog = 0.0
+        last = a
+        for stamp, h, t in snapshots[bisect_right(times, a) : bisect_right(times, mid)]:
+            if tail > head:
+                busy += stamp - last
+            if tail - head >= 2:
+                backlog += stamp - last
+            last, head, tail = stamp, h, t
+        require(
+            last == mid and busy <= mid - a + 1e-7, "invalid FIFO occupancy integration"
+        )
+        return busy, mid - a - busy, b - mid, backlog
+
+    lower = budget(start[1], end[0])
+    upper = budget(start[0], end[1])
+    name = (
+        "nonempty_fifo_before_target",
+        "empty_fifo_before_target",
+        "applied_target_to_public_ack",
+        "subset_fifo_depth_at_least_two",
+    )
+    components = {k: [round(x, 3), round(y, 3)] for k, x, y in zip(name, lower, upper)}
+    start_states = [state(t) for t in start]
+    counts = [0 if h >= target else min(t, target) - h for h, t in start_states]
+    # Require a common head/tail throughout the restoration bracket for this
+    # cohort. Otherwise the queue occupancy integrations remain valid.
+    at_restore = None
+    if start_states[0] == start_states[1]:
+        h, t = start_states[0]
+        at_restore = {
+            "applied": h,
+            "tail": t,
+            "pending_to_target": counts[0],
+            "drain_ms": duration(start, [applied[min(t, target)]] * 2)
+            if counts[0]
+            else [0, 0],
+        }
+
+    witnessed, uncertain = {}, set()
+    for at, lo, hi, last in ranges:
+        if at > end[1]:
+            break
+        if at < times[0]:
+            continue
+        head, tail = state(at)
+        n = tail + 1
+        # All candidates start past the next admissible input, and at least
+        # one bounded future number was certainly in the packet (its endpoint).
+        if (
+            last - head > 48
+            or hi <= n
+            or n > target
+            or n not in fifo
+            or fifo[n] <= start[0]
+        ):
+            continue
+        if lo <= n:
+            uncertain.add(n)
+            continue
+        if n in witnessed:
+            continue
+        require(
+            n in possible and possible[n] <= fifo[n],
+            "covering gateway arrival missing before FIFO",
+        )
+        witness = {
+            "missing": n,
+            "future_last": last,
+            "future_first_bounds": [lo, hi],
+            "gateway_future_ms": at,
+            "head_at_future": head,
+            "tail_at_future": tail,
+            "gateway_missing_ms": [possible[n], min(certain.get(n, fifo[n]), fifo[n])],
+            "fifo_missing_ms": fifo[n],
+            "applied_missing_ms": applied.get(n),
+            "fifo_future_endpoint_ms": fifo.get(last),
+            "applied_future_endpoint_ms": applied.get(last),
+        }
+        # Confirm the region actually spent a substep empty AFTER the future
+        # dequeue, while the missing input could not yet have reached gateway.
+        # A pre-existing possible covering dequeue cannot prove that wait.
+        slots = idle.get(n, [])
+        i = bisect_right(slots, at)
+        when = slots[i] if i < len(slots) else None
+        witness["first_empty_after_future_ms"] = when
+        witnessed[n] = witness
+        if when is None:
+            continue
+        left = max(start[1], when)
+        right = min(end[0], possible[n])
+        witness["proven_empty_without_cover_ms"] = round(max(0, right - left), 3)
+        witness["missed_substeps_before_any_possible_cover"] = sum(
+            left <= s < right for s in slots
+        )
+
+    older = target - 1 - state(fifo[target])[0]
+    require(older >= 0, "target applied before its admission")
+    ready = max(fifo[target], applied.get(target - 1, fifo[target]))
+    return {
+        "duration_ms": duration(start, end),
+        "start_state": at_restore,
+        "time_budget_ms": components,
+        "older_commands_ahead_at_target_admission": older,
+        "target_wait_for_predecessors_ms": round(ready - fifo[target], 3),
+        "target_at_head_to_application_ms": round(applied[target] - ready, 3),
+        "target_sequence": target,
+        "target_fifo_ms": fifo.get(target),
+        "target_applied_ms": applied[target],
+        "target_fifo_residence_ms": round(applied[target] - fifo[target], 3),
+        "ambiguous_future_only_heads": sorted(uncertain - witnessed.keys()),
+        "gap_witnesses": list(witnessed.values()),
+    }
+
+
+def reduce(folder, trial, comparison):
+    net, client, trace, cost, positions = (
+        read(folder / p)
+        for p in (
+            "network.json",
+            "network-client.json",
+            "network-trace.json",
+            "walk-bytes.json",
+            "positions-and-latency.json",
+        )
+    )
+    raw = {
+        p: digest(folder / p)
+        for p in (
+            "network.json",
+            "network-client.json",
+            "network-trace.json",
+            "region.log",
+        )
+    }
+    require(
+        raw == positions["files"]
+        and raw["region.log"] == net["region_log_sha256"]
+        and raw["network-client.json"] == net["network_client_sha256"]
+        and raw["network-trace.json"] == trial["trace_sha256"] == cost["trace_sha256"]
+        and raw["network.json"] == trial["network_sha256"] == cost["network_sha256"],
+        "raw input hash mismatch",
+    )
+    for name in ("positions-and-latency.json", "walk-bytes.json"):
+        raw[name] = digest(folder / name)
+        require(raw[name] == comparison["evidence"][name], "modified derived receipt")
+    actor, session = client["actor"], client["sessions"]["walker"]
+    require(
+        net["transport"] == trial["transport"] == cost["transport"]
+        and positions["mode"] == trial["mode"] == cost["mode"]
+        and positions["manifest"] == net["manifest_sha256"] == cost["manifest"],
+        "mismatched transport, mode or visit",
+    )
+    require(
+        net["complete"]
+        and net["gateway_sessions"]["walker"] == [session]
+        and session not in net["gateway_sessions"]["operator"]
+        and (cost["actor"], cost["session"], cost["sender"])
+        == (actor, session, trial["sender"] or "single"),
+        "mismatched actor, session or sender",
+    )
+    steps = trace["steps"]
+    keys = {
+        (s["actor"], s["session"], s["realm"], s["generation"])
+        for s in steps + trace["acks"]
+    }
+    require(
+        len(keys) == 1 and next(iter(keys))[:2] == (actor, session),
+        "predictor identity changed",
+    )
+    realm = next(iter(keys))[2]
+    clock = cost["host_minus_predictor_clock_ms"]
+    rounds = [r for c in trace["clocks"] for r in c["rounds"] if r["realm"] == realm]
+    times = net["outage"]
+    anchor = times["clock_after_install"]
+    err = (anchor["after_ns"] - anchor["before_ns"]) / 1e6 + 0.2
+    expected = [
+        max(r["hostBeforeUnixMs"] - r["atUnixMs"] for r in rounds) - err,
+        min(r["hostAfterUnixMs"] - r["atUnixMs"] for r in rounds) + err,
+    ]
+    require(clock == expected and clock[0] <= clock[1], "invalid predictor/host clock")
+    clock = [
+        clock[0] - 1,
+        clock[1] + 1,
+    ]  # Same log tolerance as the suffix-admission oracle.
+    anchor = times["clock_after_removal"]
+    start = [
+        (anchor["unix_ns"] + times[op] - anchor[k]) / 1e6
+        for op, k in (("remove_start_ns", "after_ns"), ("removed_ns", "before_ns"))
+    ]
+    require(start[0] <= start[1], "inverted filter bracket")
+    court = positions["phases"][1]
+    eligible = [
+        s
+        for s in court["samples"]
+        if s["ack_ms"] is not None
+        and s["ack_accepted"]
+        and str(s["revision"]) == "3"
+        and s["panel"] == "Open"
+    ]
+    cert = TRACE["convergence"](eligible, court["walker_observation_unix_ms"])
+    require(
+        cert is not None and cert == court["settled_after_walker_observation"],
+        "unverified settled run",
+    )
+    target = cert["first_seq"]
+    acks = [a for a in trace["acks"] if int(a["seq"]) == target and a["accepted"]]
+    require(
+        len(acks) == 1
+        and acks[0]["atUnixMs"]
+        == next(s["ack_ms"] for s in eligible if s["seq"] == target),
+        "settlement is not an actual delivered ACK",
+    )
+    end = [acks[0]["atUnixMs"] + clock[0], acks[0]["doneUnixMs"] + clock[1]]
+    writes = [
+        w for w in trace["walkWrites"] if w["message"] == 2 and w["actor"] == actor
+    ]
+    require(
+        writes
+        and all(
+            w["component"] == client["walk_steps_type"] and not w.get("threw")
+            for w in writes
+        )
+        and len({(w["realm"], w["connection"]) for w in writes}) == 1
+        and [w["atUnixMs"] for w in writes] == sorted(w["atUnixMs"] for w in writes),
+        "unbound or unordered movement writes",
+    )
+    cap = writes[-1]["atUnixMs"] + clock[0]
+    require(cap >= end[1], "partial write capture")
+    fifo, applied, idle, snapshots, gateway = regional(
+        folder / "region.log", actor, session
+    )
+    ranges, possible, certain = packet_ranges(writes, gateway, clock[0], cap)
+    recovery = timeline(
+        fifo, applied, idle, snapshots, ranges, possible, certain, start, end, target
+    )
+    # The counting interval below is the predictor's own clock with uncertain
+    # start aligned to the kernel; its endpoint is the actual ACK in this realm.
+    endpoint = acks[0]["atUnixMs"]
+    costs = []
+    for boundary, offset in [(start[1], clock[0]), (start[0], clock[1])]:
+        offered = [
+            w
+            for w in writes
+            if w["atUnixMs"] + offset >= boundary and w["atUnixMs"] < endpoint
+        ]
+        require(
+            all(w.get("predictor", {}).get("packetIndex") in (1, 2) for w in offered),
+            "unattributed offered bytes",
+        )
+        costs.append(
+            {
+                k: sum(
+                    w["wireBytes"]
+                    for w in offered
+                    if w["predictor"]["packetIndex"] == slot
+                )
+                for k, slot in (("prefix", 1), ("suffix", 2))
+            }
+        )
+    return dict(
+        cell=folder.name,
+        actor=actor,
+        session=session,
+        sha256=raw,
+        start_host_ms=start,
+        settled_ack_host_ms=end,
+        clock_offset_ms=clock,
+        offered_recovery_bytes=[costs[0], costs[1]],
+        **recovery,
+    )
+
+
+def totals(cells):
+    def bounds(pairs):
+        pairs = list(pairs)
+        return [round(sum(pair[i] for pair in pairs), 3) for i in (0, 1)]
+
+    return {
+        "visits": len(cells),
+        "duration_ms": bounds(c["duration_ms"] for c in cells),
+        "time_budget_ms": {
+            metric: bounds(c["time_budget_ms"][metric] for c in cells)
+            for metric in cells[0]["time_budget_ms"]
+        },
+        "offered_recovery_bytes": {
+            kind: bounds(
+                [c["offered_recovery_bytes"][i][kind] for i in (0, 1)] for c in cells
+            )
+            for kind in ("prefix", "suffix")
+        },
+        "ahead_arrivals": sum(len(c["gap_witnesses"]) for c in cells),
+        "proven_empty_without_cover_ms": round(
+            sum(
+                w.get("proven_empty_without_cover_ms", 0)
+                for c in cells
+                for w in c["gap_witnesses"]
+            ),
+            3,
+        ),
+        "target_wait_for_predecessors_ms": round(
+            sum(c["target_wait_for_predecessors_ms"] for c in cells), 3
+        ),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("matrix", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    matrix = read(args.matrix / "paired-trials.json")
+    comparison = read(args.matrix / "comparison.json")
+    require(
+        comparison["matrix_sha256"] == digest(args.matrix / "paired-trials.json")
+        and len(matrix["trials"]) == 16
+        and all(t["complete"] for t in matrix["trials"]),
+        "complete bound 16-cell matrix required",
+    )
+    expected = {
+        f"{mode}-{transport}-{order}-{arm}"
+        for mode in ("page", "worker")
+        for transport in ("websocket", "webtransport")
+        for order in ("ab", "ba")
+        for arm in ("single", "paced-suffix")
+    }
+    require(
+        {t["name"] for t in matrix["trials"]} == expected,
+        "unexpected or duplicate visit",
+    )
+    cells = []
+    for t in matrix["trials"]:
+        pair = f"{t['mode']}-{t['transport']}-{t['order']}"
+        cells.append(
+            reduce(
+                args.matrix / t["name"],
+                t,
+                comparison["pairs"][pair][t["sender"] or "single"],
+            )
+        )
+    args.output.write_text(
+        json.dumps(
+            {
+                "matrix_sha256": comparison["matrix_sha256"],
+                "comparison_sha256": digest(args.matrix / "comparison.json"),
+                "totals": totals(cells),
+                "by_transport": {
+                    t: totals([c for c in cells if f"-{t}-" in c["cell"]])
+                    for t in ("websocket", "webtransport")
+                },
+                "cells": cells,
+            },
+            indent=2,
+            allow_nan=False,
+        )
+        + "\n"
+    )
+
+
+if __name__ == "__main__":
+    main()
