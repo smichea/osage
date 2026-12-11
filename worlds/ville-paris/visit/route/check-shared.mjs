@@ -75,7 +75,7 @@ Object.defineProperty(globalThis, 'sessionStorage', {value:{
 let who = 'browser-fixture', level = v0.AssuranceLevel.A1;
 let digest = new Uint8Array(32).fill(0x11);
 const base = 'http://localhost:8000/';
-let view;
+let view, advertisedOwnerEpoch;
 let nextRefusal;
 
 class TestSocket extends EventTarget {
@@ -102,7 +102,8 @@ class TestSocket extends EventTarget {
         schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'},
           {id:3,name:types.controller},{id:4,name:types.transform},{id:5,name:'paris.walk_steps/1'},{id:6,name:'paris.walk_pose/1'}]}});
       this.deliver('entityEnter', {entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]});
-      this.deliver('entityEnter', {entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n})}]});
+      this.deliver('entityEnter', {entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n,ownerEpoch:advertisedOwnerEpoch,
+        ownerRegion:advertisedOwnerEpoch===undefined?undefined:'A'})}]});
     });
   }
   close() { this.dispatchEvent(new Event('close')); }
@@ -239,6 +240,36 @@ reload.submit();
 assert.equal(writes.at(-1).requestId,savedRequest.requestId+1n);
 assert.equal(fromBinary(action,writes.at(-1).arguments).incarnation,fromBinary(action,savedRequest.arguments).incarnation);
 await closePage(reload);
+
+// A retry after an A → B → A transfer carries the term of the original click.
+// Older descriptors omit these fields and continue to exercise the single-region cases above.
+if (action.field.expectedOwnerEpoch) {
+  const url='ws://epoch-reload';
+  advertisedOwnerEpoch=1n;
+  const first=await reopen(url);
+  first.submit();
+  const stale=writes.at(-1);
+  assert.equal(fromBinary(action,stale.arguments).expectedOwnerEpoch,1n);
+  await closePage(first);
+  advertisedOwnerEpoch=3n;
+  const returned=await reopen(url);
+  try {
+    assert.equal(view.state.ownerEpoch,3n);
+    returned.submit();
+    assert.deepEqual(writes.at(-1),stale);
+    sockets.at(-1).deliver('actionResult',{requestId:stale.requestId,status:v0.ActionStatus.REJECTED,
+      reason:'stale door owner epoch'});
+    sockets.at(-1).deliver('componentChanged',{entity:4n,component:{type:2,
+      value:encode(door,{id,open:false,revision:2n,ownerEpoch:2n,ownerRegion:'B'})}});
+    assert.equal(view.state.ownerEpoch,3n);
+    returned.submit();
+    assert.equal(fromBinary(action,writes.at(-1).arguments).expectedOwnerEpoch,3n);
+    assert.equal(writes.at(-1).requestId,stale.requestId+1n);
+  } finally {
+    await closePage(returned);
+    advertisedOwnerEpoch=undefined;
+  }
+}
 
 // Reconcile the latest accepted state even when the server corrects feet
 // without consuming another input. An exact duplicate must not move the body.

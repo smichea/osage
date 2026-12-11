@@ -22,15 +22,18 @@ function writerJournal(gateway, identity, digest) {
     BigInt(value) <= 0xffffffffffffffffn;
   if (typeof saved.incarnation !== 'string' || !saved.incarnation.length || saved.incarnation.length > 128 ||
       !uint64(saved.sequence) || (saved.pending !== null &&
-       (typeof saved.pending?.open !== 'boolean' || !uint64(saved.pending.expectedRevision) || saved.sequence === '0'))) {
+       (typeof saved.pending?.open !== 'boolean' || !uint64(saved.pending.expectedRevision) ||
+        (saved.pending.expectedOwnerEpoch !== undefined && !uint64(saved.pending.expectedOwnerEpoch)) || saved.sequence === '0'))) {
     throw Error('Journal de la porte invalide.');
   }
   return {
     incarnation:saved.incarnation, sequence:BigInt(saved.sequence),
-    pending:saved.pending && {requestId:BigInt(saved.sequence),open:saved.pending.open,expectedRevision:BigInt(saved.pending.expectedRevision)},
+    pending:saved.pending && {requestId:BigInt(saved.sequence),open:saved.pending.open,expectedRevision:BigInt(saved.pending.expectedRevision),
+      expectedOwnerEpoch:saved.pending.expectedOwnerEpoch === undefined ? undefined : BigInt(saved.pending.expectedOwnerEpoch)},
     save(sequence, pending) {
       storage.setItem(key, JSON.stringify({incarnation:saved.incarnation,sequence:sequence.toString(),
-        pending:pending ? {open:pending.open,expectedRevision:pending.expectedRevision.toString()} : null}));
+        pending:pending ? {open:pending.open,expectedRevision:pending.expectedRevision.toString(),
+          expectedOwnerEpoch:pending.expectedOwnerEpoch?.toString()} : null}));
     },
   };
 }
@@ -54,7 +57,9 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       doorAvailable:active?.doorAvailable, enabled:ready && !sent && active.writable, transport:active?.session.transport, digest:reloadRequired ? undefined : digest});
   }
   function accept(next) {
-    if (next.id === doorId && (!state || next.revision >= state.revision)) state = next;
+    if (next.id !== doorId || (state && next.revision < state.revision)) return;
+    if (state?.ownerEpoch !== undefined && (next.ownerEpoch === undefined || next.ownerEpoch < state.ownerEpoch)) return;
+    state = next;
   }
   function submit() {
     if (!active?.writable || !target || !state || sent || !sceneReady || sessionDigest !== digest || !digest) return;
@@ -62,7 +67,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       message = 'Attendez le résultat du tag.'; view(); return;
     }
     if (!pending) {
-      const next = {requestId:sequence + 1n, open:!state.open, expectedRevision:state.revision};
+      const next = {requestId:sequence + 1n, open:!state.open, expectedRevision:state.revision, expectedOwnerEpoch:state.ownerEpoch};
       try {
         active.journal.save(next.requestId, next);
       } catch {
@@ -74,7 +79,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       pending = next;
     }
     const args = create(active.setSchema, {id:doorId, open:pending.open, expectedRevision:pending.expectedRevision,
-      incarnation:active.journal.incarnation});
+      incarnation:active.journal.incarnation,expectedOwnerEpoch:pending.expectedOwnerEpoch});
     try {
       active.session.send({case:'actionRequest', value:{requestId:pending.requestId,target,
         action:'paris.door.set/1',arguments:toBinary(active.setSchema,args)}});
