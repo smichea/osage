@@ -92,6 +92,7 @@ fn resume_target(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::R
     // the source has finished that tick. No extra clock release is required.
     let rec = wait(
         cfg,
+        tick,
         |op| if tick >= op.boundary_tick() { op.boundary.is_some() } else { op.captured.is_some() },
         Side::Source,
     )?;
@@ -157,7 +158,7 @@ fn resume_target(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::R
 }
 
 fn activate_batch(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<Option<Entity>> {
-    let rec = wait(cfg, |op| op.batch.as_ref().is_some_and(|b| b.tick == tick), Side::Source)?;
+    let rec = wait(cfg, tick, |op| op.batch.as_ref().is_some_and(|b| b.tick == tick), Side::Source)?;
     let op = rec.operation.as_ref().unwrap();
     if op.ended.is_some() {
         remove_remote(world, op.actor)?;
@@ -194,7 +195,6 @@ fn before(
     let tick = world.resource::<Tick>().0;
     let walk_type = world.resource::<Ids>().walk_steps;
     let record = read(&cfg.file).expect("walker journal before update");
-    let record = wait_decision(&cfg, record, tick).expect("walker ownership decision at the boundary");
     let source = record.operation.as_ref().filter(|op| op.source == cfg.region && op.ended.is_none());
     let entity = source.and_then(|op| find_actor(world, op.actor).expect("unique source walker"));
     let session = entity.and_then(|ent| world.get::<Owner>(ent)).map(|o| o.0);
@@ -206,6 +206,10 @@ fn before(
         .filter_map(|i| proto::WalkSteps::decode(i.value.as_slice()).ok().map(|p| (p, i.sequence)))
         .collect();
     let lost = leave_cursor.read(world.resource::<Messages<Left>>()).any(|l| Some(l.session) == session);
+    let departed = source.is_some_and(|op| op.source_session.is_some() && (op.source_session != session || lost));
+    if !departed {
+        wait_decision(&cfg, record, tick).expect("walker ownership decision at the boundary");
+    }
     let mut await_batch = false;
     cfg.update(|r| {
         let mark = r.regions.get_mut(&cfg.region).unwrap();
@@ -315,16 +319,16 @@ fn wait_decision(cfg: &WalkerCoordinator, rec: Record, tick: u64) -> io::Result<
         && tick > op.boundary_tick()
     {
         if cfg.region == op.source {
-            return wait(cfg, |op| op.first_target_tick.is_some(), Side::Target);
+            return wait(cfg, tick, |op| op.first_target_tick.is_some(), Side::Target);
         }
         if cfg.region == op.target {
-            return wait(cfg, |op| op.first_target_tick.is_some(), Side::Source);
+            return wait(cfg, tick, |op| op.first_target_tick.is_some(), Side::Source);
         }
     }
     Ok(rec)
 }
 
-fn wait(cfg: &WalkerCoordinator, ready: impl Fn(&Operation) -> bool, side: Side) -> io::Result<Record> {
+fn wait(cfg: &WalkerCoordinator, tick: u64, ready: impl Fn(&Operation) -> bool, side: Side) -> io::Result<Record> {
     // A pose published under T must include both substeps of T. A stalled
     // destination may restart, even after the operator releases more ticks.
     // Stay on the region thread; its gateway remains independently connected.
@@ -338,7 +342,6 @@ fn wait(cfg: &WalkerCoordinator, ready: impl Fn(&Operation) -> bool, side: Side)
             cfg.update(|r| {
                 let op = r.operation.as_mut().unwrap();
                 if !live(&cfg.file, &op.source, None)? || r.regions[&op.source].generation != op.source_generation {
-                    let tick = r.regions[&cfg.region].started;
                     end(op, tick, "source region and original session unavailable");
                 }
                 Ok(())
@@ -361,9 +364,13 @@ fn after(world: &mut World) {
                 && op.first_target_tick.is_none()
                 && op.ack_generation != Some(cfg.generation);
             if initial || boundary {
-                let rec =
-                    wait(&cfg, |p| if initial { p.captured.is_some() } else { p.boundary.is_some() }, Side::Source)
-                        .expect("read source walker checkpoint");
+                let rec = wait(
+                    &cfg,
+                    tick,
+                    |p| if initial { p.captured.is_some() } else { p.boundary.is_some() },
+                    Side::Source,
+                )
+                .expect("read source walker checkpoint");
                 let op = rec.operation.as_ref().unwrap();
                 if op.ended.is_none() {
                     let img = if initial { op.captured.as_ref() } else { op.boundary.as_ref() };
@@ -377,7 +384,7 @@ fn after(world: &mut World) {
                 }
             }
         } else if cfg.region == op.source && op.first_target_tick.is_some_and(|first| tick >= first) {
-            let state = wait(&cfg, |p| p.confirmed.as_ref().is_some_and(|cp| cp.tick == tick), Side::Target)
+            let state = wait(&cfg, tick, |p| p.confirmed.as_ref().is_some_and(|cp| cp.tick == tick), Side::Target)
                 .expect("read confirmed walker pose");
             let live_op = state.operation.as_ref().unwrap();
             if let Some(img) = live_op.confirmed.as_ref().filter(|img| img.tick == tick)
