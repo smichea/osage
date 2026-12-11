@@ -115,6 +115,8 @@ try {
   visit.ready();
   assert.equal(view.enabled, true);
   assert.equal(view.entity, 4n);
+  visit.onTag((game,connected)=>{if (connected) assert.equal(game,undefined);});
+  assert.equal(visit.tagReady,false);
   const grants = [];
   visit.onWalk((entity, pose)=>grants.push([entity,pose]));
   const controller = {type:3,value:encode(components.ControllerSchema,{perWorldId:who})};

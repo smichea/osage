@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {WalkPrediction} from './prediction.js';
+import {installTagView} from './tag-view.js';
 import {installDoor} from '../door-mesh.js';
 import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
 
@@ -58,6 +59,7 @@ async function start() {
     document.querySelector('#shared-door').hidden = false;
     const {openContent, joinVisit} = await import('./shared.js');
     visitSession = joinVisit(gateway.href, transport, token, update => {
+      if (update.doorAvailable!==undefined) button.hidden=!update.doorAvailable;
       doorState = update.state;
       if (doorLeaf) {
         doorLeaf.visible = Boolean(doorState);
@@ -123,6 +125,7 @@ async function start() {
     if (doorState?.open) doorLeaf.rotation.y = THREE.MathUtils.degToRad(doorSpec.angle_deg);
     visitSession?.ready();
   }
+  const drawTag=visitSession && installTagView(visitSession,scene,canvas,signal);
   const camera=new THREE.PerspectiveCamera(64,1,.1,900);
   camera.rotation.order='YXZ';
   const forward=path.bridge_direction_xz;
@@ -139,6 +142,7 @@ async function start() {
     if (graphicsLost || signal.aborted) return;
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
+    drawTag?.(camera);
     renderer.render(scene,camera);
     const metres=Math.round(distance);
     document.querySelector('#distance').value=metres+' m parcouru'+(metres>1?'s':'');
@@ -156,6 +160,7 @@ async function start() {
     event.preventDefault();
     if (signal.aborted) return;
     graphicsLost=true;
+    drawTag?.(null);
     keys.clear();
     button.disabled=true;
     status.textContent='Affichage interrompu. La promenade reprendra à la restauration de l’image.';

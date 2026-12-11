@@ -220,6 +220,12 @@ def measure(args):
         "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
         "contact_delay": "one initial contact resource held at the response boundary",
     }
+    if args.tag_course:
+        report["scope"]["tag_course_sha256"] = file_digest(args.tag_course)
+        route = args.source / "worlds/ville-paris/visit/route"
+        report["route_sources_sha256"] = {name: file_digest(route / name) for name in
+                                          ("client.js", "route.html", "shared.js", "tag.js", "tag-view.js")}
+        report["tag_probe_sha256"] = file_digest(Path(__file__).with_name("check-tag-live.mjs"))
     if args.prediction or args.prediction_baseline:
         route = args.source / "worlds/ville-paris/visit/route"
         report["route_sources_sha256"] = {
@@ -266,12 +272,13 @@ def measure(args):
             run("cp", "--reflink=auto", "--", *(args.bin_dir / name for name in names), binaries)
             report["server_binary_sha256"] = file_digest(binaries / "paris-server")
             def start_region(manifest, log):
-                server = managed(stack, log, binaries / "paris-server",
+                tag_args = ["--visit-tag-course", args.tag_course, "--visit-tag-store", tmp / "sport.json"] if args.tag_course else []
+                server = managed(stack, log, binaries / "paris-server", *tag_args,
                                  *(["--visit-spatial-interest"] if args.spatial_interest else []),
                                  *(["--visit-fixed-walk"] if args.fixed_walk else []),
                                  *(["--visit-absolute-deadlines"] if args.absolute_region_deadlines else []),
                                  "--visit-manifest", manifest, "--content-url", content_site+"/",
-                                 "--visit-door-store", world_state, "--trust-dev-issuer",
+                                 *([] if args.tag_course else ["--visit-door-store", world_state]), "--trust-dev-issuer",
                                  "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
                 wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
                 return server
@@ -299,6 +306,19 @@ def measure(args):
             for transport in ("websocket", "webtransport"):
                 with ExitStack() as browser_stack:
                     start_browser(browser_stack, args, tmp, transport)
+                    if args.tag_course:
+                        probe = Path(__file__).with_name("check-tag-live.mjs")
+                        peer = run(binaries / "osage-dev-credential", "sport-peer-"+transport, "A2", "osage-paris", "60",
+                                   capture_output=True).stdout.strip()
+                        gates = len(json.loads(args.tag_course.read_text())["gates"])
+                        log_path = args.output / (transport+"-tag.log")
+                        with log_path.open("w") as stream:
+                            run("node", probe, DEBUGGER, SITE, GATEWAY, transport, str(gates),
+                                stdout=stream, stderr=subprocess.STDOUT, timeout=180,
+                                env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_TAG_PEER": peer})
+                        report["runs"].append(json.loads(log_path.read_text().splitlines()[-1]))
+                        receipt.write_text(json.dumps(report, indent=2)+"\n")
+                        continue
                     if args.prediction or args.prediction_baseline:
                         marker = tmp / (transport + "-moving")
                         log = args.output / (transport + "-prediction.log")
@@ -414,6 +434,7 @@ if __name__ == "__main__":
                         help="Keep walking until 60 distinct post-recovery poses arrive in a prediction trial")
     parser.add_argument("--split-content-origin", action="store_true", help="Serve immutable assets on a separate HTTP origin")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tag-course", type=lambda p: Path(p).resolve(), help="Exercise sporting feedback and receipt recovery in Chromium")
     mode.add_argument("--static-replay", action="store_true", help="Walk a pinned manifest without starting a gateway or region")
     mode.add_argument("--prediction-baseline", action="store_true", help="Measure the camera-only implementation supplied by --source")
     mode.add_argument("--prediction", action="store_true", help="Exercise the controlled browser walker and network recovery")
