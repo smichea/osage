@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import assert from 'node:assert/strict';
+import {watchTransportWrites} from './door-network-writes.mjs';
 import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -39,6 +40,14 @@ export function watchDoorPrediction(prototype, sessionId) {
       };
     }
   }
+  const send=prototype.send;let cycle=0;
+  prototype.send=function(...args) {
+    if(!globalThis.doorNetworkRecording)return send.apply(this,args);
+    const prior=globalThis.doorPredictionSend;
+    globalThis.doorPredictionSend={...identity(this),cycle:++cycle,packetIndex:0,
+      applied:String(this.applied),pending:this.pending.length};
+    try{return send.apply(this,args);}finally{globalThis.doorPredictionSend=prior;}
+  };
   const step=prototype.step, reconcile=prototype.reconcile, move=prototype.move;
   // A reconciliation can replay several still-pending steps. Copy the panel
   // argument the production call actually supplies, including older revisions.
@@ -94,6 +103,7 @@ export function createNetworkObserver(mode) {
   assert(['page','worker'].includes(mode));
   let call,tab,activeWorker,workerLine,armed=false,recording=false,error,arming;
   const steps=[],acks=[],states=[],replays=[],realms=[],clocks=[],lifecycle=[];
+  const walkWrites=[], wireInstall='('+watchTransportWrites.toString()+')()';
   let sourceHash,restoreScript;
   const installPage='(async()=>('+watchDoorPrediction.toString()+')((await import("/route/prediction.js")).WalkPrediction.prototype,'+pageSession+'))()';
   async function evaluate(expression,id) {
@@ -113,6 +123,10 @@ export function createNetworkObserver(mode) {
   }
   const record=p=>{
     const {kind,realm,...data}=JSON.parse(p.payload);
+    if(kind==='transportWrite'){
+      if(walkWrites.length>=100000) {error??=Error('door transport write capacity exceeded');return;}
+      walkWrites.push({realm,...data});return;
+    }
     if(kind==='realm'){realms.push({realm,...data});return;}
     const row={realm,...data};
     if(kind==='step')steps.push(row);
@@ -129,6 +143,7 @@ export function createNetworkObserver(mode) {
   async function setupWorker(id,paused) {
     try {
       await call('Runtime.enable',{},id);await call('Runtime.addBinding',{name:binding},id);
+      await evaluate(wireInstall,id);
       await live(id,recording);
       await call('Debugger.enable',{},id);
       const condition='(globalThis.doorNetworkInstalled || ('+watchDoorPrediction.toString()+
@@ -160,13 +175,19 @@ export function createNetworkObserver(mode) {
         }
         activeWorker=id;lifecycle.push({event:'attached',target:id,atHostUnixMs:now()});
         if(armed) arming=setupWorker(id,true).catch(e=>{error=e});
-        else void call('Runtime.runIfWaitingForDebugger',{},id).catch(e=>{error=e});
+        else void (async()=>{
+          await call('Runtime.enable',{},id);await call('Runtime.addBinding',{name:binding},id);
+          await evaluate(wireInstall,id);await call('Runtime.runIfWaitingForDebugger',{},id);
+        })().catch(e=>{error=e});
       }
     },
     async start(target) {
       tab=target;call=tab.call;await call('Runtime.enable');
       if(mode==='worker')await call('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true});
-      else await call('Runtime.addBinding',{name:binding});
+      else {
+        await call('Runtime.addBinding',{name:binding});
+        await call('Page.addScriptToEvaluateOnNewDocument',{source:wireInstall});
+      }
     },
     async arm() {
       const site=mode==='worker'?workerFile:'/route/prediction.js';
@@ -198,6 +219,8 @@ export function createNetworkObserver(mode) {
     async end() {
       recording=false;
       if(mode==='page'||activeWorker)await live(mode==='worker'?activeWorker:undefined,false);
+      const target=mode==='worker'?activeWorker:undefined;
+      if(mode==='page'||target)await evaluate('if(globalThis.doorWireCapture)doorWireCapture.active=false',target);
       await clock(undefined,'page:end');
       if(mode==='worker' && activeWorker)await clock(activeWorker,'worker:end');
       if(restoreScript)await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:restoreScript});
@@ -205,7 +228,7 @@ export function createNetworkObserver(mode) {
       if(error)throw error;
       assert(realms.length && steps.length && acks.length,'missing real steps/acknowledgements');
       assert([...steps,...acks].every(r=>r.session!==null),'unbound prediction session');
-      return {mode,source_sha256:sourceHash,steps,acks,states,replays,realms,clocks,lifecycle};
+      return {mode,source_sha256:sourceHash,steps,acks,states,replays,realms,clocks,lifecycle,walkWrites};
     }
   };
 }
