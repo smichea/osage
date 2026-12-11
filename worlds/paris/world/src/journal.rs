@@ -63,6 +63,15 @@ impl JournalFile {
         Ok(guard)
     }
 
+    pub(super) fn try_transaction(&self) -> io::Result<File> {
+        let guard = lock_file(&sibling(&self.path, ".transaction.lock"))?;
+        guard.try_lock().map_err(|e| match e {
+            fs::TryLockError::WouldBlock => io::Error::from(ErrorKind::WouldBlock),
+            fs::TryLockError::Error(e) => e,
+        })?;
+        Ok(guard)
+    }
+
     pub(super) fn member_path(&self, region: &str) -> PathBuf {
         sibling(&self.path, &format!(".member-{region}"))
     }
