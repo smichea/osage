@@ -279,3 +279,131 @@ fn a_failed_background_reader_withdraws_its_acknowledgement_across_all_store_clo
     assert_eq!(fixture.transfer("A", "B", 1).unwrap(), 2);
     assert_eq!(b.apply_at(&action(id.0, 1, 0, true, Some(2)), id.0, Some(2)).unwrap_err().0, ActionStatus::Unknown);
 }
+
+#[test]
+fn panel_tick_survives_a_late_peer_transfer_and_rejoin() {
+    use crate::walk::{DoorPanel, Walk};
+
+    let fixture = Fixture::new();
+    let clock = fixture.0.join("clock");
+    fs::write(&clock, "10\n").unwrap();
+    let mut a = fixture.member("A");
+    let id = a.entity(&mut ids(1)).unwrap().0;
+    a.apply(&action(id, 1, 0, true, Some(1)), id).unwrap();
+    drop(a);
+
+    let member = |name: &str| fixture.member(name).with_panel_clock(Some(clock.clone())).unwrap();
+    let mut a = member("A");
+    a.entity_at(&mut ids(21), 10).unwrap();
+    let mut b = member("B");
+    b.entity_at(&mut ids(101), 10).unwrap();
+
+    let geometry = DoorPanel::new([0.; 3], [2., 2.5, 0.045], 0., -90.).unwrap();
+    let walk = Walk::new(0.25, 40, 40, Vec2::splat(-5.), vec![0.; 1600], Vec3::ZERO).with_door(geometry);
+    let peer = walk.independent_door();
+    let crosses = |w: &Walk| w.slide(Vec3::new(1., 0., -0.6), Vec2::new(0., 1.2)).z > 0.5;
+    assert!(a.pin_panel(&walk, 9).is_err(), "no history before migration");
+    a.pin_panel(&walk, 10).unwrap();
+    assert!(crosses(&walk), "migration restores an already open door");
+    fs::write(&clock, "11\n").unwrap();
+    let close = action(id, 2, 1, false, Some(1));
+    assert_eq!(a.apply(&close, id).unwrap().revision, 2);
+    assert!(!a.state().open, "action published immediately");
+    a.pin_panel(&walk, 11).unwrap();
+    assert!(crosses(&walk), "release 11 preceded the close");
+    b.pin_panel(&walk, 12).unwrap();
+    assert!(!crosses(&walk), "both regions see the closure at tick 12");
+    b.pin_panel(&peer, 11).unwrap();
+    assert!(crosses(&peer) && !crosses(&walk), "peer catch-up must not change live residents");
+    let before = fs::read(fixture.path()).unwrap();
+    for _ in 0..6 {
+        a.apply(&close, id).unwrap();
+        a.pin_panel(&walk, 12).unwrap();
+        b.pin_panel(&peer, 11).unwrap();
+    }
+    assert_eq!(fs::read(fixture.path()).unwrap(), before, "reads and duplicate actions must not grow history");
+    b.refresh().unwrap();
+    assert_eq!(fixture.transfer("A", "B", 1).unwrap(), 2);
+    fs::write(&clock, "12").unwrap();
+    b.apply(&action(id, 3, 2, true, Some(2)), id).unwrap();
+    b.apply(&action(id, 4, 3, false, Some(2)), id).unwrap();
+    b.apply(&action(id, 5, 4, true, Some(2)), id).unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+    assert_eq!(record["door"]["panel"]["poses"].as_object().unwrap().len(), 3);
+    assert_eq!(record["door"]["panel"]["poses"]["13"]["revision"], 5);
+    drop(b);
+    fs::write(&clock, "13").unwrap();
+    let mut b = member("B");
+    b.entity_at(&mut ids(151), 13).unwrap();
+    b.pin_panel(&walk, 13).unwrap();
+    assert!(crosses(&walk));
+    b.pin_panel(&peer, 12).unwrap();
+    assert!(!crosses(&peer));
+    let committed = fs::read(fixture.path()).unwrap();
+    fs::write(&clock, "regressed!").unwrap();
+    assert!(b.apply(&action(id, 6, 5, false, Some(2)), id).is_err());
+    assert_eq!(fs::read(fixture.path()).unwrap(), committed);
+}
+
+#[test]
+fn incompatible_physical_clock_cannot_change_a_live_member() {
+    let fixture = Fixture::new();
+    let mut local = fixture.member("local").with_panel_clock(None).unwrap();
+    let id = local.entity_at(&mut ids(1), 0).unwrap().0;
+    let before = fs::read(fixture.path()).unwrap();
+    let clock = fixture.0.join("other-clock");
+    fs::write(&clock, "0").unwrap();
+    let other = "bad";
+    let mut bad = fixture.member(other).with_panel_clock(Some(clock)).unwrap();
+    assert!(bad.entity_at(&mut ids(51), 0).is_err());
+    assert_eq!(before, fs::read(fixture.path()).unwrap());
+    assert!(fixture.transfer("local", other, 1).is_err());
+    assert_eq!(local.apply(&action(id, 1, 0, true, Some(1)), id).unwrap().revision, 1);
+}
+
+#[test]
+fn busy_door_transaction_fences_only_the_two_possible_panel_poses() {
+    use crate::walk::{DoorPanel, PanelPose, Walk};
+    let fixture = Fixture::new();
+    let clock = fixture.0.join("clock");
+    fs::write(&clock, "3").unwrap();
+    let mut a = fixture.member("A").with_panel_clock(Some(clock.clone())).unwrap();
+    let id = a.entity_at(&mut ids(1), 3).unwrap().0;
+    let open = action(id, 1, 0, true, Some(1));
+    a.apply(&open, id).unwrap();
+    fs::write(&clock, "4").unwrap();
+    let geometry = DoorPanel::new([0.; 3], [2., 2.5, 0.045], 0., -90.).unwrap();
+    let walk = Walk::new(0.25, 40, 40, Vec2::splat(-5.), vec![0.; 1600], Vec3::ZERO).with_door(geometry);
+    let guard = a.file.transaction().unwrap();
+    a.refresh().unwrap();
+    assert_eq!(a.apply(&open, id).unwrap_err().0, ActionStatus::Unknown);
+    a.pin_panel(&walk, 4).unwrap();
+    let sealed = walk.panel_pose().unwrap();
+    assert_eq!(sealed, PanelPose::Uncertain);
+    let along = Vec2::new(0., 1.2);
+    let foot = Vec3::new(1., 0., -0.6);
+    let limited = walk.slide(foot, along);
+    assert!(limited.z < 0.);
+    assert!(walk.slide(Vec3::new(-0.6, 0., 1.), Vec2::new(1.2, 0.)).x < 0.);
+    assert!(walk.slide(Vec3::new(3., 0., -0.6), along).z > 0.5);
+    drop(guard);
+    a.pin_panel(&walk, 4).unwrap();
+    assert!(walk.slide(foot, along).z > 0.5);
+    let transferred = walk.independent_door();
+    transferred.set_panel_pose(sealed);
+    assert_eq!(transferred.slide(foot, along), limited);
+}
+
+#[test]
+fn live_earlier_format_member_cannot_be_upgraded_in_place() {
+    let fixture = Fixture::new();
+    let mut a = fixture.member("old");
+    let id = a.entity_at(&mut ids(1), 0).unwrap().0;
+    let mut b = fixture.member("new").with_panel_clock(None).unwrap();
+    let before = fs::read(fixture.path()).unwrap();
+    assert_eq!(b.entity_at(&mut ids(51), 0).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(fs::read(fixture.path()).unwrap(), before);
+    a.apply(&action(id, 1, 0, true, Some(1)), id).unwrap();
+    drop(a);
+    assert_eq!(b.entity_at(&mut ids(101), 0).unwrap().0, id);
+}
