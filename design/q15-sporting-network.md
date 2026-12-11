@@ -617,3 +617,18 @@ python3 worlds/ville-paris/check-mirror-s5.py --out "$OUT" --manifest "$MANIFEST
   --readers "${CARGO_TARGET_DIR:-target}/debug/examples/mirror_s5_readers"
 python3 worlds/ville-paris/audit-mirror-s5.py --campaign "$OUT"
 ```
+
+#### Same-connection periodic rescue replay
+
+Both WT recordings preserve the absolute clients’ game and State arrivals. The two legacy observers and one legacy player per cell provide six independent reader timelines. Of 705 same-tick mirror samples with both applications observed, State arrived first in 436 and reliable display arrived first in 269. Fourteen State envelopes were absent across 720 ticks. One other envelope on B in the projected-first cell arrived after a newer tick. Its SDK log omitted the stale component values; both possible treatments give the same continuous-age results.
+
+The replay uses each legacy socket’s own application times, retains its complete reliable pose at every tick, and optionally retains its generic State transform on absolute `tick % period == phase`. At each simulated application the newer world tick wins. It integrates age continuously between arrivals across 24.001 socket-seconds, including missed ticks, starting from real warm-up poses. Position error measures translation against the latest prepared regional pose at that instant. A negotiated neighbour supplies same-actor/tick geometry for ticks where the ordinary State was lost; its timestamps never enter another socket’s timeline. The original heading was fixed. This estimates the newest generic pose available to render, outside the sport rule that requires all visibility markers for a shot. [Fixed-delivery replay](../worlds/ville-paris/replay-mirror-rescue.py)
+
+| Retained State copy | Continuous age p95 (ms) | Time older than 100 ms | Translation error p95 (cm) | Received display + State protobuf bytes |
+|---|---:|---:|---:|---:|
+| None | 144.65 | 12.96% | 5.03 | 208,025 |
+| Every tick | 79.19 | 0.39% | 2.72 | 244,759 |
+| Every second tick, phases 0 / 1 | 90.39 / 91.83 | 2.54% / 2.99% | 2.72 / 2.72 | 226,497 / 226,287 |
+| Every fourth tick, phases 0 / 1 / 2 / 3 | 122.20 / 119.22 / 110.30 / 113.20 | 8.57% / 8.42% / 6.92% / 7.51% | 4.08 / 4.08 / 3.77 / 3.77 | 217,235 / 217,183 / 217,287 / 217,129 |
+
+The byte count retains the two-byte reliable projection flag, each received State envelope and its remaining components. The reduction infers the generic entry width from the measured reliable envelope length and fixed32 field layout, restores implicit unit scale, and checks packet length-prefix changes. All 696 same-gateway/tick comparisons with an actually received projected State confirm the inferred difference. The other ten received ordinary packets have a unique compatible encoded width. These are exact protobuf sizes **conditional on the original delivery set**. Packetization, congestion and loss could change in a live run. Both half-rate phases warrant a transport trial. Reproduce with `python3 worlds/ville-paris/replay-mirror-rescue.py "$OUT" "$OUT/periodic-state.json"`.
