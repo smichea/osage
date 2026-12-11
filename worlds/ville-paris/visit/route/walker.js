@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import RAPIER from '/rapier/rapier.es.js';
 
-export const stepTime = 1 / 60;
+import {stepTime} from './prediction.js';
+export {stepTime};
 export const speed = 1.65;
 const radius = .30;
 const halfSegment = .57;
