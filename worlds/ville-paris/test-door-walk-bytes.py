@@ -15,31 +15,31 @@ check_calls = runpy.run_path(str(Path(__file__).with_name("check-door-walk-bytes
 def audit(samples):
     rows, calls = [], []
     for index, (at, applied, pending, packets) in enumerate(samples, 1):
-        call = dict(
-            actor="1024",
-            session="3",
-            realm="worker",
-            generation=1,
-            cycle=index,
-            pending=pending,
-            applied=str(applied),
-            atUnixMs=at - 0.05,
-            doneUnixMs=at + 0.1,
-        )
+        call = {
+            "actor": "1024",
+            "session": "3",
+            "realm": "worker",
+            "generation": 1,
+            "cycle": index,
+            "pending": pending,
+            "applied": str(applied),
+            "atUnixMs": at - 0.05,
+            "doneUnixMs": at + 0.1,
+        }
         calls.append(call)
         for slot in range(packets):
             count = min(pending - 24 * slot, 24)
             first = applied + 1 + 24 * slot
             rows.append(
-                dict(
-                    id=len(rows) + 1,
-                    first=str(first),
-                    last=str(first + count - 1),
-                    count=count,
-                    atUnixMs=at + slot * 0.05,
-                    doneUnixMs=at + slot * 0.05,
-                    predictor={**call, "packetIndex": slot + 1},
-                )
+                {
+                    "id": len(rows) + 1,
+                    "first": str(first),
+                    "last": str(first + count - 1),
+                    "count": count,
+                    "atUnixMs": at + slot * 0.05,
+                    "doneUnixMs": at + slot * 0.05,
+                    "predictor": {**call, "packetIndex": slot + 1},
+                }
             )
     return check_calls(rows, calls, "paced-suffix", "1024", "3")
 
@@ -76,9 +76,8 @@ class Cadence(unittest.TestCase):
             ((111, 0, 48, 1), "due identical suffix omitted"),
             ((115, 0, 49, 2), "pending window"),
         ]:
-            with self.subTest(bad=bad):
-                with self.assertRaisesRegex(ValueError, reason):
-                    audit([(10, 0, 48, 2), bad])
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, reason):
+                audit([(10, 0, 48, 2), bad])
 
 
 if __name__ == "__main__":
