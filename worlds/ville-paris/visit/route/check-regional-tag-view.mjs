@@ -5,7 +5,8 @@
 // The second client may move the remote participant; it never submits a tag.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {installRenderWindow,measureFrames} from './sport-frame-window.mjs';
+import {addFrameObserver,installRenderWindow,measureFrames} from './sport-frame-window.mjs';
+import {createSdkRealm,installGpuProfile} from './sport-viewport-profile.mjs';
 import {openTab} from './browser-tab.mjs';
 import {installFormatProbe,verifyMixedPages} from './tag-page-format.mjs';
 import {targetKey,walkTargetPage} from './tag-target-page.mjs';
@@ -108,7 +109,7 @@ async function secondPlayer(url,transport,credential) {
   const registry=createFileRegistry(files.find(f=>f.package==='paris.v1'),n=>files.find(f=>f.name===n));
   const stroll=registry.getMessage('paris.v1.Stroll'), score=registry.getMessage('paris.v1.TagPlayer');
   const walkSteps=registry.getMessage('paris.v1.WalkSteps'),walkPose=registry.getMessage('paris.v1.WalkPose');
-  const b=window.remote={session}, id=()=>world.controlledBy(session.welcome.identity.perWorldId);
+  const b=window.remote={session,messages:0}, id=()=>world.controlledBy(session.welcome.identity.perWorldId);
   session.closed().then(()=>{b.closed=true;});
   let seq=0n;
   b.feet=()=>{const p=world.get(id(),types.transform,components.TransformSchema)?.translation;return p&&[p.x,p.y,p.z]};
@@ -125,7 +126,7 @@ async function secondPlayer(url,transport,credential) {
     }
   };
   b.score=()=>{const p=world.get(id(),'paris.tag_player/1',score);return p&&[Number(p.timesTagged),Number(p.lastTagRevision)]};
-  session.onMessage(m=>{world.apply(m);if(id())window.court.target=String(id());});
+  session.onMessage(m=>{b.messages++;world.apply(m);if(id())window.court.target=String(id());});
 }
 
 async function drag(dx,dy) {
@@ -186,18 +187,28 @@ async function shoot(expected,keyboard,boundary,minDistance=99.8) {
 try {
   await call('Emulation.setDeviceMetricsOverride',{width:640,height:480,deviceScaleFactor:1,mobile:false});
   const cadence=process.env.OSAGE_SPORT_FRAME_WINDOW;
+  const single=cadence?.startsWith('single-');
   const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
   const url=new URL('/route.html',site);
   url.search=new URLSearchParams({world:gatewayA,transport});
-  if(config?.pageSuffix==='A')url.searchParams.set('tag-display','suffix');
+  if(config?.pageSuffix==='A'||cadence==='single-compact')url.searchParams.set('tag-display','suffix');
   await call('Page.navigate',{url:url.href});
   await waitFor("document.querySelector('#join-visit')?.hidden===false");
   await invoke(inspectRoute);
   if(config?.pageSuffix||cadence)await invoke(installFormatProbe,false);
   if(cadence)await invoke(installRenderWindow);
+  if(single)await invoke(installGpuProfile);
   await evaluate("document.querySelector('#credential').value="+JSON.stringify(credentialA)+";document.querySelector('#join-visit').requestSubmit()");
   let walk;
-  if(config?.targetBoundary||cadence) {
+  if(single){
+    await createSdkRealm(tab,'targetPage');
+    await evaluate('targetPage.court=court;true');
+    const join='('+secondPlayer.toString()+')('+[gatewayB,transport,credentialB].map(x=>JSON.stringify(x)).join(',')+')';
+    await evaluate('targetPage.eval('+JSON.stringify(join)+')');
+    await evaluate('window.remote=targetPage.remote;true');
+    await waitFor('court.target && remote.feet()');
+    await addFrameObserver(tab,gatewayB,transport,true);
+  } else if(config?.targetBoundary||cadence) {
     const targetUrl=new URL('/route.html',site);targetUrl.searchParams.set('world',gatewayB);
     if(config?.pageSuffix==='B'||cadence==='compact-target')targetUrl.searchParams.set('tag-display','suffix');
     walk=await walkTargetPage(tab,targetUrl,transport,credentialB,waypoint,Boolean(config?.pageSuffix||cadence),Boolean(cadence));

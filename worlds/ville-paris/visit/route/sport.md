@@ -163,3 +163,20 @@ All sampled renders contained a sporting tick. The median scene submitted 12 dra
 The compact target did not establish a consistent frame-time saving. Both encodings exceeded the 33.3 ms comparison on this shared host with two software-rendered views. A hardware GPU, the full district population and physical presentation timing remain unmeasured. The next rendering trial should instrument a single viewport on the reference laptop, then add the planned scene population with identical cameras and assets.
 
 The four original receipts, screenshots and independent interval replay are indexed in `bench/out/agent-roadmap/regional-render-window/comparison.json` (SHA-256 `089dbc2d61bedfd5e74cd1bb97c8189e0f6733bbf21834796da55d34ffae11ce`).
+
+### One visible sporting viewport, renderer thread and GPU timers
+
+Run the regional 100 m route-view probe with WebTransport on the S5 profile. For a four-cell comparison use `--page-frame-window single-absolute`, then `single-compact` twice, then `single-absolute` again. The shooter uses the ordinary route page. Only this connection negotiates the compact display in the middle cells. The controlled target on B moves to the station through its own SDK session. The independent observer and the target use separate documents with no canvas. Both receive absolute values. The experiment checks their sessions, the trusted clear and blocked shots, the score revision and the negotiated updates during each eight-second window.
+
+One 1280 × 720 canvas faced the target from the same point across all four runs. The sightlines matched exactly within each absolute/compact pair. The second pair turned 0.18° horizontally relative to the first. The median scene submission had 12 draw calls and 6,580 triangles. This is the mapped bridge with two players and the moving gate. All 96 successfully served asset paths matched by hash in the local replay. Each row below is one cell. CPU submission is elapsed time inside the instrumented Three.js render call. GPU time uses asynchronous WebGL2 elapsed queries inside that call. The renderer thread CPU column reports the cumulative CDP thread-time delta bracketing the window. These three clocks measure overlapping work. [Viewport instrumentation](sport-viewport-profile.mjs) · [Independent replay](../../check-sport-viewport.py)
+
+| Shooter encoding | Renders | Frame interval p50 / p95 (ms) | Render call p95 (ms) | SwiftShader query p95 (ms) | Renderer thread CPU (ms) |
+|---|---:|---:|---:|---:|---:|
+| absolute-1 | 65 | 123.2 / 196.6 | 1.2 | 141.2 | 1206 |
+| compact-1 | 64 | 121.5 / 147.6 | 1.2 | 130.9 | 1206 |
+| compact-2 | 56 | 141.8 / 247.4 | 1.6 | 163.3 | 1182 |
+| absolute-2 | 47 | 159.2 / 295.0 | 2.2 | 190.9 | 1153 |
+
+All 232 timed draws returned a GPU sample. Both compact trials had a lower frame-interval p95 than their paired absolute trials (49.0 and 47.6 ms lower). All four exceeded the 33.3 ms comparison. Two observations per encoding on this shared software renderer leave the size and repeatability of this effect open. SwiftShader took much longer to execute the measured draws than the browser took to submit them. This software backend cannot establish performance on Iris Xe or assign all frame-interval time to the GPU. The preceding two-page trial also had a second live camera and its own input path, so the change in frame counts between the campaigns does not isolate the second camera's cost.
+
+For the reference machine use the single-page modes with `--page-gpu system`. The probe records the renderer string and rejects a software fallback. Check the reported device against the reference and report unavailable/disjoint queries separately. To replay the four receipts run `python3 worlds/ville-paris/check-sport-viewport.py ROOT/absolute-1 ROOT/compact-1 ROOT/compact-2 ROOT/absolute-2`. The comparison at `bench/out/agent-roadmap/regional-single-viewport/comparison.json` has SHA-256 `1f467eeab7cf4e5a952232f5a4bac5b77609a20524cc7cbe80910518d525f993`. The per-path asset hashes are in `asset-hashes.json` (SHA-256 `6fafbe5ce24aa87cc69c5d79a534bfd955b52d268abf3b6555bb67f902b43979`).

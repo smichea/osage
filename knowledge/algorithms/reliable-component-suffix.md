@@ -10,7 +10,7 @@ sources:
   - id: wire
     title: osage v0 session and replication protocol
     resource: https://github.com/smichea/osage/blob/main/spec/README.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T15:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T15:25:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -93,6 +93,8 @@ On Grenelle, the frozen v1 TypeScript SDK and negotiated SDK on the same WebSock
 The four original JSON reports and frozen executables are under `bench/out/agent-roadmap/regional-score-receivers/suffix`. The comparison receipt is SHA-256 `f1f4dde0191ebefd3cc8ee6c592fd64d011d5ab92b56de882b712a7da53f486d`. Reproduce using the regional load test with `OSAGE_REGIONAL_LOAD_TURNS=1`, `OSAGE_REGIONAL_LOAD_SUFFIX=off` or `mixed`, and the cooked Grenelle manifest. Name the reports `off-1.json`, `mixed-1.json`, `mixed-2.json` and `off-2.json`, then run the comparison tool on that directory. [Load setup](/algorithms/shared-region-tick.md) · [Report reader](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/compare-suffix-traffic.py)
 
 Four S5 trials also exercised the ordinary sporting pages at a 100 m station. The target alone negotiated suffixes in the middle two runs. Both pages continued rendering the sporting scene and an independent observer continued receiving absolute updates. With both 1280 × 720 pages visible on SwiftShader, the per-page p95 render intervals were 487–544 ms for the absolute runs and 501–543 ms for the compact runs (rounded to whole milliseconds). The measured bandwidth saving therefore leaves frame cadence on the reference laptop open. [Probe and raw window format](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport-frame-window.mjs) · [Scene and results](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport.md#frame-intervals-on-two-live-sporting-pages-at-100-m)
+
+A subsequent single-viewport trial timed the ordinary shooter with a separate headless target and spectator on B. Across four S5 runs the 232 submitted draws yielded 232 GPU elapsed queries on SwiftShader. The compact shooter's frame-interval p95 was 147.6 and 247.4 ms against paired absolute results of 196.6 and 295.0 ms. Within each pair the camera and sightline matched. Two repetitions on software leave reference-device performance open. [Single-viewport method and timings](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport.md#one-visible-sporting-viewport-renderer-thread-and-gpu-timers)
 
 # Reuse
 

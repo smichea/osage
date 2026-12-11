@@ -233,6 +233,8 @@ def run(args, setup_inputs=inputs):
     if frame_window:
         report['page_frame_window'] = frame_window
         report['frame_probe_sha256'] = digest(HERE/'visit/route/sport-frame-window.mjs')
+        report['page_gpu'] = getattr(args,'page_gpu','software')
+        report['viewport_profile_sha256'] = digest(HERE/'visit/route/sport-viewport-profile.mjs')
         report['target_page_sha256'] = digest(HERE/'visit/route/tag-target-page.mjs')
     if page_suffix:
         report['page_suffix_reader'] = page_suffix
@@ -295,11 +297,13 @@ def run(args, setup_inputs=inputs):
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ['tag-wire-a','tag-wire-b',*(f'tag-load-{i}' for i in range(background))]]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
-                        [f'--log-net-log={cell_dir}/netlog.json'] if trace else [])
+                        [f'--log-net-log={cell_dir}/netlog.json'] if trace else [],
+                        software=getattr(args,'page_gpu','software')=='software')
                     queues=NETWORK['qdiscs']()
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials),'OSAGE_TAG_ROUNDS':str(rounds)}
                     if frame_window:
                         env['OSAGE_SPORT_FRAME_WINDOW'] = frame_window
+                        env['OSAGE_SPORT_PAGE_GPU'] = getattr(args,'page_gpu','software')
                     if target_handoff:
                         env['OSAGE_TAG_HANDOFF'] = json.dumps(dict(server=str(server),journal=str(state.with_suffix('.walker')),
                             clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff or target_boundary,targetBoundary=target_boundary,
@@ -454,8 +458,10 @@ if __name__=='__main__':
     parser.add_argument('--page-suffix-reader',choices=['A','B'],help='Opt only this route page into reliable TagDisplay suffixes during the target suspension trial')
     parser.add_argument('--suspend-incoming-target',action='store_true',help='Suspend the incoming Paris process after the target-boundary decision, before its first confirmed step')
     parser.add_argument('--boundary-handoff',action='store_true',help='Walk the route player across a fixed bridge boundary and delay the ownership decision')
-    parser.add_argument('--page-frame-window', choices=['absolute','compact-target'],
-                        help='Measure two simultaneous 720p Grenelle pages with an absolute SDK observer')
+    parser.add_argument('--page-gpu',choices=['software','system'],default='software',
+                        help='Chromium GPU backend for a single sporting viewport')
+    parser.add_argument('--page-frame-window', choices=['absolute','compact-target','single-absolute','single-compact'],
+                        help='Measure two 720p pages, or one 720p shooter with two headless SDK readers')
     parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
@@ -491,6 +497,8 @@ if __name__=='__main__':
         parser.error('select one walker handoff trial')
     if (args.target_handoff or args.boundary_handoff or args.target_boundary_handoff) and not (args.route_view and args.bridge_100m):
         parser.error('walker handoff trials require --route-view and --bridge-100m')
+    if args.page_gpu=='system' and not (args.page_frame_window or '').startswith('single-'):
+        parser.error('--page-gpu system requires a single sporting viewport')
     if args.page_frame_window and (not (args.route_view and args.bridge_100m and args.regional) or
                                    args.target_handoff or args.boundary_handoff or args.target_boundary_handoff):
         parser.error('--page-frame-window requires the regional bridge route view with continuous ownership')
