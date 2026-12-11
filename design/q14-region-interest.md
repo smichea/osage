@@ -87,3 +87,6 @@ Fifteen of the sixteen player-phase p95 values met 16,000 B/s. On S5/WS, the sec
 | s5 | WT | 577 → 578 | 19.68 / 48.66 | 14.85 / 36.33 |
 
 The local WS and S5/WT trials exceeded the 25 ms tick target at p99. The trials used three clients and shared CPUs, and provide no qualification for the four-dedicated-vCPU fixture. The candidate executable was built at `3f02589` (SHA-256 `4cc205934d57be3bbf065e9de1bdc72e4b24cd4a9efb727621989ab38dadd90a`). The complete comparative receipt has SHA-256 `18f1dd4bfeca2fb68794b82ab92a57a55d0cb467c3ef9296d9063dee9065cc9a`.
+
+
+A separate local WT spatial trial instrumented the pre-budget code with the identical cadence counter. Both players received 29.69 then 29.85 accepted transforms per visible passer-second. The 16,000 B/s scheduler yielded 7.49 then 7.28 on this cell. The historical trial ran after all four 16,000 B/s cells, used executable SHA-256 `7308671b598e2bd15323dd54f520da3626251a70e128d352f5b3abd6dc853135`, and produced receipt SHA-256 `213a4c5f1fba467eba5aa45a4f71a2236d2ae18ad138602d28ed341b7eb3684f`.
