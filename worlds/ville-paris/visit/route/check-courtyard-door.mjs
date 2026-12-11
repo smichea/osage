@@ -1,0 +1,150 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFile,writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
+import {setTimeout as pause} from 'node:timers/promises';
+import {openTab} from './browser-tab.mjs';
+import {click,enter,keyboardWalk} from './s6-browser-controls.mjs';
+import {installPixelProbe} from './door-framebuffer.mjs';
+
+const [debug,site,gateway,manifestFile,out,region]=process.argv.slice(2);
+const creds=JSON.parse(process.env.OSAGE_SCOPE_CREDS);
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+const bytes=await readFile(manifestFile),manifest=JSON.parse(bytes),digest=sha(bytes);
+async function role(key){
+  const obj=manifest.files[key],body=await readFile(join(dirname(dirname(manifestFile)),obj.path));
+  assert.equal(sha(body),obj.sha256);return JSON.parse(body);
+}
+const [route,court,door,geometry]=await Promise.all(['route','courtyard','door','doorAcoustics'].map(role));
+
+async function observe(){
+  const {World,Session,components,types}=await import('@osage/sdk');
+  const {createFileRegistry,fromBinary}=await import('@bufbuild/protobuf');
+  const {Vector3}=await import('three');
+  const p=window.doorRead={states:[],clicks:[],answers:[]};
+  let registry,entity;
+  const deliver=Session.prototype.deliver,apply=World.prototype.apply;
+  Session.prototype.deliver=function(packet){
+    if(!registry){
+      const files=this.welcome.schemas.descriptors.file;
+      registry=createFileRegistry(files.find(f=>f.package==='paris.v1'),name=>files.find(f=>f.name===name));
+    }
+    const m=packet.message;
+    if(m.case==='actionResult'){
+      const row=m.value,s=row.status===1&&fromBinary(registry.getMessage('paris.v1.DoorState'),row.result);
+      p.answers.push({id:String(row.requestId),status:row.status,revision:s&&String(s.revision),open:s&&s.open});
+    }
+    return deliver.call(this,packet);
+  };
+  World.prototype.apply=function(packet){
+    const result=apply.call(this,packet);
+    for(const e of result){
+      if(!registry || (e.kind!=='entered'&&e.typeName!=='paris.door/1'))continue;
+      const s=this.get(e.entity,'paris.door/1',registry.getMessage('paris.v1.DoorState'));
+      if(!s)continue;
+      entity=e.entity;
+      p.states.push({entity:String(entity),id:s.id,open:s.open,revision:String(s.revision),owner:s.ownerRegion,
+        epoch:String(s.ownerEpoch),message:packet.message.case,snapshot_tick:packet.message.value?.snapshotTick?.toString()??null,
+        observed_world_tick:String(this.tick)});
+    }
+    if(entity!==undefined){
+      const t=this.get(entity,types.transform,components.TransformSchema)?.translation;
+      if(t)p.hinge=[t.x,t.y,t.z];
+    }
+    return result;
+  };
+  document.querySelector('#door-action').addEventListener('click',e=>p.clicks.push(e.isTrusted));
+  window.__THREE_DEVTOOLS__.addEventListener('observe',({detail:r})=>{
+    if(!r.isWebGLRenderer)return;
+    const render=r.render;
+    r.render=function(scene,camera){
+      const answer=render.call(this,scene,camera),leaf=scene.getObjectByName('grenelle-door');
+      if(leaf?.visible){
+        const panel=leaf.children[0];
+        const {width,height}=panel.geometry.parameters;
+        // Measure the actual authored panel, including its mesh offset, from the drawn scene.
+        const corners=[];
+        for(const x of [-width/2,width/2])for(const y of [-height/2,height/2]){
+          corners.push(panel.localToWorld(new Vector3(x,y,0)).toArray());
+        }
+        p.mesh={angle_deg:leaf.rotation.y*180/Math.PI,frame_yaw_deg:leaf.parent.rotation.y*180/Math.PI,
+          hinge:leaf.getWorldPosition(new Vector3()).toArray(),corners};
+      }
+      window.doorPixelProbe?.rendered(r,render,scene,camera,leaf);
+      return answer;
+    };
+  });
+}
+const tabs=[];
+async function state(tab,revision){
+  await tab.waitFor("doorRead.states.at(-1)?.revision==="+JSON.stringify(String(revision)));
+  return tab.evaluate("({states:doorRead.states,mesh:doorRead.mesh,serverHinge:doorRead.hinge,principal:scopeProbe.identity,session:scopeProbe.sessions,pose:scopeProbe.pose,clicks:doorRead.clicks,answers:doorRead.answers,actions:scopeProbe.actions,manifest:document.querySelector('#door-status').dataset.manifest})");
+}
+async function capture(tab,label){
+  await tab.evaluate("document.querySelector('#walk').scrollIntoView({block:'center'});doorPixelProbe.frame=null;doorPixelProbe.request=true");
+  await tab.waitFor('doorPixelProbe.frame');
+  const f=await tab.evaluate('doorPixelProbe.frame');
+  for(const key of ['normal','ablated'])await writeFile(join(out,label+'-'+key+'.png'),Buffer.from(f[key],'base64'));
+  const screen=await tab.call('Page.captureScreenshot',{format:'png',fromSurface:true});
+  await writeFile(join(out,label+'-screen.png'),Buffer.from(screen.data,'base64'));
+  return {changed_pixels:f.samples.length,normal_sha256:sha(Buffer.from(f.normal,'base64')),
+    ablated_sha256:sha(Buffer.from(f.ablated,'base64')),camera:f.camera,screen_sha256:sha(Buffer.from(screen.data,'base64'))};
+}
+try{
+  // The reader joins first; the writer's ordinary foreground page performs the walk.
+  const reader=await openTab(debug);tabs.push(reader);
+  await enter(reader,creds[1],false,site,gateway,undefined,observe);
+  const writer=await openTab(debug);tabs.push(writer);
+  await enter(writer,creds[0],false,site,gateway,undefined,observe);
+  await writer.evaluate('('+installPixelProbe.toString()+')()');
+  await writer.waitFor("document.querySelector('#status').textContent==='Façade et quartier chargés.'");
+  const marks=[];
+  const walk=await keyboardWalk(writer,async row=>{
+    marks.push(row);await writeFile(join(out,'approach.json'),JSON.stringify(marks)+'\n');
+  });
+  try{
+    for(const xz of [...route.route.slice(1,5).map(st=>st.xz),...court.route_xz.slice(1,-1),[door.eye[0],door.eye[2]]])await walk.go(xz);
+    await walk.aim([door.target[0],door.target[2]]);
+  }finally{await walk.keys([]);}
+  await pause(450);
+  const states=[],witness=[];
+  for(const [revision,open] of [[0,false],[1,true],[2,false]]){
+    if(revision){
+      await writer.evaluate("document.querySelector('#door-action').scrollIntoView({block:'center'})");
+      await writer.waitFor("!document.querySelector('#door-action').disabled");
+      await click(writer,'#door-action');
+    }
+    const [a,b]=await Promise.all([state(writer,revision),state(reader,revision)]);
+    const s=a.states.at(-1),other=b.states.at(-1),label=['closed','opened','closed-again'][revision];
+    assert.equal(s.open,open);assert.equal(s.owner,region);assert.equal(s.epoch,'1');assert.equal(s.id,door.id);
+    assert.equal(other.entity,s.entity);assert.equal(other.revision,s.revision);assert.equal(other.open,s.open);
+    assert.equal(a.manifest,digest);assert.equal(b.manifest,digest);
+    const expectedAngle=open?door.angle_deg:0;
+    await writer.waitFor('doorRead.mesh?.angle_deg==='+expectedAngle);
+    const pixels=await capture(writer,label),mesh=await writer.evaluate('doorRead.mesh');
+    assert(distance(mesh.hinge,door.hinge)<1e-6);assert(distance(a.serverHinge,door.hinge)<.001);
+    assert(Math.abs(mesh.frame_yaw_deg-door.frame_yaw_deg)<1e-6);
+    const expected=geometry.panel_corners_m[open?'open':'closed'];
+    assert.equal(expected.length,4);
+    for(const corner of expected)assert(Math.min(...mesh.corners.map(v=>distance(v,corner)))<.002,'rendered panel is offset from the acoustic plane');
+    const near=Math.hypot(a.pose.x-door.target[0],a.pose.z-door.target[2]);assert(near<4,'writer did not reach the threshold');
+    states.push({...s,angle_deg:expectedAngle,mesh,pixels,writer_distance_m:near,writer_pose:a.pose});
+    witness.push(other);
+  }
+  const a=await state(writer,2),b=await state(reader,2);
+  for(const s of [a,b])assert.deepEqual(s.states.map(v=>[v.entity,v.revision,v.open]),[[states[0].entity,'0',false],[states[0].entity,'1',true],[states[0].entity,'2',false]]);
+  assert.equal(a.session.length,1);assert.equal(b.session.length,1);assert.notEqual(a.session[0],b.session[0]);
+  assert.deepEqual(a.clicks,[true,true]);assert.deepEqual(b.clicks,[]);
+  assert.deepEqual(a.actions.map(q=>[q.action,q.target]),Array(2).fill(['paris.door.set/1',states[0].entity]));
+  assert.deepEqual(a.answers.map(q=>[q.id,q.status,q.revision]),[['1',1,'1'],['2',1,'2']]);
+  assert.equal(b.actions.length,0);assert.equal(b.answers.length,0);
+  assert(states[0].pixels.changed_pixels>64 && states[2].pixels.changed_pixels>64,'closed leaf did not contribute visible pixels');
+  assert.notEqual(states[0].pixels.normal_sha256,states[1].pixels.normal_sha256);
+  const record={version:1,manifest_sha256:digest,region,principal:a.principal,session:a.session[0],entity:states[0].entity,id:door.id,
+    door_sha256:manifest.files.door.sha256,acoustics_sha256:manifest.files.doorAcoustics.sha256,states,
+    witness:{principal:b.principal,session:b.session[0],states:witness},actions:a.actions,receipts:a.answers};
+  await writeFile(join(out,'page-states.json'),JSON.stringify(record,null,2)+'\n');
+}finally{for(const tab of tabs.reverse())await tab.close();}
