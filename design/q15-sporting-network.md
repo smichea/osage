@@ -344,6 +344,54 @@ The runner installs a downstream drop before sending the cut request. A narrower
 
 Reproduce with the regional bridge wire command plus `--transports webtransport --quic-trace --score-stage-trace deferred --score-both-readers --score-background-players 4 --score-rounds 96 --score-stream-trace`. Use the same instrumented SDK for each run. Local evidence is under `bench/out/agent-roadmap/regional-score-receivers/wt-{1,2,3}/webtransport`. The complete run receipts have SHA-256 `bf7335eb8f2aa62dc333ede2be7c18f9deeadda53befa32125787e303eaff484` and `495476b2815515f907ab58e02b69cd8b22b70954fcec82422dfb475743b3b858`. The intervening incomplete run retains its original logs and the reason for rejection. [Wire runner](../worlds/ville-paris/check-tag-wire.py)
 
+### Mixed reliable poses on the target and absolute poses on its gateway neighbour
+
+Four Grenelle 100 m WebTransport cells used one server and SDK generation, with the S5 profile and the same seven sporting sessions. The cells ran in off, mixed, mixed, off order. In mixed mode only the target (B), moving load-0 (A) and moving load-1 (B) requested suffixes for the reliable sporting display component. The shooter (A), observer (O on B), load-2 and load-3 kept absolute poses. Each new admission reported its own accepted type list in Welcome. The SDK counted actual envelopes before expanding suffixes. The scores themselves used full reliable changes in all four cells. [Negotiation and envelope capture](../worlds/ville-paris/visit/route/check-tag-wire.mjs)
+
+Each cell produced 96 decisions, 48 ordinary target points and a 49th point recovered after a bidirectional interruption. All four background clients applied the ordinary score sequence and the recovered target score. The server and browser agreed on the frame identity for all 435 measured observations per cell. The table gives **reliable game frames / framed bytes** delivered during each ordinary window. It includes the protobuf length prefix, excludes UDP and QUIC headers, and ends before the outage.
+
+| Reader | off-1 | mixed-1 | mixed-2 | off-2 |
+|---|---:|---:|---:|---:|
+| a | 18,758 / 783,887 | 18,746 / 783,410 | 17,726 / 740,290 | 18,384 / 768,044 |
+| b | 18,560 / 780,451 | 18,520 / 498,294 | 17,528 / 471,461 | 18,184 / 764,565 |
+| o | 18,560 / 780,451 | 18,552 / 780,113 | 17,528 / 736,854 | 18,192 / 764,898 |
+| load-0 | 18,560 / 780,451 | 18,544 / 498,954 | 17,568 / 472,427 | 18,184 / 764,565 |
+| load-1 | 18,568 / 780,784 | 18,552 / 499,161 | 17,528 / 471,461 | 18,184 / 764,565 |
+| load-2 | 18,560 / 780,451 | 18,552 / 780,113 | 17,536 / 737,187 | 18,184 / 764,565 |
+| load-3 | 18,560 / 780,451 | 18,544 / 779,780 | 17,528 / 736,854 | 18,184 / 764,565 |
+
+The ordinary windows lasted 76.7, 76.7, 72.4, 75.2 s in execution order. The seven sockets together received 71.26, 60.24, 60.28, 71.25 kB/s. The target’s mean framed pose sizes in those windows were 42.249, 26.986, 26.982, 42.249 bytes. In the two mixed runs its observer on the same gateway received only absolute poses. Each mixed target also received full changes when a suffix was unavailable or would not shorten the message.
+
+The next table reports the observed number of target score frames that arrived before the corresponding reliable prefix became contiguous. Times are p95 in milliseconds across 48 points per reader and cell. World means the first typed score read after applying the matching received message. The animation time is the first browser callback after the score’s DOM text update. The stream-read, DOM and animation clocks share the browser’s monotonic origin. Comparisons with the host commit retain the wall-clock bracket for World and a ±3 ms guard for the animation callback.
+
+| Cell | Reader (pose format) | Earlier gap / 48 | Complete frame → contiguous p95 | Commit → World p95 | Commit → animation callback p95 |
+|---|---|---:|---:|---:|---:|
+| off-1 | A (absolute) | 23 | 44–46 | 132.8–134.8 | 134.4–140.4 |
+| off-1 | B (absolute) | 19 | 18–20 | 170.5–172.5 | 170.3–176.3 |
+| off-1 | O (absolute) | 20 | 85–87 | 185.4–187.4 | 185.6–191.6 |
+| mixed-1 | A (absolute) | 18 | 17–19 | 88.9–90.9 | 89.4–95.4 |
+| mixed-1 | B (suffix) | 11 | 10–12 | 85.3–87.3 | 90.1–96.1 |
+| mixed-1 | O (absolute) | 15 | 12–14 | 108.3–110.3 | 119.3–125.3 |
+| mixed-2 | A (absolute) | 22 | 31–33 | 86.7–88.7 | 96.4–102.4 |
+| mixed-2 | B (suffix) | 16 | 89–91 | 159.2–161.2 | 160.8–166.8 |
+| mixed-2 | O (absolute) | 10 | 54–56 | 196.9–198.9 | 197.1–203.1 |
+| off-2 | A (absolute) | 26 | 11–13 | 82.5–84.5 | 82.8–88.8 |
+| off-2 | B (absolute) | 16 | 10–12 | 110.1–112.1 | 118.5–124.5 |
+| off-2 | O (absolute) | 13 | 8–10 | 91.5–93.5 | 96.7–102.7 |
+
+The target received about 36% fewer reliable bytes per second in each mixed cell. Across all seven sockets, three negotiated readers reduced the combined rate by about 15%. The target’s commit-to-World and animation timings varied between the two mixed repetitions. The observer continued to receive full poses throughout, and also had different tails between repetitions. The four short runs establish the per-socket byte effect and measure the observed latency distribution. Broader transport latency estimates need more independent repetitions.
+
+| Cell | Historical control | All-socket quiet points / 48 | Shooter game-frame repeats inside proven outage |
+|---|---|---:|---:|
+| off-1 | qualified | 24 | 0 |
+| mixed-1 | qualified | 32 | 0 |
+| mixed-2 | qualified | 23 | 0 |
+| off-2 | unconfirmed | unknown | 0 |
+
+The historical window begins at the end of the last ordinary action and includes preparation before the filter is installed. The narrower outage window begins after the filtered request leaves the original socket. An absent historical witness retains raw byte coverage and marks quiet status unknown. [Outage audit](../worlds/ville-paris/check-score-outage.py)
+
+Run the regional score-stream command with `--score-reader-format off` or `mixed`. Use `python3 worlds/ville-paris/check-score-codec.py --compare ROOT` to verify the four named subdirectories and rebuild the comparison. Raw evidence is in `bench/out/agent-roadmap/regional-mixed-transport`. The four-cell comparison SHA-256 is `353ebe28bcd29148e173d6414cbbe0101894efbb5045843bf3ac83f424a2746b`. The server SHA-256 is `b94e45ea3bc0a92f9caf064095d114f4c75f4629725c0c596b8d9050a4eed0e2` and `session.js` is `7d6f86f61310f141d07a3153cc13440fb3a2e6fb982f4bc696cffb259b393812`. [Comparison and validation](../worlds/ville-paris/check-score-codec.py)
+
 ## Reliable pose traffic at two and eight players
 
 Two local simulators each admitted half the moving players and one unanchored observer. The oracle warmed up each population, sent two numbered walking steps per player per tick and read 48 ticks on every socket, first under public visibility and then with the ordinary spatial policy. All players remained close enough to see one another. The public observers saw the players, while each spatial observer saw the global objects. The measurements are serialized protobuf envelope bytes at the SDK. [Reproduction and timing scope](../knowledge/algorithms/shared-region-tick.md#oracle)
