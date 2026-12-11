@@ -82,6 +82,14 @@ fn latest(op: &Operation) -> Option<&Image> {
     op.confirmed.as_ref().or(op.boundary.as_ref()).or(op.captured.as_ref())
 }
 
+fn image_by_tick(op: &Operation, tick: u64) -> Option<&Image> {
+    [&op.confirmed, &op.boundary, &op.captured]
+        .into_iter()
+        .flatten()
+        .filter(|image| image.tick <= tick)
+        .max_by_key(|image| image.tick)
+}
+
 fn home_alive(cfg: &WalkerCoordinator, r: &Record, op: &Operation) -> io::Result<bool> {
     Ok(r.regions.get(&op.home).is_some_and(|m| m.generation == op.home_generation) && live(&cfg.file, &op.home, None)?)
 }
@@ -160,10 +168,7 @@ fn resume(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<(
     if op.ended.is_some() {
         return Ok(());
     }
-    let img = latest(op).unwrap();
-    if img.tick > tick {
-        return Err(invalid("walker checkpoint ahead of shared clock"));
-    }
+    let img = image_by_tick(op, tick).ok_or_else(|| invalid("walker checkpoint ahead of shared clock"))?;
     install_image(world, cfg, op, &img.decode()?, WalkerRole::Proxy)?;
     // The peer may already be waiting for this exact replica before it can
     // replace the last confirmation. Publish durable progress before waiting.
@@ -430,10 +435,8 @@ fn mirror(world: &mut World, cfg: &WalkerCoordinator, tick: u64) -> io::Result<(
         remove_remote(world, op.actor)?;
         return finish_peer(cfg, tick);
     }
-    let image = [&op.confirmed, &op.boundary, &op.captured]
-        .into_iter()
-        .flatten()
-        .find(|im| im.tick == tick)
+    let image = image_by_tick(op, tick)
+        .filter(|im| im.tick == tick)
         .ok_or_else(|| invalid("walker mirror missed a numbered pose"))?;
     install_image(world, cfg, op, &image.decode()?, WalkerRole::Proxy)?;
     finish_peer(cfg, tick)
