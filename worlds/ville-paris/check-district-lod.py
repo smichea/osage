@@ -14,7 +14,8 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-NET = runpy.run_path(str(HERE / "visit/route/check-s5.py"))
+HARNESS = runpy.run_path(str(HERE / "check-district-walker-view.py"))
+NET = HARNESS["TOOLS"]
 
 
 def main():
@@ -40,17 +41,13 @@ def main():
     subprocess.run(["ip","link","set","lo","up"],check=True)
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
-    site, gateway = "http://127.0.0.1:18942", "ws://127.0.0.1:18943"
     env = dict(os.environ, OSAGE_VISIT_BUILT_ROOT=str(args.built_root))
     route = args.source.resolve() / 'worlds/ville-paris'
     with ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        host = NET["managed"](stack, out/"site.log", "python3", route/"serve-visit.py", "--port", "18942",
-                              "--content-dir",manifest.parent.parent,env=env)
-        NET["wait_http"](site+"/route.html",host)
-        server = NET["managed"](stack,out/"region.log",args.built_root/"target/debug/paris-server",
-                                "--visit-manifest",manifest,"--visit-fixed-walk","--content-url",site+"/",
-                                "--visit-door-store",tmp/"door.json","--listen","127.0.0.1:18943")
+        site, gateway, server = HARNESS["start_services"](
+            stack, route, args.built_root/"target/debug/paris-server", manifest, env,
+            tmp/"door.json", out/"site.log", out/"region.log")
         NET["start_browser"](stack,args,tmp,"district",software=args.gpu=="software")
         probe = "check-district-live.mjs" if args.mode=="frames" else "check-district-lod-pixels.mjs"
         with (out/"page.json").open("w") as capture:

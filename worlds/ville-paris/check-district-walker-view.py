@@ -17,6 +17,18 @@ HERE = Path(__file__).resolve().parent
 TOOLS = runpy.run_path(str(HERE / "visit/route/check-s5.py"))
 
 
+def start_services(stack, source, binary, manifest, env, journal, site_log, region_log):
+    site = "http://127.0.0.1:18942"
+    gateway = "ws://127.0.0.1:18943"
+    host = TOOLS["managed"](stack, site_log, sys.executable, source / "serve-visit.py",
+                            "--port", "18942", "--content-dir", manifest.parent.parent, env=env)
+    TOOLS["wait_http"](site + "/route.html", host)
+    server = TOOLS["managed"](stack, region_log, binary, "--visit-manifest", manifest,
+                              "--visit-fixed-walk", "--content-url", site + "/",
+                              "--visit-door-store", journal, "--listen", "127.0.0.1:18943")
+    return site, gateway, server
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("built_root", "quay", "empty", "output"):
@@ -36,7 +48,6 @@ def main():
     populated = build(args.quay, args.built_root / "assets", store)
     empty_catalog = build(args.empty, args.built_root / "assets", store)
     env = dict(os.environ, OSAGE_VISIT_BUILT_ROOT=str(args.built_root))
-    site, gateway = "http://127.0.0.1:18942", "ws://127.0.0.1:18943"
     probe = "check-district-live.mjs" if args.normal_page else "check-district-walkers.mjs"
     with ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
@@ -44,12 +55,9 @@ def main():
         for name, manifest, count in [("quay", populated, 32), ("empty-catalog", empty_catalog, 0),
                                       ("legacy", args.empty, 0)]:
             with ExitStack() as services:
-                host = TOOLS["managed"](services, args.output / f"{name}-web.log", "python3", HERE / "serve-visit.py",
-                                        "--port", "18942", "--content-dir", manifest.parent.parent, env=env)
-                TOOLS["wait_http"](site + "/route.html", host)
-                server = TOOLS["managed"](services, args.output / f"{name}-server.log", args.built_root / "target/debug/paris-server",
-                                          "--visit-manifest", manifest, "--visit-fixed-walk", "--content-url", site + "/",
-                                          "--visit-door-store", tmp / f"{name}-door.json", "--listen", "127.0.0.1:18943")
+                site, gateway, server = start_services(
+                    services, HERE, args.built_root / "target/debug/paris-server", manifest, env,
+                    tmp / f"{name}-door.json", args.output / f"{name}-web.log", args.output / f"{name}-server.log")
                 with (args.output / f"{name}.json").open("w") as log:
                     subprocess.run(["node", HERE / "visit/route" / probe, TOOLS["DEBUGGER"],
                                     site, gateway, manifest.stem, str(count), args.output], stdout=log, check=True, timeout=130)

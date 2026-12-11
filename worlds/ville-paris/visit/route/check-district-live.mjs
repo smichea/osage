@@ -85,7 +85,9 @@ try {
    await evaluate('new Promise(done=>setTimeout(done,8000))');
  }
  const raw=await evaluate('(()=>{quayMonitor.recording=false;return {rows:quayMonitor.rows,device:quayMonitor.device,audit:Boolean(window.routeAudit),url:location.href,requests:performance.getEntriesByType("resource").map(e=>new URL(e.name).pathname)}})()');
- assert(!raw.audit && /SwiftShader/.test(raw.device));
+ assert(!raw.audit && raw.device);
+ if(process.env.OSAGE_DISTRICT_GPU==='system')assert.doesNotMatch(raw.device,/SwiftShader|llvmpipe|software rasterizer|softpipe/i);
+ else assert.match(raw.device,/SwiftShader/i);
  assert(raw.requests.includes('/manifests/'+digest+'.json'));
  const frames=raw.rows, first=frames[0].pop,last=frames.at(-1).pop;
  assert(frames.length>=2 && frames.every(r=>r.width===1280&&r.height===720&&Object.keys(r.pop).length===count));
