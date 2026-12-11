@@ -433,7 +433,7 @@ mod regional_frames {
         assert!(tick.complete);
         assert_eq!(tick.tick, 10);
         let expected = transform_to_proto(b.world().get::<Transform>(subject).unwrap());
-        let mut explicit = tick.clone();
+        let mut explicit = tick;
         explicit.pose.as_mut().unwrap().scale = expected.scale;
         assert_eq!(prost::Message::encoded_len(&explicit), prost::Message::encoded_len(&tick) + 17);
         let pose = tick.pose.unwrap();
