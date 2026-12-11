@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! One fixed Paris walker, two regional simulations and one durable ownership decision.
+//! One fixed Paris walker with a stable gateway and successive decisions between two regional simulators.
 mod runtime;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     checkpoint::WalkerCheckpoint,
@@ -28,6 +30,8 @@ fn invalid(message: &str) -> io::Error {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Format {
     #[serde(rename = "osage-paris-walker-handoff/1")]
+    Legacy,
+    #[serde(rename = "osage-paris-walker-handoff/2")]
     Walker,
 }
 
@@ -52,17 +56,26 @@ struct Record {
     context: Context,
     regions: BTreeMap<String, Mark>,
     operation: Option<Operation>,
+    #[serde(default)]
+    history_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Operation {
+    #[serde(default)]
+    home: String,
+    #[serde(default)]
+    home_generation: u64,
+    #[serde(alias = "source_session")]
+    home_session: Option<u64>,
+    #[serde(default)]
+    source_epoch: u64,
     source: String,
     target: String,
     actor: u64,
     principal: String,
     capture_tick: u64,
     source_generation: u64,
-    source_session: Option<u64>,
     captured: Option<Image>,
     boundary: Option<Image>,
     ack_generation: Option<u64>,
@@ -75,6 +88,8 @@ struct Operation {
 
 #[derive(Serialize, Deserialize)]
 struct Batch {
+    #[serde(default)]
+    epoch: u64,
     tick: u64,
     base_tick: u64,
     base_applied: u64,
@@ -105,6 +120,21 @@ impl Image {
     }
 }
 impl Operation {
+    fn owner(&self) -> &str {
+        if self.first_target_tick.is_some() { &self.target } else { &self.source }
+    }
+    fn epoch(&self) -> u64 {
+        self.source_epoch + u64::from(self.first_target_tick.is_some())
+    }
+    fn key(&self) -> RequestKey {
+        RequestKey {
+            source: self.source.clone(),
+            target: self.target.clone(),
+            actor: self.actor,
+            principal: self.principal.clone(),
+            capture_tick: self.capture_tick,
+        }
+    }
     fn boundary_tick(&self) -> u64 {
         self.capture_tick + 1
     }
@@ -115,7 +145,7 @@ impl Operation {
         if cp.actor != self.actor || cp.controller.per_world_id != self.principal {
             return Err(invalid("walker principal or ID does not match the transfer"));
         }
-        if let Some(first) = &self.captured {
+        if let Some(first) = self.captured.as_ref().or(self.confirmed.as_ref()) {
             let first = first.decode()?;
             if cp.namespace != first.namespace
                 || cp.manifest != first.manifest
@@ -149,13 +179,146 @@ fn named(region: &str) -> io::Result<()> {
     }
     Ok(())
 }
+impl Record {
+    fn upgrade(mut self) -> io::Result<Self> {
+        if self.context.format == Format::Legacy {
+            if self.history_bytes != 0 {
+                return Err(invalid("legacy walker journal contains later decisions"));
+            }
+            if let Some(op) = &mut self.operation {
+                op.home = op.source.clone();
+                op.home_generation = op.source_generation;
+                op.source_epoch = 1;
+                if let Some(batch) = &mut op.batch {
+                    batch.epoch = 2;
+                }
+            }
+            self.context.format = Format::Walker;
+        }
+        if let Some(op) = &self.operation
+            && (op.source_epoch == 0
+                || op.source_epoch == u64::MAX
+                || op.home_generation == 0
+                || (op.home != op.source && op.home != op.target)
+                || op.source == op.target
+                || op.batch.as_ref().is_some_and(|batch| batch.epoch != op.epoch()))
+        {
+            return Err(invalid("invalid walker home or ownership epoch"));
+        }
+        Ok(self)
+    }
+}
 fn read(file: &JournalFile) -> io::Result<Record> {
-    let rec: Record = file.read()?.ok_or_else(|| invalid("walker journal has not been initialized"))?;
+    let rec = file.read::<Record>()?.ok_or_else(|| invalid("walker journal has not been initialized"))?.upgrade()?;
     if rec.context.journal != file.path() {
         return Err(invalid("walker journal was moved or copied"));
     }
     Ok(rec)
 }
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct RequestKey {
+    source: String,
+    target: String,
+    actor: u64,
+    principal: String,
+    capture_tick: u64,
+}
+impl RequestKey {
+    fn new(from: &str, to: &str, actor: u64, principal: &str, capture_tick: u64) -> io::Result<Self> {
+        named(from)?;
+        named(to)?;
+        if from == to
+            || actor == 0
+            || principal.is_empty()
+            || principal.len() > 512
+            || capture_tick == 0
+            || capture_tick.checked_add(2).is_none()
+        {
+            return Err(invalid("invalid walker transfer request"));
+        }
+        Ok(Self { source: from.into(), target: to.into(), actor, principal: principal.into(), capture_tick })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    journal: PathBuf,
+    key: RequestKey,
+    source_epoch: u64,
+    first_target_tick: u64,
+}
+
+fn history_path(file: &JournalFile) -> PathBuf {
+    let mut path = file.path().as_os_str().to_owned();
+    path.push(".decisions");
+    path.into()
+}
+
+// Only the prefix referenced by the main journal is committed. A crash after
+// appending/fsync and before the main rename may leave a disposable suffix.
+// Normal simulation reads and rewrites a journal of constant size per actor.
+fn archive(file: &JournalFile, bytes: u64, receipt: &Receipt) -> io::Result<u64> {
+    let path = history_path(file);
+    let mut history = if bytes == 0 { lock_file(&path)? } else { existing_lock_file(&path)? };
+    if history.metadata()?.len() < bytes {
+        return Err(invalid("walker decision history was truncated"));
+    }
+    history.set_len(bytes)?;
+    history.seek(io::SeekFrom::Start(bytes))?;
+    serde_json::to_writer(&mut history, receipt)?;
+    history.write_all(b"\n")?;
+    history.sync_all()?;
+    history.stream_position()
+}
+
+fn historical(file: &JournalFile, bytes: u64, op: &Operation, first_target_tick: u64) -> io::Result<Receipt> {
+    use std::io::{BufReader, Read};
+    if bytes > 0 {
+        let history = existing_lock_file(&history_path(file))?;
+        if history.metadata()?.len() < bytes {
+            return Err(invalid("walker decision history was truncated"));
+        }
+        let prefix = BufReader::new(history.take(bytes));
+        for item in serde_json::Deserializer::from_reader(prefix).into_iter::<Receipt>() {
+            let receipt = item?;
+            if receipt.first_target_tick == first_target_tick {
+                if receipt.journal != file.path()
+                    || receipt.key.actor != op.actor
+                    || receipt.key.principal != op.principal
+                    || receipt.source_epoch == 0
+                    || receipt.source_epoch >= op.source_epoch
+                    || receipt.key.capture_tick.checked_add(2) != Some(first_target_tick)
+                {
+                    return Err(invalid("archived walker receipt conflicts with the active journal"));
+                }
+                return Ok(receipt);
+            }
+        }
+    }
+    Err(invalid("no matching historical walker decision"))
+}
+
+fn expect_epoch(supplied: Option<u64>, actual: u64, historical: bool) -> io::Result<()> {
+    if supplied == Some(actual) || (supplied.is_none() && (historical || actual == 1)) {
+        Ok(())
+    } else {
+        Err(invalid("expected walker owner epoch is missing or stale"))
+    }
+}
+
+// Preserve the original epoch-one acknowledgement on a v1 upgrade. All
+// subsequent acknowledgements bind both the leg and its exact final image.
+fn ack_bytes(epoch: u64, image: &Image) -> Vec<u8> {
+    if epoch == 1 {
+        return image.data.clone();
+    }
+    let mut bytes = b"osage-walker-ack/2\0".to_vec();
+    bytes.extend_from_slice(&epoch.to_le_bytes());
+    bytes.extend_from_slice(&image.data);
+    bytes
+}
+
 fn live(file: &JournalFile, region: &str, ack: Option<&[u8]>) -> io::Result<bool> {
     use std::io::Read;
     let mut lease = match existing_lock_file(&file.member_path(region)) {
@@ -206,10 +369,11 @@ impl WalkerCoordinator {
             clock: clock.canonicalize()?,
         };
         let _txn = file.transaction()?;
-        let mut record = file.read::<Record>()?.unwrap_or_else(|| Record {
+        let mut record = file.read::<Record>()?.map(Record::upgrade).transpose()?.unwrap_or_else(|| Record {
             context: context.clone(),
             regions: BTreeMap::new(),
             operation: None,
+            history_bytes: 0,
         });
         if record.context != context {
             return Err(invalid("walker journal manifest, path, ledger or common clock mismatch"));
@@ -237,50 +401,110 @@ impl WalkerCoordinator {
         principal: &str,
         capture_tick: u64,
     ) -> io::Result<()> {
-        named(from)?;
-        named(to)?;
-        if from == to
-            || actor == 0
-            || principal.is_empty()
-            || principal.len() > 512
-            || capture_tick == 0
-            || capture_tick.checked_add(2).is_none()
-        {
-            return Err(invalid("invalid walker transfer request"));
-        }
+        Self::request_key(path, RequestKey::new(from, to, actor, principal, capture_tick)?, None)
+    }
+
+    pub fn request_at_epoch(
+        path: PathBuf,
+        from: &str,
+        to: &str,
+        actor: u64,
+        principal: &str,
+        capture_tick: u64,
+        expected_epoch: u64,
+    ) -> io::Result<()> {
+        Self::request_key(path, RequestKey::new(from, to, actor, principal, capture_tick)?, Some(expected_epoch))
+    }
+
+    fn request_key(path: PathBuf, key: RequestKey, expected: Option<u64>) -> io::Result<()> {
         let file = JournalFile::shared(path)?;
         let _txn = file.transaction()?;
         let mut r = read(&file)?;
+        let epoch = r.operation.as_ref().map_or(1, Operation::epoch);
         if let Some(op) = &r.operation {
-            if (op.source.as_str(), op.target.as_str(), op.actor, op.principal.as_str(), op.capture_tick)
-                == (from, to, actor, principal, capture_tick)
-            {
-                file.sync_directory()?;
-                return Ok(());
+            if key.capture_tick <= op.capture_tick {
+                let (original, source_epoch) = if key.capture_tick == op.capture_tick {
+                    (op.key(), op.source_epoch)
+                } else {
+                    let receipt = historical(&file, r.history_bytes, op, key.capture_tick + 2)?;
+                    (receipt.key, receipt.source_epoch)
+                };
+                if key != original {
+                    return Err(invalid("different walker transfer at this capture tick"));
+                }
+                expect_epoch(expected, source_epoch, true)?;
+                return file.sync_directory();
             }
-            return Err(invalid("walker journal already has a different operation"));
+            if op.ended.is_some()
+                || op.first_target_tick.is_none()
+                || op.owner() != key.source
+                || op.source != key.target
+                || key.principal != op.principal
+                || key.actor != op.actor
+            {
+                return Err(invalid("walker transfer conflicts with the active owner or identity"));
+            }
+            if op.confirmed.as_ref().is_none_or(|cp| cp.tick < op.first_target_tick.unwrap())
+                || op.batch.is_some()
+                || [&op.source, &op.target].into_iter().any(|name| {
+                    r.regions.get(name).is_none_or(|m| {
+                        m.started != m.finished || Some(m.finished) != op.confirmed.as_ref().map(|cp| cp.tick)
+                    })
+                })
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "retry after both regions finish the current confirmed walker tick",
+                ));
+            }
         }
-        let src = r.regions.get(from).ok_or_else(|| invalid("unknown walker source region"))?;
-        if !live(&file, from, None)?
-            || src.started >= capture_tick
-            || r.regions.get(to).is_some_and(|m| m.started >= capture_tick)
+        expect_epoch(expected, epoch, false)?;
+        epoch.checked_add(1).ok_or_else(|| invalid("walker owner epoch exhausted"))?;
+        let src = r.regions.get(&key.source).ok_or_else(|| invalid("unknown walker source region"))?;
+        if !live(&file, &key.source, None)?
+            || src.started >= key.capture_tick
+            || r.regions.get(&key.target).is_some_and(|m| m.started >= key.capture_tick)
         {
             return Err(invalid("source must be live before the requested capture tick"));
         }
+        let source_generation = src.generation;
+        let (home, home_generation, home_session, confirmed) = if let Some(previous) = r.operation.take() {
+            if r.regions.get(&previous.home).is_none_or(|m| m.generation != previous.home_generation)
+                || !live(&file, &previous.home, None)?
+            {
+                return Err(invalid("original walker source is unavailable"));
+            }
+            r.history_bytes = archive(
+                &file,
+                r.history_bytes,
+                &Receipt {
+                    journal: file.path().to_owned(),
+                    key: previous.key(),
+                    source_epoch: previous.source_epoch,
+                    first_target_tick: previous.first_target_tick.unwrap(),
+                },
+            )?;
+            (previous.home, previous.home_generation, previous.home_session, previous.confirmed)
+        } else {
+            (key.source.clone(), source_generation, None, None)
+        };
         r.operation = Some(Operation {
-            source: from.into(),
-            target: to.into(),
-            actor,
-            principal: principal.into(),
-            capture_tick,
-            source_generation: src.generation,
-            source_session: None,
+            source: key.source,
+            target: key.target,
+            actor: key.actor,
+            principal: key.principal,
+            capture_tick: key.capture_tick,
+            home,
+            home_generation,
+            home_session,
+            source_epoch: epoch,
+            source_generation,
             captured: None,
             boundary: None,
             ack_generation: None,
             first_target_tick: None,
             batch: None,
-            confirmed: None,
+            confirmed,
             ended: None,
             reason: None,
         });
@@ -288,23 +512,44 @@ impl WalkerCoordinator {
     }
 
     pub fn commit(path: PathBuf, first_target_tick: u64) -> io::Result<u64> {
+        Self::commit_key(path, first_target_tick, None)
+    }
+
+    pub fn commit_at_epoch(path: PathBuf, first_target_tick: u64, expected_epoch: u64) -> io::Result<u64> {
+        Self::commit_key(path, first_target_tick, Some(expected_epoch))
+    }
+
+    fn commit_key(path: PathBuf, first_target_tick: u64, expected: Option<u64>) -> io::Result<u64> {
         let file = JournalFile::shared(path)?;
         let _txn = file.transaction()?;
         let mut r = read(&file)?;
         let op = r.operation.as_mut().ok_or_else(|| invalid("no walker transfer request"))?;
-        if op.first_target_tick == Some(first_target_tick) {
+        if first_target_tick < op.capture_tick + 2 {
+            let receipt = historical(&file, r.history_bytes, op, first_target_tick)?;
+            expect_epoch(expected, receipt.source_epoch, true)?;
             file.sync_directory()?;
-            return Ok(2);
+            return Ok(receipt.source_epoch + 1);
         }
-        if op.first_target_tick.is_some() || op.ended.is_some() {
-            return Err(invalid("walker transfer is no longer pending"));
+        if op.first_target_tick == Some(first_target_tick) {
+            expect_epoch(expected, op.source_epoch, true)?;
+            file.sync_directory()?;
+            return Ok(op.epoch());
+        }
+        expect_epoch(expected, op.source_epoch, false)?;
+        if op.first_target_tick.is_some() || op.ended.is_some() || first_target_tick != op.capture_tick + 2 {
+            return Err(invalid("walker transfer is no longer pending at the requested tick"));
+        }
+        if r.regions.get(&op.home).is_none_or(|m| m.generation != op.home_generation) || !live(&file, &op.home, None)? {
+            return Err(invalid("original walker source is unavailable"));
         }
         let src = r.regions.get(&op.source).ok_or_else(|| invalid("missing source"))?;
         let dst = r.regions.get(&op.target).ok_or_else(|| invalid("missing destination"))?;
         if src.generation != op.source_generation || !live(&file, &op.source, None)? {
             return Err(invalid("original walker source is unavailable"));
         }
-        if op.ack_generation != Some(dst.generation) || !live(&file, &op.target, Some(&op.ready_image()?.data))? {
+        if op.ack_generation != Some(dst.generation)
+            || !live(&file, &op.target, Some(&ack_bytes(op.source_epoch, op.ready_image()?)))?
+        {
             return Err(invalid("destination has not acknowledged the final source image"));
         }
         if src.finished != dst.finished
@@ -316,8 +561,9 @@ impl WalkerCoordinator {
             return Err(invalid("commit requires both regions stopped at the preceding completed tick"));
         }
         op.first_target_tick = Some(first_target_tick);
+        let epoch = op.epoch();
         file.save(&r)?;
-        Ok(2)
+        Ok(epoch)
     }
 
     pub fn status(path: PathBuf) -> io::Result<Value> {
@@ -328,13 +574,20 @@ impl WalkerCoordinator {
         let Some(op) = r.operation else { return Ok(json!({"phase":"idle","epoch":1,"regions":regions})) };
         let ready = match (&op.boundary, op.ack_generation, r.regions.get(&op.target)) {
             (Some(img), Some(generation), Some(mark)) if generation == mark.generation => {
-                live(&file, &op.target, Some(&img.data))?
+                live(&file, &op.target, Some(&ack_bytes(op.source_epoch, img)))?
             }
             _ => false,
         };
-        Ok(
-            json!({"phase":op.phase(),"epoch":if op.first_target_tick.is_some(){2}else{1},"source":op.source,"target":op.target,"actor":op.actor,"principal":op.principal,"capture_tick":op.capture_tick,"source_checkpoint_tick":op.boundary.as_ref().or(op.captured.as_ref()).map(|s|s.tick),"ack_tick":op.ack_generation.and(op.boundary.as_ref().map(|s|s.tick)),"target_ready":ready,"first_target_tick":op.first_target_tick,"batch_tick":op.batch.as_ref().map(|s|s.tick),"confirmed_tick":op.confirmed.as_ref().map(|s|s.tick),"ended_tick":op.ended,"reason":op.reason,"regions":regions}),
-        )
+        Ok(json!({
+            "phase": op.phase(), "epoch": op.epoch(), "home": op.home, "owner": op.owner(),
+            "source_epoch": op.source_epoch, "source": op.source, "target": op.target,
+            "actor": op.actor, "principal": op.principal, "capture_tick": op.capture_tick,
+            "source_checkpoint_tick": op.boundary.as_ref().or(op.captured.as_ref()).map(|s| s.tick),
+            "ack_tick": op.ack_generation.and(op.boundary.as_ref().map(|s| s.tick)),
+            "target_ready": ready, "first_target_tick": op.first_target_tick,
+            "batch_tick": op.batch.as_ref().map(|s| s.tick), "confirmed_tick": op.confirmed.as_ref().map(|s| s.tick),
+            "ended_tick": op.ended, "reason": op.reason, "regions": regions,
+        }))
     }
 
     fn update<T>(&self, f: impl FnOnce(&mut Record) -> io::Result<T>) -> io::Result<T> {
@@ -348,11 +601,11 @@ impl WalkerCoordinator {
         Ok(result)
     }
 
-    fn acknowledge(&self, image: &Image) -> io::Result<()> {
+    fn acknowledge(&self, epoch: u64, image: &Image) -> io::Result<()> {
         let mut lease = &*self.lease;
         lease.set_len(0)?;
         lease.rewind()?;
-        lease.write_all(&image.data)?;
+        lease.write_all(&ack_bytes(epoch, image))?;
         lease.flush()
     }
 }
