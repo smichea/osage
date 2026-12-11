@@ -98,9 +98,9 @@ The incoming light material and its arrays serve any world drawn as a block in 3
 
 ## Native window during a two-second S5 outage
 
-The Cargo-built Paris client at `4bcb416` instruments the camera and packet ranges on integrated revision `6d913cc`. An XTest press held the Up arrow continuously on the stepped Grenelle bridge while nftables dropped the gateway traffic. The client loaded all 68 street meshes and the matching walk grid. Two X11 screenshots were taken 1.30 and 1.75 seconds into each cut.The window ran on the Intel Iris Xe at 400×225 with a 24 Hz render ceiling.
+The Cargo-built Paris client at `4bcb416` instruments the camera and packet ranges on integrated revision `6d913cc`. An XTest press held the Up arrow continuously on the stepped Grenelle bridge while nftables dropped the gateway traffic. The client loaded all 68 street meshes and the matching walk grid. Two X11 screenshots were taken 1.30 and 1.75 seconds into each cut. The window ran on the Intel Iris Xe at 400×225 with a 24 Hz render ceiling.
 
-The table reports one complete traversal per transport and authoritative scheduler. Times start when the test requests the cut.Resume is the first newly numbered local input after full acknowledgement of the saturated prefix. Recovery requires two metres of authoritative progress and a pending history of at most 12. The p95 columns cover every authoritative sample in the following two seconds of continuous walking, paired with the most recent native camera or controller sample at the same host timestamp.
+The table reports one complete traversal per transport and authoritative scheduler. Times start when the test requests the cut. Resume is the first newly numbered local input after full acknowledgement of the saturated prefix. Recovery requires two metres of authoritative progress and a pending history of at most 12. The p95 columns cover every authoritative sample in the following two seconds of continuous walking, paired with the most recent native camera or controller sample at the same host timestamp.
 
 | Server | Transport | Dropped packets | Camera hold (s) | Resume / recovery (s) | Camera / controller p95 (cm) | Audited inputs |
 |---|---|---:|---:|---:|---:|---:|
@@ -113,7 +113,7 @@ The audit starts with the next numbered input at the cut and ends 200 ms after t
 
 The ordinary server kept both post-recovery p95 measurements below 10 cm. The fixed server stayed below 10 cm on WT and exceeded it on WS. Each cell is a single traversal. The full phase distributions, including the cut, are retained separately from the ordinary no-cut gate. The first fixed WT client exited before joining because its private X display could not open. The archive includes this launch failure and the completed retry on a fresh display.
 
-The four fixed-region Rust gateway trials used a synthetic collider and sampled the predicted pose without a window. Their pose holds lasted 2.40–5.42 s and their post-recovery controller p95 ranged from 9.33 to 14.00 cm. [Headless S5 measurements](../../design/q14-region-interest.md#draining-a-saturated-rust-walk-predictor).
+The four fixed-region Rust gateway trials used a synthetic collider and sampled the predicted pose without a window. Their pose holds lasted 2.40–5.42 s and their post-recovery controller p95 ranged from 9.33 to 14.00 cm. [Headless S5 measurements](https://github.com/smichea/osage/blob/main/design/q14-region-interest.md#draining-a-saturated-rust-walk-predictor).
 
 Reproduce by adding `--blackout --screenshot --render-hz 24` to the mapped window command above. Add `--fixed-walk` for the fixed server. The native client binary SHA-256 is `8028e813ef591cecdb867578e00196692e50a4eadb1b85d696b04eb4a0a3b3c0`, and the release server is `efad3b794b433e378faeaeee88636dde482f833f4e382761ee423a433234faa3`.
 
