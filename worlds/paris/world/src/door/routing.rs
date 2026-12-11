@@ -160,7 +160,9 @@ fn run(
         }
         // A stopped peer may hold the transaction lock. Continue servicing the
         // relay and leave the last advertised snapshot available to local players.
-        match store.file.try_transaction() {
+        // Each member acknowledges in its own lease. The shared journal only
+        // needs a reader here, so the movement tick can pin the same revision.
+        match store.file.try_read_transaction() {
             Ok(_guard) => {
                 if let Err(error) = store.refresh_locked().and_then(|()| store.acknowledge()) {
                     tracing::error!(%error, "could not refresh routed door");

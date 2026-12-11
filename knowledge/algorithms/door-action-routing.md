@@ -37,7 +37,7 @@ A forwarded action creates no player or session on the destination. An ownership
 
 # Cost
 
-Each forwarded operation opens one local connection. Each region allows 16 outstanding exchanges per direction and caps each frame at 64 KiB. An exchange has a five-second deadline. The dispatcher's pre-admission and per-session backlog holds up to 16 additional requests of at most 64 KiB each per region, for up to five seconds before submission. The tick reads the worker's last published door snapshot.
+Each forwarded operation opens one local connection. Each region allows 16 outstanding exchanges per direction and caps each frame at 64 KiB. An exchange has a five-second deadline. The dispatcher's pre-admission and per-session backlog holds up to 16 additional requests of at most 64 KiB each per region, for up to five seconds before submission. The tick reads the worker's last published door snapshot. Periodic refresh takes a shared journal lock while recording the observed position in that region's own lease. A movement tick can read the committed door pose during the refresh. Journal mutations and ownership transfers keep their exclusive lock.
 
 # Failure modes
 

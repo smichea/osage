@@ -250,6 +250,31 @@ fn the_owner_worker_waits_out_brief_journal_contention_and_bounds_a_stopped_hold
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_routed_shadow_refreshes_while_motion_reads_the_committed_panel() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new();
+    let mut a = fixture.member("A").with_panel_clock(None).unwrap();
+    let id = a.entity(&mut ids(20)).unwrap();
+    let mut b = fixture.member("B").with_panel_clock(None).unwrap().with_action_relay().unwrap();
+    assert_eq!(b.entity(&mut ids(40)).unwrap(), id);
+    a.apply(&action(id.0, 1, 0, true, Some(1)), id.0).unwrap();
+    let committed = a.authority.as_ref().unwrap().position;
+    let receipt = a.file.member_path("B");
+    let _motion_reader = a.file.try_read_transaction().unwrap();
+    let _routed = super::routing::RoutedDoor::start(b, id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let ack = serde_json::from_slice::<serde_json::Value>(&fs::read(&receipt).unwrap());
+        if ack.is_ok_and(|value| value["position"].as_u64() == Some(committed)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the shadow could not refresh alongside a motion reader");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_failed_background_reader_withdraws_its_acknowledgement_across_all_store_clones() {
     use std::time::{Duration, Instant};
     let fixture = Fixture::new();
