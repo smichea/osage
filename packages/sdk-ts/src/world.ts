@@ -85,7 +85,10 @@ export class World {
         // including any newer value whose type is missing from the snapshot.
         if (previous && snapshotTick !== undefined) {
           for (const [typeId, tick] of previous.ticks) {
-            if (tick <= snapshotTick) continue;
+            if (tick <= snapshotTick) {
+              previous.ticks.delete(typeId);
+              continue;
+            }
             const name = this.typesById.get(typeId)?.name;
             if (name === undefined) continue;
             const bytes = previous.components.get(name);
