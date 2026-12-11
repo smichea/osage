@@ -390,3 +390,6 @@ mod regional_tag;
 #[cfg(target_os = "linux")]
 #[path = "walker_independent_service.rs"]
 mod independent_service;
+
+#[path = "road_vehicle_visit.rs"]
+mod road_vehicle_visit;

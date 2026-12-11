@@ -1,0 +1,29 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# A regional road vehicle on the Grenelle bridge
+
+The optional `roadVehicle` visit role places a chassis five metres along the first straight route segment. The original route, contact triangles, walker grid and patrols retain their content hashes. The loader verifies the role and the collision file and requires all four wheel rays to hit the named `collider/road` at admission. The forward vector comes from the two mapped route points. The cook makes no claim about a legal lane or junction movement.
+
+```sh
+python3 worlds/ville-paris/bundle-road-vehicle.py "$ORIGINAL_MANIFEST" "$STORE" --surface dry-asphalt
+cargo run -p osage-paris-server --bin paris-server -- --visit-manifest "$VEHICLE_MANIFEST" \
+    --content-url http://127.0.0.1:8000/ --visit-fixed-walk --visit-road-vehicle
+```
+
+Enable the driver on one designated region. That process allocates one entity ID at startup and publishes a reliable `paris.road_vehicle/1` containing the authored key, plus the ordinary volatile `osage.transform/1` of the chassis. Its local +Z axis points forwards. The fixed walker schedule advances the chassis twice per region tick. The pilot holds the brake for one second, commands 45% throttle for two seconds, then holds the brake. A measured pose therefore comes from the four contacts and the rigid-body solver. The option adds neither a player controller nor a pedestrian component. With spatial interest, the vehicle has nearby reach and supplies no interest anchor.
+
+Readers on that region can track the same network ID through the drive. Each region that independently enables the flag would create its own simulation, even when both use the same authored key. Cross-region vehicle ownership, crash recovery and restoring the same ID after restarting the driver are outside this trial. The chassis collides with the declared road. Vehicle-to-pedestrian collision and avoidance are separate work.
+
+To compare the normal and augmented visits, point the SDK test to both immutable manifests. With no variables it uses a flat synthetic road for CI.
+
+```sh
+OSAGE_ROAD_CONTROL_MANIFEST="$ORIGINAL_MANIFEST" OSAGE_ROAD_VEHICLE_MANIFEST="$VEHICLE_MANIFEST" \
+  cargo test --offline -p osage-paris-server --test visit_region_ids road_vehicle_ -- --nocapture
+```
+
+The network oracle runs real local Paris regions and sends eight numbered player steps. It compares player and passer transforms at the same ticks in the control and augmented visits. A second public SDK socket checks the vehicle ID and chassis pose; a separate run uses spatial interest. An independent vertical intersection against the road triangles checks the chassis height at each sampled SDK pose.
+
+The checked S4 source (`27dcb01d…`) retained zero passers, and its augmented visit (`6d07299f…`) added one vehicle. The populated source (`6bd693ba…`) and its augmented visit (`8254377b…`) retained all 32 moving passers in public scope. Vehicle IDs in the two separately initialized runs were 1002 and 1034, respectively. Across eight public observations from ticks 103 through 280, the populated visit matched all 256 passer poses in the control. Both readers saw the same vehicle translate 3.242 m in the authored forward direction. Its centre remained 0.658 m above the road within the precision shown and remained stationary between ticks 250 and 280.
+
+Spatial interest retained its normal bandwidth limit. On the populated run, 174 of 218 sampled passer transforms preceded the enclosing observation tick by one to five ticks. All 218 matched their own source tick in the separate public control. The car's own transform also occasionally preceded the latest region tick. The receipt records both ticks alongside the received position and quaternion. The local receipts are `bench/out/agent-roadmap/grenelle-road-vehicle/sdk-{empty,crowd}-final.json`; the server digest was `670527dc79d195dfa92d027c8932944d8df831e2a8cc2c8b624dcb347f352864`.
