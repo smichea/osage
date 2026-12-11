@@ -139,3 +139,25 @@ Run the S5 prediction command above with `--walk-start-stop --spatial-interest -
 | Ordinary confirmed repeat | `4b06f3b8927f69643e0f91f8969d36e134ef8814fe9ff1cd8fa3298477c81cf9` |
 
 An integration run on clean checkout `0c25c52` combined the confirmed-idle stop and turn with sustained walking after a two-second network cut. Both transports submitted zero packets during each final half-second of rest. WebSocket acknowledged all 506 numbered inputs and WebTransport all 480. The physical holds lasted 2.46 and 2.53 s, including the cut. Across 65 and 61 distinct moving poses after numbering resumed, p95 same-time capsule error was 18.56 cm and 11.61 cm respectively. Both exceed the 10 cm goal. This is one run per transport. The local receipt is `bench/out/agent-roadmap/confirmed-idle-integrated/receipt.json`, SHA-256 `96eb5fbfbb76f31dbfa1c40c922d06d52a2fc0515bcbc066122dccca5e87c455`.
+
+## Which writes repeat during the first two seconds of a courtyard cut?
+
+Sixteen previously qualified Grenelle visits captured every native write from Hello on one connection. The reducer tracks sequence numbers across the whole connection, then charges the first two seconds after the filter was confirmed active. It re-encodes each charged command from the browser trace with the Paris protobuf descriptor and checks the recorded WalkSteps payload, ClientMessage and API write sizes. An already offered number may still be missing on the server.
+
+| Recorded sender and slot | API bytes offered | Bytes in packets containing only previously offered steps | Newly offered sequence numbers |
+|---|---:|---:|---:|
+| Single, oldest 24 | 247,160 | 240,468 | 46 |
+| Paced suffix, oldest 24 | 251,232 | 239,316 | 60 |
+| Paced suffix, second packet | 58,599 | 30,800 | 192 |
+
+Each row aggregates eight visits. In the single-packet trials the four half-second bins accounted for 60,892, 61,308, 62,040 and 62,920 bytes. In the paced trials the individual repeated Stroll fields alone accounted for 51,228 suffix bytes, including the field tag and length. Delivery, retransmissions by TCP or QUIC and transport headers require separate measurements.
+
+Two replays held the observed calls and ACKs fixed. The first offered only the newly extended tail between full suffix refreshes 100 ms apart. It reduced the eight paced traces from 309,831 to 292,584 modeled bytes. The second spaced only the repeated prefix of a stalled 48-input history at 50 ms. On the eight original single-packet traces that kept 134,432 of 247,160 bytes. The page WebTransport histories never qualified for suppression during the measured cut. Across the eight runs, evaluating both ends of the observed decision bracket and browser-to-host alignment changed the modeled total by 308 bytes in one WebSocket cell. These are encoder replays on recorded input schedules. A live sender can change the ACK timing and therefore the future schedule.
+
+Run the following from a built checkout with the archived descriptor set and completed direct matrix. The JSON contains per-slot byte counts, four half-second bins, the two replay policies on their corresponding controls, input hashes and the clock sensitivity for each visit.
+
+```sh
+node worlds/ville-paris/check-door-suffix-growth.mjs \
+  bench/out/agent-roadmap/grenelle-default-paced \
+  bench/out/agent-roadmap/grenelle-pose-duplication/paris.pb
+```
