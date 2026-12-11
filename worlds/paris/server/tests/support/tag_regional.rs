@@ -40,6 +40,10 @@ struct TagTrial {
 }
 
 fn launch(site: &Trial, region: &str) -> (Region, SocketAddr) {
+    launch_config(site, region, false)
+}
+
+fn launch_config(site: &Trial, region: &str, scoped: bool) -> (Region, SocketAddr) {
     let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let mut cmd = visit(&site.manifest);
     cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
@@ -50,6 +54,9 @@ fn launch(site: &Trial, region: &str) -> (Region, SocketAddr) {
         .arg(site.record.with_file_name(if region == "R" { "reference-score.json" } else { "score.json" }))
         .arg("--visit-tag-course")
         .arg(site.record.with_file_name("course.json"));
+    if scoped {
+        cmd.arg("--visit-spatial-interest");
+    }
     if region != "R" {
         cmd.args([
             "--visit-tag-region",
@@ -194,15 +201,19 @@ async fn reply(peer: &mut Peer, request: u64) -> ActionResult {
 
 impl TagTrial {
     async fn new() -> Self {
+        Self::configured(false).await
+    }
+
+    async fn configured(scoped: bool) -> Self {
         let site = Trial::with_fixture(|root| super::super::fixture_with_grid(root, 224, 20));
         let axis = course(&site);
-        let (mut a_process, address_a) = launch(&site, "A");
-        let (mut r_process, address_r) = launch(&site, "R");
+        let (mut a_process, address_a) = launch_config(&site, "A", scoped);
+        let (mut r_process, address_r) = launch_config(&site, "R", scoped);
         let (a, ra) = tokio::join!(
             Peer::connect(&mut a_process, address_a, Role::Player, "left"),
             Peer::connect(&mut r_process, address_r, Role::Player, "left")
         );
-        let (mut b_process, address_b) = launch(&site, "B");
+        let (mut b_process, address_b) = launch_config(&site, "B", scoped);
         let b_observer = Peer::connect(&mut b_process, address_b, Role::Observer, "watch").await;
         let (b, rb) = tokio::join!(
             Peer::connect(&mut b_process, address_b, Role::Player, "right"),
@@ -234,10 +245,6 @@ impl TagTrial {
             peer.check_manifest(&t.site.manifest);
             assert_eq!(position(peer, t.actors[i]), position(&t.ra, t.reference_actors[i]));
         }
-        assert!(
-            t.a.world.entities().all(|id| t.a.world.get::<proto::TagGate>(id, tag::GATE).is_none()),
-            "A cannot use a local gate"
-        );
         t
     }
 
@@ -284,12 +291,19 @@ impl TagTrial {
         eprintln!("S4 movement tick={} horizontal_m={distance:.4} target_steps={}", self.site.tick, first - 1);
     }
 
+    // Both eye positions and the moving gate come from the shooter's own SDK.
+    // The independent control and the target's authority verify the displayed samples.
     fn view(&self) -> View {
-        let from = position(&self.a, self.actors[0]) + Vec3::Y * EYES;
-        let to = position(&self.b, self.actors[1]) + Vec3::Y * EYES;
+        let tick = self.site.tick;
+        let from = display::position_at(&self.a, self.actors[0], tick) + Vec3::Y * EYES;
+        let to = display::position_at(&self.a, self.actors[1], tick) + Vec3::Y * EYES;
+        assert_eq!(to, position(&self.b, self.actors[1]) + Vec3::Y * EYES);
         assert_eq!(from, position(&self.ra, self.reference_actors[0]) + Vec3::Y * EYES);
         assert_eq!(to, position(&self.ra, self.reference_actors[1]) + Vec3::Y * EYES);
-        let (centre, half) = gate(&self.b);
+        let gate_id = display::gate_id(&self.a);
+        assert_eq!(gate_id, display::gate_id(&self.b));
+        let (centre, half) = gate(&self.a);
+        assert_eq!(display::position_at(&self.a, gate_id, tick), centre);
         assert_eq!((centre, half), gate(&self.ra), "same published moving gate");
         View {
             tick: self.site.tick,
@@ -513,3 +527,6 @@ async fn the_original_sporting_socket_uses_the_shooters_confirmed_pose_after_han
         actor, confirmed.0.applied, split.commit_tick, split.target
     );
 }
+
+#[path = "tag_regional_display.rs"]
+mod display;
