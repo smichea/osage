@@ -147,3 +147,16 @@ python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manif
 ```
 
 The first command records cold and warm visits over both transports with a two-second service interruption. The content-only trial delays the first collision response and alters a byte in a separate run. A passing delay trial starts the walk after validation. A corrupted response leaves the walk disabled. QUIC packet loss applies to UDP carrying datagrams and streams. This route covers the ground visit portion of the S5 programme.
+
+### Coverage of the Grenelle junction for the S3 crowd trial
+
+From the repository root, supply a cooked ground-visit manifest. The coverage check projects the surveyed road axes into the declared east/up/south frame, samples the selected road and quay collision triangles and reads the corresponding quarter-metre server grid cells. The Rust example uses the ordinary Paris world module, its routing and its pedestrian avoidance. Seed 17 selects the start order of 32 walkers of radius 0.20 m. Each walker follows its authored endpoints for 1,800 simulation ticks at 30 Hz. A crossing counts when a pedestrian trajectory intersects the finite 4.8 m gate. The receipt separates admission failures, walkers without a crossing and pauses of five seconds or more.
+
+```sh
+cargo build --locked -p osage-paris-server --example junction_patrol
+python3 worlds/ville-paris/check-junction.py "$manifest" target/debug/examples/junction_patrol > junction.json
+```
+
+For the stepped-roof manifest `c255457cb0728d08563b6dcaf666d93bc765f092bfa600e4e7534dede62ec51c`, the north road node is at local X/Z (94.658, 126.434) m and the opposite carriageway node at (82.508, 143.245) m. Both are outside the server grid, which ends at Z = 114.50 m. Starting at the north node, six of 136 points along the bridge axis had collision and grid support. The first supported sample was 16.16 m from the node. The quay had zero of 138 supported points over 17.04 m and the boulevard zero of 161 over 20 m. Axis samples are spaced at most 0.125 m apart. The reference lines identify road centres. They do not establish zebra-stripe locations, kerb heights or footway widths.
+
+On the mapped bridge control all 32 walkers crossed the gate within 60 simulated seconds, with a longest individual pause of 0.77 s. The proposed boulevard endpoint admitted zero walkers. Two runs on the i5-1335U produced identical traces, with control hash `4f6f0cfd6bb7a254d0b93c5b8d0ba882af2b87e287224c366777a5b696c6ecb4`. The two control runs took 8.04 and 6.03 s of wall time in the development build during concurrent compilation. These are whole-loop observations. Add `--require-junction` to make missing crossings at the mapped node fail the qualification. The S3 vehicle, animal and signal trials require supported lanes, kerbs and traffic geometry. [Local road axes](reference/block.geojson) · [Coverage check](../check-junction.py) · [Rust patrol simulation](../../paris/server/examples/junction_patrol.rs)
