@@ -10,6 +10,8 @@
 //! Frame: the glTF's — x east, y up, z south; a walker's heading turns
 //! about y, 0 facing -z.
 
+mod bollard;
+pub use bollard::{BollardCollision, TriangleMesh};
 mod regions;
 mod route;
 
@@ -74,6 +76,7 @@ struct Header {
 /// The walk grid.
 #[derive(Clone, Debug)]
 pub struct Walk {
+    bollard: Option<(BollardCollision, f32)>,
     cell: f32,
     columns: usize,
     rows: usize,
@@ -152,6 +155,7 @@ impl Walk {
             columns,
             rows,
             origin,
+            bollard: None,
             heights: heights.into(),
             radius: RADIUS,
             start,
@@ -159,6 +163,11 @@ impl Walk {
             regions: OnceLock::new(),
             patrols: None,
         }
+    }
+
+    pub fn with_bollard(mut self, collision: BollardCollision) -> Self {
+        self.bollard = Some((collision, bollard::PLAYER_RADIUS));
+        self
     }
 
     /// Share the immutable terrain while keeping the connectivity index specific to this radius.
@@ -171,6 +180,7 @@ impl Walk {
             rows: self.rows,
             origin: self.origin,
             start: self.start,
+            bollard: self.bollard.as_ref().map(|(collision, _)| (collision.clone(), radius)),
             heights: self.heights.clone(),
             patrols: None,
             regions: OnceLock::new(),
@@ -280,10 +290,22 @@ impl Walk {
                 && self.clear_segment(from, to)
                 && let Some(h) = self.ground(to).filter(|h| (h - here).abs() <= STEP)
             {
-                return Vec3::new(to.x, h, to.y);
+                let point = Vec3::new(to.x, h, to.y);
+                return self.furniture_step(at, point);
             }
         }
-        Vec3::new(from.x, here, from.y)
+        let point = Vec3::new(from.x, here, from.y);
+        self.furniture_step(at, point)
+    }
+    fn furniture_step(&self, from: Vec3, candidate: Vec3) -> Vec3 {
+        let Some((collision, radius)) = &self.bollard else { return candidate };
+        let out = collision.movement(from, candidate, *radius);
+        if out.xz() != candidate.xz() && (from.xz() == candidate.xz() || !self.clear_segment(from.xz(), out.xz())) {
+            // Furniture sliding can introduce a lateral component. Only the grid may
+            // authorize a new ground segment, even when the static road mesh extends further.
+            return from;
+        }
+        out
     }
 }
 

@@ -5391,6 +5391,7 @@ name = "osage-paris-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gltf",
  "osage-content",
  "osage-credentials",
  "osage-hologram-stream",

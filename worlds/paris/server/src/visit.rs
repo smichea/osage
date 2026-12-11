@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[path = "visit/bollard_mesh.rs"]
+mod bollard_mesh;
 #[path = "visit/road_vehicle.rs"]
 mod road_vehicle;
 
 use anyhow::{Context, Result, ensure};
-use osage_world_paris::walk::Walk;
+use osage_world_paris::walk::{BollardCollision, Walk};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::Path};
@@ -36,6 +38,7 @@ pub struct Visit {
 }
 
 pub struct Bollard {
+    pub collision: BollardCollision,
     pub anchor: [f32; 3],
     pub model: [u8; 32],
 }
@@ -46,6 +49,10 @@ struct BollardRecipe {
     id: String,
     anchor_m: [f32; 3],
     model_sha256: String,
+    detached_pivot_m: [f32; 3],
+    detached_rotation_xyzw: [f32; 4],
+    collider: String,
+    contact_sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -117,9 +124,9 @@ pub fn load_features(
             "walkHeader" => header = String::from_utf8(bytes)?,
             "walkHeights" => heights = bytes,
             "roadVehicle" => road = bytes,
-            "contact" if road_enabled => contact = bytes,
+            "contact" if road_enabled || bollard_enabled => contact = bytes,
             "bollard" => bollard_recipe = Some(serde_json::from_slice::<BollardRecipe>(&bytes)?),
-            "bollardModel" => bollard_model = Some(<[u8; 32]>::from(Sha256::digest(&bytes))),
+            "bollardModel" => bollard_model = Some((<[u8; 32]>::from(Sha256::digest(&bytes)), bytes)),
             _ => (),
         }
     }
@@ -127,17 +134,29 @@ pub fn load_features(
     ensure!(walk.holds([walk.start.x, walk.start.z].into()), "arrival is unsupported on the visit walk grid");
     let bollard = bollard_recipe
         .zip(bollard_model)
-        .map(|(r, model)| -> Result<_> {
+        .map(|(r, (model, bytes))| -> Result<_> {
             ensure!(
                 r.version == 1
                     && r.id == osage_world_paris::bollard::ID
+                    && r.collider == "collider/road"
+                    && r.contact_sha256 == manifest.files["contact"].sha256
                     && r.model_sha256 == hex(&model)
                     && r.anchor_m.iter().all(|v| v.is_finite()),
                 "invalid bollard recipe or model binding"
             );
-            Ok(Bollard { anchor: r.anchor_m, model })
+            let road = road_vehicle::surface(&contact, Some(&manifest.files["visual"].sha256))?;
+            let collision = BollardCollision::new(
+                road,
+                bollard_mesh::read(&bytes)?,
+                r.anchor_m,
+                r.detached_pivot_m,
+                r.detached_rotation_xyzw,
+            )
+            .map_err(anyhow::Error::msg)?;
+            Ok(Bollard { anchor: r.anchor_m, model, collision })
         })
         .transpose()?;
+    let walk = if let Some(b) = &bollard { walk.with_bollard(b.collision.clone()) } else { walk };
     let driver = road_enabled.then(|| road_vehicle::admit(&road, &contact)).transpose()?;
     Ok((Visit { walk, digest: digest.into(), hinge: hinge.context("missing door")?, bollard }, driver))
 }

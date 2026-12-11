@@ -313,13 +313,16 @@ fn main() -> anyhow::Result<()> {
         };
         let bollard = if let Some(store) = bollard_store {
             let recipe = visit.bollard.as_ref().expect("required bollard admission");
-            Some(osage_world_paris::bollard::BollardStore::open(
-                store,
-                ledger_path.clone().expect("checked ledger"),
-                visit.digest,
-                recipe.model,
-                recipe.anchor,
-            )?)
+            Some(
+                osage_world_paris::bollard::BollardStore::open(
+                    store,
+                    ledger_path.clone().expect("checked ledger"),
+                    visit.digest,
+                    recipe.model,
+                    recipe.anchor,
+                )?
+                .with_collision(recipe.collision.clone()),
+            )
         } else {
             None
         };

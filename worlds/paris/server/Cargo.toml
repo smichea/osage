@@ -16,6 +16,7 @@ name = "paris-server"
 path = "src/main.rs"
 
 [dependencies]
+gltf = { version = "1.4.1", default-features = false, features = ["extras", "utils", "names"] }
 osage-server.workspace = true
 osage-world-paris.workspace = true
 osage-hologram-stream.workspace = true

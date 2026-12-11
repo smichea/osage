@@ -19,6 +19,8 @@ struct Course {
 }
 #[derive(Deserialize)]
 struct Contact {
+    #[serde(default)]
+    scene_sha256: String,
     shapes: Vec<Shape>,
 }
 #[derive(Deserialize)]
@@ -34,14 +36,22 @@ pub(super) fn admit(course: &[u8], contact: &[u8]) -> Result<Driver> {
         course.version == 1 && !course.id.is_empty() && course.collider == "collider/road",
         "invalid road vehicle course"
     );
+    let (vertices, indices) = surface(contact, None)?;
+    let car = RoadVehicle::new(vertices, indices, course.spawn_xz, course.forward_xz, course.surface)
+        .map_err(anyhow::Error::msg)?;
+    Ok(Driver::new(course.id, car))
+}
+
+pub(super) fn surface(contact: &[u8], scene: Option<&str>) -> Result<osage_world_paris::walk::TriangleMesh> {
     let contact: Contact = serde_json::from_slice(contact)?;
-    let mut matches = contact.shapes.into_iter().filter(|s| s.name == course.collider);
+    if let Some(scene) = scene {
+        ensure!(contact.scene_sha256 == scene, "road collider and visual scene differ");
+    }
+    let mut matches = contact.shapes.into_iter().filter(|s| s.name == "collider/road");
     let road = matches.next().ok_or_else(|| anyhow::anyhow!("missing road surface"))?;
     ensure!(matches.next().is_none(), "ambiguous road surface");
     let (vertices, trailing_positions) = road.positions.as_chunks::<3>();
     let (indices, trailing_indices) = road.indices.as_chunks::<3>();
     ensure!(trailing_positions.is_empty() && trailing_indices.is_empty(), "incomplete road triangle");
-    let car = RoadVehicle::new(vertices.to_vec(), indices.to_vec(), course.spawn_xz, course.forward_xz, course.surface)
-        .map_err(anyhow::Error::msg)?;
-    Ok(Driver::new(course.id, car))
+    Ok((vertices.to_vec(), indices.to_vec()))
 }
