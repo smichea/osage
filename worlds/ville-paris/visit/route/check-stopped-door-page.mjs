@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+// Three normal route pages. Observe their SDK deliveries and the hinge transform
+// handed to Three.js; all actions and motion enter through trusted browser input.
+import assert from 'node:assert/strict';
+import {readFile,rename,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {setTimeout as pause} from 'node:timers/promises';
+import {openTab} from './browser-tab.mjs';
+
+const [debug,site,regionA,regionB,transport,out]=process.argv.slice(2);
+const [ticketA,ticketB]=JSON.parse(process.env.OSAGE_TAG_CREDENTIALS);
+async function save(name,value) {
+  const path=join(out,name);
+  await writeFile(path+'.new',JSON.stringify(value,null,2)+'\n');
+  await rename(path+'.new',path);
+}
+async function barrier(name) {
+  const deadline=Date.now()+120000;
+  while(Date.now()<deadline) {
+    try {return JSON.parse(await readFile(join(out,name),'utf8'));}
+    catch(error){if(error.code!=='ENOENT')throw error;}
+    await pause(30);
+  }
+  throw Error('Missing operator marker '+name);
+}
+
+async function inspect() {
+  const {Session,World}=await import('@osage/sdk');
+  const {createFileRegistry,fromBinary}=await import('@bufbuild/protobuf');
+  const THREE=await import('three');
+  const p=window.doorTrial={sessions:[],poses:{},moving:[],sent:[],answers:[],trusted:[],frames:0};
+  const subscribe=Session.prototype.onMessage, send=Session.prototype.send, sendIntent=Session.prototype.sendIntent;
+  let active,schemas,world;
+  Session.prototype.onMessage=function(receiver) {
+    if(active!==this) {
+      active=this;world=new World(this.welcome);
+      const files=this.welcome.schemas.descriptors.file;
+      schemas=createFileRegistry(files.find(f=>f.package==='paris.v1'),name=>files.find(f=>f.name===name));
+      const record={session:String(this.welcome.sessionId),principal:this.welcome.identity.perWorldId,transport:this.transport,closed:false};
+      p.sessions.push(record);
+      this.closed().then(()=>{record.closed=true;});
+    }
+    return subscribe.call(this,packet=>{
+      const m=packet.message;
+      const changes=world.apply(packet);
+      p.actor=String(world.controlledBy(this.welcome.identity.perWorldId)??'');
+      for(const e of changes) {
+        if(e.kind==='left')delete p.poses[String(e.entity)];
+        else if(e.kind==='entered'||e.typeName==='paris.walk_pose/1') {
+          const pose=world.get(e.entity,'paris.walk_pose/1',schemas.getMessage('paris.v1.WalkPose'));
+          if(pose)p.poses[String(e.entity)]={applied:String(pose.applied),x:pose.x,y:pose.y,z:pose.z};
+        }
+      }
+      if(m.case==='actionResult') {
+        const state=m.value.status===1 && fromBinary(schemas.getMessage('paris.v1.DoorState'),m.value.result);
+        p.answers.push({id:String(m.value.requestId),status:m.value.status,reason:m.value.reason,revision:state&&String(state.revision),open:state&&state.open});
+      }
+      return receiver(packet);
+    });
+  };
+  Session.prototype.send=function(m) {
+    if(m.case==='actionRequest') {
+      const args=fromBinary(schemas.getMessage('paris.v1.DoorSet'),m.value.arguments);
+      p.sent.push({id:String(m.value.requestId),target:String(m.value.target),action:m.value.action,
+        open:args.open,expectedRevision:String(args.expectedRevision),expectedOwnerEpoch:String(args.expectedOwnerEpoch)});
+    }
+    return send.apply(this,arguments);
+  };
+  Session.prototype.sendIntent=function(last,id,type,bytes) {
+    if(world?.typeId('paris.walk_steps/1')===type) {
+      const packet=fromBinary(schemas.getMessage('paris.v1.WalkSteps'),bytes);
+      const firstMoving=packet.steps.findIndex(s=>s.forward!==0||s.right!==0);
+      if(firstMoving>=0 && p.moving.length<256)p.moving.push({actor:String(id),first:String(packet.first),last:String(last),
+        moved:String(packet.first+BigInt(firstMoving))});
+    }
+    return sendIntent.apply(this,arguments);
+  };
+  for(const [sel,event] of [['#door-action','click'],['#walk','keydown'],['#walk','keyup']]) {
+    document.querySelector(sel).addEventListener(event,e=>p.trusted.push({event,code:e.code,trusted:e.isTrusted}),true);
+  }
+  const dev=window.__THREE_DEVTOOLS__=new EventTarget();
+  dev.addEventListener('observe',({detail:r})=>{
+    if(!r.isWebGLRenderer)return;
+    const render=r.render;
+    r.render=function(scene,camera) {
+      const leaf=scene.getObjectByName('grenelle-door');
+      const result=render.apply(this,arguments);
+      if(leaf?.visible){p.angle=leaf.rotation.y;p.frames++;}
+      return result;
+    };
+  });
+  // Ensure the same Three module has been loaded before the application's renderer is created.
+  if(!THREE.WebGLRenderer)throw Error('WebGL renderer unavailable');
+}
+
+async function open(gateway,credential) {
+  const tab=await openTab(debug); tabs.push(tab);
+  await tab.call('Emulation.setDeviceMetricsOverride',{width:640,height:480,deviceScaleFactor:1,mobile:false});
+  const url=new URL('/route.html',site);url.search=new URLSearchParams({world:gateway,transport,'confirmed-idle':'1'});
+  await tab.call('Page.navigate',{url:url.href});
+  await tab.waitFor("document.querySelector('#join-visit')?.hidden===false");
+  await tab.evaluate('('+inspect.toString()+')()');
+  await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(credential)+";document.querySelector('#join-visit').requestSubmit()");
+  await tab.call('Page.bringToFront');
+  await tab.waitFor("doorTrial.frames>0 && doorTrial.sessions.length===1 && document.querySelector('#door-status').dataset.entity");
+  return tab;
+}
+async function snapshot(tab) {
+  return tab.evaluate(`(()=>{const detail=document.querySelector('#door-status'),button=document.querySelector('#door-action'),p=doorTrial;
+    return {state:{...detail.dataset},text:detail.textContent,button:{enabled:!button.disabled,label:button.textContent},
+      angle:p.angle,frames:p.frames,actor:p.actor,poses:p.poses,sessions:p.sessions,sent:p.sent,answers:p.answers,moving:p.moving,trusted:p.trusted};})()`);
+}
+async function fresh(tab) {
+  await tab.call('Page.bringToFront');
+  const previous=await tab.evaluate('doorTrial.frames');
+  await tab.waitFor('doorTrial.frames>'+previous);
+  return snapshot(tab);
+}
+async function click(tab) {
+  await tab.call('Page.bringToFront');
+  const {x,y}=await tab.evaluate(`(()=>{const b=document.querySelector('#door-action');b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  for(const type of ['mousePressed','mouseReleased'])await tab.call('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1});
+}
+const tabs=[];
+try {
+  await save('page-synchronized-required',true);
+  const a=await open(regionA,ticketA),b=await open(regionB,ticketB),observer=await open(regionB,'');
+  await a.waitFor('doorTrial.actor && doorTrial.poses[doorTrial.actor]');
+  const initial=await Promise.all(tabs.map(snapshot));
+  const actor=initial[0].actor,principal=initial[0].sessions[0].principal;
+  for(const snap of initial){
+    assert.equal(snap.sessions[0].transport,transport);
+    assert.equal(snap.state.revision,'0');assert.equal(snap.state.open,'false');assert.equal(snap.angle,0);
+    assert.equal(snap.state.entity,initial[0].state.entity);
+  }
+  assert.equal(initial[2].button.enabled,false);
+  assert.notEqual(initial[1].sessions[0].principal,principal);
+  await save('ready.json',{actor,principal,pages:initial});
+  const settled=await barrier('settled');
+  await a.waitFor('doorTrial.poses['+JSON.stringify(actor)+']?.applied==='+JSON.stringify(String(settled.confirmedApplied)));
+  await save('page-synchronized',{actor,applied:String(settled.confirmedApplied)});
+  const held=await barrier('held');
+  const baseline=(await snapshot(a)).poses[actor];
+  assert.equal(baseline.applied,String(held.confirmedApplied));
+  await a.call('Page.bringToFront');
+  await a.evaluate("document.querySelector('#walk').focus()");
+  const key={key:'ArrowUp',code:'ArrowUp',windowsVirtualKeyCode:38};
+  try {
+    await a.call('Input.dispatchKeyEvent',{type:'keyDown',...key});
+    await a.waitFor('doorTrial.moving.length>0');
+  } finally {await a.call('Input.dispatchKeyEvent',{type:'keyUp',...key});}
+  await click(b);
+  await b.waitFor('doorTrial.answers.length>0');
+  const writer=await fresh(b), reader=await fresh(observer), traveller=await snapshot(a);
+  await save('page-during-evidence.json',{held,baseline,writer,reader,traveller});
+  assert.equal(writer.sent.length,1);assert.equal(writer.sent[0].action,'paris.door.set/1');
+  assert.equal(writer.sent[0].target,writer.state.entity);assert.equal(writer.sent[0].expectedRevision,'0');
+  assert.equal(writer.answers.length,1);assert.equal(writer.answers[0].id,writer.sent[0].id);
+  assert.equal(writer.answers[0].status,1);assert.equal(writer.answers[0].revision,'1');assert.equal(writer.answers[0].open,true);
+  assert.equal(writer.state.receiptRevision,'1');assert.equal(writer.state.pending,'false');assert.equal(writer.state.sceneBehind,'true');
+  assert.equal(writer.button.enabled,true);assert.equal(writer.button.label,'Fermer la porte');
+  assert(writer.trusted.some(e=>e.event==='click'&&e.trusted));assert.equal(reader.state.receiptRevision,'');
+  for(const s of [writer,reader]){assert.equal(s.state.revision,'0');assert.equal(s.state.open,'false');assert.equal(s.angle,0);}
+  assert.deepEqual(traveller.poses[actor],baseline);
+  assert(traveller.trusted.some(e=>e.event==='keydown'&&e.trusted&&e.code==='ArrowUp'));
+  const movement=traveller.moving[0];assert.equal(movement.actor,actor);assert(BigInt(movement.moved)>BigInt(baseline.applied));
+  await save('page-during.json',{actor,held,writer,reader,traveller});
+  await barrier('resumed');
+  await a.call('Page.bringToFront');
+  await a.waitFor('BigInt(doorTrial.poses['+JSON.stringify(actor)+']?.applied??0)>=BigInt('+JSON.stringify(movement.moved)+') && Math.hypot(doorTrial.poses['+JSON.stringify(actor)+'].x-('+JSON.stringify(baseline.x)+'),doorTrial.poses['+JSON.stringify(actor)+'].z-('+JSON.stringify(baseline.z)+'))>0.005');
+  const after=[];
+  for(const tab of tabs) {
+    await tab.waitFor("document.querySelector('#door-status').dataset.revision==='1'");
+    after.push(await fresh(tab));
+  }
+  for(let i=0;i<after.length;i++) {
+    assert.deepEqual(after[i].sessions,initial[i].sessions);
+    assert.equal(after[i].sessions[0].closed,false);assert.equal(after[i].actor,initial[i].actor);
+    assert.equal(after[i].state.entity,initial[i].state.entity);assert.equal(after[i].state.open,'true');
+    assert(Math.abs(after[i].angle)>0.1);assert.equal(after[i].angle,after[0].angle);
+    assert.equal(after[i].state.sceneBehind,'false');
+  }
+  assert.equal(after[1].sent.length,1);
+  await save('page-after.json',{actor,baseline,movement,after,render:'Hinge transform after Three.js WebGL render; frustum visibility and final pixel coverage were not measured.'});
+} finally {
+  await Promise.allSettled(tabs.map(t=>t.close()));
+}

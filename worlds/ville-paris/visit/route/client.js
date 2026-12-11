@@ -78,10 +78,16 @@ async function start() {
       }
       actionEnabled = update.enabled;
       button.disabled = graphicsLost || !actionEnabled;
-      button.textContent = update.receipt ? 'Vérifier la dernière action' : doorState?.open ? 'Fermer la porte' : 'Ouvrir la porte';
+      button.textContent = update.receipt ? 'Vérifier la dernière action' : update.actionOpen ? 'Fermer la porte' : 'Ouvrir la porte';
       const label = doorState ? (doorState.open ? 'Ouverte' : 'Fermée')+' · révision '+doorState.revision : '';
-      details.textContent = [label, update.message, update.transport].filter(Boolean).join(' · ');
+      const receipt = update.confirmation ? 'Reçu · révision '+update.confirmation.revision+
+        (update.sceneBehind ? ' · en attente de la scène' : '') : '';
+      details.textContent = [label, update.message, receipt, update.transport].filter(Boolean).join(' · ');
       details.dataset.revision = doorState?.revision.toString() ?? '';
+      details.dataset.receiptRevision = update.confirmation?.revision.toString() ?? '';
+      details.dataset.receiptOpen = update.confirmation?.open.toString() ?? '';
+      details.dataset.pending = String(update.pending);
+      details.dataset.sceneBehind = String(update.sceneBehind);
       details.dataset.object = doorState?.id ?? '';
       details.dataset.entity = update.entity?.toString() ?? '';
       details.dataset.open = doorState?.open.toString() ?? '';

@@ -29,6 +29,8 @@ The player's region takes the role, kind and persistent principal from its admit
 
 When the same region enables both walker handoff and the routed door, a dispatcher on the region side of its normal gateway link accepts `paris.door.set/1` from players already admitted by the ECS. It submits to the bounded door relay and returns the receipt directly to that session. The worker’s last published owner and epoch select the route, and the destination verifies them inside its door transaction. Other actions, joins, departures and walker inputs remain ordered in the tick inbox. The ECS acknowledges admission before the dispatcher submits an operation. A departure removes that session and its waiting requests, even if the ECS processes the admission later. Each session submits one operation at a time. A second session can use the door while the first awaits its receipt. The dispatcher never synthesizes a tick, pose or public component update.
 
+In the ordinary browser visit, a successful action receipt updates the writer’s action history, while the hinge and scene revision follow only replicated door components. A writer can submit the inverse action against its newest durable revision during a delayed tick. The tab stores that receipt and any unresolved operation under the authenticated principal, gateway and manifest, with the replicated entity ID. Reopening the tab can recover an unresolved operation through an explicit retry. A different visible entity cannot receive the old operation.
+
 # Invariants
 
 A forwarded action creates no player or session on the destination. An ownership change during delivery cannot authorize a stale mutation. Replaying a committed operation at the current owner recovers its historical receipt. Walking can advance during a stalled journal transaction.
@@ -50,6 +52,8 @@ The original mode accepts edits sent directly to the advertised owner. A multi-h
 # Oracle
 
 Two players on A reuse a request number while B owns the door. Distinct replies return to the originating sockets. Independent replicas count their walkers through A → B → A and an SDK client sends numbered walk steps while the door transaction is held. [SDK oracles](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/door_route.rs)
+
+Three Chromium visit pages also exercise the writer's receipt ahead of its replicated hinge during a real suspension of the walker lock holder. Both transports check the last hinge angle after a Three.js render, the unchanged confirmed walker pose and the same socket's accepted movement after recovery. [Browser stopped-owner trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/browser-stopped-door.md)
 
 # Reuse
 

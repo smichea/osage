@@ -23,16 +23,24 @@ function writerJournal(gateway, identity, digest) {
   if (typeof saved.incarnation !== 'string' || !saved.incarnation.length || saved.incarnation.length > 128 ||
       !uint64(saved.sequence) || (saved.pending !== null &&
        (typeof saved.pending?.open !== 'boolean' || !uint64(saved.pending.expectedRevision) ||
+        (saved.pending.entity !== undefined && !uint64(saved.pending.entity)) ||
         (saved.pending.expectedOwnerEpoch !== undefined && !uint64(saved.pending.expectedOwnerEpoch)) || saved.sequence === '0'))) {
     throw Error('Journal de la porte invalide.');
   }
+  const c=saved.confirmation;
+  if (c != null && (!uint64(c.entity) || !uint64(c.revision) || typeof c.open!=='boolean' ||
+      (c.ownerEpoch!==undefined && !uint64(c.ownerEpoch)))) throw Error('Reçu de porte invalide.');
   return {
+    confirmation:c && {...c,entity:BigInt(c.entity),revision:BigInt(c.revision),
+      ownerEpoch:c.ownerEpoch===undefined ? undefined : BigInt(c.ownerEpoch)},
     incarnation:saved.incarnation, sequence:BigInt(saved.sequence),
-    pending:saved.pending && {requestId:BigInt(saved.sequence),open:saved.pending.open,expectedRevision:BigInt(saved.pending.expectedRevision),
+    pending:saved.pending && {entity:saved.pending.entity===undefined ? undefined : BigInt(saved.pending.entity),requestId:BigInt(saved.sequence),open:saved.pending.open,expectedRevision:BigInt(saved.pending.expectedRevision),
       expectedOwnerEpoch:saved.pending.expectedOwnerEpoch === undefined ? undefined : BigInt(saved.pending.expectedOwnerEpoch)},
-    save(sequence, pending) {
+    save(sequence, pending, confirmation) {
       storage.setItem(key, JSON.stringify({incarnation:saved.incarnation,sequence:sequence.toString(),
-        pending:pending ? {open:pending.open,expectedRevision:pending.expectedRevision.toString(),
+        confirmation:confirmation && {entity:String(confirmation.entity),open:confirmation.open,revision:String(confirmation.revision),
+          ownerEpoch:confirmation.ownerEpoch?.toString(),ownerRegion:confirmation.ownerRegion},
+        pending:pending ? {entity:pending.entity?.toString(),open:pending.open,expectedRevision:pending.expectedRevision.toString(),
           expectedOwnerEpoch:pending.expectedOwnerEpoch?.toString()} : null}));
     },
   };
@@ -40,7 +48,7 @@ function writerJournal(gateway, identity, digest) {
 
 export function joinVisit(gateway, transport, credential, report, openSession=connect, {compactDisplay=false}={}) {
   const initial = Promise.withResolvers();
-  let active, state, target, pending, sent = false, sequence = 0n, message = '';
+  let active, state, target, pending, confirmation, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
   let tagListener;
   const tagView=()=>tagListener?.(active?.tag,Boolean(active));
@@ -50,11 +58,23 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
     lastWalkPose = pose;
     walkListener?.(actor, pose);
   }
+  // A receipt certifies a write, while only a replicated component changes the rendered hinge.
+  function actionState() {
+    if (state && confirmation?.entity===target &&
+        (confirmation.revision>state.revision && (state.ownerEpoch===undefined || confirmation.ownerEpoch>=state.ownerEpoch) ||
+         confirmation.revision===state.revision && confirmation.ownerEpoch>state.ownerEpoch)) return confirmation;
+    return state;
+  }
   function view() {
     const ready = Boolean(active && sessionDigest === digest && digest && sceneReady && state);
-    report({state:ready ? state : undefined, entity:ready ? target : undefined,
-      pending:Boolean(pending), receipt:ready && pending && !sent, message, reloadRequired,
-      doorAvailable:active?.doorAvailable, enabled:ready && !sent && active.writable, transport:active?.session.transport, digest:reloadRequired ? undefined : digest});
+    const confirmed = ready && confirmation?.entity===target ? confirmation : undefined;
+    const mismatched = pending?.entity!==undefined && target!==undefined && pending.entity!==target;
+    report({state:ready ? state : undefined, entity:ready ? target : undefined, confirmation:confirmed,
+      actionOpen:ready ? actionState().open : undefined, sceneBehind:Boolean(confirmed && confirmed.revision>state.revision),
+      pending:Boolean(pending), receipt:ready && pending && !sent,
+      message:mismatched ? 'La dernière action concerne une autre porte.' : message, reloadRequired,
+      doorAvailable:active?.doorAvailable, enabled:ready && !sent && !mismatched && active.writable,
+      transport:active?.session.transport, digest:reloadRequired ? undefined : digest});
   }
   function accept(next) {
     if (next.id !== doorId || (state && next.revision < state.revision)) return;
@@ -63,13 +83,15 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   }
   function submit() {
     if (!active?.writable || !target || !state || sent || !sceneReady || sessionDigest !== digest || !digest) return;
+    if (pending?.entity!==undefined && pending.entity!==target) return;
     if (active.tag?.waitingId === (pending?.requestId ?? sequence+1n)) {
       message = 'Attendez le résultat du tag.'; view(); return;
     }
     if (!pending) {
-      const next = {requestId:sequence + 1n, open:!state.open, expectedRevision:state.revision, expectedOwnerEpoch:state.ownerEpoch};
+      const known = actionState();
+      const next = {entity:target, requestId:sequence + 1n, open:!known.open, expectedRevision:known.revision, expectedOwnerEpoch:known.ownerEpoch};
       try {
-        active.journal.save(next.requestId, next);
+        active.journal.save(next.requestId, next, confirmation);
       } catch {
         message = 'Envoi suspendu. Le journal de cet onglet est indisponible.';
         view();
@@ -77,6 +99,16 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       }
       sequence = next.requestId;
       pending = next;
+    }
+    // Older tab journals did not record the entity. Bind their first explicit retry.
+    if (pending.entity===undefined) {
+      try {
+        const bound={...pending,entity:target};
+        active.journal.save(sequence,bound,confirmation);
+        pending=bound;
+      } catch {
+        message='Envoi suspendu. Le journal de cet onglet est indisponible.'; view(); return;
+      }
     }
     const args = create(active.setSchema, {id:doorId, open:pending.open, expectedRevision:pending.expectedRevision,
       incarnation:active.journal.incarnation,expectedOwnerEpoch:pending.expectedOwnerEpoch});
@@ -139,18 +171,22 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
           try {
             const m = envelope.message;
             if (m.case === 'actionResult' && active.tag?.receive(m.value)) return;
-            if (m.case === 'actionResult' && pending && m.value.requestId === pending.requestId) {
+            if (m.case === 'actionResult' && sent && pending && m.value.requestId === pending.requestId) {
               if (m.value.status === v0.ActionStatus.OK) {
                 const confirmed = fromBinary(doorSchema, m.value.result);
-                if (confirmed.id !== doorId) throw Error('Le serveur a confirmé un autre objet.');
-                accept(confirmed);
+                if (confirmed.id !== doorId || confirmed.open !== pending.open ||
+                    confirmed.revision < pending.expectedRevision || confirmed.revision > pending.expectedRevision+1n) {
+                  throw Error('Le reçu ne correspond pas à la commande de porte.');
+                }
+                confirmation = {entity:pending.entity, open:confirmed.open, revision:confirmed.revision,
+                  ownerEpoch:confirmed.ownerEpoch, ownerRegion:confirmed.ownerRegion};
                 message = 'Confirmé';
               } else {
                 message = m.value.reason || 'Action refusée';
               }
               if (m.value.status !== v0.ActionStatus.UNKNOWN) {
                 pending = undefined;
-                try {active.journal.save(sequence, null);}
+                try {active.journal.save(sequence, null, confirmation);}
                 catch {
                   active.writable = false;
                   message += ' · Impossible de mettre à jour le journal de cet onglet.';
@@ -189,6 +225,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
                       active.journal = writerJournal(gateway, identity.perWorldId, next);
                       sequence = active.journal.sequence;
                       pending = active.journal.pending;
+                      confirmation = active.journal.confirmation;
                       active.writable = true;
                     } catch {
                       message = 'Lecture seule · journal de cet onglet indisponible';
@@ -236,7 +273,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
       } finally {
         unsubscribe?.();
         if (stopped && session) { try {session.close();} catch {} }
-        active = state = target = sessionDigest = undefined;
+        active = state = target = confirmation = sessionDigest = undefined;
         setWalk(undefined, undefined);
         tagView();
         sent = false;

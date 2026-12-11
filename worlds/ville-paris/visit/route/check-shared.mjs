@@ -208,6 +208,10 @@ digest = new Uint8Array(32).fill(0x33);
 let reload = await reopen();
 reload.submit();
 const savedRequest = writes.at(-1), n = writes.length;
+for (const [key,value] of journal) {
+  const entry=JSON.parse(value);
+  if (entry.pending) { delete entry.pending.entity; journal.set(key,JSON.stringify(entry)); }
+}
 assert.equal(JSON.stringify([...journal]).includes('private-test-credential'), false);
 await closePage(reload);
 who = 'another-player';
@@ -244,6 +248,62 @@ reload.submit();
 assert.equal(writes.at(-1).requestId,savedRequest.requestId+1n);
 assert.equal(fromBinary(action,writes.at(-1).arguments).incarnation,fromBinary(action,savedRequest.arguments).incarnation);
 await closePage(reload);
+
+// A durable door reply can overtake the entire region tick. Draw only its replicated projection.
+{
+  const url='ws://held-door';
+  const waiting=await reopen(url);
+  waiting.submit();
+  const first=writes.at(-1);
+  const sock=sockets.at(-1);
+  const answer=(request,open,revision)=>sock.deliver('actionResult',{requestId:request.requestId,status:v0.ActionStatus.OK,
+    result:encode(door,{id,open,revision})});
+  assert.equal(view.pending,true);
+  sock.deliver('actionResult',{requestId:first.requestId,status:v0.ActionStatus.UNKNOWN,reason:'door owner unavailable'});
+  assert.equal(view.receipt,true);
+  waiting.submit();
+  assert.deepEqual(writes.at(-1),first);
+  answer(first,true,3n);
+  assert.equal(view.pending,false);
+  assert.equal(view.state.revision,2n,'a durable receipt must not advance the replicated hinge');
+  assert.equal(view.confirmation.revision,3n);
+  assert.equal(view.sceneBehind,true);
+  assert.equal(view.state.open,false);
+  assert.equal(view.actionOpen,true);
+  await closePage(waiting);
+  const resumed=await reopen(url);
+  try {
+    assert.equal(view.confirmation.revision,3n);
+    assert.equal(view.sceneBehind,true);
+    resumed.submit();
+    const inverse=writes.at(-1);
+    const args=fromBinary(action,inverse.arguments);
+    assert.equal(args.expectedRevision,3n);
+    assert.equal(args.open,false);
+    const next=sockets.at(-1);
+    next.deliver('actionResult',{requestId:inverse.requestId,status:v0.ActionStatus.OK,result:encode(door,{id,open:false,revision:4n})});
+    assert.equal(view.state.revision,2n);
+    next.deliver('componentChanged',{entity:4n,component:{type:2,value:encode(door,{id,open:true,revision:3n})}});
+    assert.equal(view.state.open,true);
+    assert.equal(view.sceneBehind,true);
+    next.deliver('componentChanged',{entity:4n,component:{type:2,value:encode(door,{id,open:false,revision:4n})}});
+    assert.equal(view.state.revision,4n);
+    assert.equal(view.sceneBehind,false);
+    resumed.submit();
+    const original=writes.at(-1);
+    next.deliver('actionResult',{requestId:original.requestId,status:v0.ActionStatus.UNKNOWN});
+    next.deliver('entityLeave',{entity:4n});
+    next.deliver('entityEnter',{entity:5n,components:[{type:2,value:encode(door,{id,open:false,revision:0n})}]});
+    assert.equal(view.confirmation,undefined);
+    assert.equal(view.enabled,false);
+    resumed.submit();
+    assert.equal(writes.at(-1),original);
+  } finally { await closePage(resumed); }
+  who='someone-else';
+  const other=await reopen(url);
+  try { assert.equal(view.confirmation,undefined); assert.equal(view.pending,false); }
+  finally { await closePage(other); who='browser-fixture'; }
+}
 
 // A retry after an A → B → A transfer carries the term of the original click.
 // Older descriptors omit these fields and continue to exercise the single-region cases above.
@@ -426,4 +486,4 @@ try {
   http.closeAllConnections();
   http.close();
 }
-console.log('Controlled walking passed the Rapier road replay, wall and steep-rise fixtures, delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');
+console.log('Controlled walking passed the Rapier road replay, wall and steep-rise fixtures, delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, durable receipt ahead of scene, catch-up, target identity, stale receipt, changed scene and manifest/file integrity.');
