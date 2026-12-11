@@ -62,3 +62,18 @@ python3 worlds/ville-paris/check-tag-wire.py "$manifest" "$server" "$issuer" "$o
 ```
 
 The measured manifest is `27dcb01df65a83672865ba3ef61cc3d04d7cef980a24ed232efe6c82453be922`. The S5 server SHA-256 is `8c9ef2dec693d3ca1f434a2426cfc9698f145b4baac995fa3370ceef86868dfe`. The receipt at `bench/out/agent-roadmap/s5-regional-page/bridge-s5/receipt.json` has SHA-256 `6a50dbdf89e3816421798fb1b7acd5d625f03a8d490a869fc542031bc35105f3`.
+
+## A displayed tag across a target handoff
+
+Add `--target-handoff` to the two-region bridge command above. A hosts the shooter's browser and B admits the target. After the target walks 100 m and the clear and blocked controls complete, its original B connection submits two numbered neutral inputs. Both Paris processes use their shared walker journal and clock. The operator holds B's final tick with the gate clear, and Chromium sends a genuine Space press on the rendered target. After A acknowledges the checkpoint, the runner commits the transfer and releases the clock. The tag uses the displayed B geometry and checks the target's continuing identity on A at adjudication. [Operator and browser handoff probe](tag-view-handoff.mjs)
+
+The runner asks `walker-owner-at` for the exact rendered and credited ticks, checks the original actor and both gateway session IDs, and compares the last stationary capsule on B with the first one drawn under A. The target's original socket then sends two numbered steps towards the shooter. A second rendered hit must credit the same target after that movement. The source region's capture, target acknowledgement, first executed tick, actual draw ticks, rays, results, score and numbered input acknowledgement are recorded in the receipt.
+
+| S5 Chromium | Distance at the crossover click | Last drawn source tick, B epoch 1 | First executed tick on A, epoch 2 | Crossover credit tick on A | First tick drawn under A | View → credit after movement |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| WebSocket | 99.978 m | 1368 | 1369 | 1369 | 1369 | 1377 → 1383 |
+| WebTransport | 99.979 m | 1368 | 1369 | 1369 | 1370 | 1405 → 1409 |
+
+Both trials kept actor 1259 and session 1 on each original gateway, recorded less than 0.01 mm of positional difference for the stationary handoff, acknowledged input 4 after 13.33 cm of movement, and ended with three received tags. The WebSocket course also registered a blocked selection before its clear control, bringing the last revision to 5. WebTransport rejected one expired post-transfer view before the next fresh click succeeded at revision 4. These trials deliberately hold the cutover clock and establish ordering and identity. The ordinary continuously running course provides the latency measurements.
+
+The repeated S5 run used server SHA-256 `f09b61800910ee221f2cfaf90239832c43f893ae08cc46c14bd9cbabda812577`. Its receipt at `bench/out/agent-roadmap/regional-score-and-handoff/page-s5-verified/receipt.json` has SHA-256 `c67a2b100e9924b10b07711d357b192e9e0959bf6b6176d34a65e9ef686977bc`.
