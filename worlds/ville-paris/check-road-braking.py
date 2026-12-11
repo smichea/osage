@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Recompute the wheel contact and stopping measurements from a Grenelle physics replay."""
+
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+
+
+def require(test, message):
+    if not test:
+        raise ValueError(message)
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def minus(a, b):
+    return [x - y for x, y in zip(a, b, strict=True)]
+
+
+def triangle_error(p, vertices):
+    a, b, c = vertices
+    u, v, w = minus(b, a), minus(c, a), minus(p, a)
+    uu, uv, vv = dot(u, u), dot(u, v), dot(v, v)
+    det = uu * vv - uv * uv
+    require(det > 0, "degenerate contact triangle")
+    t = (dot(w, v) * uu - dot(w, u) * uv) / det
+    s = (dot(w, u) - t * uv) / uu
+    inside = [a[i] + s * u[i] + t * v[i] for i in range(3)]
+    # For an outside point use the closest POINT ON AN EDGE, not just distance to the plane.
+    if min(s, t, 1 - s - t) >= 0:
+        return math.dist(inside, p)
+    errors = []
+    for start, end in [(a, b), (b, c), (c, a)]:
+        edge = minus(end, start)
+        ratio = min(1, max(0, dot(minus(p, start), edge) / dot(edge, edge)))
+        errors.append(
+            math.dist([x + ratio * y for x, y in zip(start, edge, strict=True)], p)
+        )
+    return min(errors)
+
+
+def verify(case, manifest, expected):
+    raw = manifest.read_bytes()
+    require(
+        hashlib.sha256(raw).hexdigest() == case["manifest_sha256"] == manifest.stem,
+        "manifest mismatch",
+    )
+    files = json.loads(raw)["files"]
+
+    def object_data(role):
+        f = files[role]
+        p = Path(f["path"])
+        require(
+            p.parent == Path("objects") and p.stem == f["sha256"],
+            "invalid object reference",
+        )
+        raw = (manifest.parent.parent / p).read_bytes()
+        require(
+            len(raw) == f["bytes"] and hashlib.sha256(raw).hexdigest() == f["sha256"],
+            "divergent scene object",
+        )
+        return json.loads(raw)
+
+    course = object_data("roadVehicle")
+    require(
+        case["material"] == course["surface"] == expected
+        and course["collider"] == "collider/road",
+        "unexpected material or surface",
+    )
+    (road,) = [
+        s for s in object_data("contact")["shapes"] if s["name"] == course["collider"]
+    ]
+    points = list(zip(*[iter(road["positions"])] * 3, strict=True))
+    faces = list(zip(*[iter(road["indices"])] * 3, strict=True))
+    states = case["states"]
+    require(
+        [s["tick"] for s in states] == list(range(len(states))),
+        "missing simulation steps",
+    )
+    require(len(states) > 180, "missing settlement")
+    for s in states:
+        for field, n in [
+            ("center_m", 3),
+            ("rotation_xyzw", 4),
+            ("velocity_m_s", 3),
+            ("angular_velocity_rad_s", 3),
+            ("wheel_loads_n", 4),
+            ("tyre_force_n", 4),
+        ]:
+            require(
+                len(s[field]) == n and all(math.isfinite(x) for x in s[field]),
+                f"invalid {field}",
+            )
+        require(
+            all(
+                len(s[field]) == 4
+                for field in ("wheel_points_m", "wheel_contacts", "support_triangles")
+            ),
+            "expected four distinct wheel slots",
+        )
+    initial = case["test_start"]
+    require(
+        abs(math.hypot(*initial["velocity_m_s"]) - 15) < 1e-4, "wrong initial speed"
+    )
+    require(
+        initial["center_m"] == states[initial["tick"]]["center_m"],
+        "pose jumped at brake start",
+    )
+    stop = next(
+        s["tick"]
+        for s in states[initial["tick"] + 1 :]
+        if math.hypot(*s["velocity_m_s"]) < 0.05
+    )
+    require(
+        stop == case["stop_tick"] and len(states) == stop + 121 + 90,
+        "missing full hold and restart windows",
+    )
+    require(
+        all(math.hypot(*s["velocity_m_s"]) < 0.05 for s in states[stop : stop + 121]),
+        "parked chassis resumed movement",
+    )
+    meters = sum(
+        math.dist(a["center_m"][::2], b["center_m"][::2])
+        for a, b in zip(
+            states[initial["tick"] : stop],
+            states[initial["tick"] + 1 : stop + 1],
+            strict=True,
+        )
+    )
+    require(abs(meters - case["braking_path_xz_m"]) < 1e-4, "distance differs")
+    parked, final = states[stop + 120], states[-1]
+    restarted_m = math.dist(parked["center_m"][::2], final["center_m"][::2])
+    require(
+        restarted_m > 1
+        and math.hypot(*final["velocity_m_s"]) > 1
+        and abs(restarted_m - case["restart_1_5s_xz_m"]) < 1e-4,
+        "missing powered restart",
+    )
+    max_error = 0.0
+    for s in states:
+        for idx, point, has_contact in zip(
+            s["support_triangles"],
+            s["wheel_points_m"],
+            s["wheel_contacts"],
+            strict=True,
+        ):
+            require(
+                len(point) == 3 and all(math.isfinite(x) for x in point),
+                "nonfinite or partial wheel point",
+            )
+            require(
+                has_contact is True and type(idx) is int and 0 <= idx < len(faces),
+                "wheel outside road",
+            )
+            max_error = max(
+                max_error, triangle_error(point, [points[i] for i in faces[idx]])
+            )
+    require(max_error < 0.001, "wheel point differs from reported road triangle")
+    return {
+        "surface": expected,
+        "path_xz_m": meters,
+        "braking_ticks": stop - initial["tick"],
+        "restart_xz_m": restarted_m,
+        "wheel_points": 4 * len(states),
+        "max_wheel_to_triangle_m": max_error,
+        "contact_sha256": files["contact"]["sha256"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("receipt", "dry_manifest", "wet_manifest"):
+        parser.add_argument(name, type=Path)
+    a = parser.parse_args()
+    d = json.loads(a.receipt.read_bytes())
+    dry = verify(d["dry"], a.dry_manifest, "dry-asphalt")
+    wet = verify(d["wet"], a.wet_manifest, "wet-asphalt")
+    require(
+        d["fresh_admissions_identical"]
+        and dry["contact_sha256"] == wet["contact_sha256"]
+        and wet["path_xz_m"] > dry["path_xz_m"],
+        "invalid pair",
+    )
+    print(json.dumps({"dry": dry, "wet": wet}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

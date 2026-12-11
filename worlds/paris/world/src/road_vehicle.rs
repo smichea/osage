@@ -13,6 +13,8 @@ const SUSPENSION_TRAVEL: f32 = 0.34;
 const RADIUS: f32 = 0.30;
 const SPRING_N_M: f32 = 30_000.;
 const DAMPER_NS_M: f32 = 3_500.;
+// Four simultaneous contact patches act on the same chassis inertia. Relax slip over several steps.
+const TYRE_RELAXATION_S: f32 = 0.10;
 // Front left/right, then rear left/right; ray origin is relative to chassis centre.
 const WHEELS: [[f32; 3]; 4] = [[-0.76, -0.12, 1.28], [0.76, -0.12, 1.28], [-0.76, -0.12, -1.28], [0.76, -0.12, -1.28]];
 
@@ -217,22 +219,22 @@ impl RoadVehicle {
         let supported = contacts.iter().filter(|c| c.load > 0.).count().max(1) as f32;
         self.record_contacts(contacts);
         self.state.tyre_force_n = [0.; 4];
+        // Integrate gravity and suspension together over Rapier’s solver substeps. Lumping the
+        // suspension into an impulse before gravity leaves a nonzero end-of-step velocity at rest.
+        self.sim.bodies[self.chassis].reset_forces(true);
+        self.sim.bodies[self.chassis].reset_torques(true);
         for (i, c) in contacts.iter().enumerate().filter(|(_, c)| c.load > 0.) {
             let direction = rotation * Rotation::from_rotation_y(if i < 2 { steer } else { 0. }) * Vector::Z;
             let longitudinal = (direction - c.normal * direction.dot(c.normal)).normalize_or_zero();
             let lateral = c.normal.cross(longitudinal);
-            // Static braking also has to oppose the next increment of gravity on a grade.
-            let predicted = c.velocity + self.sim.gravity * STEP_SECONDS;
-            let correction = MASS_KG / (supported * STEP_SECONDS);
+            // Oppose slip over the tyre relaxation time. Static friction must also balance gravity on a grade.
+            let predicted = c.velocity + self.sim.gravity * TYRE_RELAXATION_S;
+            let correction = MASS_KG / (supported * TYRE_RELAXATION_S);
             let drive = throttle * 4000. / 4. - brake * correction * predicted.dot(longitudinal);
             let side = -correction * predicted.dot(lateral);
             let tyre = (longitudinal * drive + lateral * side).clamp_length_max(c.load * self.surface.tyre_friction());
             self.state.tyre_force_n[i] = tyre.length();
-            self.sim.bodies[self.chassis].apply_impulse_at_point(
-                (c.normal * c.load + tyre) * STEP_SECONDS,
-                c.point,
-                true,
-            );
+            self.sim.bodies[self.chassis].add_force_at_point(c.normal * c.load + tyre, c.point, true);
         }
         self.sim.step();
         self.state.tick += 1;
@@ -260,6 +262,29 @@ mod tests {
         assert!(road(4.5, 0., RoadSurface::DryAsphalt).is_err());
         assert!(road(0., 100., RoadSurface::DryAsphalt).is_err());
         assert!(road(0., 0., RoadSurface::DryAsphalt).is_ok());
+    }
+
+    #[test]
+    fn parked_chassis_settles_in_three_dimensions_on_a_cross_slope() {
+        let mut car = RoadVehicle::new(
+            vec![[-5., -0.15, -5.], [-5., 0.05, 5.], [5., 0.15, 5.], [5., -0.05, -5.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+            [0., 0.],
+            [0., 1.],
+            RoadSurface::WetAsphalt,
+        )
+        .unwrap();
+        let hold = DriverInput { brake: 1., ..Default::default() };
+        for _ in 0..180 {
+            car.step(hold);
+        }
+        let parked = car.state();
+        assert!(Vector::from_array(parked.velocity_m_s).length() < 0.002, "{parked:?}");
+        for _ in 0..120 {
+            car.step(hold);
+        }
+        let delta = Vector::from_array(car.state().center_m) - Vector::from_array(parked.center_m);
+        assert!(delta.length() < 0.002, "{delta:?}");
     }
 
     #[test]

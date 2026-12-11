@@ -164,6 +164,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Regional score publication](oracles/regional-score-publication.md) - Pairs durable score revisions, gateway enqueue times and observations on individual public SDK connections.
 
 * [The render bench](oracles/render-bench.md) - Proves that a fidelity tier holds its frame-time budget on a machine, and records what was drawn.
+* [Grenelle road braking](oracles/grenelle-road-braking.md) - Measures a four-wheel chassis on the verified bridge triangles with dry and wet tyre calibrations.
+* [Grenelle visible wheel contacts](oracles/grenelle-wheel-view.md) - Checks the four suspension rays against the bridge tarmac and renders their contact points.
 * [Pedestrian impact](oracles/pedestrian-impact.md) - Measures contact time, penetration and rebound on a moving or stationary bonnet.
 * [Physics golden file](oracles/physics-golden.md) - Proves that the kart physics gives the same bits natively and in WebAssembly, which exact prediction relies on.
 * [Soundscape verify](oracles/soundscape-verify.md) - Proves that a render of a scene is reproducible, does not clip, is as loud as asked, keeps a side source on its side and swaps it when the head turns, and hears the train come, pass on the right and go.
