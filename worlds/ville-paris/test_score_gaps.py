@@ -27,7 +27,7 @@ class MissingPrefix(unittest.TestCase):
                          [[5,10,'other'],[10,13,'pose-suffix'],[15,18,'pose-absolute']])
         self.assertEqual(row['missing_before_contiguity'],[[12,13,'pose-suffix'],[17,18,'pose-absolute']])
         summary = GAPS['summarize']([row])
-        self.assertEqual(summary['final_gap_pose_only'],1)
+        self.assertEqual(summary['final_gap_display_only'],1)
         self.assertEqual(summary['final_missing_bytes'],{'pose-suffix':1,'pose-absolute':1})
 
     def test_tied_completions_are_first_seen_within_the_same_millisecond(self):

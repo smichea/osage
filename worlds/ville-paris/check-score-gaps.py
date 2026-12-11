@@ -13,7 +13,7 @@ import runpy
 HERE = Path(__file__).parent
 QUIC = runpy.run_path(str(HERE/'check-tag-quic.py'))
 BROWSER = runpy.run_path(str(HERE/'check-score-browser.py'))
-CLASSES = {'welcome', 'pose-absolute', 'pose-suffix', 'snapshot', 'other'}
+CODEC = runpy.run_path(str(HERE/'check-score-codec.py'))
 
 
 def missing(ranges, end):
@@ -33,28 +33,10 @@ def missing(ranges, end):
 
 class FrameClasses:
     def __init__(self, runs, welcome_end):
-        self.ends = []
-        self.names = []
-        for end, name in runs:
-            if (type(end) is not int or end <= (self.ends[-1] if self.ends else 0) or name not in CLASSES
-                    or self.names and name == self.names[-1]):
-                raise ValueError('invalid application frame class or decreasing byte offset')
-            self.ends.append(end)
-            self.names.append(name)
+        self.ends = [end for end, _ in runs]
+        self.names = [name for _, name in runs]
         if not runs or list(runs[0]) != [welcome_end, 'welcome'] or 'welcome' in self.names[1:]:
             raise ValueError('application offset map does not begin with this session’s Welcome')
-
-    def check_admission(self, admission):
-        totals = Counter()
-        start = 0
-        for end, name in zip(self.ends, self.names):
-            totals[name] += end-start
-            start = end
-        counted = {k:v['bytes'] for k,v in admission['wireCounts'].items()}
-        if dict(totals) != counted or start != admission['wireEnd']:
-            raise ValueError('browser class ranges and independent per-message counts disagree')
-        if totals['pose-suffix'] and not admission['negotiatedSuffix']:
-            raise ValueError('compact frame on an absolute-format session')
 
     def split(self, gaps):
         pieces = []
@@ -107,7 +89,7 @@ def classify(row, snapshots, classes):
 def summarize(rows):
     initial_bytes, final_bytes = Counter(), Counter()
     delayed = [row for row in rows if row['gap_ms']]
-    pose_only = mixed = 0
+    display_only = mixed = 0
     for row in delayed:
         kinds = set()
         for a, b, kind in row['missing_at_score_completion']:
@@ -115,13 +97,13 @@ def summarize(rows):
         for a, b, kind in row['missing_before_contiguity']:
             kinds.add(kind)
             final_bytes[kind] += b-a
-        poses = {'pose-absolute', 'pose-suffix'}
-        if kinds <= poses:
-            pose_only += 1
-        elif kinds & poses:
+        display = {'pose-absolute', 'pose-suffix'}
+        if kinds <= display:
+            display_only += 1
+        elif kinds & display:
             mixed += 1
-    return dict(observations=len(rows), delayed=len(delayed), final_gap_pose_only=pose_only,
-                final_gap_mixed=mixed, final_gap_other_only=len(delayed)-pose_only-mixed,
+    return dict(observations=len(rows), delayed=len(delayed), final_gap_display_only=display_only,
+                final_gap_mixed=mixed, final_gap_other_only=len(delayed)-display_only-mixed,
                 initial_missing_bytes=dict(initial_bytes), final_missing_bytes=dict(final_bytes))
 
 
@@ -152,8 +134,11 @@ def audit(cell, unconfirmed=False):
         client = QUIC['decode_client_session'](doc, source, trial['regionalEndpoints'][region])
         if list(client['endpoint']) != connection['udp'] or connection['stream'] != QUIC['GAME_STREAM']:
             raise ValueError('wrong Chromium endpoint or stream')
-        classes = FrameClasses(admissions[0]['reliableClasses'], connection['welcome_end'])
-        classes.check_admission(admissions[0])
+        admission = admissions[0]
+        CODEC['validate_ledger'](admission)
+        if admission['wireCounts'].get('pose-suffix') and not admission['negotiatedSuffix']:
+            raise ValueError('compact display envelope on an absolute-format session')
+        classes = FrameClasses(admission['reliableClasses'], connection['welcome_end'])
         snapshots = received_at(client['received'], (row['netlog'][k] for row in rows
                                                     for k in ('complete_ms', 'contiguous_ms')))
         result.extend(classify(row, snapshots, classes) for row in rows)
