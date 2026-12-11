@@ -9,8 +9,51 @@ import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protob
 import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt';
 import {components, types, v0} from '@osage/sdk';
 import {WalkPrediction, stepTime} from './prediction.js';
+import {createWalker} from './walker.js';
 import {joinVisit, openContent} from './shared.js';
 import {openReplay} from './content.js';
+
+// The captured WS reconciliation at 753 on triangle 241 of Grenelle's road.
+{
+  const positions = [
+    64.60941314697266,-0.7696138620376587,77.32041931152344,
+    59.27281188964844,-0.7696138620376587,80.7618179321289,
+    61.48174285888672,-0.7362920641899109,84.18721771240234,
+  ];
+  const route = {scene_sha256:'episode', route:[{xz:[60.59,80.73], y:-0.764}]};
+  const mesh = {scene_sha256:'episode', shapes:[{name:'road', positions, indices:[0,1,2]}]};
+  const walker = await createWalker(route, mesh);
+  const pose = (n,x,y,z) => ({applied:BigInt(n),x,y,z});
+  const positionError = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+  const start = pose(751,60.57133865356445,-0.7643893957138062,80.6848373413086);
+  const at753 = pose(753,60.59341812133789,-0.7640091776847839,80.72594451904297);
+  const at755 = pose(755,60.61549758911133,-0.7636289596557617,80.76705169677734);
+  const at771 = pose(771,60.79213333129883,-0.7605868577957153,81.09590911865234);
+  const prediction = new WalkPrediction(walker,3n,start);
+  const input = {forward:1,right:0,heading:-2.648833794480843};
+  for (let n=752; n<=766; n++) prediction.step(input);
+  const before = prediction.position;
+  prediction.reconcile(at753);
+  assert.equal(prediction.pending.length,13);
+  assert(positionError(before,prediction.position)<.003, 'ground contact stalled the 13-step replay');
+  for (let n=767; n<=771; n++) prediction.step(input);
+  assert(positionError(prediction.position,at771)<.003, 'fresh numbered inputs stalled on the road');
+  prediction.reconcile(at755);
+  assert.equal(prediction.pending.length,16);
+  assert(positionError(prediction.position,at771)<.003);
+}
+
+// A vertical obstruction still limits the same capsule on supported ground.
+{
+  const route = {scene_sha256:'wall',route:[{xz:[0,0],y:0}]};
+  const face = (name,positions) => ({name,positions,indices:[0,1,2,0,2,3]});
+  const shapes = [face('floor',[-2,0,-2, -2,0,2, 2,0,2, 2,0,-2]),
+                  face('wall',[-2,0,1.2, -2,2,1.2, 2,2,1.2, 2,0,1.2])];
+  const walker = await createWalker(route,{scene_sha256:'wall',shapes});
+  let feet;
+  for (let i=0; i<120; i++) feet=walker.move(0,1.4*stepTime);
+  assert(feet.grounded && feet.z>.86 && feet.z<.91, 'capsule must stop before the solid wall');
+}
 
 const descriptors = fromBinary(FileDescriptorSetSchema, await readFile(process.argv[2]));
 const registry = createFileRegistry(descriptors);
@@ -340,4 +383,4 @@ try {
   http.closeAllConnections();
   http.close();
 }
-console.log('Controlled walking passed delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');
+console.log('Controlled walking passed the Rapier road replay and solid wall fixtures, delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');

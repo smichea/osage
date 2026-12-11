@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import RAPIER from '/rapier/rapier.es.js';
+import RAPIER from '@dimforge/rapier3d-compat';
 
 import {stepTime} from './prediction.js';
 export {stepTime};
@@ -26,10 +26,33 @@ export async function createWalker(path, mesh) {
   control.enableSnapToGround(.065);
   world.updateSceneQueries();
   let downward = 0;
+  function blockedOnGround() {
+    const contacts = control.numComputedCollisions();
+    if (!contacts || !control.computedGrounded()) return null;
+    const normal = control.computedCollision(0).normal1;
+    const climb = Math.cos(control.maxSlopeClimbAngle());
+    if (normal.y <= climb) return null;
+    for (let i = 1; i < contacts; i++) {
+      if (control.computedCollision(i).normal1.y <= climb) return null;
+    }
+    return normal;
+  }
+
   function move(dx, dz) {
     downward = Math.max(downward - 9.81 * stepTime, -30);
     control.computeColliderMovement(capsule, {x:dx, y:downward*stepTime, z:dz});
-    const p = body.translation(), m = control.computedMovement();
+    let m = control.computedMovement();
+    if ((dx || dz) && m.x === 0 && m.y === 0 && m.z === 0) {
+      // Rapier can exhaust its slide iterations at zero displacement against the
+      // same walkable face. Retry along that face, still sweeping every collider.
+      const normal = blockedOnGround();
+      if (normal) {
+        const rise = -(dx*normal.x + dz*normal.z) / normal.y;
+        control.computeColliderMovement(capsule, {x:dx, y:rise, z:dz});
+        m = control.computedMovement();
+      }
+    }
+    const p = body.translation();
     body.setNextKinematicTranslation({x:p.x+m.x, y:p.y+m.y, z:p.z+m.z});
     world.step();
     const grounded = control.computedGrounded();
