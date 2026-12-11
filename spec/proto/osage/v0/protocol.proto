@@ -81,6 +81,8 @@ message Capabilities {
   bool snapshot_tick_floor = 4;
   // Names of reliable component types for which this reader can reconstruct ComponentSuffix.
   repeated string suffix_components = 5;
+  // Reliable component names this WebTransport reader can receive on a separate stream.
+  repeated string independent_components = 6;
 }
 
 message Anonymous {}
@@ -184,6 +186,8 @@ message Welcome {
   SchemaBundle schemas = 6;
   // Subset of suffix_components accepted for this connection, as session-local type IDs.
   repeated uint32 suffix_components = 7;
+  // Accepted independent component IDs. Disjoint from suffix_components; empty on WebSocket.
+  repeated uint32 independent_components = 8;
 }
 
 // ------------------------------------------------------------- replication
@@ -221,6 +225,15 @@ message ComponentChanged {
   uint64 entity = 1;
   Component component = 2;
   bool removed = 3;
+}
+
+// Length-delimited records on the negotiated server-initiated unidirectional stream.
+message IndependentComponent {
+  // Ordinal (starting at one) of the entity's EntityEnter on this connection's game stream.
+  uint64 enter = 1;
+  // Contiguous ordinal on this independent stream, starting at one.
+  uint64 sequence = 2;
+  ComponentChanged change = 3;
 }
 
 // A reliable ComponentChanged encoded against the same entity and type on this stream.

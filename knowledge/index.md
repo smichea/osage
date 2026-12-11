@@ -92,6 +92,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Resolving regional walker contact](algorithms/regional-walker-contact.md) - Decide geometric entry and exit from two authoritative, contemporaneous body samples.
 * [Routing a door action from a stable player session](algorithms/door-action-routing.md) - Deliver a door action and receipt across regions while the walker stays on its home gateway.
 * [Fencing a shared door by ownership epoch](algorithms/door-ownership.md) - Durable transfer and client retries between two live regions.
+* [Independent component stream](algorithms/independent-component-stream.md) - Deliver selected reliable components against the correct entity admission.
 * [Reliable component suffixes](algorithms/reliable-component-suffix.md) - Reconstruct exact session-local bytes after queue purges.
 * [Spatial replication membership](algorithms/spatial-membership.md) - Selects the authorized entities each session receives after a world tick.
 * [Finding a pedestrian route on the walk grid](algorithms/walk-grid-routing.md) - Connects two street positions around static obstacles.

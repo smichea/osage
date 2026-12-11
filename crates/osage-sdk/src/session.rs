@@ -50,6 +50,7 @@ pub fn hello(implementation: &str, version: &str, role: Role, tier: Tier) -> Hel
             max_datagram_size: 0,
             snapshot_tick_floor: true,
             suffix_components: Vec::new(),
+            independent_components: Vec::new(),
             content_kinds: vec!["builtin".to_owned()],
         }),
         credentials: Some(Credentials { credential: Some(credentials::Credential::Anonymous(Anonymous {})) }),
@@ -306,6 +307,10 @@ async fn handshake(mut sender: SessionSender, mut receiver: SessionReceiver, hel
         let first = receiver.next_message().await.ok_or_else(|| anyhow!("connection closed before Welcome"))??;
         return match first.message {
             Some(server_message::Message::Welcome(welcome)) => {
+                anyhow::ensure!(
+                    welcome.independent_components.is_empty(),
+                    "this SDK does not read independent component streams"
+                );
                 if !welcome.suffix_components.is_empty() {
                     let schema = welcome.schemas.as_ref().context("suffix negotiation without a schema")?;
                     let valid = osage_proto::suffix::negotiated(offered.as_ref(), schema);

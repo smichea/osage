@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 //! WebTransport transport (ADR-0002 §3). The client opens one bidirectional
-//! stream that carries every reliable message, length-prefixed
-//! ([`osage_proto::framing`]). Ordinary state travels as datagrams, cut to
+//! game stream that carries reliable messages by default, length-prefixed
+//! ([`osage_proto::framing`]). Negotiated independent component changes travel on a separate server stream.
+//! Ordinary state travels as datagrams, cut to
 //! their size limit. A region can require stream delivery for addressed state.
 //! The client may send intents as datagrams. Anything else
 //! arriving in a datagram is dropped.
+
+mod independent;
 
 use std::{sync::Arc, time::Duration};
 
@@ -145,6 +148,8 @@ async fn write(
 ) {
     let mut offset = 0u64;
     let mut session = 0u64;
+    let mut lane = None;
+    let mut first = true;
     while let Some(delivery) = outbox.recv().await {
         let dequeue = trace.as_ref().map(|_| crate::now_us());
         let automatic = matches!(delivery, Delivery::Automatic(_));
@@ -168,6 +173,27 @@ async fn write(
                 }
             }
             message = ServerMessage { message: Some(server_message::Message::State(rest)) };
+        }
+        if std::mem::take(&mut first)
+            && let Some(server_message::Message::Welcome(w)) = &message.message
+            && !w.independent_components.is_empty()
+        {
+            lane = Some(independent::Lane::start(
+                connection.clone(),
+                w.session_id,
+                w.independent_components.clone(),
+                trace.as_ref().map(|(id, _)| *id),
+            ));
+        }
+        if let Some(lane) = &mut lane {
+            match lane.route(&mut message, dequeue) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(_) => {
+                    connection.close(VarInt::from_u32(1), b"independent writer unavailable");
+                    return;
+                }
+            }
         }
         let bytes = frame(&message);
         // On a remotely opened bidirectional WebTransport stream, the session header
@@ -196,7 +222,7 @@ async fn write(
                     (0, "welcome", String::new())
                 }
             };
-            tracing::trace!(target: "osage_stream_write", session, stream = stream.id().into_u64(),
+            tracing::trace!(target: "osage_stream_write", session, stream = stream.id().into_u64(), lane="game",
                 peer = %connection.remote_address(), entity, kind, %digest, start = offset,
                 end = offset + bytes.len() as u64, frame_digest = %crate::gateway::component_digest(&bytes),
                 dequeued_us, before_us, after_us, accepted = result.is_ok());

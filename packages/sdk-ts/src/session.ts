@@ -8,6 +8,7 @@ import {
   GoodbyeReason,
   type Hello,
   HelloSchema,
+  IndependentComponentSchema,
   Role,
   type ServerMessage,
   ServerMessageSchema,
@@ -16,6 +17,7 @@ import {
 } from "./gen/osage/v0/protocol_pb.js";
 import { FrameReader, frame } from "./framing.js";
 import { ComponentBases } from "./suffix.js";
+import { IndependentReader } from "./independent.js";
 
 /** Protocol version spoken by this SDK. */
 export const PROTOCOL_VERSION = "0.1";
@@ -81,6 +83,10 @@ const WEBTRANSPORT_TIMEOUT_MS = 3000;
  * Times use performance.timeOrigin + performance.now(). readUnixMs marks the read that completed this frame.
  */
 export interface ReliableFrameTiming {
+  /** Offsets are local to this stream. Older readers supplied timing only for the game stream. */
+  lane?: "game" | "independent";
+  /** Exact length-delimited record payload before conversion to ComponentChanged, on the independent stream. */
+  wirePayload?: Uint8Array;
   start: number;
   end: number;
   readUnixMs: number;
@@ -88,7 +94,7 @@ export interface ReliableFrameTiming {
 }
 
 type FrameObserver = (message: ServerMessage, timing: ReliableFrameTiming) => void;
-type Deliver = (bytes: Uint8Array, timing?: Omit<ReliableFrameTiming, "decodedUnixMs">, datagram?: boolean) => void;
+type Deliver = (bytes: Uint8Array, timing?: Omit<ReliableFrameTiming, "decodedUnixMs">, datagram?: boolean, independent?: boolean) => void;
 
 type Listener = (message: ServerMessage) => void;
 
@@ -98,6 +104,7 @@ interface Link {
   /** Sends one encoded `ClientMessage`; a `volatile` one may travel as a datagram. */
   send(bytes: Uint8Array<ArrayBuffer>, volatile: boolean): void;
   close(): void;
+  startIndependent?(): void;
   readonly closed: Promise<void>;
 }
 
@@ -108,6 +115,7 @@ export class Session {
   private pending: ServerMessage[] | undefined = [];
 
   private readonly bases?: ComponentBases;
+  private readonly independent?: IndependentReader;
   private invalid = false;
   private pendingBytes = 0;
 
@@ -115,6 +123,7 @@ export class Session {
     private readonly link: Link,
     readonly welcome: Welcome,
   ) {
+    if (welcome.independentComponents.length) this.independent = new IndependentReader(new Set(welcome.independentComponents));
     if (welcome.suffixComponents.length) this.bases = new ComponentBases(welcome.suffixComponents);
   }
 
@@ -132,15 +141,43 @@ export class Session {
   /** @internal */
   deliver(message: ServerMessage, wireBytes?: number): void {
     if (this.invalid) return;
-    if (this.bases || message.message.case === "componentSuffix") {
+    let waiting: ServerMessage[] | undefined;
+    try {
+      waiting = this.independent?.afterGame(message);
+    } catch {
+      this.invalidate();
+      return;
+    }
+    this.submit(message, wireBytes);
+    if (waiting) for (const ready of waiting) this.submit(ready);
+  }
+
+  /** @internal Decode independently from application delivery, which can wait for its matching EntityEnter. */
+  receiveIndependent(bytes: Uint8Array, decoded: (m: ServerMessage) => void): void {
+    if (this.invalid) return;
+    try {
+      if (!this.independent) throw new Error("unrequested independent component");
+      const update = fromBinary(IndependentComponentSchema, bytes);
+      const message = this.independent.message(update);
+      decoded(message);
+      const ready = this.independent.receive(update, message, bytes.length);
+      if (ready) this.submit(ready, bytes.length);
+    } catch {
+      this.invalidate();
+    }
+  }
+
+  private submit(message: ServerMessage, wireBytes?: number): void {
+    if (this.invalid) return;
+    if (this.bases || this.independent || message.message.case === "componentSuffix") {
       try {
-        if (!this.bases) throw new Error("unrequested compact component");
+        if (!this.bases && message.message.case === "componentSuffix") throw new Error("unrequested compact component");
         if (this.pending) {
           const suffix = message.message.case === "componentSuffix" ? message.message.value.suffixBytes : 0;
           this.pendingBytes += 128 + (wireBytes ?? toBinary(ServerMessageSchema, message).length) + suffix;
           if (this.pendingBytes > 4 * 1024 * 1024) throw new Error("compact reader backlog full");
         }
-        message = this.bases.expand(message);
+        if (this.bases) message = this.bases.expand(message);
       } catch {
         this.invalidate();
         return;
@@ -232,7 +269,14 @@ async function open(makeLink: (deliver: Deliver) => Promise<Link>, helloMessage:
   let session: Session | undefined;
   let settle!: { resolve: (session: Session) => void; reject: (error: Error) => void };
   const welcomed = new Promise<Session>((resolve, reject) => (settle = { resolve, reject }));
-  const link: Link = await makeLink((bytes, timing, datagram) => {
+  const link: Link = await makeLink((bytes, timing, datagram, independent) => {
+    if (independent) {
+      if (!session) throw new Error("independent stream before admission");
+      return session.receiveIndependent(bytes, message => {
+        if (observe && timing) observe(message, {...timing, lane:"independent", wirePayload:bytes,
+          decodedUnixMs: performance.timeOrigin + performance.now()});
+      });
+    }
     let message: ServerMessage;
     try {
       message = fromBinary(ServerMessageSchema, bytes);
@@ -243,7 +287,7 @@ async function open(makeLink: (deliver: Deliver) => Promise<Link>, helloMessage:
       return settle.reject(error instanceof Error ? error : new Error("malformed Welcome"));
     }
     if (datagram && message.message.case !== "state") return;
-    if (observe && timing) observe(message, { ...timing, decodedUnixMs: performance.timeOrigin + performance.now() });
+    if (observe && timing) observe(message, { ...timing, lane: "game", decodedUnixMs: performance.timeOrigin + performance.now() });
     if (session) return session.deliver(message, bytes.length);
     const first = message.message;
     // A datagram may overtake the Welcome on the stream; its state is of no use yet.
@@ -255,7 +299,16 @@ async function open(makeLink: (deliver: Deliver) => Promise<Link>, helloMessage:
         link.close();
         return settle.reject(new Error("unrequested compact component"));
       }
+      const requested = new Set(helloMessage.capabilities?.independentComponents);
+      const valid = new Set(first.value.schemas?.types.filter(t => !t.volatile && requested.has(t.name)).map(t=>t.id));
+      const ids = first.value.independentComponents;
+      if (ids.length && (!link.startIndependent || new Set(ids).size !== ids.length ||
+          ids.some(id => !valid.has(id) || first.value.suffixComponents.includes(id)))) {
+        link.close();
+        return settle.reject(new Error("unrequested independent component"));
+      }
       session = new Session(link, first.value);
+      if (ids.length) link.startIndependent!();
       return settle.resolve(session);
     }
     link.close();
@@ -308,9 +361,9 @@ async function webTransportLink(endpoint: WebTransportEndpoint, deliver: Deliver
     () => undefined,
   );
 
-  void (async () => {
+  async function readStream(readable: ReadableStream<Uint8Array>, independent = false) {
     const frames = new FrameReader();
-    const reader = stream.readable.getReader();
+    const reader = readable.getReader();
     let received = 0, start = 0;
     for (;;) {
       const { value, done } = await reader.read();
@@ -319,18 +372,13 @@ async function webTransportLink(endpoint: WebTransportEndpoint, deliver: Deliver
       if (trace) received += value.byteLength;
       frames.push(value);
       for (let payload = frames.next(); payload; payload = frames.next()) {
-        if (trace) {
-          const end = received - frames.bufferedBytes;
-          deliver(payload, { start, end, readUnixMs });
-          start = end;
-        } else {
-          deliver(payload);
-        }
+        const end = trace ? received - frames.bufferedBytes : 0;
+        deliver(payload, trace ? {start, end, readUnixMs} : undefined, false, independent);
+        start = end;
       }
     }
-  })()
-    .catch(() => {})
-    .finally(() => transport.close());
+  }
+  void readStream(stream.readable).catch(() => {}).finally(() => transport.close());
   void (async () => {
     const reader = transport.datagrams.readable.getReader();
     for (;;) {
@@ -342,6 +390,14 @@ async function webTransportLink(endpoint: WebTransportEndpoint, deliver: Deliver
 
   return {
     transport: "webtransport",
+    startIndependent() {
+      const incoming = transport.incomingUnidirectionalStreams.getReader();
+      void (async () => {
+        const first = await incoming.read();
+        if (first.done) return;
+        await Promise.race([readStream(first.value, true), incoming.read()]);
+      })().catch(() => {}).finally(() => transport.close());
+    },
     send(bytes, volatile) {
       if (volatile && bytes.length <= transport.datagrams.maxDatagramSize) {
         datagrams.write(bytes).catch(() => {});

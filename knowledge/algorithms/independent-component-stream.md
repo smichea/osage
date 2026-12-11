@@ -1,0 +1,54 @@
+---
+type: Algorithm
+title: Independent component stream
+description: Deliver selected absolute changes on a second reliable WebTransport stream while retaining the entity admission order.
+resource: https://github.com/smichea/osage/blob/main/packages/sdk-ts/src/independent.ts
+licence: MIT OR Apache-2.0
+status: draft
+tags: [protocol, replication, transport]
+sources:
+  - id: wire
+    title: osage v0 session and replication protocol
+    resource: https://github.com/smichea/osage/blob/main/spec/README.md
+generated: { by: "OpenAI/Codex", at: "2026-12-11T13:46:00Z" }
+---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+
+# Problem
+
+A completed reliable score can arrive behind a missing byte of an unrelated earlier update. A reader also needs the complete initial score and the correct entity after a leave and re-entry.
+
+# Idea
+
+Give selected changes an independent ordered prefix on the existing QUIC connection. Keep entity entry and leave on the original game stream. Use the ordinal of the entry to join the two streams within one session.[^wire]
+
+# Method
+
+The accepting writer counts all entity entries and remembers the latest entry ordinal per visible entity. Each selected update carries the entity, its entry ordinal, its full component value or removal, and a contiguous update sequence. The public score retains its world revision. The writer hands the update to a separately draining stream. The reader applies the entry snapshot, then releases updates already received for that entry. Changes that arrive after the corresponding leave are discarded. Reconnection rebuilds the admission map.
+
+# Invariants
+
+A reader cannot apply a future change before its snapshot, count the same ordinal twice, or replay an old admission after a new one. Loss on the independent stream delays later changes on that stream. Both streams share the connection’s congestion window. Full snapshots, unrelated events and unnegotiated readers keep their original delivery path. The transport makes no claim about the order of events on unrelated streams.
+
+# Cost
+
+The two endpoints retain one entry ordinal per visible entity on a negotiated connection. The sender limits queued and in-flight payloads to 4 MiB and the pending queue to 128 items. The reader bounds future-admission messages to 4 MiB including an accounting charge per item. Overload closes the connection. Unknown and volatile type names do not open a stream.
+
+# Failure modes
+
+If the new stream stops making progress, its queue can fill. The writer closes the connection on queue exhaustion or a stream failure. A change received on the original stream for a selected type, a skipped update sequence or an admission belonging to a different entity makes that session unusable. A disk or network trace must identify the stream before comparing byte offsets.
+
+# Alternatives
+
+Single-stream delivery preserves total reliable ordering and avoids a second stream. The optional suffix encoding reduces repeated component bytes on that stream. Enqueuing a score ahead of unrelated application messages leaves previously accepted stream bytes in place.
+
+# Oracle
+
+The live server test connects a WebTransport reader offering both encodings, an ordinary WebTransport client and a WebSocket client. It checks exact values, negotiation and ordinals over two admissions of the same ID. The SDK test exercises early arrival, duplicate suppression, re-entry, reconnect, stale data and malformed deliveries. [Server test](https://github.com/smichea/osage/blob/main/crates/osage-server/tests/independent_component.rs) · [SDK test](https://github.com/smichea/osage/blob/main/packages/sdk-ts/test/independent.test.ts)
+
+# Reuse
+
+Offer independent delivery only for complete component values that can be applied relative to an entity admission. An application that requires order relative to an action reply can continue using the default stream or use its own authoritative revision to join the observations.
+
+[^wire]: [Independent reliable component stream contract](https://github.com/smichea/osage/blob/main/spec/README.md#optional-independent-reliable-component-stream).

@@ -269,7 +269,7 @@ impl Gateway {
         };
         let identity = admission.identity().clone();
 
-        out.send(Delivery::automatic(self.welcome(session, &identity, hello.capabilities.as_ref())))?;
+        out.send(Delivery::automatic(self.welcome(session, &identity, hello.capabilities.as_ref(), transport)))?;
         let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
             snapshot_tick_floor,
@@ -378,7 +378,21 @@ impl Gateway {
         session: u64,
         identity: &Identity,
         caps: Option<&osage_proto::v0::Capabilities>,
+        transport: &str,
     ) -> ServerMessage {
+        let independent_components: Vec<u32> = self
+            .schemas
+            .types
+            .iter()
+            .filter(|t| {
+                transport == "webtransport"
+                    && !t.volatile
+                    && caps.is_some_and(|c| c.independent_components.contains(&t.name))
+            })
+            .map(|t| t.id)
+            .collect();
+        let mut suffix_components = osage_proto::suffix::negotiated(caps, &self.schemas);
+        suffix_components.retain(|id| !independent_components.contains(id));
         let world = WorldDescriptor {
             name: self.config.world_name.clone(),
             tick_rate_hz: self.tick_hz,
@@ -401,7 +415,8 @@ impl Gateway {
                 }),
                 server_time_us: now_us(),
                 world: Some(world),
-                suffix_components: osage_proto::suffix::negotiated(caps, &self.schemas),
+                suffix_components,
+                independent_components,
                 schemas: Some(self.schemas.clone()),
             })),
         }
