@@ -72,7 +72,7 @@ def check_calls(rows, calls, mode, actor, session):
             groups[predictor["generation"], predictor["cycle"]].append(row)
     check(groups, "no calls scoped to the armed predictor")
     if calls is None:
-        check(mode != "paced-suffix", "missing independent send calls for paced sender")
+        check(mode not in ("paced-suffix", "paced-full-prefix"), "missing independent send calls for paced sender")
         # Older captures predate the call-entry/return observer. They certify
         # the range of every observed batch, but cannot detect a wholly missing call.
         calls = [bundle[0]["predictor"] for bundle in groups.values()]
@@ -107,8 +107,9 @@ def check_calls(rows, calls, mode, actor, session):
         bundle = groups.get(key, [])
         pending, applied = call["pending"], int(call["applied"])
         check(0 <= pending <= 48, "invalid pending window")
+        full_prefix = mode == "paced-full-prefix" and pending == 48
         check(
-            len(bundle) in ((1, 2) if pending > 24 else (int(pending > 0),)),
+            len(bundle) in (0, 1) if full_prefix else len(bundle) in ((1, 2) if pending > 24 else (int(pending > 0),)),
             "missing prefix or extra batch",
         )
         for offset, row in enumerate(bundle):
@@ -132,6 +133,33 @@ def check_calls(rows, calls, mode, actor, session):
                     <= call["doneUnixMs"],
                     "write outside its send call",
                 )
+        if full_prefix:
+            # If armed mid-saturation the prefix could already have been
+            # offered. Its original timer is unknown until the first write.
+            if previous_stamp is None and not bundle and calls[0]["pending"] == 48 and applied == int(calls[0]["applied"]):
+                candidates = (r for r in rows if int(r["first"]) == applied + 1 and r["count"] == 24
+                              and r["atUnixMs"] <= calls[0]["atUnixMs"])
+                check(any(r["atUnixMs"] >= call["atUnixMs"] - 50 - tolerance for r in candidates),
+                      "no compatible pre-arm full prefix before suppression")
+                counts["unclassified_pre_arm_calls"] += 1
+                continue
+            low = call["atUnixMs"]
+            high = bundle[0]["atUnixMs"] if bundle else call["doneUnixMs"]
+            if applied != previous_key:
+                check(bundle, "newly saturated prefix omitted")
+                counts["changed_offered"] += 1
+            else:
+                earliest, latest = low - previous_stamp[1], high - previous_stamp[0]
+                if latest < 50 - tolerance:
+                    check(not bundle, "identical full prefix retried early")
+                elif earliest >= 50 + tolerance:
+                    check(bundle, "due identical full prefix omitted")
+                else:
+                    counts["deadline_overlaps_measurement_bounds"] += 1
+                counts["identical_retried" if bundle else "identical_suppressed"] += 1
+            if bundle:
+                previous_key, previous_stamp = applied, (low, high)
+            continue
         if mode != "paced-suffix":
             check(
                 len(bundle)
@@ -191,11 +219,16 @@ def check_calls(rows, calls, mode, actor, session):
     return {
         "armed_send_calls": len(calls),
         "two_batch_calls": sum(len(g) == 2 for g in groups.values()),
+        **({"full_prefix_cadence": {
+            "deadline_ms": 50,
+            "timer_tolerance_ms": tolerance,
+            **dict(counts),
+        }} if mode == "paced-full-prefix" else {}),
         "suffix_cadence": {
             "independent_call_capture": bracketed,
             "deadline_ms": 100 if mode == "paced-suffix" else None,
             "timer_tolerance_ms": tolerance if mode == "paced-suffix" else None,
-            **dict(counts),
+            **(dict(counts) if mode == "paced-suffix" else {}),
         },
     }
 
@@ -219,7 +252,7 @@ def reduce(folder):
     )
     expected_mode = client["walkSend"]["walker"]
     check(
-        expected_mode in (None, "two-packets", "paced-suffix"), "unknown walking sender"
+        expected_mode in (None, "two-packets", "paced-suffix", "paced-full-prefix"), "unknown walking sender"
     )
     offers = trace["walkWrites"]
     check(

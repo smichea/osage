@@ -12,7 +12,7 @@ check_calls = runpy.run_path(str(Path(__file__).with_name("check-door-walk-bytes
 ]
 
 
-def audit(samples):
+def audit(samples, mode="paced-suffix"):
     rows, calls = [], []
     for index, (at, applied, pending, packets) in enumerate(samples, 1):
         call = {
@@ -41,10 +41,20 @@ def audit(samples):
                     "predictor": {**call, "packetIndex": slot + 1},
                 }
             )
-    return check_calls(rows, calls, "paced-suffix", "1024", "3")
+    return check_calls(rows, calls, mode, "1024", "3")
 
 
 class Cadence(unittest.TestCase):
+    def test_full_prefix_saturation_deadline_and_ack(self):
+        first = [(0, 0, 47, 1), (1, 0, 48, 1), (15, 0, 48, 0), (52, 0, 48, 1)]
+        result = audit(first + [(54, 1, 47, 1), (55, 1, 48, 1)], "paced-full-prefix")
+        self.assertEqual(result["two_batch_calls"], 0)
+        self.assertEqual(result["full_prefix_cadence"]["identical_suppressed"], 1)
+        for wrong in [(60, 0, 48, 1), (110, 0, 48, 0), (53, 1, 48, 0),
+                      (53, 1, 47, 0), (53, 1, 48, 2)]:
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                audit(first + [wrong], "paced-full-prefix")
+
     def test_changed_deadline_gap_and_idle(self):
         d = audit(
             [

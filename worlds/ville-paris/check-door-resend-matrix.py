@@ -37,7 +37,7 @@ def write(path, value):
     temp.replace(path)
 
 
-def freeze(stage, built, binary):
+def freeze(stage, built, binary, worker_bundles=None):
     # The visit host serves authored modules from its source checkout and
     # assembled JS/Wasm from a separate build tree. Freeze the bytes of both.
     os.environ["OSAGE_VISIT_BUILT_ROOT"] = str(built)
@@ -54,7 +54,8 @@ def freeze(stage, built, binary):
         if path.is_relative_to(built):
             frozen = stage / "built" / path.relative_to(built)
             frozen.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, frozen)
+            asset = worker_bundles / path.name if worker_bundles and url in ("/route/walk-worker.bundle.js", "/route/check-worker.bundle.js") else path
+            shutil.copyfile(asset, frozen)
         else:
             frozen = source / path.relative_to(WORLD.parents[1])
             if not frozen.is_file():
@@ -118,7 +119,13 @@ def approach_evidence(output):
                 region_applied_distinct_walker_inputs=len(sequences), observed_walker_actors=sorted(actors))
 
 
-def visits(paced, default_paced=False):
+def visits(paced, default_paced=False, full_prefix=False):
+    if full_prefix:
+        arms = ("single", "paced-full-prefix")
+        for transport, order, pair in (("websocket", "ab", arms), ("webtransport", "ba", arms[::-1])):
+            for arm in pair:
+                yield f"worker-{transport}-{order}-{arm}", "worker", transport, None if arm == "single" else arm, order
+        return
     if not paced and not default_paced:
         for mode, transport, arms in ORDER:
             for arm in arms:
@@ -141,14 +148,16 @@ def main():
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument("--default-paced", action="store_true", help="compare the default sender with paced-suffix in both orders on both transports")
     comparison.add_argument("--paced-suffix", action="store_true", help="run two-packets and paced-suffix in AB then BA order on each WebTransport predictor")
+    comparison.add_argument("--full-prefix", action="store_true", help="compare default and paced-full-prefix in opposite orders in worker WS and WT")
+    parser.add_argument("--worker-bundles", type=lambda p: Path(p).resolve(), help="directory containing the two compiled visit worker bundles to stage")
     args = parser.parse_args()
-    paced = args.paced_suffix or args.default_paced
+    paced = args.paced_suffix or args.default_paced or args.full_prefix
     args.output.mkdir(exist_ok=True, parents=True)
     report_file = args.output / "paired-trials.json"
     if report_file.exists():
         raise FileExistsError(report_file)
     with tempfile.TemporaryDirectory(prefix="osage-door-resend-") as stage:
-        world, built, server, assets = freeze(Path(stage), args.built_root, args.server)
+        world, built, server, assets = freeze(Path(stage), args.built_root, args.server, args.worker_bundles)
         probes = {name: digest(world / "visit/route" / name) for name in PROBES}
         audit_files = ["check-door-network-trace.py", "check-door-reconciliation.py", "check-door-walk-bytes.py"]
         if paced:
@@ -159,8 +168,10 @@ def main():
                       scenario_sha256=digest(world / "visit/route/check-door-network.mjs"), trials=[])
         if args.default_paced:
             report["comparison"] = "default-paced"
+        if args.full_prefix:
+            report["comparison"] = "full-prefix"
         write(report_file, report)
-        for name, mode, transport, sender, order in visits(args.paced_suffix, args.default_paced):
+        for name, mode, transport, sender, order in visits(args.paced_suffix, args.default_paced, args.full_prefix):
             output = args.output / name
             row = dict(name=name, mode=mode, transport=transport, sender=sender, order=order,
                        complete=False, approach_guard_ms=APPROACH_MS)

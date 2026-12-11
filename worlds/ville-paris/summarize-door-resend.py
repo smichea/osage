@@ -58,7 +58,7 @@ def cell(folder, record, matrix, mode, transport, arm, sender):
         mode == cost["mode"] == audit["mode"]
         and transport == cost["transport"] == audit["transport"]
         and cost["sender"] == sender
-        and (cost["two_batch_calls"] > 0) == (sender != "single"),
+        and (cost["two_batch_calls"] > 0) == (sender in ("paced-suffix", "two-packets")),
         f"{name}: unexpected sender or no observed exercise of the selected mode",
     )
     street, court = audit["phases"]
@@ -124,14 +124,21 @@ def summarize(folder):
     default_paced = matrix.get("comparison") == "default-paced"
     paced = paced or default_paced
     arms = ("single" if default_paced else "two-packets", "paced-suffix") if paced else ("single", "double")
+    full_prefix = matrix.get("comparison") == "full-prefix"
+    if full_prefix:
+        arms = ("single", "paced-full-prefix")
     pairs = {}
     last_probe_end = 0
     expected_names = []
-    if paced:
+    if full_prefix:
+        for transport, order, pair in (("websocket","ab",arms),("webtransport","ba",arms[::-1])):
+            expected_names.extend(f"worker-{transport}-{order}-{arm}" for arm in pair)
+    elif paced:
         for mode in ("page", "worker"):
             for transport in (("websocket", "webtransport") if default_paced else ("webtransport",)):
                 for order, arm_order in (("ab", arms), ("ba", arms[::-1])):
                     expected_names.extend(f"{mode}-{transport}-{order}-{arm}" for arm in arm_order)
+    if paced:
         require(
             [r["name"] for r in matrix["trials"]] == expected_names,
             "expected two paired visits in each order per predictor",
@@ -176,6 +183,11 @@ def summarize(folder):
                 cadence["independent_call_capture"],
                 f"{name}: predictor calls were not recorded",
             )
+            if arm == "paced-full-prefix":
+                control = cost["full_prefix_cadence"]
+                require(control["deadline_ms"] == 50 and control.get("identical_suppressed", 0) > 0
+                        and control.get("changed_offered", 0) > 0, f"{name}: full prefix cadence was not exercised")
+                pair[arm]["full_prefix_cadence"] = control
             if arm == "paced-suffix":
                 require(
                     cadence["deadline_ms"] == 100
@@ -191,7 +203,7 @@ def summarize(folder):
                     fixed["clock_aligned_bytes_upper"],
                 ],
             )
-        if default_paced:
+        if default_paced or full_prefix:
             result = pair[arm]
             report = read(folder / name / "suffix-admission.json")
             core_files = {"network.json", "region.log", "network-client.json", "network-trace.json"}
@@ -212,7 +224,7 @@ def summarize(folder):
             result["evidence"].update({file: digest(folder / name / file)
                                        for file in ("reconciliation.json", "suffix-admission.json")})
     require(
-        len(pairs) == (8 if default_paced else 4) and all(set(pair) == set(arms) for pair in pairs.values()),
+        len(pairs) == (2 if full_prefix else 8 if default_paced else 4) and all(set(pair) == set(arms) for pair in pairs.values()),
         "incomplete counterbalanced visits",
     )
     for pair in pairs.values():
