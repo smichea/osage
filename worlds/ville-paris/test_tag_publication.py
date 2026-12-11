@@ -62,6 +62,12 @@ class TestPublication(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'missing matching FIFO publication'):
             self.report()
 
+    def test_region_b_can_publish_first(self):
+        p = self.cell/'server.log'
+        p.write_text(p.read_text().replace('before_us=10100 after_us=10101', 'before_us=10600 after_us=10601'))
+        skew = self.report()['rows'][0]['first_B_minus_A_ms']
+        self.assertEqual(skew, [-.501, -.499])
+
     def test_observer_cannot_claim_targets_session(self):
         self.trial['rounds'][0]['scoreObservations']['o']['target']['session'] = '1'
         with self.assertRaisesRegex(ValueError, 'wrong reader'):

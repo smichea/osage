@@ -89,7 +89,7 @@ def audit(cell):
                 publication = min(matching, key=lambda r: r['before_us'])
                 region_first[region] = dict(first=first, commit_to_region_ms=elapsed([c['committed_us']]*2, span(first)))
                 sdk = [(stamp['beforeApplyMs']-1)*1000, (stamp['afterReadMs']+1)*1000]
-                reads[p] = dict(publication=publication, matching_enqueues=len(matching),
+                reads[p] = dict(publication=publication, sdk_read_us=sdk, matching_enqueues=len(matching),
                                 region_to_socket_ms=elapsed(span(first), span(publication)) if first != publication else [0., 0.],
                                 commit_to_socket_ms=elapsed([c['committed_us']]*2, span(publication)),
                                 socket_to_sdk_ms=elapsed(span(publication), sdk))
@@ -99,7 +99,9 @@ def audit(cell):
             tcp = score['envelope_tcp_retransmits']
             quiet = not any(causes.values()) if causes is not None else (tcp == 0 if tcp is not None else None)
             last = [p for p in PEERS if total[p][1] >= max(v[0] for v in total.values())]
-            rows.append(dict(revision=rev, field=field, recovered=score['recovered'], all_connections_quiet=quiet,
+            a, b = (span(region_first[side]['first']) for side in ('A', 'B'))
+            skew = [round((b[0] - a[1])/1000, 3), round((b[1] - a[0])/1000, 3)]
+            rows.append(dict(revision=rev, commit=c, field=field, first_B_minus_A_ms=skew, recovered=score['recovered'], all_connections_quiet=quiet,
                              quic_exclusions=causes, namespace_tcp_retransmits=tcp, possible_last=last,
                              regions=region_first, readers=reads, commit_to_sdk_ms=total))
     summary = {}
@@ -109,7 +111,8 @@ def audit(cell):
         for group, sample in [('all', regular), ('all_connections_quiet', [r for r in regular if r['all_connections_quiet']])]:
             part = dict(n=len(sample))
             if sample:
-                part.update(commit_to_first_region_ms={s: DIST([r['regions'][s]['commit_to_region_ms'] for r in sample])
+                part.update(first_B_minus_A_ms=DIST([r['first_B_minus_A_ms'] for r in sample]),
+                            commit_to_first_region_ms={s: DIST([r['regions'][s]['commit_to_region_ms'] for r in sample])
                                                         for s in ('A', 'B')},
                             enqueue_to_sdk_ms={p: DIST([r['readers'][p]['socket_to_sdk_ms'] for r in sample]) for p in PEERS},
                             commit_to_last_reader_ms=DIST([[max(v[i] for v in r['commit_to_sdk_ms'].values())
@@ -122,7 +125,7 @@ def audit(cell):
                     part['last_reader_' + stage] = DIST(bounds)
             parts[group] = part
         summary[field] = parts
-    return dict(trace_sha256=trace_hash, transport=trial['transport'], summary=summary, rows=rows,
+    return dict(trace_sha256=trace_hash, probe_sha256=probe_hash, transport=trial['transport'], summary=summary, rows=rows,
                 rejected_enqueues=rejected, scope='Public reliable FIFO acceptance, bracketed by the session router. '
                 'Original regional publication and later socket snapshots are distinguished by region, session, entity and exact component digest.')
 
