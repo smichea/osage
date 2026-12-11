@@ -27,8 +27,19 @@ use std::{collections::HashSet, net::TcpListener, path::PathBuf, sync::Arc};
 
 use anyhow::Context as _;
 use osage_hologram_stream::http;
-use osage_server::Config;
-use osage_world_paris::{ParisWorld, TICK_HZ, Walkers, tiles, walk::Walk};
+use osage_server::{Config, world::WorldModule};
+use osage_world_paris::{FixedParisWalk, ParisWorld, TICK_HZ, Walkers, tiles, walk::Walk};
+
+fn run_visit(world: impl WorldModule, config: Config, args: Vec<String>, fixed: bool) -> anyhow::Result<()> {
+    if fixed {
+        for option in args.windows(2).filter(|pair| pair[0] == "--tick") {
+            anyhow::ensure!(option[1].parse::<u32>()? == TICK_HZ, "--visit-fixed-walk requires a 30 Hz region");
+        }
+        osage_server::cli::run_with(FixedParisWalk(world), config, args)
+    } else {
+        osage_server::cli::run_with(world, config, args)
+    }
+}
 
 fn main() -> anyhow::Result<()> {
     let mut door_path: Option<PathBuf> = None;
@@ -37,6 +48,7 @@ fn main() -> anyhow::Result<()> {
     let mut horizon = 2.0f32;
     let mut content_url = String::new();
     let mut spatial_interest = false;
+    let mut fixed_walk = false;
     let mut visit_manifest: Option<PathBuf> = None;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -46,6 +58,7 @@ fn main() -> anyhow::Result<()> {
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
+            "--visit-fixed-walk" => fixed_walk = true,
             "--visit-spatial-interest" => spatial_interest = true,
             "--visit-manifest" => visit_manifest = Some(args.next().context("--visit-manifest needs a file")?.into()),
             "--content-url" => content_url = args.next().context("--content-url needs a URL")?,
@@ -80,10 +93,11 @@ fn main() -> anyhow::Result<()> {
             ..Config::default()
         };
         if spatial_interest {
-            return osage_server::cli::run_with(osage_world_paris::SpatialParis(world), config, rest);
+            return run_visit(osage_world_paris::SpatialParis(world), config, rest, fixed_walk);
         }
-        return osage_server::cli::run_with(world, config, rest);
+        return run_visit(world, config, rest, fixed_walk);
     }
+    anyhow::ensure!(!fixed_walk, "--visit-fixed-walk requires --visit-manifest");
     anyhow::ensure!(!spatial_interest, "--visit-spatial-interest requires --visit-manifest");
     anyhow::ensure!(door_path.is_none(), "--visit-door-store requires --visit-manifest");
     let street = match street {

@@ -96,6 +96,8 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, playe
 
     lines = re.sub(r"\x1b\[[0-9;]*m", "", logfile.read_text()).splitlines()
     row, = (json.loads(line.removeprefix("CORRIDOR ")) for line in lines if line.startswith("CORRIDOR "))
+    if os.getenv("OSAGE_CORRIDOR_FIXED_WALK") and not all(p.get("walk_physics") for p in row["timing"]):
+        raise RuntimeError(f"Missing fixed walk substep measurements in {logfile}")
     outboxes = [dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", line)) for line in lines
                 if "scoped outbox at leave" in line]
     ids = {s["session"] for s in row["sessions"]}
@@ -133,6 +135,7 @@ def main():
     parser.add_argument("--profile", choices=["local", "s5", "both"], default="both")
     parser.add_argument("--server-cpus", help="Linux CPU list for region, Bevy and gateway")
     parser.add_argument("--client-cpus", help="Linux CPU list for SDK load generators")
+    parser.add_argument("--fixed-walk", action="store_true", help="advance the authoritative walkers in two 60 Hz substeps per region tick")
     parser.add_argument("--profile-ticks", action="store_true", help="collect Linux thread CPU and runqueue times")
     parser.add_argument("--repetitions", type=int, default=1)
     args = parser.parse_args()
@@ -140,6 +143,8 @@ def main():
         parser.error("supply both CPU masks and at least one repetition")
     if args.server_cpus:
         os.environ.update(OSAGE_CORRIDOR_SERVER_CPUS=args.server_cpus, OSAGE_CORRIDOR_CLIENT_CPUS=args.client_cpus)
+    if args.fixed_walk:
+        os.environ["OSAGE_CORRIDOR_FIXED_WALK"] = "1"
     if args.profile_ticks or args.server_cpus:
         os.environ["OSAGE_CORRIDOR_PROFILE_TICKS"] = "1"
     if args.players < 1:
@@ -147,7 +152,7 @@ def main():
     root = args.output.resolve()
     exe = args.executable.resolve()
     measured, route, content = populated_visit(args.manifest, args.junction_receipt, root / "bundle")
-    report = dict(content=content, hostname=platform.node(), kernel=platform.release(), phase_seconds=args.seconds, players=args.players,
+    report = dict(content=content, fixed_walk=bool(os.getenv("OSAGE_CORRIDOR_FIXED_WALK")), hostname=platform.node(), kernel=platform.release(), phase_seconds=args.seconds, players=args.players,
         binary_sha256=sha(exe.read_bytes()), rustc=subprocess.check_output(["rustc","--version"],text=True).strip(),
         source_commit=subprocess.check_output(["git","-C",HERE,"rev-parse","HEAD"],text=True).strip(),
         tracked_changes=subprocess.check_output(["git","-C",HERE,"status","--porcelain"],text=True).splitlines(),

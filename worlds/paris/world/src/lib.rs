@@ -14,6 +14,8 @@
 //! [`Walkers`] tells it where each is.
 
 mod arrivals;
+mod fixed_walk;
+pub use fixed_walk::{FixedParisWalk, WalkTick};
 pub mod door;
 mod passers;
 mod spatial;
@@ -128,11 +130,15 @@ impl Plugin for ParisWorld {
                 horizon: self.horizon,
                 manifest_sha256: self.manifest_sha256,
             })
-            .add_systems(Startup, (ids, passers::spawn).chain())
-            .add_systems(
+            .add_systems(Startup, (ids, passers::spawn).chain());
+        if app.world().contains_resource::<WalkTick>() {
+            fixed_walk::install(app);
+        } else {
+            app.add_systems(
                 Update,
                 (stroll, step, arrivals::admit, passers::advance, tell).chain().in_set(RegionSet::World),
             );
+        }
     }
 }
 
@@ -259,28 +265,39 @@ fn step(
     grid: Res<Grid>,
     ids: Res<Ids>,
     mut walkers: Query<(&mut Striding, &mut Transform, &mut Volatile)>,
+    mut fixed: Option<ResMut<WalkTick>>,
 ) {
-    let dt = time.delta_secs();
+    let dt = if fixed.is_some() { walk_steps::DT } else { time.delta_secs() };
     for (mut striding, mut transform, mut volatile) in &mut walkers {
+        let from = transform.translation;
         if striding.sequenced {
             let steps = &mut striding.steps;
-            let from = transform.translation;
             let before = steps.applied;
             let mut heading = 0.;
-            steps.advance(&grid.0, &mut transform.translation, &mut heading, dt);
+            if fixed.is_some() {
+                if !steps.advance_one(&grid.0, &mut transform.translation, &mut heading) {
+                    transform.translation = grid.0.step(from, &walk::Stride::default(), dt);
+                }
+            } else {
+                steps.advance(&grid.0, &mut transform.translation, &mut heading, dt);
+            }
             if steps.applied != before {
                 transform.rotation = Quat::from_rotation_y(heading);
                 volatile.set(ids.walk_pose, &walk_steps::pose(steps.applied, transform.translation));
             }
-            striding.velocity = if dt > 0. { (transform.translation - from) / dt } else { Vec3::ZERO };
-            continue;
+        } else {
+            let fresh = time.elapsed().saturating_sub(striding.received) < INTENT_LIFETIME;
+            let stride =
+                if fresh { striding.stride } else { walk::Stride { forward: 0.0, right: 0.0, ..striding.stride } };
+            transform.translation = grid.0.step(from, &stride, dt);
+            transform.rotation = Quat::from_rotation_y(stride.heading);
         }
-        let fresh = time.elapsed().saturating_sub(striding.received) < INTENT_LIFETIME;
-        let stride = if fresh { striding.stride } else { walk::Stride { forward: 0.0, right: 0.0, ..striding.stride } };
-        let from = transform.translation;
-        transform.translation = grid.0.step(from, &stride, dt);
-        transform.rotation = Quat::from_rotation_y(stride.heading);
-        striding.velocity = if dt > 0.0 { (transform.translation - from) / dt } else { Vec3::ZERO };
+        let displacement = transform.translation - from;
+        striding.velocity = if dt > 0. { displacement / dt } else { Vec3::ZERO };
+        if let Some(tick) = fixed.as_mut() {
+            tick.player_steps += 1;
+            tick.player_distance_m += f64::from(displacement.length());
+        }
     }
 }
 

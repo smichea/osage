@@ -299,8 +299,9 @@ pub(super) fn advance(
     time: Res<Time>,
     mut people: Query<Walkers>,
     players: Query<(&Transform, &Striding), Without<Patrol>>,
+    mut fixed: Option<ResMut<super::WalkTick>>,
 ) {
-    let dt = time.delta_secs();
+    let dt = if fixed.is_some() { super::walk_steps::DT } else { time.delta_secs() };
     if dt <= 0. || people.is_empty() {
         return;
     }
@@ -343,6 +344,10 @@ pub(super) fn advance(
             transform.rotation = Quat::from_rotation_y((-velocity.x).atan2(-velocity.y));
         }
         patrol.record_step(velocity, dt);
+        if let Some(tick) = fixed.as_mut() {
+            tick.passer_steps += 1;
+            tick.passer_distance_m += f64::from(to.distance(from));
+        }
     }
 }
 
