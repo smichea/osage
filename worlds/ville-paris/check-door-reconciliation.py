@@ -75,6 +75,8 @@ def account(ack, replay, first, authority):
         "scope": scope(ack),
         "ack_ms": ack["atUnixMs"],
         "revision_at_ack": ack["revision"],
+        "replicated_open_at_ack": ack["open"],
+        "regional_leaf_at_ack_input": pos[2] if pos else None,
         "revision_at_creation": initial and initial["revision"],
         "historical_m": horizontal(initial["after"], actual) if initial else None,
         "before_m": horizontal(before, end[3]) if end else None,
@@ -317,6 +319,14 @@ def reduce(folder):
                 "samples": matches,
             }
         )
+    # This hypothetical gate requires a field absent from WalkPose. The measured
+    # regional leaf for the acknowledged input is used only for offline classification.
+    corroborated = [
+        r
+        for r in rows
+        if r["replicated_open_at_ack"] is True
+        and r["regional_leaf_at_ack_input"] == "Open"
+    ]
     return {
         "readme": "Horizontal metres. Historical error compares the first prediction to its exact ACK. Before/after compare the current head around reconciliation to the server at that head, including if applied later. Replay displacement counts repeated evaluations, not distinct inputs. The latest replica comparison checks the leaf pose only, without simulating alternative movement. Clock-ordered classifications use the regional wall timestamp and browser timeOrigin + now.",
         "source_sha256": {k: digest(p) for k, p in source.items()},
@@ -335,6 +345,11 @@ def reduce(folder):
             )
         ],
         "all_latest_replica_replay_uses": replica_comparison(rows),
+        "if_ack_input_and_replica_both_open": {
+            "accepted_ack_count": len(corroborated),
+            "changed_replay_leaf_vs_authority": replica_comparison(corroborated),
+            "scope": "Offline pose-choice classifier. Requires a certified physical pose for the acknowledged input. It cannot establish the leaf at future inputs, residual geometry, display offsets or the rendered image.",
+        },
         "phases": phases,
     }
 
