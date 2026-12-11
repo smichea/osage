@@ -65,7 +65,7 @@ async def check(args):
         agent = await launch(tools / "osage-agent-mcp", "--world", args.gateway, stdin=asyncio.subprocess.PIPE)
         previous = await asyncio.wait_for(read_native(native.stdout), 30)
         await asyncio.wait_for(match_mcp(agent, previous), 30)
-        for transport in ("websocket", "webtransport"):
+        for transport in ([args.transport] if args.transport else ("websocket", "webtransport")):
             browser = await launch("node", HERE / "visit/route/check-shared-live.mjs",
                                    args.cdp, args.site, args.gateway, transport)
             output, _ = await asyncio.wait_for(browser.communicate(), 180)
@@ -93,6 +93,7 @@ if __name__ == "__main__":
     for name in ("cdp", "site", "gateway"):
         parser.add_argument(name)
     parser.add_argument("--binary-dir", type=Path, default=Path("target/debug"))
+    parser.add_argument("--transport", choices=["websocket", "webtransport"], help="Exercise one browser transport")
     if not all(os.environ.get(key) for key in ("OSAGE_VISIT_CREDENTIAL", "OSAGE_DELEGATION")):
         parser.error("Supply a pilot writer credential and an observer delegation in the environment")
     asyncio.run(check(parser.parse_args()))

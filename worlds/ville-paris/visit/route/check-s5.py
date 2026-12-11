@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import signal
 import socket
 import statistics
 import subprocess
@@ -90,7 +91,10 @@ def managed(stack, log, *args, **kwargs):
 
     def stop():
         if proc.poll() is None:
-            proc.terminate()
+            if kwargs.get("start_new_session"):
+                os.killpg(proc.pid, signal.SIGTERM)
+            else:
+                proc.terminate()
             try:
                 proc.wait(timeout=4)
             except subprocess.TimeoutExpired:
@@ -110,16 +114,22 @@ def handshake_samples():
     return values
 
 
-def trial(args, world_state, credential, transport, cache):
+def trial(args, world_state, credential, transport, cache, delegation):
     log = args.output / f"{transport}-{cache}.log"
     before = json.loads(world_state.read_text())["revision"] if world_state.exists() else 0
     deadline = time.monotonic() + 135
     cut = None
     start_queues = qdiscs()
+    env = {**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache}
+    world = args.source / "worlds/ville-paris"
+    if delegation:
+        env["OSAGE_DELEGATION"] = delegation
+        command = [sys.executable, world / "check-shared-clients.py", DEBUGGER, SITE, GATEWAY,
+                   "--binary-dir", args.bin_dir, "--transport", transport]
+    else:
+        command = ["node", world / "visit/route/check-shared-live.mjs", DEBUGGER, SITE, GATEWAY, transport]
     with ExitStack() as stack:
-        proc = managed(stack, log, "node", str(args.source / "worlds/ville-paris/visit/route/check-shared-live.mjs"),
-                       DEBUGGER, SITE, GATEWAY, transport,
-                       env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_VISIT_CACHE_STATE": cache})
+        proc = managed(stack, log, *command, env=env, start_new_session=bool(delegation))
         while proc.poll() is None:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{transport} timed out")
@@ -130,11 +140,16 @@ def trial(args, world_state, credential, transport, cache):
             raise RuntimeError(f"browser oracle failed; see {log}")
     if cut is None or not cut["packets_dropped"]:
         raise RuntimeError(f"{transport} did not exercise the network cut")
-    browser = json.loads(log.read_text().splitlines()[-1])
+    observation = json.loads(log.read_text().splitlines()[-1])
+    browser = observation["browser"] if delegation else observation
     if browser["transport"] != transport or int(browser["confirmed"]["revision"]) != before + 1:
         raise RuntimeError("unexpected transport or revision")
-    return {"transport": transport, "cache": cache, "cut": cut, "oracle": browser,
-            "queues_before": start_queues, "queues_after": qdiscs()}
+    result = {"transport": transport, "cache": cache, "cut": cut, "oracle": browser,
+              "queues_before": start_queues, "queues_after": qdiscs()}
+    if delegation:
+        result["native"] = observation["native"]
+        result["agent"] = observation["agent"]
+    return result
 
 
 def file_digest(path):
@@ -193,6 +208,15 @@ def measure(args):
             wait_http(f"http://127.0.0.1:{WS}/.well-known/osage/webtransport", server)
             credential = run(args.bin_dir / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
                              capture_output=True).stdout.strip()
+            delegation = None
+            if args.observers:
+                report["observer_binary_sha256"] = {name: file_digest(args.bin_dir / name)
+                                                    for name in ("ville-paris", "osage-agent-mcp")}
+                grant = subprocess.run([args.bin_dir / "osage-agent-mcp", "delegate", "--world", GATEWAY,
+                                        "--credential", credential], capture_output=True, text=True, timeout=30)
+                if grant.returncode or not grant.stdout.strip():
+                    raise RuntimeError("The S5 gateway did not issue an observer delegation")
+                delegation = grant.stdout.strip()
             values = handshake_samples()
             report["tcp_handshake_ms"] = {"samples": values, "median": statistics.median(values)}
             for transport in ("websocket", "webtransport"):
@@ -215,7 +239,7 @@ def measure(args):
                             receipt.write_text(json.dumps(report, indent=2) + "\n")
                         continue
                     for cache in ("cold", "warm"):
-                        row = trial(args, world_state, credential, transport, cache)
+                        row = trial(args, world_state, credential, transport, cache, delegation)
                         report["runs"].append(row)
                         receipt.write_text(json.dumps(report, indent=2) + "\n")
             report["complete"] = True
@@ -233,7 +257,9 @@ if __name__ == "__main__":
     for name in ("source", "manifest", "bin-dir", "output"):
         parser.add_argument("--"+name, required=True, type=lambda path: Path(path).resolve())
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
-    parser.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    mode.add_argument("--observers", action="store_true", help="Compare each browser visit with native and MCP observers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:

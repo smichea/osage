@@ -144,9 +144,12 @@ On Linux with Chromium, iproute2 (netem with seeded loss), nftables and unprivil
 ```sh
 python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --output bench/out/s5
 python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --content-only --output bench/out/s5-content
+python3 worlds/ville-paris/visit/route/check-s5.py --source . --manifest "$manifest" --bin-dir target/debug --observers --output bench/out/s5-observers
 ```
 
 The first command records cold and warm visits over both transports with a two-second service interruption. The content-only trial delays the first collision response and alters a byte in a separate run. A passing delay trial starts the walk after validation. A corrupted response leaves the walk disabled. QUIC packet loss applies to UDP carrying datagrams and streams. This route covers the ground visit portion of the S5 programme.
+
+The observer trial requires the `ville-paris` and `osage-agent-mcp` binaries in the same directory as `paris-server` and `osage-dev-credential`. It requests a fresh delegation from the disposable gateway and joins both observers before each browser action. The selected transport applies to the browser. Each row records the door revision observed by all three clients after the interruption, along with the native client's negotiated transport.
 
 ### Coverage of the Grenelle junction for the S3 crowd trial
 
