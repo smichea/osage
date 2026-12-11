@@ -38,10 +38,10 @@ pub(super) fn admit(course: &[u8], contact: &[u8]) -> Result<Driver> {
     let mut matches = contact.shapes.into_iter().filter(|s| s.name == course.collider);
     let road = matches.next().ok_or_else(|| anyhow::anyhow!("missing road surface"))?;
     ensure!(matches.next().is_none(), "ambiguous road surface");
-    ensure!(road.positions.len().is_multiple_of(3) && road.indices.len().is_multiple_of(3), "incomplete road triangle");
-    let vertices = road.positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
-    let indices = road.indices.chunks_exact(3).map(|i| [i[0], i[1], i[2]]).collect();
-    let car = RoadVehicle::new(vertices, indices, course.spawn_xz, course.forward_xz, course.surface)
+    let (vertices, trailing_positions) = road.positions.as_chunks::<3>();
+    let (indices, trailing_indices) = road.indices.as_chunks::<3>();
+    ensure!(trailing_positions.is_empty() && trailing_indices.is_empty(), "incomplete road triangle");
+    let car = RoadVehicle::new(vertices.to_vec(), indices.to_vec(), course.spawn_xz, course.forward_xz, course.surface)
         .map_err(anyhow::Error::msg)?;
     Ok(Driver::new(course.id, car))
 }

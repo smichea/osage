@@ -191,6 +191,8 @@ The native city pilot now exercises the passive human and a freely moving solid 
 
 **Accept** a dry/wet braking pair from 15 m/s (wet distance must increase for the declared tyre pair), a kerb traversal, suspension settling and the moving-car variant of Q12. On S3 all eight near vehicles clear the junction after two complete green cycles with a clear exit. On S6 the bollard stays detached after unloading and returning. Record stopping distance, pitch/roll, wheel loads and stuck-agent count. Preserve the kart's original handling and golden results.
 
+On the Grenelle bridge, the regional chassis stopped from 15 m/s in 114 fixed steps on the dry calibration and 193 on the wet calibration. Its four wheels remained supported throughout both runs. Two fresh admissions per surface reproduced the entire trajectory on the tested host. Recasting four wheel rays against the visible meshes gave a maximum point difference below 0.01 mm across 4,356 hits. The populated visit retains all 48 existing content roles. In the public SDK trial two readers agreed on the vehicle pose and 256 pedestrian poses matched the control. The kerb, moving-car contact, junction and persistent bollard each still need their own acceptance run. [Braking and replay](../knowledge/oracles/grenelle-road-braking.md) · [Visible wheel contact](../knowledge/oracles/grenelle-wheel-view.md) · [Regional admission and SDK observation](../worlds/ville-paris/visit/road-vehicle.md)
+
 ## Sharing a world across clients
 
 ### Q14 — Interest, snapshots and prediction

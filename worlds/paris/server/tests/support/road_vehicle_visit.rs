@@ -79,7 +79,7 @@ async fn poses_at(peer: &mut Peer, through: u64, stamps: &mut Poses) {
             let mut record = |id, tick, c: &osage_sdk::v0::Component| {
                 if c.r#type == transform {
                     let pose = components::Transform::decode(c.value.as_slice()).unwrap();
-                    stamps.at.insert((id, tick), pose.clone());
+                    stamps.at.insert((id, tick), pose);
                     if stamps.latest.get(&id).is_none_or(|(was, _)| *was <= tick) {
                         stamps.latest.insert(id, (tick, pose));
                     }
@@ -123,9 +123,11 @@ fn road_under(shape: &Value, x: f32, z: f32) -> Option<f32> {
     shape["indices"]
         .as_array()
         .unwrap()
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter_map(|tri| {
-            let [a, b, c] = [&tri[0], &tri[1], &tri[2]].map(vertex);
+            let [a, b, c] = tri.each_ref().map(vertex);
             let (bx, bz, cx, cz) = (b[0] - a[0], b[2] - a[2], c[0] - a[0], c[2] - a[2]);
             let det = bx * cz - bz * cx;
             if det.abs() < 1e-7 {
@@ -202,7 +204,7 @@ async fn observe(spatial: bool) {
         let (id, pose) = vehicle(&player).expect("the regional SDK admitted a nearby road vehicle");
         assert_eq!(previous.get_or_insert(id), &id);
         if !spatial {
-            assert_eq!(vehicle(&witness).unwrap(), (id, pose.clone()));
+            assert_eq!(vehicle(&witness).unwrap(), (id, pose));
         }
         assert!(vehicle(&original).is_none());
         let (source_tick, wire_pose) = stamps.latest.get(&id).expect("dated transform on the player socket");
@@ -241,7 +243,7 @@ async fn observe(spatial: bool) {
         let b = original.actor(&original.identity);
         let pa: components::Transform = player.world.get(a, core::TRANSFORM).unwrap();
         assert_eq!(Some(&pa), original.world.get::<components::Transform>(b, core::TRANSFORM).as_ref());
-        let start = initial_player.get_or_insert_with(|| pa.clone());
+        let start = initial_player.get_or_insert(pa);
         moved_player |= *start != pa;
         if tick == 103 {
             let inputs = vec![proto::Stroll { forward: 1., ..Default::default() }; 8];
