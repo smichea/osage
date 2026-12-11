@@ -138,19 +138,24 @@ async function openClients(gateway, transport, credentials) {
       () => peers.a.latest && peers.b.mine && peers.o.world.controlledBy(peers.b.id), 'three live replicas');
 
   let movement = 0n, sequence = 0n, request = 0n;
-  async function walkTo(goal) {
+  async function walkTo(goal, bridgeOffset) {
     const b = peers.b, initial = b.position(b.mine);
+    if (bridgeOffset) {
+      const a = peers.a.position(peers.a.mine);
+      goal = [a[0]+bridgeOffset[0], a[2]+bridgeOffset[1]];
+    }
     const send = (forward, heading) => b.session.sendIntent(
         ++movement, b.mine, b.world.typeId('paris.stroll/1'),
         toBinary(b.schemas.stroll, create(b.schemas.stroll, {forward, heading, run: true})));
-    const deadline = performance.now() + 22000;
+    const deadline = performance.now() + (bridgeOffset ? 80000 : 22000);
     for (;;) {
       const [x, , z] = b.position(b.mine);
       const dx = goal[0] - x, dz = goal[1] - z;
-      if (Math.hypot(dx, dz) < .55) break;
+      const gap = Math.hypot(dx,dz);
+      if (gap < (bridgeOffset ? .035 : .55)) break;
       if (performance.now() > deadline)
         throw Error('Target did not reach mapped waypoint: ' + JSON.stringify({initial, x, z, goal}));
-      send(1, Math.atan2(-dx, -dz));
+      send(bridgeOffset ? Math.min(1,gap/2) : 1, Math.atan2(-dx, -dz));
       await wait(60);
     }
     for (let i = 0; i < 8; i++) {
@@ -340,7 +345,7 @@ try {
   await joining;
   const subjects = await tab.evaluate('tag.ids()');
   assert.ok(subjects.a && subjects.b && subjects.a !== subjects.b && subjects.o === null);
-  const walk = await tab.evaluate('tag.walkTo(' + JSON.stringify(route.goal) + ')');
+  const walk = await tab.evaluate('tag.walkTo(' + [route.goal,route.bridgeOffset??null].map(v=>JSON.stringify(v)).join(',') + ')');
   const rounds = [];
   const windowStart = actorPort && socketWindow(actorPort, wsPort);
   for (let i = 0; i < 24; i++) {
@@ -411,6 +416,7 @@ try {
   assert.ok(
       rounds.some(r => r.expectedAtCommit !== undefined && r.expected !== r.expectedAtCommit),
       'At least one real result must distinguish historic and commit-time visibility');
+  if (route.bridgeOffset) assert.ok(rounds.every(r => Math.abs(r.rangeM-100)<.12), 'both assigned players must finish 100 m apart');
   const journal = JSON.parse(await readFile(journalFile, 'utf8'));
   assert.equal(journal.revision, last + 1);
   console.log(JSON.stringify({

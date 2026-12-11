@@ -43,6 +43,42 @@ def stage_route(tmp):
 
 
 class VisitBundle(unittest.TestCase):
+    def test_full_support_extends_declared_ground_and_preserves_the_route_crop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            route, data, contact = stage_route(tmp)
+            output = Path(tmp) / "store"
+            road = next(s for s in contact["shapes"] if s["name"] == "collider/" + data["support_ids"][0])
+            # Separate supported ground extends beyond the visit. An unrelated roof must not extend the grid.
+            road["positions"].extend([20, 3, 0, 24, 3, 0, 20, 3, 4])
+            i = len(road["positions"]) // 3 - 3
+            road["indices"].extend([i, i + 1, i + 2])
+            contact["shapes"].append({"name": "collider/unused", "positions": [1000, 9, 1000], "indices": []})
+            (route / "contact.json").write_text(json.dumps(contact))
+            original = build(route, output)
+            expanded = build(route, output, full_support=True)
+            self.assertNotEqual(original, expanded)
+            self.assertEqual(original, build(route, output))
+            self.assertEqual(expanded, build(route, output, full_support=True))
+            def sample(manifest):
+                rows = json.loads(manifest.read_bytes())["files"]
+                header = json.loads((output / rows["walkHeader"]["path"]).read_bytes())
+                values = (output / rows["walkHeights"]["path"]).read_bytes()
+                return rows, header, values
+            src, old, before = sample(original)
+            dst, wide, after = sample(expanded)
+            self.assertEqual({k for k in src if src[k] != dst[k]}, {"walkHeader", "walkHeights"})
+            def offset(grid, x, z):
+                col, row = (math.floor((p-o)/grid["cell"]) for p,o in zip((x,z),grid["origin"]))
+                return 4*(row*grid["columns"]+col)
+            for r in range(old["rows"]):
+                x, z = old["origin"][0], old["origin"][1]+(r+.5)*old["cell"]
+                start = offset(wide, x+.5*old["cell"], z)
+                size = 4*old["columns"]
+                self.assertEqual(before[r*size:(r+1)*size], after[start:start+size])
+            self.assertEqual(struct.unpack_from("<f", after, offset(wide, 20.5, .5))[0], 3.)
+            self.assertLess(wide["columns"]*wide["cell"], 40)
+            self.assertTrue(math.isnan(struct.unpack_from("<f", after, offset(wide, 17., .5))[0]))
+
     def test_repair_same_size_corruption_and_concurrent_cooks(self):
         with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as workers:
             root = Path(tmp)

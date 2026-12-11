@@ -19,6 +19,27 @@ The issuer is the local `osage-dev-credential` executable. The test creates its 
 
 The published Grenelle manifest is `c7458fad2b6457a5263d6ffd33f16fdee8d04c0639392ce13c6922b896447355`. Its grid measures 65.25 × 51.25 m. The target issues ordinary `paris.stroll/1` intents from its assigned entrance to local X/Z (70.2493, 92.5483) m, the third waypoint on the measured bridge. The first player stays at its own admission point. The course places one oscillating virtual gate at the intervening waypoint. This is an authored game obstacle. The 100 m synthetic control uses the real region harness and ticks accepted by the SDK. [Published-tick test](../worlds/paris/server/tests/tag_history.rs)
 
+## 100 m on the mapped bridge
+
+Cook the same corrected Grenelle route with the full extent of its declared ground colliders, then run the existing network test with the bridge course selected.
+
+```sh
+manifest=$(python3 worlds/ville-paris/visit_bundle.py "$route_dir" "$store" --full-walk-support)
+python3 worlds/ville-paris/check-tag-wire.py "$manifest" "$paris_server" \
+  "$credential_issuer" "$output_dir" --sdk-root "$built_checkout" --bridge-100m
+```
+
+The manifest is `27dcb01df65a83672865ba3ef61cc3d04d7cef980a24ed232efe6c82453be922`. The walk grid grows from 19,930 to 106,871 supported cells. The course follows the mapped bridge away from the quay on the existing road collider. The runner checks a ground sample every 25 cm and places a moving game gate at the midpoint. The second player travels 99.22 m from its own admission using ordinary movement commands. Its final target is relative to the first player's actual spawn. The deck profile inherits the model's approximations. The separate 100 m scenario entirely on the quay still needs extended quay geometry.
+
+| S5 trial, 24 actions each | WebSocket | WebTransport |
+|---|---:|---:|
+| Measured eye-to-eye range | 99.976 m | 99.976 m |
+| Hits / blocked / misses | 12 / 8 / 4 | 12 / 8 / 4 |
+| Decisions changed by evaluating at the historical view | 4 | 5 |
+| Action p50 / p95 / maximum | 102.1 / 115.6 / 120.8 ms | 97.5 / 108.7 / 118.6 ms |
+
+The clean WebSocket subset had 22 samples with a p95 of 23.99 ms above the acting socket's smoothed RTT. All 22 met the two-tick allowance. The bridge WebTransport run measured application echo RTT, with a paired p95 excess of 17.7 ms. Both runs rejected an expired view and restored score 13 and revision 25 for all three clients after the committed action's reply was lost. Raw receipt: `bench/out/agent-roadmap/s4-bridge-100/mapped/receipt.json`, SHA-256 `a3fe265c64f1520c632a3c17a126958463e99f951dae8786a8a44342bf7d16d3`.
+
 ## What counts as a result
 
 A trial accepts a view tick only when the acting client's SDK applied transforms for both players and the moving gate in the same state message. It compares the result to the segment between the measured avatar positions and the gate's replicated bounds at that tick. Four requests intentionally time a gate crossing. A second check compares the answer to the gate's position sampled at the commit tick. A moving gate can change visibility between these two ticks.
@@ -50,7 +71,7 @@ The WebSocket sender's kernel RTT p50/p95 was 91.02/97.81 ms over the 23 verifie
 
 Both connections rejected the expired view. Each observer ultimately saw target count 13, target revision 25 and the returning player's action revision 25. The old actor was 3, the new actor 5 and the target 4. All replicas agreed after retrying the old actor's operation. The loss/recovery sample deliberately waited beyond 200 ms, so an answer reconstructed only from current history could not have produced those original bytes.
 
-Two earlier runs used the same course and server binary `d7a80fd5…` before the final startup validation. They reached the same 12/8/4 outcome split on each transport. WebSocket action p95 was 214.7 and 208.4 ms, with paired excess above the application echo of 98.1 ms in both. WebTransport action p95 was 112.9 and 141.4 ms, with corresponding paired excesses of 14.9 and 33.1 ms. The first run did not require a visibility transition before commit. All three pairs are short trials on one shared machine. A rendered pending effect, cross-region handoff and a mapped 100 m baseline require their own evidence.
+Two earlier runs used the same course and server binary `d7a80fd5…` before the final startup validation. They reached the same 12/8/4 outcome split on each transport. WebSocket action p95 was 214.7 and 208.4 ms, with paired excess above the application echo of 98.1 ms in both. WebTransport action p95 was 112.9 and 141.4 ms, with corresponding paired excesses of 14.9 and 33.1 ms. The first run did not require a visibility transition before commit. All three pairs are short trials on one shared machine. These early timing runs covered only the route crop. The bridge trial above covers a longer course.
 
 The maintainer's raw files are `bench/out/agent-roadmap/s4-wire-verified/receipt.json` (SHA-256 `5070edffabbdb45e12ea9f635aa8bc158b3553e6bbd13d8e161093ebc5f01170`), `s4-wire-repeat/receipt.json` (`411dd3ce47a63c2de833ca5a6d65d7b60fab51ad905a648266ed5b5a8d13804d`) and `s4-wire/receipt.json` (`582eaa1e437d920c4e6a9201b93d51a5a9c80aa7f7f9efd3f0bc823c26c8ff70`) under the same parent directory.
 

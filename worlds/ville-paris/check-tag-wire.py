@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,31 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values) * fraction) - 1]
 
 
-def inputs(manifest, output):
+def bridge_course(start, direction, grid, heights):
+    """Locate a supported 100 m line extending from the visit entrance onto the bridge."""
+    cell = grid['cell']
+    columns, rows = grid['columns'], grid['rows']
+    if len(heights) != 4 * rows * columns:
+        raise ValueError('Invalid bridge support grid size')
+    length = math.hypot(*direction)
+    dx, dz = (-v / length for v in direction)
+    origin_x, origin_z = grid['origin']
+    samples = []
+    for index in range(401):
+        distance = index / 4
+        x, z = start[0] + dx * distance, start[1] + dz * distance
+        col = math.floor((x - origin_x) / cell)
+        row = math.floor((z - origin_z) / cell)
+        if not (0 <= col < columns and 0 <= row < rows):
+            raise ValueError('100 m course needs the full declared support grid')
+        height = struct.unpack_from('<f', heights, 4 * (row * columns + col))[0]
+        if not math.isfinite(height):
+            raise ValueError('Bridge course crosses an unsupported cell')
+        samples.append((x, height, z))
+    return samples[200], samples[-1], (dx, dz)
+
+
+def inputs(manifest, output, bridge_100m=False):
     data = json.loads(manifest.read_bytes())
     if manifest.stem != digest(manifest):
         raise ValueError('Selected manifest differs from its digest')
@@ -49,13 +74,29 @@ def inputs(manifest, output):
     x, z = middle['xz']
     dx, dz = (b-a for a,b in zip(start['xz'],goal['xz'],strict=True))
     length = math.hypot(dx,dz)
-    descriptions = dict(manifest_sha256=manifest.stem, gates=[dict(centre=[x,middle['y']+1.65,z],
+    middle_y = middle['y']
+    waypoint = dict(goal=goal['xz'], wtPort=NETWORK['WT'])
+    if bridge_100m:
+        # Move away from the quay along the published bridge centreline. The actual origin
+        # will be the actor's assigned admission, so keep the navigation target relative to it.
+        entry = data['files']['walkHeights']
+        heights = (manifest.parent.parent / entry['path']).read_bytes()
+        if hashlib.sha256(heights).hexdigest() != entry['sha256']:
+            raise ValueError('Corrupt walkHeights object')
+        midpoint, endpoint, (dx, dz) = bridge_course(start['xz'], route['bridge_direction_xz'], grid, heights)
+        x, middle_y, z = midpoint
+        length = 1.
+        waypoint.update(bridgeOffset=[100 * dx, 100 * dz], goal=[endpoint[0], endpoint[2]])
+    descriptions = dict(manifest_sha256=manifest.stem, gates=[dict(centre=[x,middle_y+1.65,z],
                         half_extents=[1.6,1.,1.6],travel=[6.*dz/length,0.,-6.*dx/length], period_ticks=48)])
     write(output/'course.json', descriptions)
-    write(output/'waypoint.json', dict(goal=goal['xz'],wtPort=NETWORK['WT']))
-    return dict(manifest=manifest.stem, route_sha256=data['files']['route']['sha256'],
-                grid_header_sha256=data['files']['walkHeader']['sha256'], source_waypoints=[start,middle,goal],
+    write(output/'waypoint.json', waypoint)
+    result = dict(manifest=manifest.stem, route_sha256=data['files']['route']['sha256'],
+                grid_header_sha256=data['files']['walkHeader']['sha256'], source_waypoints=([start] if bridge_100m else [start,middle,goal]),
                 grid_size_m=[grid['cell']*grid['columns'],grid['cell']*grid['rows']], course=descriptions)
+    if bridge_100m:
+        result['waypoint'] = waypoint
+    return result
 
 
 def run(args):
@@ -65,7 +106,7 @@ def run(args):
         subprocess.run(['ip','link','set','lo','up'],check=True)
     else:
         NETWORK['netem']()
-    report = dict(inputs=inputs(args.manifest,args.out),server_sha256=digest(args.server),
+    report = dict(inputs=inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
                   probe_sha256=digest(HERE/'visit/route/check-tag-wire.mjs'),
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
@@ -143,6 +184,7 @@ if __name__=='__main__':
     parser.add_argument('--sdk-root',type=Path,default=HERE.parents[1],help='Built checkout used only to serve the browser SDK')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
+    parser.add_argument('--bridge-100m', action='store_true', help='Walk 100 m along the existing bridge on a full-support grid')
     parser.add_argument('--local',action='store_true')
     parser.add_argument('--inside',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
