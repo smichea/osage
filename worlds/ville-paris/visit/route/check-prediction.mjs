@@ -74,8 +74,9 @@ async function install(baseline) {
     return listen.call(this, envelope=>{
       const events=w.apply(envelope), actor=w.controlledBy(who);
       if (actor!==undefined && events.some(e=>e.entity===actor && (e.kind==='entered' || e.typeName==='paris.walk_pose/1' || e.typeName===types.transform))) {
-        const transform=w.get(actor,types.transform,components.TransformSchema)?.translation;
-        if (transform) rows.push({kind:'transform',t:at(),actor:String(actor),p:xyz(transform)});
+        const transform=w.get(actor,types.transform,components.TransformSchema);
+        if (transform?.translation) rows.push({kind:'transform',t:at(),actor:String(actor),p:xyz(transform.translation),
+          rotation:transform.rotation && [transform.rotation.x,transform.rotation.y,transform.rotation.z,transform.rotation.w]});
         const p=w.get(actor,'paris.walk_pose/1',schema);
         if (p && envelope.message.case==='state' && events.some(e=>e.entity===actor && e.typeName==='paris.walk_pose/1')) {
           const state=envelope.message.value;
@@ -112,7 +113,7 @@ async function install(baseline) {
       const previous=this.applied+BigInt(this.pending.length);
       step.call(this,input);
       rows.push({kind:'physical',t:at(),n:Number(this.applied)+this.pending.length,ack:Number(this.applied),
-                 forward:input.forward,numbered:this.applied+BigInt(this.pending.length)>previous,p:body(this)});
+                 forward:input.forward,heading:input.heading,grounded:this.position.grounded,numbered:this.applied+BigInt(this.pending.length)>previous,p:body(this)});
     };
     const reconcile=WalkPrediction.prototype.reconcile;
     WalkPrediction.prototype.reconcile=function(pose) {
@@ -175,10 +176,17 @@ try {
     await pause(1800);
     await key('keyUp');
     const stopped=await tab.evaluate('performance.now()');
-    await pause(1800);
+    await pause(800);
+    const centre=await tab.evaluate("(()=>{const r=document.querySelector('#walk').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
+    await tab.call('Input.dispatchMouseEvent',{type:'mouseMoved',...centre});
+    await tab.call('Input.dispatchMouseEvent',{type:'mousePressed',...centre,button:'left',buttons:1,clickCount:1});
+    await tab.call('Input.dispatchMouseEvent',{type:'mouseMoved',x:centre.x+20,y:centre.y,button:'left',buttons:1});
+    await tab.call('Input.dispatchMouseEvent',{type:'mouseReleased',x:centre.x+20,y:centre.y,button:'left',buttons:0,clickCount:1});
+    const turned=await tab.evaluate('performance.now()');
+    await pause(1200);
     await key('keyDown');
     const restarted=await tab.evaluate('performance.now()');
-    starts.push({started,stopped,restarted});
+    starts.push({started,stopped,turned,restarted});
   }
   await pause(2600);
   const beforeCut=await tab.evaluate('performance.now()');
