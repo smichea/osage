@@ -144,3 +144,22 @@ The first unguarded WebTransport trial observed A stopped, then the status comma
 In all four runs the target pose used for the first coherent draw was a real suffix on the compact connection and an absolute component change on the other. The absolute connection received zero suffixes. Both delivered exactly the same component bytes. All three coordinates and four quaternion components matched the resumed target checkpoint, including its non-identity rotation `[0, −0.9592729211, 0, 0.2824809551]` (rounded here). The twelve operator lock acquisitions took 0.15–0.38 ms to acquire and held the lock for 0.35–4.95 ms. The clock advanced 23–24 ticks during the observed outage. Pressing Space on the last withdrawn selection sent zero requests. Shooter 1002 then earned a new hit on target 1259. The same B page displayed “Tags reçus : 2” at revision 3 in every cell.
 
 The four raw S5 receipts, input fingerprints, per-page pose hashes, first checkpoint and camera/mesh samples are indexed by `bench/out/agent-roadmap/regional-mixed-transport/mixed-page-results.json` (SHA-256 `423d2688b24ed99ac2680120a221c0d9410aa99a658f730ee739e83bcd4e67af`). The guarded probe is revision `925f987`, with server SHA-256 `b94e45ea3bc0a92f9caf064095d114f4c75f4629725c0c596b8d9050a4eed0e2`. The two preliminary WebSocket runs are preserved in `page-A-ws` and `page-B-ws`. The original WebTransport timeout and process logs are in `page-A-wt`.
+
+### Frame intervals on two live sporting pages at 100 m
+
+Run the regional 100 m route-view probe with WebTransport under S5 and add `--page-frame-window absolute` or `--page-frame-window compact-target`. A normal keyboard walk places the target 99.8–100 m from the shooter. The shooter clicks through the open gate and presses Space behind the closed gate. A third SDK session on B observes the credited revision. In compact mode only the target negotiates reliable display suffixes. The shooter and observer continue receiving absolute updates.
+
+Chromium displayed both 1280 × 720 canvases side by side on SwiftShader. The probe saved a 2560 × 720 screenshot and recorded eight seconds of completed Three.js render calls on both pages. Intervals use consecutive render start timestamps from the same page. Each row below gives the shooter first and target second. Percentiles are nearest rank within that run. Raw rows also record sporting tick, visibility, camera, calls and triangles. [Render instrumentation](sport-frame-window.mjs)
+
+| Target encoding | Distance (m) | Frames | Interval p50 (ms) | Interval p95 (ms) | Intervals over 33.3 ms |
+|---|---:|---:|---:|---:|---:|
+| absolute-1 | 99.869 | 23 / 23 | 295.8 / 295.7 | 487.4 / 486.6 | 22 / 22 |
+| compact-1 | 99.892 | 24 / 24 | 319.0 / 318.2 | 541.0 / 542.7 | 23 / 23 |
+| compact-2 | 99.916 | 25 / 25 | 295.5 / 295.6 | 501.4 / 501.9 | 23 / 23 |
+| absolute-2 | 99.916 | 26 / 26 | 280.2 / 286.6 | 544.2 / 529.3 | 25 / 25 |
+
+All sampled renders contained a sporting tick. The median scene submitted 12 draws and 6,580 triangles on A, and 71 draws and 11,805 triangles on B. The 96 successfully served asset paths and their hashes matched across runs, as did the server, SDK, course and Chromium version. Each page received its negotiated wire format during the measurement window. The observer continued receiving new complete ticks on the same session.
+
+The compact target did not establish a consistent frame-time saving. Both encodings exceeded the 33.3 ms comparison on this shared host with two software-rendered views. A hardware GPU, the full district population and physical presentation timing remain unmeasured. The next rendering trial should instrument a single viewport on the reference laptop, then add the planned scene population with identical cameras and assets.
+
+The four original receipts, screenshots and independent interval replay are indexed in `bench/out/agent-roadmap/regional-render-window/comparison.json` (SHA-256 `089dbc2d61bedfd5e74cd1bb97c8189e0f6733bbf21834796da55d34ffae11ce`).

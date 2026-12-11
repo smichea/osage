@@ -10,7 +10,7 @@ sources:
   - id: wire
     title: osage v0 session and replication protocol
     resource: https://github.com/smichea/osage/blob/main/spec/README.md
-generated: { by: "OpenAI/Codex", at: "2026-12-11T12:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T15:00:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -91,6 +91,8 @@ The Rust codec checks exact bytes, lifecycle resets, removals, oversized values 
 On Grenelle, the frozen v1 TypeScript SDK and negotiated SDK on the same WebSocket gateway observed six identical body values and six identical gate values before and after reconnecting. Both first values arrived in absolute entry snapshots. A turn and a transfer A→B took place with both second-session readers connected. The negotiated reader restored five body changes per connection, while the legacy connection received zero suffixes. A separate scoped player walked 100.0000 m out of range and re-entered at +0.79 radians. Its restored rotation matched the ordinary reference for two adjacent complete displays.
 
 The four original JSON reports and frozen executables are under `bench/out/agent-roadmap/regional-score-receivers/suffix`. The comparison receipt is SHA-256 `f1f4dde0191ebefd3cc8ee6c592fd64d011d5ab92b56de882b712a7da53f486d`. Reproduce using the regional load test with `OSAGE_REGIONAL_LOAD_TURNS=1`, `OSAGE_REGIONAL_LOAD_SUFFIX=off` or `mixed`, and the cooked Grenelle manifest. Name the reports `off-1.json`, `mixed-1.json`, `mixed-2.json` and `off-2.json`, then run the comparison tool on that directory. [Load setup](/algorithms/shared-region-tick.md) · [Report reader](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/experiments/compare-suffix-traffic.py)
+
+Four S5 trials also exercised the ordinary sporting pages at a 100 m station. The target alone negotiated suffixes in the middle two runs. Both pages continued rendering the sporting scene and an independent observer continued receiving absolute updates. With both 1280 × 720 pages visible on SwiftShader, the per-page p95 render intervals were 487–544 ms for the absolute runs and 501–543 ms for the compact runs (rounded to whole milliseconds). The measured bandwidth saving therefore leaves frame cadence on the reference laptop open. [Probe and raw window format](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport-frame-window.mjs) · [Scene and results](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport.md#frame-intervals-on-two-live-sporting-pages-at-100-m)
 
 # Reuse
 

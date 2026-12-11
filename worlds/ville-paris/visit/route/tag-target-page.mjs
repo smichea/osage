@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import assert from 'node:assert/strict';
+import {addFrameObserver,installRenderWindow} from './sport-frame-window.mjs';
 import {installFormatProbe} from './tag-page-format.mjs';
 
 // Read the normal target page's own received messages and keyboard events.
@@ -48,7 +49,7 @@ async function watchTarget() {
   };
 }
 
-export async function walkTargetPage(tab,url,transport,credential,waypoint,inspectFormat=false) {
+export async function walkTargetPage(tab,url,transport,credential,waypoint,inspectFormat=false,measureCadence=false) {
   const {evaluate,waitFor,call}=tab;
   url.searchParams.set('transport',transport);
   await evaluate(`(()=>{const f=document.createElement('iframe');f.id='target-route';f.title='Target route on gateway B';
@@ -57,6 +58,7 @@ export async function walkTargetPage(tab,url,transport,credential,waypoint,inspe
   await waitFor("targetPage.document.querySelector('#join-visit')?.hidden===false");
   await evaluate('targetPage.eval('+JSON.stringify('('+watchTarget.toString()+')()')+')');
   if(inspectFormat)await evaluate('targetPage.eval('+JSON.stringify('('+installFormatProbe.toString()+')(true)')+')');
+  if(measureCadence)await evaluate('targetPage.eval('+JSON.stringify('('+installRenderWindow.toString()+')()')+')');
   await evaluate(`(()=>{const d=targetPage.document;d.querySelector('#credential').value=${JSON.stringify(credential)};
     d.querySelector('#join-visit').requestSubmit();
     window.remote={get session(){return targetPage.walkingTarget.session;},
@@ -64,6 +66,7 @@ export async function walkTargetPage(tab,url,transport,credential,waypoint,inspe
       feet:()=>targetPage.walkingTarget.pose?.feet,score:()=>targetPage.walkingTarget.score};})()`);
   await waitFor("remote.feet() && court.camera && targetPage.document.querySelector('#status').textContent.includes('quartier chargés')");
   assert.equal(await evaluate('remote.session.transport'),transport);
+  if(measureCadence)await addFrameObserver(tab,url.searchParams.get('world'),transport);
   const normal=waypoint.bridgeOffset.map(x=>x/Math.hypot(...waypoint.bridgeOffset));
   const start=waypoint.goal.map((x,i)=>x-waypoint.bridgeOffset[i]);
   const initial=await evaluate('remote.feet()');
@@ -78,7 +81,7 @@ export async function walkTargetPage(tab,url,transport,credential,waypoint,inspe
   return {initial,feet,movedM,normal,start};
 }
 
-export async function targetKey(tab,type) {
+export async function targetKey(tab,type,code='KeyS') {
   if(type==='keyDown')await tab.evaluate("targetPage.focus();targetPage.document.querySelector('#walk').focus();");
-  await tab.call('Input.dispatchKeyEvent',{type,code:'KeyS',key:'s',windowsVirtualKeyCode:83});
+  await tab.call('Input.dispatchKeyEvent',{type,code,key:code.slice(-1).toLowerCase(),windowsVirtualKeyCode:code.charCodeAt(3)});
 }

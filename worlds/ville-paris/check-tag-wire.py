@@ -229,8 +229,14 @@ def run(args, setup_inputs=inputs):
     if reader_format:
         report['score_reader_format'] = reader_format
         report['sdk_suffix_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/suffix.js')
+    frame_window = getattr(args, 'page_frame_window', None)
+    if frame_window:
+        report['page_frame_window'] = frame_window
+        report['frame_probe_sha256'] = digest(HERE/'visit/route/sport-frame-window.mjs')
+        report['target_page_sha256'] = digest(HERE/'visit/route/tag-target-page.mjs')
     if page_suffix:
         report['page_suffix_reader'] = page_suffix
+    if page_suffix or frame_window:
         report['page_format_probe_sha256'] = digest(HERE/'visit/route/tag-page-format.mjs')
         report['page_sources_sha256'] = {name:digest(source/'worlds/ville-paris/visit/route'/name)
                                          for name in ('client.js','shared.js','tag.js','tag-view.js')}
@@ -292,6 +298,8 @@ def run(args, setup_inputs=inputs):
                         [f'--log-net-log={cell_dir}/netlog.json'] if trace else [])
                     queues=NETWORK['qdiscs']()
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials),'OSAGE_TAG_ROUNDS':str(rounds)}
+                    if frame_window:
+                        env['OSAGE_SPORT_FRAME_WINDOW'] = frame_window
                     if target_handoff:
                         env['OSAGE_TAG_HANDOFF'] = json.dumps(dict(server=str(server),journal=str(state.with_suffix('.walker')),
                             clock=str(state.with_suffix('.clock')),hold=str(state.with_suffix('.hold')),boundary=boundary_handoff or target_boundary,targetBoundary=target_boundary,
@@ -446,6 +454,8 @@ if __name__=='__main__':
     parser.add_argument('--page-suffix-reader',choices=['A','B'],help='Opt only this route page into reliable TagDisplay suffixes during the target suspension trial')
     parser.add_argument('--suspend-incoming-target',action='store_true',help='Suspend the incoming Paris process after the target-boundary decision, before its first confirmed step')
     parser.add_argument('--boundary-handoff',action='store_true',help='Walk the route player across a fixed bridge boundary and delay the ownership decision')
+    parser.add_argument('--page-frame-window', choices=['absolute','compact-target'],
+                        help='Measure two simultaneous 720p Grenelle pages with an absolute SDK observer')
     parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
@@ -481,6 +491,9 @@ if __name__=='__main__':
         parser.error('select one walker handoff trial')
     if (args.target_handoff or args.boundary_handoff or args.target_boundary_handoff) and not (args.route_view and args.bridge_100m):
         parser.error('walker handoff trials require --route-view and --bridge-100m')
+    if args.page_frame_window and (not (args.route_view and args.bridge_100m and args.regional) or
+                                   args.target_handoff or args.boundary_handoff or args.target_boundary_handoff):
+        parser.error('--page-frame-window requires the regional bridge route view with continuous ownership')
     if args.score_writer_bounds and not args.score_reader_format:
         parser.error('--score-writer-bounds requires --score-reader-format')
     if args.route_view and not args.regional:

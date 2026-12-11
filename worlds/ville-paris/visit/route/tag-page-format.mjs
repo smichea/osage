@@ -16,8 +16,8 @@ export async function installFormatProbe(targetPage) {
     get firstRender(){return firstRender;},
     sample(tick){return rows.get(String(tick));},
     get sampledTicks(){return [...rows.keys()];},
-    report(){return {selected:session.welcome.suffixComponents,display:type,actor,session:String(session.welcome.sessionId),
-      identity:session.welcome.identity.perWorldId,transport:session.transport,wireForActor:counts.get(actor),firstRender,scores};}
+    report(id=actor){return {selected:session.welcome.suffixComponents,display:type,actor,session:String(session.welcome.sessionId),
+      identity:session.welcome.identity.perWorldId,transport:session.transport,wireForActor:counts.get(id),firstRender,scores};}
   };
   const deliver=Session.prototype.deliver, subscribe=Session.prototype.onMessage;
   function configure(s) {

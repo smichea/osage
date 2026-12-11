@@ -5,9 +5,10 @@
 // The second client may move the remote participant; it never submits a tag.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {installRenderWindow,measureFrames} from './sport-frame-window.mjs';
 import {openTab} from './browser-tab.mjs';
 import {installFormatProbe,verifyMixedPages} from './tag-page-format.mjs';
-import {walkTargetPage} from './tag-target-page.mjs';
+import {targetKey,walkTargetPage} from './tag-target-page.mjs';
 import {crossBoundary} from './tag-view-boundary.mjs';
 import {transferTarget} from './tag-view-handoff.mjs';
 import {walkToWaypoint} from './tag-wire-walk.mjs';
@@ -184,6 +185,7 @@ async function shoot(expected,keyboard,boundary,minDistance=99.8) {
 
 try {
   await call('Emulation.setDeviceMetricsOverride',{width:640,height:480,deviceScaleFactor:1,mobile:false});
+  const cadence=process.env.OSAGE_SPORT_FRAME_WINDOW;
   const config=process.env.OSAGE_TAG_HANDOFF && JSON.parse(process.env.OSAGE_TAG_HANDOFF);
   const url=new URL('/route.html',site);
   url.search=new URLSearchParams({world:gatewayA,transport});
@@ -191,13 +193,33 @@ try {
   await call('Page.navigate',{url:url.href});
   await waitFor("document.querySelector('#join-visit')?.hidden===false");
   await invoke(inspectRoute);
-  if(config?.pageSuffix)await invoke(installFormatProbe,false);
+  if(config?.pageSuffix||cadence)await invoke(installFormatProbe,false);
+  if(cadence)await invoke(installRenderWindow);
   await evaluate("document.querySelector('#credential').value="+JSON.stringify(credentialA)+";document.querySelector('#join-visit').requestSubmit()");
   let walk;
-  if(config?.targetBoundary) {
+  if(config?.targetBoundary||cadence) {
     const targetUrl=new URL('/route.html',site);targetUrl.searchParams.set('world',gatewayB);
-    if(config.pageSuffix==='B')targetUrl.searchParams.set('tag-display','suffix');
-    walk=await walkTargetPage(tab,targetUrl,transport,credentialB,waypoint,Boolean(config.pageSuffix));
+    if(config?.pageSuffix==='B'||cadence==='compact-target')targetUrl.searchParams.set('tag-display','suffix');
+    walk=await walkTargetPage(tab,targetUrl,transport,credentialB,waypoint,Boolean(config?.pageSuffix||cadence),Boolean(cadence));
+    if(cadence) {
+      // Stage the last metres with the same keyboard controller, leaving room for
+      // acknowledgements before adjusting a short final press on the S5 link.
+      const distance=()=>evaluate('Math.hypot(remote.feet()[0]-court.camera[0],remote.feet()[2]-court.camera[2])');
+      const pause=ms=>new Promise(done=>setTimeout(done,ms));
+      await pause(800);
+      for(let i=0;i<16;i++) {
+        const delta=99.89-await distance();
+        if(Math.abs(delta)<.08)break;
+        const key=delta>0?'KeyS':'KeyW';
+        await targetKey(tab,'keyDown',key);
+        try {await pause(Math.min(5000,Math.max(20,Math.abs(delta)*1000/1.4)));}
+        finally {await targetKey(tab,'keyUp',key);}
+        await pause(700);
+      }
+      walk.frameStationM=await distance();
+      console.error(`frame window keyboard station ${walk.frameStationM.toFixed(3)} m`);
+      assert(walk.frameStationM>=99.8&&walk.frameStationM<=100,'target keyboard station '+walk.frameStationM);
+    }
   } else await invoke(secondPlayer,gatewayB,transport,credentialB);
   await waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && remote.feet() && court.camera");
   if(!walk)walk=await evaluate('('+walkToWaypoint.toString()+')('+JSON.stringify(waypoint.goal)+','+
@@ -221,10 +243,11 @@ try {
   await evaluate("document.querySelector('#walk').focus()");
   const blocked=await shoot(2,true,undefined,minDistance);
   await waitFor('remote.score()?.[0]>=1');
+  const renderWindow=cadence && await measureFrames(tab,cadence,transport,clear.ui.revision,waypointFile);
   const handoff=config && (config.boundary ? await crossBoundary(config,waypoint,tab,shoot,clear) :
     await transferTarget(config,tab,shoot,clear));
   const mixed=config?.pageSuffix && await verifyMixedPages(tab,config.pageSuffix,handoff);
-  console.log(JSON.stringify({transport,walk,clear,blocked,handoff,mixed,targetScore:await evaluate('remote.score()'),
+  console.log(JSON.stringify({transport,walk,clear,blocked,handoff,mixed,renderWindow,targetScore:await evaluate('remote.score()'),
     attempts:await evaluate("court.attempts.map(({view,frame,answer})=>({view,rendered:frame?.expected,answer}))")}));
 } catch(e) {
   console.error(await evaluate("JSON.stringify({status:document.querySelector('#status')?.textContent,tag:document.querySelector('#tag-status')?.textContent,target:window.court?.target,scene:window.court?.scene,frame:window.court?.frame,shots:window.court?.attempts?.slice(-2)})"));
