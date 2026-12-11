@@ -117,6 +117,7 @@ pub struct Live {
     retired_bindings: u64,
     reused_bindings: u64,
     publication_ns: u64,
+    last_gpu_completion: Option<Instant>,
 }
 
 fn memory(w: &World) -> Value {
@@ -271,6 +272,7 @@ impl Live {
             retired_bindings: 0,
             reused_bindings: 0,
             publication_ns: 0,
+            last_gpu_completion: None,
         })
     }
 
@@ -522,7 +524,10 @@ impl Live {
         let w = self.app.sub_app(RenderApp).world();
         let dev = w.resource::<RenderDevice>();
         dev.poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
-        let elapsed = start.elapsed().as_nanos() as u64;
+        let finished = Instant::now();
+        let elapsed = finished.duration_since(start).as_nanos() as u64;
+        let interval =
+            self.last_gpu_completion.replace(finished).map(|prior| finished.duration_since(prior).as_nanos() as u64);
         let app = self.app.world();
         let visible_count = |camera| {
             app.get::<bevy::render::sync_world::RenderEntity>(camera)
@@ -639,7 +644,7 @@ impl Live {
             "placement_entities_spawned":self.spawned_bindings,"placement_entities_retired":self.retired_bindings,
             "placement_entities_reused":self.reused_bindings,"placement_publication_ns":self.publication_ns,
             "mesh_uploads":self.uploads,"mesh_payload_uploaded":self.uploaded_bytes,"evicted_assets":self.freed,
-            "memory":memory(w),"wall_to_finished_gpu_frame_ns":elapsed}));
+            "memory":memory(w),"wall_to_finished_gpu_frame_ns":elapsed,"gpu_completion_interval_ns":interval}));
         if let Some((primary, second, distinct)) = both_views {
             let current = self.samples.last_mut().expect("current frame");
             current["extracted_pose"] = json!(primary);
