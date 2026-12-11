@@ -94,7 +94,7 @@ fn main() -> anyhow::Result<()> {
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|command| {
-        matches!(command.as_str(), "transfer-walker" | "commit-walker" | "walker-transfer-status")
+        matches!(command.as_str(), "transfer-walker" | "commit-walker" | "walker-transfer-status" | "walker-owner-at")
     }) {
         let command = args.next().expect("peeked walker command");
         return walker_handoff::administer(&command, &args.collect::<Vec<_>>());

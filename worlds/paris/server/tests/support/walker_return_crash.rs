@@ -55,6 +55,8 @@ async fn restart_the_outgoing_owner_before_return_and_its_mirror_after_return() 
     assert!(offline["ended_tick"].is_null());
     (b_process, b) = site.start(Some("B"), "resident").await;
     assert_eq!(site.run("commit-walker", &["107", "2"]), "3");
+    assert!(!site.admin("walker-owner-at", &[&id, "107"]).status.success(), "decision precedes execution");
+
     site.release();
     tokio::join!(home.at(107), b.at(107), control.at(107));
     assert_eq!(home.pose(actor), control.pose(actor));
@@ -89,6 +91,19 @@ async fn restart_the_outgoing_owner_before_return_and_its_mirror_after_return() 
         assert_eq!(mirror.pose(actor), control.pose(actor));
         assert_eq!(home.pose(actor).0.applied, 2 * (tick - 101));
     }
+    // Validate the writer of both physical substeps at each tick, including the old term on B.
+    for (tick, region, epoch) in
+        [(102, "A", 1), (103, "A", 1), (104, "B", 2), (106, "B", 2), (107, "A", 3), (109, "A", 3)]
+    {
+        let answer: serde_json::Value =
+            serde_json::from_str(&site.run("walker-owner-at", &[&id, &tick.to_string()])).unwrap();
+        assert_eq!(answer["tick"], tick);
+        assert_eq!(answer["owner"], region);
+        assert_eq!(answer["epoch"], epoch);
+    }
+    assert!(!site.admin("walker-owner-at", &[&id, "101"]).status.success());
+    assert!(!site.admin("walker-owner-at", &[&id, "110"]).status.success());
+    assert!(!site.admin("walker-owner-at", &[&mirror.actor(&mirror.identity).to_string(), "109"]).status.success());
     println!(
         "Walker {actor} returned after B died at the prepared return tick 106. B restarted again at 107. Original A session {session} and B matched the one-region control through tick 109, input 16."
     );

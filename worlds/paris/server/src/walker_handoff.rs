@@ -35,6 +35,12 @@ pub(super) fn administer(command: &str, arguments: &[String]) -> Result<()> {
             };
             println!("{epoch}");
         }
+        ("walker-owner-at", [journal, actor, tick]) => {
+            let actor = actor.parse().context("invalid actor ID")?;
+            let tick = tick.parse().context("invalid region tick")?;
+            println!("{}", WalkerCoordinator::owner_at(journal.into(), actor, tick)?);
+        }
+        ("walker-owner-at", _) => bail!("usage: paris-server walker-owner-at JOURNAL ACTOR TICK"),
         ("walker-transfer-status", [journal]) => {
             println!("{}", WalkerCoordinator::status(journal.into())?);
         }
