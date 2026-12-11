@@ -71,7 +71,7 @@ def populated_visit(source, control_path, out):
         quay_crossed=control["bridge_to_quay_control"]["crossed"], junction_crossed=control["junction_attempt"]["crossed"])
 
 
-def run_cell(binary, manifest, route, profile, policy, transport, seconds, logfile):
+def run_cell(binary, manifest, route, profile, policy, transport, seconds, players, logfile):
     NETWORK["isolate_network"]()
     if profile == "s5":
         NETWORK["netem"]()
@@ -79,7 +79,10 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, logfi
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     load_before = os.getloadavg()
     with logfile.open("w") as log:
-        result = subprocess.run([binary, manifest, route, policy, transport, str(seconds)],
+        command = [binary, manifest, route, policy, transport, str(seconds)]
+        if players != 2:
+            command.append(str(players))
+        result = subprocess.run(command,
             env=dict(os.environ, RUST_LOG="osage_server::outbox=debug", NO_COLOR="1"),
             stdout=log, stderr=subprocess.STDOUT, timeout=2*seconds+120)
     if result.returncode:
@@ -91,11 +94,18 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, logfi
     ids = {s["session"] for s in row["sessions"]}
     if (policy == "spatial" and {s["session"] for s in outboxes} != ids) or (policy == "public" and outboxes):
         raise RuntimeError(f"Unexpected scoped queue receipts in {logfile}")
+    population = JUNCTION["COUNT"] + players + 2  # Globals are the scene and door.
+    if len(ids) != players + 1 or sum(s["role"] == "Player" for s in row["sessions"]) != players:
+        raise ValueError(f"Unexpected player or observer count in {logfile}")
+    if players != 2:
+        controlled = {s["controlled_entity"] for s in row["sessions"] if s["role"] == "Player"}
+        if None in controlled or len(controlled) != players:
+            raise ValueError(f"Players lack distinct controlled entities in {logfile}")
     for session in row["sessions"]:
         for phase in session["phases"]:
             if session["role"] == "Player" and any(phase[k] is None for k in ("from_xz", "to_xz")):
                 raise ValueError(f"Missing player position in {logfile}")
-            if policy == "public" and (phase["min_entities"] != 36 or phase["max_entities"] != 36):
+            if policy == "public" and (phase["min_entities"] != population or phase["max_entities"] != population):
                 raise ValueError(f"Public session lacks a member in {logfile}")
             if policy == "spatial" and session["role"] == "Observer" and phase["max_entities"] != 2:
                 raise ValueError(f"Unanchored observer saw a nearby walker in {logfile}")
@@ -109,15 +119,18 @@ def main():
     parser.add_argument("junction_receipt", type=Path)
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--players", type=int, default=2, help="number of player clients alongside one observer")
     parser.add_argument("--seconds", type=int, default=20, help="duration per phase")
     parser.add_argument("--policy", choices=["public", "spatial", "both"], default="both")
     parser.add_argument("--transport", choices=["ws", "wt", "both"], default="both")
     parser.add_argument("--profile", choices=["local", "s5", "both"], default="both")
     args = parser.parse_args()
+    if args.players < 1:
+        parser.error("--players must be positive")
     root = args.output.resolve()
     exe = args.executable.resolve()
     measured, route, content = populated_visit(args.manifest, args.junction_receipt, root / "bundle")
-    report = dict(content=content, hostname=platform.node(), kernel=platform.release(), phase_seconds=args.seconds,
+    report = dict(content=content, hostname=platform.node(), kernel=platform.release(), phase_seconds=args.seconds, players=args.players,
         binary_sha256=sha(exe.read_bytes()), rustc=subprocess.check_output(["rustc","--version"],text=True).strip(),
         source_commit=subprocess.check_output(["git","-C",HERE,"rev-parse","HEAD"],text=True).strip(),
         tracked_changes=subprocess.check_output(["git","-C",HERE,"status","--porcelain"],text=True).splitlines(),
@@ -133,7 +146,7 @@ def main():
                 name = f"{profile}-{transport}-{policy}"
                 log = root / f"{name}.log"
                 result = subprocess.run(["unshare", "--user", "--map-root-user",sys.executable,__file__,
-                    "--cell",exe,measured,route,profile,policy,transport,str(args.seconds),log],
+                    "--cell",exe,measured,route,profile,policy,transport,str(args.seconds),str(args.players),log],
                     check=True, stdout=subprocess.PIPE, text=True)
                 report["runs"].append(json.loads(result.stdout))
                 save_report()
@@ -144,7 +157,8 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--cell"]:
-        _, _, exe, manifest, route, profile, policy, transport, seconds, log = sys.argv
-        print(json.dumps(run_cell(exe, manifest, route, profile, policy, transport, int(seconds), Path(log))))
+        exe, manifest, route, profile, policy, transport, seconds, *player_arg, log = sys.argv[2:]
+        players = int(player_arg[0]) if player_arg else 2
+        print(json.dumps(run_cell(exe, manifest, route, profile, policy, transport, int(seconds), players, Path(log))))
     else:
         main()

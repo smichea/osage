@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Three SDK sessions on a populated Grenelle visit. Driven by check-replication.py.
+//! Player and observer SDK sessions on a populated Grenelle visit. Driven by check-replication.py.
 #[path = "../src/visit.rs"]
 mod visit;
 
@@ -247,13 +247,15 @@ async fn session_run(
     }
     tx.send(client_message::Message::Goodbye(Default::default())).await?;
     sleep(Duration::from_millis(400)).await;
-    Ok(json!({"session":welcome.session_id,"role":format!("{role:?}"),"phases":rows}))
+    Ok(json!({"session":welcome.session_id,"role":format!("{role:?}"),"controlled_entity":controlled,"phases":rows}))
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    ensure!(args.len() == 5, "MANIFEST ROUTE_XZ_JSON public|spatial ws|wt SECONDS");
+    ensure!((5..=6).contains(&args.len()), "MANIFEST ROUTE_XZ_JSON public|spatial ws|wt SECONDS [PLAYERS]");
+    let players: usize = args.get(5).map(|s| s.parse()).transpose()?.unwrap_or(2);
+    ensure!(players > 0, "at least one player is required");
     let scope = args[2].as_str();
     let transport = args[3].as_str();
     ensure!(["public", "spatial"].contains(&scope) && ["ws", "wt"].contains(&transport), "invalid policy or transport");
@@ -294,15 +296,22 @@ async fn main() -> Result<()> {
             if transport == "ws" { connect_websocket(url, h).await } else { connect_webtransport(endpoint, h).await }
         }
     };
-    let a = connect(Role::Player).await?;
-    let b = connect(Role::Player).await?;
-    let c = connect(Role::Observer).await?;
+    let mut peers = Vec::new();
+    for role in std::iter::repeat_n(Role::Player, players).chain([Role::Observer]) {
+        peers.push((connect(role).await?, role));
+    }
     let start = Instant::now() + Duration::from_secs(3);
-    let (a, b, c) = tokio::try_join!(
-        session_run(a, Role::Player, start, phase, &route),
-        session_run(b, Role::Player, start, phase, &route),
-        session_run(c, Role::Observer, start, phase, &route)
-    )?;
+    let route = Arc::new(route);
+    let mut readers = tokio::task::JoinSet::new();
+    for (peer, role) in peers {
+        let route = Arc::clone(&route);
+        readers.spawn(async move { session_run(peer, role, start, phase, &route).await });
+    }
+    let mut sessions = Vec::new();
+    while let Some(result) = readers.join_next().await {
+        sessions.push(result??);
+    }
+    sessions.sort_by_key(|s| s["session"].as_u64());
     let samples = samples.0.lock().unwrap();
     let mut timing = vec![];
     for (i, name) in ["plateau", "movement"].iter().enumerate() {
@@ -313,13 +322,13 @@ async fn main() -> Result<()> {
         micros.sort_unstable();
         let pct = |p: usize| micros[(p * micros.len()).div_ceil(100) - 1];
         let population = measured.iter().map(|tick| tick.entities).collect::<std::collections::BTreeSet<_>>();
-        ensure!(population.iter().copied().eq([36]), "wrong replicated population: {population:?}");
+        ensure!(population.iter().copied().eq([32 + 2 + players]), "wrong replicated population: {population:?}");
         timing.push(json!({"phase":name,"ticks":micros.len(),"p50_us":pct(50),"p95_us":pct(95),"p99_us":pct(99),
           "max_us":micros.last(),"replicated_entities":population}));
     }
     println!(
         "CORRIDOR {}",
-        json!({"policy":scope,"transport":transport,"phase_s":phase.as_secs(),"timing":timing,"sessions":[a,b,c]})
+        json!({"policy":scope,"transport":transport,"phase_s":phase.as_secs(),"timing":timing,"players":players,"sessions":sessions})
     );
     Ok(())
 }
