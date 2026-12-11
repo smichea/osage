@@ -137,6 +137,40 @@ The release renderer ran at nice 0 with access to all 12 logical CPUs on an Inte
 
 The release executable SHA-256 is `c23e73f335db06d3f32d801647adba19190a0219f14f8074ea40015883da3255`. The release receipt at `bench/out/agent-roadmap/s1-pacing/release/summary.json` has SHA-256 `3eb5e312587c8b945d3ea3372da2e20ccb14a4c557081e7277318e85183f5e1f`. From `bench/out/agent-roadmap/s1-pacing/`, run `sha256sum -c SHA256SUMS` to check both binaries, the two summaries, both replays, all 72 traces and reader receipts, and the release CPU samples.
 
+### How frame cost changes with target resolution
+
+On the same frozen release binary, each camera rendered at 1280 × 720, 960 × 540 and 640 × 360. Only the replay’s viewport changed. Each of five scored blocks interleaved all nine route/size combinations after an unscored block. The 60 Hz reference remains 16.67 ms at 1280 × 720. Each row contains 900 steady intervals from ticks 90–269.
+
+| Route | Target per camera | Completion p50 | Completion p95 | Render-to-fence p50 | Render-to-fence p95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Bridge | 1280 × 720 | 35.09 ms | 52.55 ms | 34.22 ms | 51.59 ms |
+| Bridge | 960 × 540 | 33.67 ms | 55.44 ms | 32.71 ms | 54.24 ms |
+| Bridge | 640 × 360 | 30.59 ms | 42.43 ms | 29.60 ms | 41.54 ms |
+| Roof | 1280 × 720 | 32.11 ms | 38.68 ms | 31.36 ms | 37.97 ms |
+| Roof | 960 × 540 | 33.55 ms | 55.53 ms | 32.70 ms | 54.92 ms |
+| Roof | 640 × 360 | 29.25 ms | 36.28 ms | 28.46 ms | 35.38 ms |
+| Two cameras | 1280 × 720 | 44.83 ms | 56.94 ms | 43.87 ms | 55.85 ms |
+| Two cameras | 960 × 540 | 50.33 ms | 78.18 ms | 49.40 ms | 77.07 ms |
+| Two cameras | 640 × 360 | 41.03 ms | 63.51 ms | 40.14 ms | 62.49 ms |
+
+All 8,100 completion intervals exceeded the budget. Removing three quarters of the paired output pixels reduced the median render-to-fence time by 3.73 ms. A straight line through the two endpoint medians gives a 38.89 ms intercept and a 4.98 ms native pixel term. The intermediate pair took 7.71 ms longer than this line predicts. The endpoint model also underestimates the intermediate bridge and roof by 1.19 and 3.03 ms. Each intercept extrapolates renderer CPU work, GPU work and scheduling delays to a zero-sized target outside the measured range.
+
+Across the 45 measured processes, median host CPU utilization was 81.2% (47.7–98.2%) on the same 12 logical CPUs. A Chromium control started and stopped during the final block’s intermediate roof and native bridge runs. Both runs are included. Four full blocks also have Intel i915 counters. For the paired native, intermediate and smallest targets, the renderer’s render engine was active for 34.4%, 31.4% and 28.7% of the middle half of process wall time at the median. The i915 counter covers process render-engine activity across frames. Individual graphics pass durations require separate instrumentation.
+
+All 270 ticks per run retained the same camera poses, visible mesh counts and page events for a given route across all target sizes. The bridge read six pages and finished with 239 visible meshes, the roof six pages and 92 meshes. The moving pair read ten pages and finished with 241 and 98 meshes. At tick 269 each paired bridge image matched its single bridge rendering at the 12/255 channel threshold. Compared with the unsplit source rendered at each target’s own size, at most 0.12% of pixels exceeded that threshold across all single and paired views.
+
+A separate control kept both cameras on the bridge, with the same six pages and visible meshes as the single bridge. Three interleaved scored rounds measured a median additional render-to-fence p50 of 21.17 ms at 1280 × 720 (12.91–28.71 ms across rounds) and 11.35 ms at 640 × 360 (7.73–22.47 ms). At both sizes the single image and the two coincident images were byte-identical. The two distinct views in the mapped pair differ in more than 78% of pixels at every size, so sharing a finished picture cannot recover this cost in the scored route. An idle-host trace of renderer CPU submission, graphics passes and waits can localize the remaining time before a change to the renderer.
+
+The review copy in `bench/out/agent-roadmap/s1-target-resolution/` contains `summary.json` (SHA-256 `26d296b1fb8511739653f2906f178b39ad48d4be641a82ede740141e96910f4e`) and `target-resolution.tar.zst`. The archive contains all 70 runs, 24 PNGs, per-process CPU records and the sampled i915 counters. Both the review directory and expanded archive contain a `SHA256SUMS` file.
+
+Run the resolution trial with the release executable and the mapped inputs from the cadence trial. The script records the target dimensions, decoded images, CPU conditions and individual frame timings. The final check can also read an existing result directory with `--summarise-only`.
+
+```sh
+python3 worlds/ville-paris/check-s1-target-resolution.py --binary "$binary" \
+  --manifest "$manifest" --pages "$out/mapped-pages" --replay "$out/mapped-replay.json" \
+  --out "$out/target-resolution"
+```
+
 ## Reproduce
 
 Supply the local binary, stepped manifest, archived height receipt and historical page directory. The `--shots` option also requires ffmpeg and a configured display. It writes both images and decoded RGB hashes. Omitting it runs the headless replay.
