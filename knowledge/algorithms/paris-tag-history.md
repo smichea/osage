@@ -10,7 +10,7 @@ sources:
   - id: q15
     title: Q15 — One authoritative answer to a shared interaction
     resource: https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md
-generated: { by: "openai-codex/gpt-6", at: "2026-12-11T05:04:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-11T09:16:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -29,17 +29,19 @@ The optional Paris plugin records each player avatar's replicated ID, owner sess
 
 A request names an exact recorded tick. Its session must have owned its actor at that tick, and the supplied origin must lie within 0.25 m of the actor's eyes. The query starts at those historic eyes and uses a finite direction of length 1 ± 0.001. A player is selectable within a game box of width 0.40 m and height 1.85 m measured from its feet. Select the nearest eligible surface within 100 m, excluding the player who acted. At equal distance choose the smaller replicated avatar ID. An opaque course volume at or before that surface gives a blocked result. With no visible avatar and no intervening course volume the result is a miss.
 
+In a two-region sporting visit each simulator publishes a numbered snapshot under its process generation, course digest, allocator namespace and clock. Capture fixed walkers after the second movement substep, before handoff systems convert a simulated body to its outgoing replica. Capture the moving obstacle after its course system runs. On a request, check the age of the displayed tick in the receiving gateway's own history. Read both members' slots for that exact tick and validate their generations and distinct body IDs. Authenticate the historical acting body by its stable ID and per-world principal. Read the recipient principal from the same snapshot as the intersected body. The score transaction can then credit that player across a change of simulator.
+
 # Invariants
 
-Every pose and volume in one selection comes from the same exact tick. A view 200 ms old remains eligible. An older view expires. A future or unavailable frame cannot select an avatar. A client origin within tolerance never shifts the actual selection line. Only player-owned walking actors enter the target list. Departures take effect in their published tick even though the region physically despawns their entities in its later replication phase.
+Every pose and volume in one selection comes from the same exact tick. A view 200 ms old remains eligible. An older view expires. A future or unavailable frame cannot select an avatar. A client origin within tolerance never shifts the actual selection line. A regional snapshot includes simulated player bodies with a controller identity, including a transferred actor without a local session. Departures take effect in their published tick even though the region physically despawns their entities in its later replication phase.
 
 # Cost
 
-Memory scales with the number of sampled actors and volumes times the number of ticks in 200 ms. A secondary cap retains at most 64 snapshots. A selection scans one frame's avatars and blockers. This test does not measure a network action's end-to-end latency.
+Memory scales with the number of sampled actors and volumes times the number of ticks in 200 ms. A secondary cap retains at most 64 snapshots. A selection scans one frame's avatars and blockers. The shared deployment retains 64 on-disk slots per region and atomically replaces one slot per tick. A regional query reads both slots.
 
 # Failure modes
 
-The world author supplies root-space game volumes and must schedule their movement before capture. Visual scenery and decorative passers have no implicit tag volume. A malformed registered box invalidates the frame's geometry. A restarted region starts with empty history. This implementation covers one region.
+The world author supplies root-space game volumes and must schedule their movement before capture. Visual scenery and decorative passers have no implicit tag volume. A malformed registered box invalidates the frame's geometry. A restart advances regional membership and invalidates frames written by its predecessor. Missing history, mismatched generations and duplicate simulated IDs prevent a definitive geometric decision. The two processes require a trusted shared filesystem.
 
 # Alternatives
 
@@ -50,6 +52,8 @@ A larger virtual course could index its shapes spatially. An interaction requiri
 `cargo test -p osage-world-paris --lib tag_geometry` runs a synthetic, asset-free 100 m course. It checks the first avatar, an occluder, a translated and rotated occluder, moving players, invalid origins and directions, disconnection, range, time boundaries and deterministic ties. The integration test `cargo test -p osage-paris-server --test tag_history` admits two players with the real region harness, positions their avatars on a synthetic 100 m strip, then resolves the open, obscured and departed cases at ticks read from the observing player’s SDK replica.
 
 The live three-session [S5 wire oracle](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md) records the replicated gate and both avatars at one tick, then checks the real action, repeat and lost-reply recovery on the published Grenelle visit. Its optional WebTransport trace pairs a selection with the QUIC packet carrying its request, the corresponding ACK and the send-side STREAM ranges at both endpoints. The receipt identifies intervals suitable for the RTT-plus-two-ticks comparison. The synthetic playground runs the same sessions with a stationary or moving player and compares exact-tick replicated poses at the three clients.
+
+A [three-process regional trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional.rs) compares the clear and blocked 100 m attempts with an independent single-region game. A moving target and gate make the historic and current rays yield different outcomes. [Recovery oracles](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/tag_regional_faults.rs) stop or kill a process and verify the public score and receipt.
 
 # Reuse
 

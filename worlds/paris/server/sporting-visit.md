@@ -14,7 +14,7 @@ paris-server --visit-manifest "$manifest" --content-url "$content_url" \
 
 The course is a local JSON description of the playing area in the visit's coordinates. Set `manifest_sha256` to the SHA-256 of the exact manifest. Each gate has a centre and three positive half extents in metres. Optional `travel` and `period_ticks` move its centre to the other endpoint at half a period and return it at a full period. For example, a virtual gate at `[5, 1, 0]` with `half_extents` of `[0.25, 1, 1]` can move 3 m along Z over a 60-tick period by adding `"travel": [0, 0, 3], "period_ticks": 60`. An explicitly empty `gates` array defines an open course. The authority records the gate and player shapes on every region tick. The rule uses these authored game volumes; an occluding building in the rendered city must be represented in the course to participate. Gates replicate their bounds and current transform.
 
-Bind the journal to one manifest and one exact course file. The process locks the file for a single writer, allocates a new epoch on every open and fails startup if the stored course differs. Players' scores and action revisions survive a restart. The private JSON store rewrites the journal on the region thread. The number of distinct players determines its long-term size.
+In a single region, bind the journal to one manifest and one exact course file. The process locks the file for a single writer, allocates a new epoch on every open and fails startup if the stored course differs. Players' scores and action revisions survive a restart. The private JSON store rewrites the journal on the region thread. The number of distinct players determines its long-term size.
 
 Send `paris.v1.TagAttempt` as the arguments of a reliable `ActionRequest`, with the sender's controlled avatar in `target`. Supply its published epoch, an increasing action sequence within this incarnation, the tick of the displayed view, the origin and a unit direction. Each transport attempt gets its own nonzero request ID. A new operation requires an identified human player, ownership of the current avatar and a view within the 200 ms history window. Its declared origin must agree with the avatar's historic eyes. There is a three-region-tick cooldown between accepted actions on an avatar. A tagged, blocked or missed outcome has a durable revision and commit tick. The recipient sees its score and latest tag revision on the reliable component, and the sender sees its latest action revision. The ordinary spatial replication rules determine which observers receive each player's component.
 
@@ -26,3 +26,32 @@ cargo test --locked -p osage-paris-server --test tag --test door
 ```
 
 The region harness includes a synthetic 100 m court with two controlled clients and an observer. On the mapped Grenelle bridge the full-support visit reached 99.976 m between players over both transports. The default route crop remains 261 × 205 cells. A course entirely on the quay needs additional quay coverage. [Bridge procedure and results](../../../design/q15-sporting-network.md#100-m-on-the-mapped-bridge) · [Region integration cases](tests/tag.rs) · [Roadmap acceptance](../../../design/07-city-scale-quality.md#q15--one-authoritative-answer-to-a-shared-interaction)
+
+## Two-region sporting visit
+
+Use two local Paris processes, one cooked manifest and one fixed 30 Hz clock. Give the processes distinct listen addresses and the same initialized entity-ID ledger. Use the same absolute paths for the score, geometry history and course. Both processes specify the region that simulates the moving gate. For an A/B visit with the gate on B, pass the following options to each standard visit command.
+
+```sh
+--visit-fixed-walk --region-tick-file "$clock" --entity-id-ledger "$ledger" \
+  --visit-tag-course "$course" --visit-tag-store "$score" --visit-tag-history "$history" \
+  --visit-tag-region "$region" --visit-tag-peer "$peer" --visit-tag-gate-region B
+```
+
+Use A and B as the values of `region` and `peer` on the first process, and B and A on the second. To transfer a player during the game, enable the [walker coordinator](../../ville-paris/visit/walker-handoff.md) with the same logical region labels. The geometry and score journals are distinct files. Each records the path of its counterpart. Both members must agree on the course bytes, gate assignment, membership, clock and allocator.
+
+The action on the shooter's gateway requires its authenticated player and current control of the actor. The decision reads body and obstacle poses for the displayed tick. A transferred body contributes the end of the actual simulator's last movement substep. A hit carries the target's per-world principal into the single score transaction. The gateway returns the ordinary tag result to the shooter. The target's gateway publishes the score on its replicated player component. A region that already ran its update can publish that change on the next tick. An authenticated player can retrieve an existing receipt through the surviving gateway after losing their connection.
+
+| Mapped bridge check | Observation |
+| --- | --- |
+| Clear view | After 1,491 numbered target steps, the horizontal separation was 100.000 m. A's shot used view 851. By its commit at 855 the gate had closed and the target had moved 0.400 m laterally. The regional result and control both awarded the point. |
+| Obstructed view | View 875 produced a blocked result at 877 on both deployments. The action revision advanced to two and the target kept one point. |
+| Lost or unavailable evidence | Replaying the clear shot returned its original receipt. The expired shot and the shot with a missing neighbour frame were rejected. A killed shooter process left zero points before commit and exactly one after commit. |
+| Simulator change | After walker 1002 moved from A to B, its original SDK connection on A obtained the same result as the single-region control at tick 107. |
+
+Run the [SDK trial](tests/support/tag_regional.rs) on the content-addressed bridge by setting `OSAGE_ID_TEST_MANIFEST` to its manifest. Leave it unset for the generated flat 100 m court.
+
+```sh
+cargo test --locked -p osage-paris-server --test visit_region_ids regional_tag -- --nocapture
+```
+
+The comparison uses real loopback SDK connections and the two players' published positions to reconstruct the line of sight. The action's read of neighbour history does not project distant avatars or gates onto the shooter's screen. The bridge run exercises a trusted shared filesystem. Browser visibility across the boundary, impaired-network timings on two regions and the mapped quay-side course have separate acceptance criteria.
