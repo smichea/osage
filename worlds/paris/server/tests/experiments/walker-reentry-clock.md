@@ -60,3 +60,42 @@ Across the eight paired visits above, there were 1,844 missing world projections
 | Three intervals | 9 | 12 | 1,823 |
 
 The classifications use the recorded schedule. Changing the waiting policy would also change when the main world releases future tickets and serves its other players. The next controllable experiment is the peer's work per replayed tick under backlog, with the same exact checkpoints, moving SDK observer and clock-pause records. Add `--worker-bounds` to the existing command to reproduce the per-tick bounds. The eight local reports are under `bench/out/agent-roadmap/regional-walker-reentry/worker-bounds/`.
+
+## Sharing a durable confirmation under backlog
+
+The archived 60-tick steady trace (`regional-walker-reentry/sdk-cost/summary.json`) shows why the journal is worth measuring separately. After a return to A, A saved 120 full records (729 ms in save) and B saved 60 (408 ms in save and another 68 ms acquiring its locks). A seals the numbered input lot and then commits the simulated image. B installs that exact image, offers it to the world and records that it finished the tick. Each full save serializes the record, syncs the staged file, renames it and syncs its parent directory.
+
+For an experiment, pass `--visit-walker-fold-confirmations` on both regional processes and `--visit-walker-independent-peer` on B. Both flags require the walker store. The ordinary acknowledgement remains the default. Only a settled mirror with a strictly later local tick already released can offer a receipt. The existing member lease carries the actor, ownership epoch, home and mirror generations, tick and exact checkpoint bytes. A validates these again under the journal writer lock, including the member's live kernel lock, before replacing the previous image. A saves B's previous acknowledgement and A's successor in its existing transaction. B waits up to 33 ms for that opportunity, then persists the ordinary mark itself. Even after seeing A's mark, B synchronizes the journal directory under a read lock to cover a writer lost between rename and directory sync. Each successful fold eliminates one full journal replacement and **one net sync**. The per-offer lease write is volatile. Recovery uses the existing journal schema and durable marks. A near-live worker continues to save in the ordinary order.
+
+Three actual Grenelle processes ran on two logical CPUs with a 64-tick backlog. The SDK moved A's traveller through A→B→A and held the A process at tick 107. While A was stopped, B applied all 24 numbered resident inputs, moved its resident and removed the missing traveller. After SIGCONT the home stream matched an independent single-region SDK for every tick through 171. The reducer checks two home saves for every tick, the exact set of mirror acknowledgements, 64 consecutive worker completions, and the driver's receipt. At 172 B displayed the same traveller, confirmed pose and input 24. The table uses one server executable, SDK driver, manifest and logging configuration for all four cells.
+
+| Trial order | A full saves | B full saves | Folded ticks | Sum of full-save elapsed time, A / B (ms) | SIGCONT → verified B at 171 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary 1 | 128 | 64 | 0 | 688.3 / 359.8 | 1850.3 |
+| Folded 1 | 128 | 1 | 63 | 847.2 / 5.3 | 2011.5 |
+| Folded 2 | 128 | 1 | 63 | 755.7 / 6.2 | 1884.2 |
+| Ordinary 2 | 128 | 64 | 0 | 675.1 / 368.1 | 1897.3 |
+
+This cut full replacements from 3 to 2.016 per tick. The two trace sums exclude polling, lease writes and B's directory-only syncs. They measure wall time inside each save boundary, not device I/O bytes or CPU. The AB/BA elapsed results cross. Native tests/builds ran concurrently on this machine; the timings establish neither a service-latency improvement nor a new count of missing browser projections.
+
+Two additional fault points hold A alive before its journal write lock. With B released immediately before its ordinary save, it published its durable mark in 17.8 ms. With B released immediately after its offer write, the first durable mark took 46.1 ms (51.6 ms on a separate repetition). These bounds include signal delivery, the save and the SDK test's polling. The intentional 33 ms wait is a real cost when A cannot act. In the other fault injection, SIGKILL removes B after its exact receipt reached the lease file. A seals 109 but preserves confirmed 108 and B's mark at 107 despite the residual bytes. The next B generation rejoins while the clock is held at 171 and drains to the same final pose. Only the original home socket and traveller survive the peer crash. The same test also restarted B with the pre-change executable (`c3f2db7fdce514000d4e133a3783beab176216429cd513435e2cfbc06e2d949c`), omitted its unsupported flag and completed the replay. Set `LEGACY_SERVER` to that separate executable and pass `dead_peers_offered_receipt_cannot_advance_home_until_replacement` to the shell runner to exercise that direction of compatibility.
+
+The mapped manifest is `27dcb01df65a83672865ba3ef61cc3d04d7cef980a24ed232efe6c82453be922`. The measured server is `4040a1084d6bd8a98bd0a5ea1cc5f21df210d9852a06fd0de3af9d1244f9734f`. The local data, comparison JSON, fault logs and raw per-region traces are in `bench/out/agent-roadmap/regional-walker-fold/`.
+
+```sh
+# Select the project Btrfs filesystem for TMPDIR and set OSAGE_ID_TEST_MANIFEST
+# to the mapped manifest when invoking Cargo directly. Without it the tests use a flat fixture.
+cargo test --offline -p osage-paris-server --test visit_region_ids 'walker_handoff::backlog::' -- --test-threads=1 --nocapture
+
+# To compare traces, build the SDK test with --no-run. DRIVER is the resulting
+# visit_region_ids-* executable. BAKED is its target/debug/paris-server; PINNED is
+# a separate copy/reflink of that server. OUT exists; each cell must be new.
+EX=worlds/paris/server/tests/experiments
+for cell in ordinary-1 folded-1 folded-2 ordinary-2; do
+    mode=independent
+    case "$cell" in folded-*) mode=folded ;; esac
+    "$EX/run-walker-fold.sh" "$DRIVER" "$BAKED" "$PINNED" "$MANIFEST" "$OUT/$cell" \
+        "${mode}_peer_drains_a_stopped_homes_64_ticks_without_retagging_a_pose"
+done
+python3 "$EX/check-walker-fold.py" "$OUT/ordinary-1" "$OUT/folded-1" "$OUT/folded-2" "$OUT/ordinary-2" --output "$OUT/comparison.json"
+```

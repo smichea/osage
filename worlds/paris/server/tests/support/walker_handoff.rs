@@ -426,3 +426,7 @@ mod road_vehicle_visit;
 
 #[path = "bollard_scope.rs"]
 mod bollard_scope;
+
+#[cfg(target_os = "linux")]
+#[path = "walker_backlog.rs"]
+mod backlog;
