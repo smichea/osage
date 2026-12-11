@@ -25,7 +25,7 @@ export function hello(implementation: string, version: string, role: Role, tier:
     protocolVersions: [PROTOCOL_VERSION],
     client: { implementation, version },
     role,
-    capabilities: { tier, contentKinds: ["builtin"] },
+    capabilities: { tier, contentKinds: ["builtin"], snapshotTickFloor: true },
     credentials: { credential: { case: "anonymous", value: {} } },
   });
 }
