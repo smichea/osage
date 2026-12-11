@@ -140,10 +140,21 @@ export function createNetworkObserver(mode) {
     if(steps.length+acks.length+replays.length>300000) error??=Error('door-network capture capacity exceeded');
   };
   const live=async(id,flag)=>evaluate('globalThis.doorNetworkRecording='+Boolean(flag),id);
+  async function beforeWorkerOpen(id) {
+    // At waitForDebuggerOnStart a new DedicatedWorker can still lack
+    // secure-context globals. Its normal SDK connect site runs after setup
+    // of those globals and before acquisition of either writable writer.
+    const source=await tab.evaluate('(async()=>{const r=await fetch('+JSON.stringify(workerFile)+');if(!r.ok)throw Error(r.status);return r.text()})()');
+    const lineNumber=source.split('\n').findIndex(line=>line.includes('session = await connect(url, hello, options)'));
+    assert(lineNumber>=0,'walking worker SDK connect site missing');
+    await call('Debugger.enable',{},id);
+    await call('Debugger.setBreakpointByUrl',{urlRegex:'/route/walk-worker\\.bundle\\.js$',
+      lineNumber,condition:'('+wireInstall+',false)'},id);
+  }
   async function setupWorker(id,paused) {
     try {
       await call('Runtime.enable',{},id);await call('Runtime.addBinding',{name:binding},id);
-      await evaluate(wireInstall,id);
+      if(paused)await beforeWorkerOpen(id);
       await live(id,recording);
       await call('Debugger.enable',{},id);
       const condition='(globalThis.doorNetworkInstalled || ('+watchDoorPrediction.toString()+
@@ -177,7 +188,7 @@ export function createNetworkObserver(mode) {
         if(armed) arming=setupWorker(id,true).catch(e=>{error=e});
         else void (async()=>{
           await call('Runtime.enable',{},id);await call('Runtime.addBinding',{name:binding},id);
-          await evaluate(wireInstall,id);await call('Runtime.runIfWaitingForDebugger',{},id);
+          await beforeWorkerOpen(id);await call('Runtime.runIfWaitingForDebugger',{},id);
         })().catch(e=>{error=e});
       }
     },
@@ -188,6 +199,23 @@ export function createNetworkObserver(mode) {
         await call('Runtime.addBinding',{name:binding});
         await call('Page.addScriptToEvaluateOnNewDocument',{source:wireInstall});
       }
+    },
+    async requireWalkingWrites(transport) {
+      const {actor,type}=await tab.evaluate('({actor:scopeProbe.actor,type:doorRead.walkStepsType})');
+      assert(typeof actor==='string' && Number.isInteger(type) && type>0,'walker or component missing from admission');
+      const wt=transport==='webtransport', helloLane=wt?'wt-stream':'websocket', walkLane=wt?'wt-datagram':'websocket';
+      const limit=Date.now()+10000;
+      do {
+        if(error)throw error;
+        const hello=walkWrites.find(r=>r.message===1 && r.lane===helloLane);
+        if(hello && walkWrites.some(r=>r.realm===hello.realm && r.connection===hello.connection &&
+          r.lane===walkLane && r.actor===actor && r.component===type && r.count>0 && r.id>hello.id)){
+          if(mode==='worker')await call('Debugger.disable',{},activeWorker);
+          return;
+        }
+        await sleep(50);
+      } while(Date.now()<limit);
+      throw Error('missing SDK Hello and numbered WalkSteps on the walking '+transport+' connection');
     },
     async arm() {
       const site=mode==='worker'?workerFile:'/route/prediction.js';
