@@ -56,9 +56,22 @@ The ordinary Chromium main-thread and worker controls load the same immutable me
 
 ### Regional walking contact
 
-Regional admission reads the cast-iron primitive's indexed triangles from the same hash-checked GLB and the road triangles from the matching contact object. Each durable pose has a fixed Rapier query scene. Near the footprints, the region sweeps a 0.30 m-radius player capsule against those triangles and observes the public revision after the preceding movement step. Patrolling bodies use their own declared radius. The existing walk grid still checks support and any new horizontal segment introduced by a collision slide. Visits without the furniture option retain their original grid. [Regional movement](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/walk/bollard.rs)
+Regional admission reads the cast-iron primitive's indexed triangles from the same hash-checked GLB and the road triangles from the matching contact object. Each durable pose has a fixed Rapier query scene. Near the footprints, the region sweeps a 0.30 m-radius player capsule against those triangles and observes the public revision after the preceding movement step. Patrolling bodies use their own declared radius. The existing walk grid still checks support and any new horizontal segment introduced by a collision slide. Visits without the furniture option retain their original grid. [Regional movement](https://github.com/smichea/osage/blob/main/worlds/paris/walk-motion/src/bollard.rs)
 
 The public SDK trial takes 86 numbered forward steps from 1.00 m behind the pivot. On Grenelle, final longitudinal positions with the post upright, fallen and restored after a server restart were −0.355, −0.176 and −0.193 m through the pivot line. At a lateral offset of +0.70 m the results were +1.004, +0.863 and +0.864 m. The fallen foot is climbable on the flat control. The capsule geometry and controller settings are shared conventions across the two runtimes. The SDK measures server poses and does not establish bitwise equality with browser prediction. [Numbered-input test](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/bollard_walk.rs)
+
+### Native replay
+
+The SDK test writes six `bollard_trace` lines, each containing the manifest SHA-256, the starting pose and four acknowledged poses after 24, 48, 72 and 86 inputs. The replay starts each batch from its real SDK pose and applies the original forward command at 60 Hz. For every input it records the original feet, the terrain-only candidate, the swept result and the final grid-checked position. This permits a native/Wasm comparison with identical geometry and inputs, separately from the complete browser predictor. [Native replay](https://github.com/smichea/osage/blob/main/worlds/paris/server/examples/bollard_replay.rs)
+
+```sh
+OSAGE_BOLLARD_TEST_MANIFEST="$BOLLARD_MANIFEST" cargo test --offline -p osage-paris-server \
+  --test visit_region_ids public_steps_cross_the_two_footprints -- --nocapture > sdk.log 2>&1
+cargo run --offline -p osage-paris-server --example bollard_replay -- "$BOLLARD_MANIFEST" sdk.log > native.json
+node worlds/paris/walk-motion/check-wasm.mjs "$MOTION_WASM" "$BOLLARD_MANIFEST" native.json
+```
+
+On Grenelle, 285 of 516 steps entered the furniture query. For every step the swept result also passed the final terrain check. The native and release Wasm kernels agreed bit for bit on all 516 positions when given the recorded input to each sweep. Twenty-three of the 24 independently replayed batches reproduced the SDK endpoint exactly. The remaining 24-step batch ended 1.647 mm away. The fixed-step region can update support while waiting between input packets. Inserting two idle half-ticks at the start of that batch reproduced its recorded endpoint exactly. The receipt does not count intervening idle ticks. The historical JavaScript-only predictor diverged by up to 0.376 m on the fallen foot over the same 24 inputs. Restricting its scene to road and bollard, using the region's constant downward command and rounding the horizontal command to the same precision still left a 0.376 m maximum.
 
 # Reuse
 
