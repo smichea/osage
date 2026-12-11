@@ -19,6 +19,13 @@ async function install(baseline) {
   const listen = Session.prototype.onMessage;
   Session.prototype.onMessage = function(listener) {
     const w = new World(this.welcome), who = this.welcome.identity.perWorldId;
+    let holdAdmission = !baseline;
+    const held = [];
+    window.releaseWalkAdmission = () => {
+      holdAdmission = false;
+      for (const envelope of held) listener(envelope);
+      return held.length;
+    };
     const files = this.welcome.schemas.descriptors.file;
     const schema = createFileRegistry(files.find(f=>f.package==='paris.v1'), n=>files.find(f=>f.name===n)).getMessage('paris.v1.WalkPose');
     return listen.call(this, envelope=>{
@@ -33,7 +40,10 @@ async function install(baseline) {
                      tick:String(state.tick),actor:String(actor),n:Number(p.applied),p:xyz(p)});
         }
       }
-      listener(envelope);
+      const m = envelope.message;
+      if (holdAdmission && actor !== undefined && m.value?.entity === actor &&
+          (m.case === 'entityEnter' || m.case === 'componentChanged')) held.push(envelope);
+      else listener(envelope);
     });
   };
   const packet = Session.prototype.sendIntent;
@@ -91,7 +101,23 @@ try {
   await tab.evaluate('('+install.toString()+')('+String(mode==='baseline')+')');
   await tab.evaluate("document.querySelector('#credential').value="+JSON.stringify(process.env.OSAGE_VISIT_CREDENTIAL)+";document.querySelector('#join-visit').requestSubmit()");
   await tab.waitFor("document.querySelector('#status').textContent.includes('quartier chargés') && walkSamples.some(s=>s.kind==='transform')");
-  if (mode!=='baseline') await tab.waitFor("walkSamples.some(s=>s.kind==='server')");
+  let waitingFrames;
+  if (mode!=='baseline') {
+    await tab.waitFor("document.querySelector('#surface').textContent === 'En attente du piéton'");
+    await tab.evaluate("document.querySelector('#walk').focus()");
+    const arrow = {key:'ArrowUp',code:'ArrowUp',windowsVirtualKeyCode:38};
+    const draws = "walkSamples.filter(s=>s.kind==='display').length";
+    const first = await tab.evaluate(draws);
+    await tab.call('Input.dispatchKeyEvent',{type:'keyDown',...arrow});
+    await pause(800);
+    await tab.waitFor(draws+' >= '+(first+3));
+    await tab.call('Input.dispatchKeyEvent',{type:'keyUp',...arrow});
+    waitingFrames = (await tab.evaluate(draws)) - first;
+    assert.equal(await tab.evaluate("parseInt(document.querySelector('#distance').value,10)"),0);
+    assert.equal(await tab.evaluate("walkSamples.some(s=>s.kind==='send')"),false);
+    assert(await tab.evaluate("releaseWalkAdmission()") > 0);
+    await tab.waitFor("walkSamples.some(s=>s.kind==='server')");
+  }
   // Let shader compilation and the initial GLB draw finish before injecting the key.
   await pause(2400);
   assert.equal(await tab.evaluate("document.querySelector('#door-status').dataset.manifest"),digest);
@@ -164,7 +190,7 @@ try {
       const latest=uniqueAuthority.findLast(s=>s.t<=now.t);
       if (latest) arrivalErrors.push(distance(now.p,latest.p));
     }
-    console.log(JSON.stringify({transport,digest,actor:finalA.actor,acks:uniqueAuthority.length,steps:physical.length,display_frames:display.length,
+    console.log(JSON.stringify({transport,digest,actor:finalA.actor,waitingFrames,acks:uniqueAuthority.length,steps:physical.length,display_frames:display.length,
       input_to_capsule_ms:moved.t-keydown.t,input_to_camera_ms:shown.t-keydown.t,input_to_matching_ack_ms:acknowledged.t-keydown.t,
       outage_ack_gap_ms:outage.gap,cap_repeated_steps:blocked.length,cap_last_input:blocked[0].n,final_ack:finalA.n,
       same_input_p95_m:p95(errors),same_input_samples:errors.length,latest_received_p95_m:p95(arrivalErrors),

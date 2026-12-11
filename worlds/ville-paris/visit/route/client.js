@@ -27,7 +27,7 @@ async function start() {
     loading.abort();
     visitSession?.stop();
   },{once:true});
-  let content, doorSpec, doorLeaf, doorState;
+  let content, doorSpec, doorLeaf, doorState, prediction;
   let graphicsLost=false, actionEnabled=false, sceneStatus='';
   let previous=performance.now(), accumulator=0;
   const button=document.querySelector('#door-action');
@@ -142,7 +142,8 @@ async function start() {
     renderer.render(scene,camera);
     const metres=Math.round(distance);
     document.querySelector('#distance').value=metres+' m parcouru'+(metres>1?'s':'');
-    document.querySelector('#surface').textContent=names[current.support] || (current.support ? 'Bâtiment' : 'En l’air');
+    document.querySelector('#surface').textContent=!audit && visitSession?.supportsWalk && !prediction
+      ? 'En attente du piéton' : names[current.support] || (current.support ? 'Bâtiment' : 'En l’air');
   }
   function resize() {
     const w=canvas.clientWidth,h=canvas.clientHeight;
@@ -232,7 +233,7 @@ async function start() {
     };
     return;
   }
-  let prediction, walkTimer, simTime, remainder, hadActor = false;
+  let walkTimer, simTime, remainder;
   const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
   function stride() {
     return {forward:held('KeyW','KeyZ','ArrowUp')-held('KeyS','ArrowDown'),
@@ -261,7 +262,6 @@ async function start() {
     } else if (prediction?.entity !== actor) {
       prediction = new WalkPrediction(walker, actor, pose);
       current = prediction.position;
-      hadActor = true;
       clearInterval(walkTimer);
       simTime = performance.now();
       remainder = 0;
@@ -269,7 +269,7 @@ async function start() {
     } else prediction.reconcile(pose);
   });
   canvas.addEventListener('keydown',event=>{
-    if (graphicsLost || !pressed.includes(event.code)) return;
+    if (graphicsLost || (visitSession?.supportsWalk && !prediction) || !pressed.includes(event.code)) return;
     keys.add(event.code);
     event.preventDefault();
   });
@@ -293,7 +293,7 @@ async function start() {
     previous=t;
     if (prediction) {
       current=prediction.display(elapsed);
-    } else if (!hadActor) {
+    } else if (!visitSession?.supportsWalk) {
       accumulator+=Math.min(.15,elapsed);
       while (accumulator>=stepTime) {
         const {forward:f,right:r}=stride();

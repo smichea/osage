@@ -38,7 +38,7 @@ export function joinVisit(gateway, transport, credential, report) {
   const initial = Promise.withResolvers();
   let active, state, target, pending, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
-  let actor, lastWalkPose, walkListener;
+  let actor, lastWalkPose, walkListener, supportsWalk = false;
   function setWalk(next, pose) {
     actor = next;
     lastWalkPose = pose;
@@ -113,7 +113,7 @@ export function joinVisit(gateway, transport, credential, report) {
         const stepSchema = type('paris.v1.WalkSteps'), poseSchema = type('paris.v1.WalkPose');
         const stepId = world.typeId('paris.walk_steps/1'), poseType = 'paris.walk_pose/1';
         let mine;
-        const hasWalk = stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId;
+        supportsWalk = Boolean(stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId);
         active = {session, setSchema, stepSchema, stepId, writable:false, journal:null};
         pending = undefined;
         message = 'Lecture de l’état du monde';
@@ -143,7 +143,7 @@ export function joinVisit(gateway, transport, credential, report) {
               view();
             }
             const events = world.apply(envelope);
-            if (hasWalk) {
+            if (supportsWalk) {
               const membership = events.some(e => e.kind !== 'changed' || e.typeName === types.controller);
               if (membership) mine = world.controlledBy(identity.perWorldId);
               if (mine !== actor) {
@@ -225,6 +225,7 @@ export function joinVisit(gateway, transport, credential, report) {
   }
   run().catch(fail);
   return {descriptor:initial.promise, submit,
+    get supportsWalk() {return supportsWalk;},
     onWalk(listener) {walkListener = listener; listener(actor, lastWalkPose);},
     sendWalk(entity, first, steps) {
       if (stopped || entity !== actor || !active || !sceneReady || !digest || sessionDigest !== digest) return;
