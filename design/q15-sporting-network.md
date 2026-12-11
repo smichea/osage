@@ -632,3 +632,39 @@ The replay uses each legacy socket’s own application times, retains its comple
 | Every fourth tick, phases 0 / 1 / 2 / 3 | 122.20 / 119.22 / 110.30 / 113.20 | 8.57% / 8.42% / 6.92% / 7.51% | 4.08 / 4.08 / 3.77 / 3.77 | 217,235 / 217,183 / 217,287 / 217,129 |
 
 The byte count retains the two-byte reliable projection flag, each received State envelope and its remaining components. The reduction infers the generic entry width from the measured reliable envelope length and fixed32 field layout, restores implicit unit scale, and checks packet length-prefix changes. All 696 same-gateway/tick comparisons with an actually received projected State confirm the inferred difference. The other ten received ordinary packets have a unique compatible encoded width. These are exact protobuf sizes **conditional on the original delivery set**. Packetization, congestion and loss could change in a live run. Both half-rate phases warrant a transport trial. Reproduce with `python3 worlds/ville-paris/replay-mirror-rescue.py "$OUT" "$OUT/periodic-state.json"`.
+
+#### Half-rate mirror State on live WebTransport
+
+On each of two gateways, two simultaneous projected observers watched the same remote player. A bench-only gateway patch retained the ordinary generic Transform in its existing State datagram on alternating ticks **only for the designated observer**. Both observers continued to receive the complete flagged reliable pose on every selected tick. The stock server ran first with the same reader binary and requested capabilities. It delivered all 480 observer/tick projections, zero mirror State entries, zero duplicate generic changes, four points to all six clients and final walk acknowledgement 192 to each player. Its identically configured observer groups had continuous age p95 of 135.93 and 114.81 ms, illustrating variation between independent sockets. [Experimental patch](../crates/osage-server/tests/experiments/mirror-rescue-wt.patch) · [Runner](../worlds/ville-paris/check-mirror-rescue-s5.py) · [Receipt validator](../worlds/ville-paris/audit-mirror-rescue-s5.py)
+
+Each candidate row combines the two observer pairs over 120 live ticks. AB admits the rescue observer first on both gateways and BA admits the ordinary observer first. Slashes separate ordinary / rescue. Age is time since regional preparation of the newest generic Transform actually applied by the Rust SDK World. Each second of observation carries equal weight. Bytes include every received sporting display and State protobuf payload in the tick window, excluding other components’ reliable messages, framing, QUIC headers and retransmits.
+
+| Retained parity, admission order | Continuous age p95 (ms) | Time over 100 ms | Display + State received (B) | Distinct generic ticks / 240 | Additional equal-tick Changed |
+|---|---:|---:|---:|---:|---:|
+| Even, AB | 89.43 / 98.64 | 3.91% / 4.68% | 69,480 / 74,769 | 240 / 222 | 0 / 107 |
+| Odd, BA | 128.47 / 88.51 | 8.25% / 2.18% | 69,592 / 75,623 | 240 / 228 | 0 / 113 |
+| Odd, AB | 118.82 / 92.91 | 6.89% / 3.43% | 69,263 / 74,843 | 240 / 222 | 0 / 111 |
+| Even, BA | 148.55 / 97.61 | 13.09% / 4.49% | 69,511 / 74,831 | 240 / 223 | 0 / 113 |
+| Pooled, 31.993 observer-seconds per arm | **125.84 / 94.05** | **8.03% / 3.70%** | **277,846 / 300,066** | **960 / 895** | **0 / 444** |
+
+The candidate delivered 463 mirror copies in 480 parity slots. On 227 ticks the State copy first advanced the generic pose. An equal tick with equal geometry caused a second generic change notification on 444 occasions. The SDK suppressed 84 older copies regardless of lane. Thus all 960 reliable images arrived in each arm, yet the rescue reader advanced past 65 intermediate world ticks before using their generic pose. Translation error p95 against the most recently prepared regional pose was 3.77 / 2.72 cm. Every accepted target revision from the 16 actions reached all six sessions. Each of eight player sessions confirmed its 192 inputs. Advancing ACK age p95 ranged from 50.66 to 54.86 ms across those sessions. The two action participants kept their original transport modes in every trial.
+
+This is a measured age/byte trade-off with one reversed age result in four cells and an 8.0% increase in received display + State payload. It covers the single moving mirror at this encounter under the S5 profile. The trace measures SDK applications and aggregate impairment drops; it does not identify an individual dropped packet, a browser animation frame or a crowded scene. A repeated trial with more mirrors can test whether the age difference survives the extra State traffic. A candidate that suppresses equal-tick redundant SDK notifications would need an explicit compatibility check for consumers of those events.
+
+To reproduce, use two separately pinned server binaries and the same current reader executable. In the example below, run from the repository root with a writable absolute `CARGO_TARGET_DIR` and the Grenelle manifest above. `OUT` is a fresh directory. The benchmark archive applies its patch only to its own checkout. The original trial used stock server SHA-256 `3528f3e4…`, experimental server `c3f2db7f…` and readers `021e1865…`. Cell receipts and `comparison.json` live in `bench/out/agent-roadmap/grenelle-mirror-rescue-wt/`.
+
+```sh
+mkdir -p "$OUT"
+build=$(mktemp -d)
+git archive 3663fb3 | tar -x -C "$build"
+cargo build --manifest-path "$build/Cargo.toml" -p osage-paris-server --bin paris-server
+cp "$CARGO_TARGET_DIR/debug/paris-server" "$OUT/stock"
+git -C "$build" apply "$PWD/crates/osage-server/tests/experiments/mirror-rescue-wt.patch"
+cargo build --manifest-path "$build/Cargo.toml" -p osage-paris-server --bin paris-server
+cp "$CARGO_TARGET_DIR/debug/paris-server" "$OUT/candidate"
+cargo build -p osage-paris-server --example mirror_s5_readers
+cp "$CARGO_TARGET_DIR/debug/examples/mirror_s5_readers" "$OUT/readers"
+python3 worlds/ville-paris/check-mirror-rescue-s5.py --manifest "$MANIFEST" --out "$OUT" \
+  --baseline "$OUT/stock" --server "$OUT/candidate" --readers "$OUT/readers"
+python3 worlds/ville-paris/audit-mirror-rescue-s5.py --campaign "$OUT"
+```

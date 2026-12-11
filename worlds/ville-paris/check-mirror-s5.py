@@ -68,6 +68,11 @@ def main():
         parser.error("one isolated cell per namespace")
     name, transport, order = next(v for v in CELLS if v[0] == args.cell[0])
     directory = args.out / name
+    run_cell(args, directory, transport, order)
+    subprocess.run([sys.executable, HERE / "audit-mirror-s5.py", directory], check=True)
+
+
+def run_cell(args, directory, transport, order, reader_args=()):
     directory.mkdir()  # Keep every earlier pass or failure.
     os.environ.update(
         RUST_LOG="info,osage_mirror_queue=trace",
@@ -85,6 +90,7 @@ def main():
         readers=wire["digest"](args.readers),
         before=net["qdiscs"](),
         complete=False,
+        reader_args=reader_args,
     )
     write = wire["write"]
     write(directory / "cell.json", receipt)
@@ -103,7 +109,7 @@ def main():
             )
             with (directory / "sdk.log").open("w") as log:
                 subprocess.run(
-                    [args.readers, directory, transport, order],
+                    [args.readers, directory, transport, order, *reader_args],
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     check=True,
@@ -113,7 +119,6 @@ def main():
     finally:
         receipt["after"] = net["qdiscs"]()
         write(directory / "cell.json", receipt)
-    subprocess.run([sys.executable, HERE / "audit-mirror-s5.py", directory], check=True)
 
 
 if __name__ == "__main__":

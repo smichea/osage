@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Qualify the unmodified server first, then alternate WT rescue phases and admission order."""
+
+import argparse
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+runner = runpy.run_path(str(HERE / "check-mirror-s5.py"))
+audit = HERE / "audit-mirror-rescue-s5.py"
+CELLS = {
+    "control": ("ab", 0),
+    "even-ab": ("ab", 0),
+    "odd-ba": ("ba", 1),
+    "odd-ab": ("ab", 1),
+    "even-ba": ("ba", 0),
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for k in ("out", "manifest", "server", "baseline", "readers"):
+        parser.add_argument("--" + k, required=True, type=lambda s: Path(s).resolve())
+    parser.add_argument("--inside", choices=CELLS, help=argparse.SUPPRESS)
+    parser.add_argument("--control-only", action="store_true")
+    args = parser.parse_args()
+    if args.inside:
+        order, phase = CELLS[args.inside]
+        if args.inside == "control":
+            args.server = args.baseline
+        runner["run_cell"](args, args.out / args.inside, "webtransport", order, [str(phase)])
+        subprocess.run([sys.executable, audit, args.out / args.inside], check=True)
+        return
+    args.out.mkdir(exist_ok=True, parents=True)
+    if runner["wire"]["digest"](args.baseline) == runner["wire"]["digest"](args.server):
+        raise ValueError("experiment needs a distinct patched binary")
+    require_control = lambda: subprocess.run([sys.executable, audit, args.out / "control"], check=True)
+    for cell in CELLS:
+        if cell == "control" and (args.out / "control").exists():
+            require_control()
+            receipt = json.loads((args.out / "control/cell.json").read_bytes())
+            for key, path in [
+                ("server", args.baseline),
+                ("readers", args.readers),
+                ("manifest", args.manifest),
+            ]:
+                if receipt[key] != runner["wire"]["digest"](path):
+                    raise ValueError(f"wrong control {key}")
+            continue
+        if cell != "control" and args.control_only:
+            break
+        if cell != "control":
+            require_control()
+        subprocess.run(
+            [
+                "unshare",
+                "--user",
+                "--map-root-user",
+                sys.executable,
+                __file__,
+                "--out",
+                args.out,
+                "--server",
+                args.server,
+                "--baseline",
+                args.baseline,
+                "--manifest",
+                args.manifest,
+                "--readers",
+                args.readers,
+                "--inside",
+                cell,
+            ],
+            check=True,
+        )
+
+    if not args.control_only:
+        subprocess.run([sys.executable, audit, "--campaign", args.out], check=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -67,6 +67,7 @@ struct Reader {
     label: String,
     file: PathBuf,
     projected: bool,
+    rescue_trial: bool,
     player: bool,
 }
 
@@ -106,6 +107,10 @@ impl Reader {
                 {
                     let timed = proto::TagDisplay::decode(c.component.unwrap().value.as_slice())?;
                     let tick = timed.tick;
+                    if self.rescue_trial {
+                        row["sample"] =
+                            json!(timed.pose.as_ref().and_then(|p| p.translation.as_ref()).map(|p| [p.x, p.y, p.z]));
+                    }
                     row["kind"] = json!("display");
                     row["tick"] = json!(tick);
                     row["id"] = json!(c.entity);
@@ -178,11 +183,18 @@ impl Reader {
                     row["tick"] = json!(s.tick);
                     row["prepared_us"] = json!(s.server_time_us);
                     let mut transforms = Vec::new();
+                    let mut raw_transforms = Vec::new();
                     let mut acks = Vec::new();
                     for v in s.values {
                         let Some(c) = v.component else {
                             continue;
                         };
+                        if c.r#type == transform && self.rescue_trial {
+                            let p = components::Transform::decode(c.value.as_slice())?
+                                .translation
+                                .context("missing ordinary pose")?;
+                            raw_transforms.push((v.entity, [p.x, p.y, p.z]));
+                        }
                         if c.r#type==transform && applied.iter().any(|e|matches!(e,WorldEvent::Changed{entity,type_name} if *entity==v.entity && type_name==types::TRANSFORM)){
                             transforms.push((v.entity,xyz(&world,v.entity)));
                         }
@@ -193,6 +205,9 @@ impl Reader {
                                 ack = ack.max(p.applied);
                             }
                         }
+                    }
+                    if self.rescue_trial {
+                        row["raw_poses"] = json!(raw_transforms);
                     }
                     row["poses"] = json!(transforms);
                     row["acks"] = json!(acks);
@@ -229,7 +244,9 @@ impl Reader {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    ensure!(args.len() == 3, "expected OUTPUT websocket|webtransport ab|ba");
+    ensure!((3..=4).contains(&args.len()), "expected OUTPUT websocket|webtransport ab|ba [0|1]");
+    let phase = args.get(3);
+    ensure!(phase.is_none_or(|p| matches!(p.as_str(), "0" | "1") && args[1] == "webtransport"), "invalid rescue trial");
     let out = PathBuf::from(&args[0]);
     let rev = args[2] == "ba";
     let mut readers = Vec::new();
@@ -241,10 +258,14 @@ async fn main() -> Result<()> {
             (if rev { "old" } else { "new" }, false, !rev),
         ];
         for (suffix, player, projected) in specs {
-            let label = format!("{region}-{suffix}");
+            let rescue = phase.is_some() && suffix == "old";
+            let projected = projected || rescue;
+            let label = format!("{region}-{}", if rescue { "rescue" } else { suffix });
             let role = if player { Role::Player } else { Role::Observer };
             let cred = TestIssuer::insecure_dev().issue("osage-paris", &label, Level::A1, Duration::from_secs(180))?;
-            let mut request = with_identity(hello("mirror-s5", "1", role, Tier::T1Minimal), &cred);
+            let implementation =
+                phase.filter(|_| rescue).map_or_else(|| "mirror-s5".into(), |p| format!("mirror-s5-rescue/{p}"));
+            let mut request = with_identity(hello(&implementation, "1", role, Tier::T1Minimal), &cred);
             if projected {
                 request.capabilities.as_mut().unwrap().projected_transform_source = DISPLAY.into();
             }
@@ -255,7 +276,14 @@ async fn main() -> Result<()> {
                 }
                 _ => anyhow::bail!("unknown transport"),
             };
-            readers.push(Reader { session, file: out.join(format!("{label}.jsonl")), label, player, projected });
+            readers.push(Reader {
+                session,
+                file: out.join(format!("{label}.jsonl")),
+                label,
+                player,
+                projected,
+                rescue_trial: phase.is_some(),
+            });
         }
     }
     let first = fs::read_to_string(out.join("score.clock"))?.trim().parse::<u64>()? + 15;

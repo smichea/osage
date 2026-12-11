@@ -116,3 +116,5 @@ Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on
 Pass `--region-tick-file PATH` to each region, with the same `--tick HZ`. A separate `--region-only ADDR` region samples admission time after its gateway connects. Programmatic hosts set `Config::region_tick_file`. The clock accepts one to twenty ASCII decimal digits within the unsigned 64-bit range, optionally followed by LF or CRLF.
 
 [^q16]: [Q16 — Two regions with a single writer per object](https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md#q16--two-regions-with-a-single-writer-per-object)
+
+A WebTransport-only bench variant retains a generic mirror Transform on alternating ticks alongside ordinary projected readers. The four-cell S5 comparison records the continuous age of the latest actual SDK pose, increased bytes, skipped intermediate ticks and equal-tick duplicate callbacks. Both groups retain the complete reliable offer on every tick. [Live half-rate comparison and reproduction](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#half-rate-mirror-state-on-live-webtransport)
