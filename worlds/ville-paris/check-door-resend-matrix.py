@@ -119,12 +119,16 @@ def approach_evidence(output):
                 region_applied_distinct_walker_inputs=len(sequences), observed_walker_actors=sorted(actors))
 
 
-def visits(paced, default_paced=False, full_prefix=False):
+def visits(paced, default_paced=False, full_prefix=False, anchored=False):
     if full_prefix:
         arms = ("single", "paced-full-prefix")
-        for transport, order, pair in (("websocket", "ab", arms), ("webtransport", "ba", arms[::-1])):
-            for arm in pair:
-                yield f"worker-{transport}-{order}-{arm}", "worker", transport, None if arm == "single" else arm, order
+        pairs = [("worker", "websocket", "ab"), ("worker", "webtransport", "ba")]
+        if anchored:
+            pairs = [("worker", "websocket", "ba"), ("worker", "webtransport", "ab")]
+            pairs.extend(("page", transport, order) for transport in ("websocket", "webtransport") for order in ("ab", "ba"))
+        for mode, transport, order in pairs:
+            for arm in arms if order == "ab" else arms[::-1]:
+                yield f"{mode}-{transport}-{order}-{arm}", mode, transport, None if arm == "single" else arm, order
         return
     if not paced and not default_paced:
         for mode, transport, arms in ORDER:
@@ -141,6 +145,28 @@ def visits(paced, default_paced=False, full_prefix=False):
                     yield f"{mode}-{transport}-{order}-{arm}", mode, transport, sender, order
 
 
+def attach_anchor(report, source, output):
+    path = source / "paired-trials.json"
+    previous = json.loads(path.read_bytes())
+    if previous.get("comparison") != "full-prefix" or any(previous[k] != report[k] for k in
+            ("probe_files_sha256", "audit_files_sha256", "server_sha256", "manifest_sha256", "assets")):
+        raise ValueError("baseline application, server, manifest or observers differ")
+    expected = [name for name, *_ in visits(False, full_prefix=True)]
+    if [t["name"] for t in previous["trials"]] != expected or not all(t["complete"] for t in previous["trials"]):
+        raise ValueError("incomplete initial worker pairs")
+    for t in previous["trials"]:
+        root = source / t["name"]
+        if (t["approach_guard_ms"] != APPROACH_MS or t["trace_sha256"] != digest(root / "network-trace.json")
+                or t["network_sha256"] != digest(root / "network.json")):
+            raise ValueError("changed baseline guard or raw receipt")
+    report["anchor"] = os.path.relpath(path, output)
+    report["anchor_sha256"] = digest(path)
+    report["trials"].extend(previous["trials"])
+    report["attempts"] = list(previous["attempts"])
+    for directory in {a["directory"] for a in previous["attempts"]}:
+        (output / directory).symlink_to(os.path.relpath(source / directory, output), target_is_directory=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("built_root", "server", "manifest", "output"):
@@ -150,7 +176,10 @@ def main():
     comparison.add_argument("--paced-suffix", action="store_true", help="run two-packets and paced-suffix in AB then BA order on each WebTransport predictor")
     comparison.add_argument("--full-prefix", action="store_true", help="compare default and paced-full-prefix in opposite orders in worker WS and WT")
     parser.add_argument("--worker-bundles", type=lambda p: Path(p).resolve(), help="directory containing the two compiled visit worker bundles to stage")
+    parser.add_argument("--full-prefix-anchor", type=lambda p: Path(p).resolve(), help="verify and reuse the original four worker cells, then complete the missing orders and page pairs")
     args = parser.parse_args()
+    if args.full_prefix_anchor and not args.full_prefix:
+        parser.error("--full-prefix-anchor requires --full-prefix")
     paced = args.paced_suffix or args.default_paced or args.full_prefix
     args.output.mkdir(exist_ok=True, parents=True)
     report_file = args.output / "paired-trials.json"
@@ -170,8 +199,11 @@ def main():
             report["comparison"] = "default-paced"
         if args.full_prefix:
             report["comparison"] = "full-prefix"
+        if args.full_prefix_anchor:
+            attach_anchor(report, args.full_prefix_anchor, args.output)
+            report["comparison"] = "full-prefix-balanced"
         write(report_file, report)
-        for name, mode, transport, sender, order in visits(args.paced_suffix, args.default_paced, args.full_prefix):
+        for name, mode, transport, sender, order in visits(args.paced_suffix, args.default_paced, args.full_prefix, bool(args.full_prefix_anchor)):
             output = args.output / name
             row = dict(name=name, mode=mode, transport=transport, sender=sender, order=order,
                        complete=False, approach_guard_ms=APPROACH_MS)

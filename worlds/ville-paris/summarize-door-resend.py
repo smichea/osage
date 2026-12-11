@@ -124,7 +124,12 @@ def summarize(folder):
     default_paced = matrix.get("comparison") == "default-paced"
     paced = paced or default_paced
     arms = ("single" if default_paced else "two-packets", "paced-suffix") if paced else ("single", "double")
-    full_prefix = matrix.get("comparison") == "full-prefix"
+    balanced_prefix = matrix.get("comparison") == "full-prefix-balanced"
+    full_prefix = balanced_prefix or matrix.get("comparison") == "full-prefix"
+    if balanced_prefix:
+        anchor = folder / matrix["anchor"]
+        require(digest(anchor) == matrix["anchor_sha256"] and read(anchor)["trials"] == matrix["trials"][:4],
+                "original worker evidence changed")
     if full_prefix:
         arms = ("single", "paced-full-prefix")
     pairs = {}
@@ -133,6 +138,11 @@ def summarize(folder):
     if full_prefix:
         for transport, order, pair in (("websocket","ab",arms),("webtransport","ba",arms[::-1])):
             expected_names.extend(f"worker-{transport}-{order}-{arm}" for arm in pair)
+        if balanced_prefix:
+            schedules = [("worker","websocket","ba"), ("worker","webtransport","ab")]
+            schedules.extend(("page", t, o) for t in ("websocket","webtransport") for o in ("ab","ba"))
+            for mode, transport, order in schedules:
+                expected_names.extend(f"{mode}-{transport}-{order}-{arm}" for arm in (arms if order == "ab" else arms[::-1]))
     elif paced:
         for mode in ("page", "worker"):
             for transport in (("websocket", "webtransport") if default_paced else ("webtransport",)):
@@ -224,7 +234,7 @@ def summarize(folder):
             result["evidence"].update({file: digest(folder / name / file)
                                        for file in ("reconciliation.json", "suffix-admission.json")})
     require(
-        len(pairs) == (2 if full_prefix else 8 if default_paced else 4) and all(set(pair) == set(arms) for pair in pairs.values()),
+        len(pairs) == (8 if balanced_prefix or default_paced else 2 if full_prefix else 4) and all(set(pair) == set(arms) for pair in pairs.values()),
         "incomplete counterbalanced visits",
     )
     for pair in pairs.values():
@@ -241,6 +251,12 @@ def summarize(folder):
         "network_counts": "Loopback IP counters for the gateway protocol and port from before probe to process exit",
         "walk_api_bytes": "Serialized movement buffers offered to the browser API, including stream framing when present",
         "pairs": pairs,
+        **({"anchor_sha256": matrix["anchor_sha256"], "candidate_minus_default": {
+            name: {metric: pair["paced-full-prefix"][metric] - pair["single"][metric]
+                   for metric in ("cut_first_2s_walk_api_bytes", "walk_api_bytes", "gateway_probe_ms",
+                                  "until_authoritative_crossing_ms", "settled_ms")}
+            for name, pair in pairs.items()
+        }} if balanced_prefix else {}),
     }
 
 
