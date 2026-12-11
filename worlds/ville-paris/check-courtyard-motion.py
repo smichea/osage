@@ -22,6 +22,7 @@ def main():
         parser.add_argument(name, type=lambda s: Path(s).resolve())
     parser.add_argument("--views", action="store_true", help="Also capture the loaded visit at four fixed viewpoints")
     parser.add_argument("--conditions", action="store_true", help="Compare visual conditions on the ordinary page")
+    parser.add_argument("--audio-retry", action="store_true", help="Fail the audio fetch, walk and retry on the same page")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -50,7 +51,8 @@ def main():
         )
         site = TOOLS["SITE"]
         TOOLS["wait_http"](site + "/route.html", proc)
-        chrome = TOOLS["start_browser"](stack, args, tmp, "courtyard")
+        audio_flags = ("--alsa-output-device=null", "--mute-audio") if args.audio_retry else ()
+        chrome = TOOLS["start_browser"](stack, args, tmp, "courtyard", audio_flags)
         subprocess.run(
             [
                 "node",
@@ -74,6 +76,12 @@ def main():
                 ["node", HERE / "visit/route/check-conditions.mjs", TOOLS["DEBUGGER"], site,
                  args.manifest.stem, args.output],
                 check=True, timeout=120,
+            )
+        if args.audio_retry:
+            subprocess.run(
+                ["node", HERE / "visit/route/check-footstep-retry.mjs", TOOLS["DEBUGGER"], site,
+                 args.manifest.stem, args.output / "audio-retry.json"],
+                check=True, timeout=90,
             )
         TOOLS["stop_browser"](chrome)
 
