@@ -76,6 +76,8 @@ message Capabilities {
   uint32 max_datagram_size = 2;
   // Content kinds the client can load, e.g. "gltf", "3dtiles", "splat".
   repeated string content_kinds = 3;
+  // The client applies the optional inclusive floor on reliable EntityEnter snapshots.
+  bool snapshot_tick_floor = 4;
 }
 
 message Anonymous {}
@@ -191,6 +193,9 @@ message Component {
 message EntityEnter {
   uint64 entity = 1;
   repeated Component components = 2;
+  // Complete state through this server tick (including absent components).
+  // Present for clients offering snapshot_tick_floor when supported by the region.
+  optional uint64 snapshot_tick = 3;
 }
 
 enum LeaveReason {

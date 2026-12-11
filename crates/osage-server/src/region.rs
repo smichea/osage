@@ -206,7 +206,8 @@ fn receive(
                 sessions.join(session, member);
                 for (entity, id, transform, discrete, volatile) in &entities {
                     if index.ids.contains_key(&entity) {
-                        sessions.send(session, enter(id.0, transform, discrete, volatile));
+                        // The world has yet to step this tick: these values include the preceding tick.
+                        sessions.send(session, enter(id.0, transform, discrete, volatile, tick.0 - 1));
                     }
                 }
             }
@@ -290,12 +291,13 @@ fn despawn_orphans(mut commands: Commands, sessions: Res<Sessions>, owned: Query
 /// Tells every session about the entities that appeared this tick.
 fn announce(
     mut commands: Commands,
+    tick: Res<Tick>,
     sessions: Res<Sessions>,
     mut index: ResMut<Index>,
     added: Query<Snapshot, Added<Replicated>>,
 ) {
     for (entity, id, transform, discrete, volatile) in &added {
-        sessions.broadcast(enter(id.0, transform, discrete, volatile));
+        sessions.broadcast(enter(id.0, transform, discrete, volatile, tick.0));
         index.ids.insert(entity, id.0);
         index.entities.insert(id.0, entity);
         commands.entity(entity).insert(DiscreteSent(discrete.map(|d| d.0.clone()).unwrap_or_default()));
@@ -507,12 +509,24 @@ fn broadcast_state(tick: Res<Tick>, keyframe: Res<Keyframe>, sessions: Res<Sessi
     });
 }
 
-fn enter(id: u64, transform: &Transform, discrete: Option<&Discrete>, volatile: Option<&Volatile>) -> ServerMessage {
+fn enter(
+    id: u64,
+    transform: &Transform,
+    discrete: Option<&Discrete>,
+    volatile: Option<&Volatile>,
+    snapshot_tick: u64,
+) -> ServerMessage {
     let mut components = vec![wire(schema::TRANSFORM, transform_to_proto(transform).encode_to_vec())];
     for values in [discrete.map(|d| &d.0), volatile.map(|v| &v.0)].into_iter().flatten() {
         components.extend(values.iter().map(|(type_id, value)| wire(*type_id, value.clone())));
     }
-    ServerMessage { message: Some(server_message::Message::EntityEnter(EntityEnter { entity: id, components })) }
+    ServerMessage {
+        message: Some(server_message::Message::EntityEnter(EntityEnter {
+            entity: id,
+            components,
+            snapshot_tick: Some(snapshot_tick),
+        })),
+    }
 }
 
 fn component_changed(id: u64, type_id: u32, value: Vec<u8>, removed: bool) -> ServerMessage {

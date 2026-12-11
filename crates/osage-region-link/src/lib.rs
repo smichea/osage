@@ -110,13 +110,30 @@ pub struct Router {
 struct Route {
     out: UnboundedSender<ServerMessage>,
     joined: bool,
+    snapshot_tick_floor: bool,
+}
+
+impl Route {
+    fn send(&self, mut message: ServerMessage) {
+        if !self.snapshot_tick_floor
+            && let Some(osage_proto::v0::server_message::Message::EntityEnter(enter)) = &mut message.message
+        {
+            enter.snapshot_tick = None;
+        }
+        let _ = self.out.send(message);
+    }
 }
 
 impl Router {
     /// Where the session's messages go. The route closes when the region
     /// lets the session go, dropping its sender.
     pub fn open(&mut self, session: u64, out: UnboundedSender<ServerMessage>) {
-        self.routes.insert(session, Route { out, joined: false });
+        self.open_with_snapshot_tick_floor(session, out, false);
+    }
+
+    /// Open a route with the snapshot capability offered by this session's Hello.
+    pub fn open_with_snapshot_tick_floor(&mut self, session: u64, out: UnboundedSender<ServerMessage>, enabled: bool) {
+        self.routes.insert(session, Route { out, joined: false, snapshot_tick_floor: enabled });
     }
 
     /// Carries one message from the region. `Ready` is not for sessions and
@@ -134,12 +151,12 @@ impl Router {
             }
             ToGateway::Send { session, message } => {
                 if let Some(route) = self.routes.get(&session) {
-                    let _ = route.out.send(message);
+                    route.send(message);
                 }
             }
             ToGateway::Broadcast { message } => {
                 for route in self.routes.values().filter(|r| r.joined) {
-                    let _ = route.out.send(message.clone());
+                    route.send(message.clone());
                 }
             }
         }
