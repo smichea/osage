@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 import {openTab} from './browser-tab.mjs';
+import {walkToWaypoint} from './tag-wire-walk.mjs';
 
 const [debug, site, gateway, transport, routeFile, journalFile] = process.argv.slice(2);
 const route = JSON.parse(await readFile(routeFile, 'utf8'));
@@ -43,7 +44,7 @@ function socketWindow(actorPort, wsPort) {
 }
 
 // These are ordinary sessions of the production TS SDK. The probe owns no renderer.
-async function openClients(gateway, transport, credentials, playground) {
+async function openClients(gateway, transport, credentials, playground, peerGateway, walkToWaypoint) {
   const {components, connect, frame, hello, types, v0, withIdentity, World} = await import('@osage/sdk');
   const {create, createFileRegistry, fromBinary, toBinary} = await import('@bufbuild/protobuf');
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -67,7 +68,7 @@ async function openClients(gateway, transport, credentials, playground) {
   const open = async (name, credential, role) => {
     let greeting = hello('paris-tag-wire', '0.1', role, v0.Tier.T1_MINIMAL);
     if (credential) greeting = withIdentity(greeting, credential);
-    const session = await connect(gateway, greeting, {transport});
+    const session = await connect(name === 'a' ? gateway : (peerGateway ?? gateway), greeting, {transport});
     if (session.transport !== transport) throw Error('Unexpected negotiated transport');
     const world = new World(session.welcome), desc = session.welcome.schemas.descriptors;
     const registry =
@@ -75,6 +76,11 @@ async function openClients(gateway, transport, credentials, playground) {
     const schemas =
         Object.fromEntries(Object.entries(schemaName).map(([k, n]) => [k, registry.getMessage('paris.v1.' + n)]));
     if (Object.values(schemas).some(v => !v)) throw Error('Sporting descriptor missing');
+    if (peerGateway) {
+      schemas.display = registry.getMessage('paris.v1.TagDisplay');
+      schemas.world = registry.getMessage('paris.v1.World');
+      if (!schemas.display || !world.typeId('paris.tag_display/1')) throw Error('Regional sporting display absent');
+    }
     const peer = {
       session,
       world,
@@ -85,12 +91,36 @@ async function openClients(gateway, transport, credentials, playground) {
       mismatchedReplies: new Set(),
       pings: new Map(),
       samples: new Map(),
-      poses: new Map()
+      poses: new Map(),
+      scoreArrivals: new Map()
     };
     peers[name] = peer;
     const position = e => xyz(world.get(e, types.transform, components.TransformSchema)?.translation);
     peer.position = position;
     peer.player = id => world.get(id, 'paris.tag_player/1', schemas.player);
+    const save = sample => {
+      peer.samples.set(sample.tick, sample);
+      if (!peer.latest || peer.latest.tick < sample.tick) peer.latest = sample;
+      if (peer.samples.size > 500) peer.samples.delete(peer.samples.keys().next().value);
+    };
+    // Take one complete public view from this socket. Each object's component authenticates its own tick.
+    function regionalView(at) {
+      const ids = Array.from(world.entities());
+      const playerIds = ids.filter(id => peer.player(id));
+      const target = name === 'a' ? playerIds.find(id => id !== peer.mine) : world.controlledBy(peers.b?.id);
+      const actor = name === 'a' ? peer.mine : playerIds.find(id => id !== target);
+      const gate = ids.find(id => world.get(id, 'paris.tag_gate/1', schemas.gate));
+      const region = ids.find(id => world.get(id, 'paris.world/1', schemas.world));
+      if (!actor || !target || !gate || !region || playerIds.length !== 2) return;
+      const display = id => world.get(id, 'paris.tag_display/1', schemas.display);
+      const marker = display(region);
+      if (!marker?.complete || peer.samples.has(Number(marker.tick))) return;
+      const subjects = [actor,target,gate].map(display);
+      if (subjects.some(d => !d?.complete || !d.pose?.translation || d.tick !== marker.tick)) return;
+      const [a,b,g] = subjects.map(d => xyz(d.pose.translation));
+      const half = xyz(world.get(gate, 'paris.tag_gate/1', schemas.gate).halfExtents);
+      save({tick:Number(marker.tick),arrival:at,a,b,g,half,actor:String(actor),target:String(target),gate:String(gate)});
+    }
     session.onMessage(msg => {
       const m = msg.message, at = performance.now();
       if (m.case === 'timeSync') peer.pings.set(m.value.clientTimeUs, at);
@@ -114,6 +144,19 @@ async function openClients(gateway, transport, credentials, playground) {
       }
       const events = world.apply(msg);
       peer.mine = peer.id && world.controlledBy(peer.id);
+      if (peerGateway) {
+        for (const event of events) {
+          if (event.kind !== 'entered' && !(event.kind === 'changed' && event.typeName === 'paris.tag_player/1')) continue;
+          const score = peer.player(event.entity);
+          if (!score) continue;
+          for (const [key,value] of [['action',score.lastActionRevision],['target',score.lastTagRevision]]) {
+            const receipt = [event.entity,key,value].join('/');
+            if (!peer.scoreArrivals.has(receipt)) peer.scoreArrivals.set(receipt, performance.timeOrigin + at);
+          }
+        }
+        if (events.length) regionalView(at);
+        return;
+      }
       if (m.case !== 'state' || !peers.b?.id) return;
       const target = world.controlledBy(peers.b.id);
       if (!target) return;
@@ -128,9 +171,7 @@ async function openClients(gateway, transport, credentials, playground) {
       const half = xyz(world.get(gate, 'paris.tag_gate/1', schemas.gate).halfExtents);
       if (!a || !b || !g || !half) return;
       const sample = {tick: Number(m.value.tick), arrival: at, a, b, g, half, target: String(target)};
-      peer.samples.set(sample.tick, sample);
-      if (!peer.latest || peer.latest.tick < sample.tick) peer.latest = sample;
-      if (peer.samples.size > 300) peer.samples.delete(peer.samples.keys().next().value);
+      save(sample);
     });
     return peer;
   };
@@ -148,30 +189,8 @@ async function openClients(gateway, transport, credentials, playground) {
     b.session.sendIntent(++movement, b.mine, b.world.typeId('paris.stroll/1'),
                          toBinary(b.schemas.stroll, create(b.schemas.stroll, {forward, heading, run: true})));
   };
-  async function walkTo(goal, relativeOffset) {
-    const b = peers.b, initial = b.position(b.mine);
-    if (relativeOffset) {
-      const a = peers.a.position(peers.a.mine);
-      goal = [a[0] + relativeOffset[0], a[2] + relativeOffset[1]];
-    }
-    const deadline = performance.now() + (relativeOffset ? 80000 : 22000);
-    for (;;) {
-      const [x, , z] = b.position(b.mine);
-      const dx = goal[0] - x, dz = goal[1] - z;
-      const gap = Math.hypot(dx,dz);
-      if (gap < (relativeOffset ? .035 : .55)) break;
-      if (performance.now() > deadline)
-        throw Error('Target did not reach mapped waypoint: ' + JSON.stringify({initial, x, z, goal}));
-      sendStroll(relativeOffset ? Math.min(1,gap/2) : 1, Math.atan2(-dx, -dz));
-      await wait(60);
-    }
-    for (let i = 0; i < 8; i++) {
-      sendStroll(0, 0);
-      await wait(60);
-    }
-    const feet = b.position(b.mine);
-    return {initial, goal, feet, movedM: norm(sub(feet, initial))};
-  }
+  const walkTo = (goal, offset) => walkToWaypoint(goal, offset, () => peers.a.position(peers.a.mine),
+      () => peers.b.position(peers.b.mine), sendStroll);
   let timer, sent = 0, turns = 0;
   function beginMotion() {
     const b = peers.b, centre = b.position(b.mine)[0];
@@ -235,7 +254,7 @@ async function openClients(gateway, transport, credentials, playground) {
       if (crossing) {
         const prior = a.samples.get(v.tick - 1);
         if (!prior) return false;
-        const next = v.g.map((position, k) => position + 3 * (position - prior.g[k]));
+        const next = v.g.map((position, k) => position + crossing * (position - prior.g[k]));
         if (aim({...v, g: next}, mode).expected === desired) return false;
       }
       return v;
@@ -299,6 +318,7 @@ async function openClients(gateway, transport, credentials, playground) {
     const rttMs = await ping(), op = await prepare(mode, desired, crossing), submitted = issue(op);
     if (duplicate) issue(op, submitted.id);
     const copy = duplicate ? issue(op) : null;
+    const pending = !peers.a.results.has(submitted.id);
     const first = await answer(op, submitted);
     if (copy) {
       await timeout(() => peers.a.replyCounts.get(submitted.id) === 2, 'two replies for the identical envelope');
@@ -309,26 +329,29 @@ async function openClients(gateway, transport, credentials, playground) {
     return {
       ...first,
       rttMs,
+      pending,
       duplicate,
-      crossing,
+      crossing:Boolean(crossing),
       expectedAtCommit: playground !== 'moving' && first.gateAtCommit ? aim({...op.sample, g: first.gateAtCommit}, mode).expected : undefined
     };
   }
-  const scores = async revision => {
+  const scores = async (revision, tags, targetRevision) => {
     const target = peers.b.mine, a = peers.a;
     await timeout(
         () => [a, peers.b, peers.o].every(
-            p => Number(p.player(p.world.controlledBy(a.id))?.lastActionRevision) === revision),
+            p => Number(p.player(a.mine)?.lastActionRevision) === revision &&
+                 (tags === undefined || Number(p.player(target)?.timesTagged) === tags) &&
+                 (targetRevision === undefined || Number(p.player(target)?.lastTagRevision) === targetRevision)),
         'last action on all replicas');
     return Object.fromEntries(Object.entries(peers).map(([k, p]) => {
       const s = p.player(target);
       return [
         k, {
-          actorId: String(p.world.controlledBy(a.id)),
+          actorId: String(a.mine),
           targetId: String(target),
           timesTagged: Number(s.timesTagged),
           targetRevision: Number(s.lastTagRevision),
-          actorRevision: Number(p.player(p.world.controlledBy(a.id)).lastActionRevision)
+          actorRevision: Number(p.player(a.mine).lastActionRevision)
         }
       ];
     }));
@@ -339,6 +362,26 @@ async function openClients(gateway, transport, credentials, playground) {
     beginMotion,
     endMotion,
     observedPose,
+    scoreTimes: async (revision, tags, targetRevision) => {
+      await scores(revision,tags,targetRevision);
+      const ts = p => ({
+        action:p.scoreArrivals.get([peers.a.mine,'action',revision].join('/')),
+        target:p.scoreArrivals.get([peers.b.mine,'target',targetRevision].join('/'))
+      });
+      return Object.fromEntries(Object.entries(peers).map(([key,p]) => [key,ts(p)]));
+    },
+    displays: tick => Object.fromEntries(Object.entries(peers).map(([name,p]) => {
+      const s = p.samples.get(tick);
+      return [name,s && {a:s.a,b:s.b,g:s.g,actor:s.actor,target:s.target,gate:s.gate}];
+    })),
+    duringCut: async (revision,tags) => {
+      await timeout(() => [peers.b,peers.o].every(p => {
+        const s = p.player(peers.b.mine);
+        return Number(s?.timesTagged) === tags && Number(s?.lastTagRevision) === revision;
+      }), 'B target and observer see score while A remains disconnected');
+      old.session.send({case:'timeSync',value:{clientTimeUs:42n}});
+      return {pending:!old.results.has(lost.submitted.id),score:tags,revision};
+    },
     play,
     scores,
     ids: () => Object.fromEntries(Object.entries(peers).map(([k, p]) => [k, p.mine ? String(p.mine) : null])),
@@ -357,10 +400,23 @@ async function openClients(gateway, transport, credentials, playground) {
     },
     restore: async () => {
       await old.session.closed();
-      const a = await open('a', credentials[0], v0.Role.PLAYER);
+      const start = performance.now();
+      let a, duplicateSessionRefusals = 0;
+      for (;;) {
+        try {
+          a = await open('a', credentials[0], v0.Role.PLAYER);
+          break;
+        } catch (e) {
+          // A transport close lost in the outage can leave the previous gateway session alive to its idle timeout.
+          if (!peerGateway || e.reason !== v0.GoodbyeReason.DUPLICATE_SESSION || performance.now() - start > 15000) throw e;
+          duplicateSessionRefusals++;
+          await wait(350);
+        }
+      }
       await timeout(() => a.mine && a.player(a.mine), 'rejoined');
       if (a.mine === lost.actor) throw Error('Rejoin reused old entity');
-      return {newActor: String(a.mine), priorActor: String(lost.actor), answer: await answer(lost, issue(lost))};
+      return {newActor: String(a.mine), priorActor: String(lost.actor), duplicateSessionRefusals,
+        admissionWaitMs:performance.now()-start, answer: await answer(lost, issue(lost))};
     },
     stop: () => Object.values(peers).forEach(p => p.session.close())
   };
@@ -373,7 +429,7 @@ try {
   await tab.waitFor('Boolean(document.querySelector(\'script[type=importmap]\'))');
   const joining = tab.evaluate(
       '(async()=>{window.tag = await (' + openClients.toString() + ')(' +
-      [gateway, transport, credentials, route.playground ?? null].map(x => JSON.stringify(x)).join(',') + '); return true;})()');
+      [gateway, transport, credentials, route.playground ?? null, route.peerGateway ?? null].map(x => JSON.stringify(x)).join(',') + ',' + walkToWaypoint.toString() + '); return true;})()');
   await tab.waitFor('window.tagFirstConnected');
   const wsPort = new URL(gateway).port;
   let actorPort;
@@ -388,8 +444,10 @@ try {
   await joining;
   const subjects = await tab.evaluate('tag.ids()');
   assert.ok(subjects.a && subjects.b && subjects.a !== subjects.b && subjects.o === null);
+  if (route.peerGateway) console.log(JSON.stringify({stage:'joined',transport,subjects}));
   const walk = await tab.evaluate(
       'tag.walkTo(' + [route.goal, route.relativeOffset ?? route.bridgeOffset ?? null].map(v => JSON.stringify(v)).join(',') + ')');
+  if (route.peerGateway) console.log(JSON.stringify({stage:'positioned',walk}));
   const moving = route.playground === 'moving';
   if (moving) await tab.evaluate('tag.beginMotion()');
   const rounds = [], expiredDuringPlay = [];
@@ -398,13 +456,13 @@ try {
     const mode = i % 6 === 5 ? 'miss' : 'aim', desired = mode === 'miss' ? 0 : i % 2 === 0 ? 1 : 2;
     const before = actorPort && await tcpRetransmits();
     const round = await tab.evaluate('tag.play(' + [
-      JSON.stringify(mode), desired, i === 0, i === 2 || i === 3 || i === 8 || i === 9
+      JSON.stringify(mode), desired, i === 0, [2,3,8,9].includes(i) ? (route.loopback ? 1 : 3) : 0
     ].join(',') + ')');
     if (actorPort) {
       round.namespaceTcpRetransmits = await tcpRetransmits() - before;
       round.socketSrttMs = socketInfo(actorPort, wsPort).srttMs;
     }
-    if ((tracingQuic || route.playground) && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < 4) {
+    if ((tracingQuic || route.playground || route.peerGateway) && round.status === 2 && /expired/.test(round.reason) && expiredDuringPlay.length < 4) {
       expiredDuringPlay.push(round);
       i--;
       await sleep(125);
@@ -412,9 +470,29 @@ try {
     }
     if (round.status !== 1) throw Error('Unexpected refusal ' + JSON.stringify(round));
     assert.equal(round.decision, round.expected);
+    assert.equal(round.pending, true);
+    if (route.peerGateway) {
+      const images = await tab.evaluate('tag.displays(' + round.viewTick + ')');
+      assert.equal(images.a.actor, subjects.a);
+      assert.equal(images.a.target, subjects.b);
+      for (const image of [images.b, images.o].filter(Boolean)) assert.deepEqual(image, images.a);
+      round.displayReplicas = Object.keys(images).filter(p => images[p]);
+      const hits = [...rounds,round].filter(r => r.decision === 1);
+      const stamps = await tab.evaluate('tag.scoreTimes(' + [round.revision,hits.length,hits.at(-1).revision] + ')');
+      round.scoreConvergenceMs = Math.max(...Object.values(stamps).map(p => p.action)) - round.startUnixMs;
+      if (round.decision === 1) {
+        round.targetConvergenceMs = Math.max(...Object.values(stamps).map(p => p.target)) - round.startUnixMs;
+        assert.ok(round.targetConvergenceMs >= 0);
+      }
+      assert.ok(round.scoreConvergenceMs >= 0);
+      round.viewToCommitTicks = round.commitTick - round.viewTick;
+      assert.ok(round.viewToCommitTicks >= 0);
+    }
     if (round.decision === 1) assert.equal(round.target, subjects.b);
     if (i) assert.equal(round.revision, rounds.at(-1).revision + 1);
     rounds.push(round);
+    if (route.peerGateway) console.log(JSON.stringify({stage:'resolved',sequence:round.sequence,viewTick:round.viewTick,
+      decision:round.decision,revision:round.revision,commitTick:round.commitTick,replicas:round.displayReplicas}));
     await sleep(125);
   }
   const windowEnd = actorPort && socketWindow(actorPort, wsPort);
@@ -441,7 +519,10 @@ try {
   const stale = await tab.evaluate('tag.play(\'expired\',0)');
   assert.notEqual(stale.status, 1);
   assert.match(stale.reason, /expired/);
-  const last = rounds.at(-1).revision, before = await tab.evaluate('tag.scores(' + last + ')');
+  const last = rounds.at(-1).revision, hits = rounds.filter(r => r.decision === 1);
+  const before = await tab.evaluate('tag.scores(' + [last,hits.length,hits.at(-1).revision].join(',') + ')');
+  if (route.peerGateway) assert.ok(rounds.filter(r => r.displayReplicas.length === 3).length >= 8,
+      'at least eight exact selection views independently received on all three regional sockets');
   await sleep(140);
   await tab.evaluate('tag.prepareCut()');
   const serverPort = new URL(gateway).port, proto = transport === 'websocket' ? 'tcp' : 'udp';
@@ -450,12 +531,13 @@ try {
     input: `table inet tag_cut {\nchain incoming {\ntype filter hook input priority 0; policy accept;\n${
         proto} sport ${cutPort} counter drop\n}\n}\n`
   });
-  let drops, oldActor, committed;
+  let drops, oldActor, committed, heldMs, pendingAtB, upstreamDrops;
   try {
     const seq = await tab.evaluate('tag.sendCut()');
     const deadline = Date.now() + 3000;
     do {
-      const j = JSON.parse(await readFile(journalFile, 'utf8'));
+      const durable = JSON.parse(await readFile(journalFile, 'utf8'));
+      const j = route.peerGateway ? durable.score : durable;
       if (j.revision === last + 1) {
         const o = Object.values(j.players).flatMap(p => p.outcomes).find(o => o.sequence === seq);
         if (o) {
@@ -467,6 +549,28 @@ try {
     } while (Date.now() < deadline);
     assert.ok(committed?.length, 'The disconnected request must first commit');
     if (tracingQuic) await sleep(550);  // Give QUIC recovery a positive control while every server reply is dropped.
+    if (route.peerGateway) {
+      execFileSync('nft',['-f','-'],{input:`table inet tag_uplink {
+chain incoming {
+type filter hook input priority 1; policy accept;
+${proto} dport ${cutPort} counter drop
+}
+}
+`});
+      try {
+        const outage = performance.now();
+        pendingAtB = await tab.evaluate('tag.duringCut(' + [last+1,hits.length+1].join(',') + ')');
+        assert.equal(pendingAtB.pending, true);
+        while (performance.now() - outage < 2000) await sleep(Math.ceil(2000 - (performance.now() - outage)));
+        heldMs = performance.now()-outage;
+        upstreamDrops = JSON.parse(nft('-j','list','table','inet','tag_uplink')).nftables
+          .flatMap(entry => entry.rule?.expr ?? []).reduce((n,e) => n+(e.counter?.packets ?? 0),0);
+        assert.ok(upstreamDrops > 0, 'uplink actually dropped a packet');
+      } finally {
+        nft('delete','table','inet','tag_uplink');
+      }
+
+    }
     oldActor = await tab.evaluate('tag.closeCut()');
     await sleep(150);
     drops = JSON.parse(nft('-j', 'list', 'table', 'inet', 'tag_cut'))
@@ -480,7 +584,7 @@ try {
   assert.deepEqual(retry.answer.bytes, committed);
   assert.equal(retry.answer.revision, last + 1);
   assert.equal(retry.answer.decision, 1);
-  const final = await tab.evaluate('tag.scores(' + retry.answer.revision + ')');
+  const final = await tab.evaluate('tag.scores(' + [retry.answer.revision,hits.length+1,last+1].join(',') + ')');
   for (const p of Object.keys(final)) {
     assert.equal(final[p].timesTagged, before[p].timesTagged + 1);
     assert.equal(final[p].targetRevision, last + 1);
@@ -490,7 +594,8 @@ try {
       rounds.some(r => r.expectedAtCommit !== undefined && r.expected !== r.expectedAtCommit),
       'At least one real result must distinguish historic and commit-time visibility');
   if (route.bridgeOffset) assert.ok(rounds.every(r => Math.abs(r.rangeM-100)<.12), 'both assigned players must finish 100 m apart');
-  const journal = JSON.parse(await readFile(journalFile, 'utf8'));
+  const durable = JSON.parse(await readFile(journalFile, 'utf8'));
+  const journal = route.peerGateway ? durable.score : durable;
   assert.equal(journal.revision, last + 1);
   console.log(JSON.stringify({
     transport,
@@ -502,7 +607,7 @@ try {
     expiredDuringPlay,
     stale,
     before,
-    cut: {oldActor, drops, committed, replySeenBeforeDisconnect: false},
+    cut: {oldActor, drops, upstreamDrops, committed, heldMs, pendingAtB, replySeenBeforeDisconnect: false},
     retry,
     final,
     journalRevision: journal.revision

@@ -32,11 +32,11 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
 
 
-def netem():
+def netem(services=SERVICES):
     run("ip", "link", "set", "lo", "up")
     run("tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio",
         "bands", "4", "priomap", *(["0"] * 16))
-    for protocol, ports, band in SERVICES:
+    for protocol, ports, band in services:
         settings = []
         if WEB in ports:
             settings = ["rate", "20mbit"]

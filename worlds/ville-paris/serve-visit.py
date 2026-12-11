@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 
 
 WORLD = Path(__file__).resolve().parent
-THREE = WORLD.parents[1] / "node_modules" / "three"
+BUILT = Path(os.environ.get("OSAGE_VISIT_BUILT_ROOT", WORLD.parents[1]))
+THREE = BUILT / "node_modules" / "three"
 FILES = {
     "/": WORLD / "visit/index.html",
     "/assets/bir-hakeim.glb": WORLD / "fixtures/bir-hakeim.glb",
@@ -39,17 +40,17 @@ FILES["/route/descent-pages.js"] = ROUTE / "descent-pages.js"
 FILES["/route/visual-pages.js"] = ROUTE / "visual-pages.js"
 FILES["/route/descent.js"] = ROUTE / "descent.js"
 FILES["/route/descent-physics.js"] = ROUTE / "descent-physics.js"
-FILES["/route/descent.wasm"] = WORLD.parents[1] / "target/wasm32-unknown-unknown/release/osage_grenelle_descent.wasm"
+FILES["/route/descent.wasm"] = BUILT / "target/wasm32-unknown-unknown/release/osage_grenelle_descent.wasm"
 FILES["/rapier/rapier.es.js"] = THREE.parent / "@dimforge/rapier3d-compat/rapier.es.js"
 # Serve the same compiled SDK as the other browser clients on the shared route.
-for prefix, directory in (("/osage-sdk/", WORLD.parents[1] / "packages/sdk-ts/dist"),
+for prefix, directory in (("/osage-sdk/", BUILT / "packages/sdk-ts/dist"),
                           ("/protobuf/", THREE.parent / "@bufbuild/protobuf/dist/esm")):
     for module in directory.rglob("*.js"):
         FILES[prefix + module.relative_to(directory).as_posix()] = module
 for name in ("walker.js", "client.js", "shared.js", "content.js", "prediction.js", "tag.js", "tag-view.js", "walk-thread.js"):
     FILES["/route/" + name] = ROUTE / name
-FILES["/route/walk-worker.bundle.js"] = WORLD.parents[1] / "bench/out/walk-worker/walk-worker.bundle.js"
-FILES["/route/check-worker.bundle.js"] = WORLD.parents[1] / "bench/out/walk-worker/check-worker.bundle.js"
+FILES["/route/walk-worker.bundle.js"] = BUILT / "bench/out/walk-worker/walk-worker.bundle.js"
+FILES["/route/check-worker.bundle.js"] = BUILT / "bench/out/walk-worker/check-worker.bundle.js"
 ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
 for name in ROUTE_ARTIFACTS:
     FILES["/route/data/" + name] = ROUTE_OUT / name

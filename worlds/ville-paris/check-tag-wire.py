@@ -15,6 +15,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
@@ -99,18 +101,85 @@ def inputs(manifest, output, bridge_100m=False):
     return result
 
 
+PEER_WS, PEER_WT = 7880, 7881
+
+
+def start_clock(stack, clock):
+    """Release shared 30 Hz world boundaries without exposing a partially written number."""
+    done = threading.Event()
+    start = time.monotonic()
+    def advance():
+        last = 100
+        while not done.is_set():
+            tick = 100 + int((time.monotonic() - start) * 30)
+            if tick > last:
+                staged = clock.with_suffix('.next')
+                staged.write_text(str(tick))
+                staged.replace(clock)
+                last = tick
+            done.wait(max(.001, (tick - 99) / 30 + start - time.monotonic()))
+    worker = threading.Thread(target=advance, name='Paris shared clock')
+    worker.start()
+    def stop():
+        done.set()
+        worker.join()
+    stack.callback(stop)
+
+
+def start_regions(stack, directory, server, manifest, site, course, score, regional, env):
+    sides = [('A', NETWORK['WS'], NETWORK['WT'])]
+    if regional:
+        sides.append(('B', PEER_WS, PEER_WT))
+        ids = score.with_suffix('.ids')
+        clock = score.with_suffix('.clock')
+        clock.write_text('100')
+        subprocess.run([server, '--visit-manifest', manifest, '--content-url', site+'/', '--create-entity-id-ledger', ids, '1000', '256'], check=True)
+    for region, ws, wt in sides:
+        config = []
+        if regional:
+            config = ['--visit-fixed-walk', '--region-tick-file', clock, '--entity-id-ledger', ids,
+                      '--visit-tag-history', score.with_suffix('.frames'), '--visit-tag-region', region,
+                      '--visit-tag-peer', 'B' if region == 'A' else 'A', '--visit-tag-gate-region', 'B']
+        proc = NETWORK['managed'](stack, directory/('server.log' if region == 'A' else 'target-server.log'),
+            server, '--visit-manifest', manifest, '--content-url', site+'/', '--visit-tag-course', course,
+            '--visit-tag-store', score, '--trust-dev-issuer', '--listen', f'127.0.0.1:{ws}',
+            '--webtransport', f'127.0.0.1:{wt}', *config, env=env)
+        NETWORK['wait_http'](f'http://127.0.0.1:{ws}/.well-known/osage/webtransport', proc)
+    if regional:
+        start_clock(stack, clock)
+
+
 def run(args, setup_inputs=inputs):
     args.out.mkdir(parents=True,exist_ok=True)
+    regional = getattr(args, 'regional', False)
+    route_view = getattr(args, 'route_view', False)
+    source = getattr(args, 'source', HERE.parents[1])
+    probe = HERE/'visit/route'/('check-regional-tag-view.mjs' if route_view else 'check-tag-wire.mjs')
     NETWORK['isolate_network']()
     if args.local:
         subprocess.run(['ip','link','set','lo','up'],check=True)
     else:
-        NETWORK['netem']()
+        services = NETWORK['SERVICES']
+        if regional:
+            services = [(protocol, (*ports, PEER_WS) if NETWORK['WS'] in ports else
+                         (*ports, PEER_WT) if NETWORK['WT'] in ports else ports, band)
+                        for protocol, ports, band in services]
+        NETWORK['netem'](services)
     report = dict(inputs=setup_inputs(args.manifest,args.out,args.bridge_100m),server_sha256=digest(args.server),
-                  probe_sha256=digest(HERE/'visit/route/check-tag-wire.mjs'),
+                  probe_sha256=digest(probe), walk_probe_sha256=digest(HERE/'visit/route/tag-wire-walk.mjs'),
+                  topology='regional' if regional else 'single', route_view=route_view,
                   sdk_checkout=str(args.sdk_root), sdk_session_sha256=digest(args.sdk_root/'packages/sdk-ts/dist/session.js'),
                   chromium=subprocess.check_output([args.browser,'--version'],text=True).strip(),
                   profile='loopback' if args.local else 'S5 netem seed 42', cells=[], complete=False)
+    if regional or args.local:
+        wp = args.out/'waypoint.json'
+        waypoint = json.loads(wp.read_text())
+        if args.local:
+            waypoint['loopback'] = True
+        if regional:
+            waypoint.update(manifest=args.manifest.stem, peerGateway=f'ws://127.0.0.1:{PEER_WS}', wtPortB=PEER_WT)
+        write(wp, waypoint)
+        report['inputs']['waypoint'] = waypoint
     report_path=args.out/'receipt.json'
     write(report_path,report)
     try:
@@ -122,8 +191,9 @@ def run(args, setup_inputs=inputs):
                 raise ValueError('Server executable replaced while staging')
             site=NETWORK['SITE']
             hosting=NETWORK['managed'](suite,args.out/'site.log',sys.executable,
-                    args.sdk_root/'worlds/ville-paris/serve-visit.py','--port',str(NETWORK['WEB']),
-                    '--content-dir',args.manifest.parent.parent,'--state-file',tmp/'http.json')
+                    source/'worlds/ville-paris/serve-visit.py','--port',str(NETWORK['WEB']),
+                    '--content-dir',args.manifest.parent.parent,'--state-file',tmp/'http.json',
+                    env={**os.environ, 'OSAGE_VISIT_BUILT_ROOT':str(args.sdk_root)})
             NETWORK['wait_http'](site+'/route.html',hosting)
             NETWORK['wait_http'](site+'/osage-sdk/index.js',hosting)
             for transport in args.transports:
@@ -135,11 +205,7 @@ def run(args, setup_inputs=inputs):
                     region_env = dict(os.environ)
                     if trace:
                         region_env['RUST_LOG'] = 'info,quinn::connection=debug,quinn_proto::connection::streams::state=trace'
-                    region=NETWORK['managed'](cell,cell_dir/'server.log',server,'--visit-manifest',args.manifest,
-                        '--content-url',site+'/','--visit-tag-course',args.out/'course.json','--visit-tag-store',state,
-                        '--trust-dev-issuer','--listen',f"127.0.0.1:{NETWORK['WS']}",
-                        '--webtransport',f"127.0.0.1:{NETWORK['WT']}",env=region_env)
-                    NETWORK['wait_http'](f"http://127.0.0.1:{NETWORK['WS']}/.well-known/osage/webtransport",region)
+                    start_regions(cell,cell_dir,server,args.manifest,site,args.out/'course.json',state,regional,region_env)
                     credentials=[subprocess.check_output([args.issuer,principal,'A2','osage-paris','60'],text=True).strip()
                                  for principal in ('tag-wire-a','tag-wire-b')]
                     chrome = NETWORK['start_browser'](cell,SimpleNamespace(output=cell_dir,browser=args.browser),tmp,transport,
@@ -148,13 +214,21 @@ def run(args, setup_inputs=inputs):
                     env={**os.environ,'OSAGE_TAG_CREDENTIALS':json.dumps(credentials)}
                     if trace:
                         env['OSAGE_TAG_QUIC_TRACE']='1'
-                    command=['node',HERE/'visit/route/check-tag-wire.mjs',NETWORK['DEBUGGER'],site,NETWORK['GATEWAY'],
-                             transport,args.out/'waypoint.json',state]
+                    command=['node',probe,NETWORK['DEBUGGER'],site,NETWORK['GATEWAY']]
+                    if route_view:
+                        command.extend([waypoint['peerGateway'],transport,args.out/'waypoint.json'])
+                    else:
+                        command.extend([transport,args.out/'waypoint.json',state])
                     with (cell_dir/'probe.log').open('w') as log:
-                        result=subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=150)
+                        result=subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=210 if regional else 150)
                     if result.returncode:
                         raise RuntimeError(f'Tag wire test failed; read {cell_dir}/probe.log')
                     trial=json.loads((cell_dir/'probe.log').read_text().splitlines()[-1])
+                    if route_view:
+                        report['cells'].append(dict(trial=trial,summary={'transport':transport},
+                            queues_before=queues,queues_after=NETWORK['qdiscs']()))
+                        write(report_path,report)
+                        continue
                     rows=trial['rounds']
                     summary={name:[round(percentile([r[k] for r in rows],frac),2) for frac in (.5,.95,1)]
                              for name,k in [('action_ms','actionMs'),('echo_rtt_ms','rttMs')]}
@@ -166,6 +240,13 @@ def run(args, setup_inputs=inputs):
                                    historic_decision_differs_from_commit_geometry=sum(
                                        r['expected'] != r['expectedAtCommit'] for r in rows if 'expectedAtCommit' in r),
                                    samples_within_echo_plus_two_ticks=sum(r['actionMs']<=r['rttMs']+2*tick_ms for r in rows))
+                    if regional:
+                        for field in ('targetConvergenceMs', 'scoreConvergenceMs', 'viewToCommitTicks'):
+                            values = [r[field] for r in rows if field in r]
+                            summary[field] = [round(percentile(values, f), 2) for f in (.5,.95,1)]
+                        summary.update(pending=len([r for r in rows if r['pending']]),
+                            common_display_ticks=sum(len(r['displayReplicas']) == 3 for r in rows),
+                            blackout_ms=round(trial['cut']['heldMs'],1))
                     if transport == 'websocket':
                         clean = [r for r in rows if r['namespaceTcpRetransmits'] == 0]
                         summary['tcp_no_retransmit_samples'] = len(clean)
@@ -194,6 +275,9 @@ if __name__=='__main__':
     for key in ('manifest','server','issuer','out'):
         parser.add_argument(key,type=Path)
     parser.add_argument('--sdk-root',type=Path,default=HERE.parents[1],help='Built checkout used only to serve the browser SDK')
+    parser.add_argument('--source',type=Path,default=HERE.parents[1],help='Checkout providing the real route page and its scripts')
+    parser.add_argument('--regional',action='store_true',help='Place the shooter on A and the target, observer and gate on B')
+    parser.add_argument('--route-view',action='store_true',help='Exercise the visible regional route page')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--transports',nargs='+',choices=['websocket','webtransport'],default=['websocket','webtransport'])
     parser.add_argument('--bridge-100m', action='store_true', help='Walk 100 m along the existing bridge on a full-support grid')
@@ -201,8 +285,12 @@ if __name__=='__main__':
     parser.add_argument('--local',action='store_true')
     parser.add_argument('--inside',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.route_view and not args.regional:
+        parser.error('--route-view requires --regional')
+    if args.regional and args.quic_trace:
+        parser.error('--quic-trace currently decodes one server trace only')
     if args.inside:
-        for key in ('manifest','server','issuer','out','sdk_root'):
+        for key in ('manifest','server','issuer','out','sdk_root','source'):
             setattr(args,key,getattr(args,key).resolve())
         run(args)
     else:
