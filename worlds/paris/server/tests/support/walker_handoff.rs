@@ -330,3 +330,7 @@ mod clock_boundary;
 
 #[path = "walker_round_trips.rs"]
 mod round_trips;
+
+#[cfg(target_os = "linux")]
+#[path = "walker_slow_mirror.rs"]
+mod slow_mirror;
