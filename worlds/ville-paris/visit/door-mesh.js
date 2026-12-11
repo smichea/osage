@@ -8,6 +8,7 @@ export function installDoor(scene, spec) {
   frame.position.fromArray(spec.hinge);
   scene.add(frame);
   const doorLeaf = new THREE.Group();
+  doorLeaf.name = spec.id;
   frame.add(doorLeaf);
   for (const part of spec.parts) {
     const [red, green, blue] = part.rgb;

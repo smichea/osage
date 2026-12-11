@@ -21,6 +21,13 @@ async function readJson(name) {
 
 async function start() {
   let content, doorSpec, doorLeaf, doorState;
+  let graphicsLost=false, actionEnabled=false, sceneStatus='';
+  let previous=performance.now(), accumulator=0;
+  const button=document.querySelector('#door-action');
+  function showSceneStatus(message) {
+    sceneStatus=message;
+    if (!graphicsLost) status.textContent=message;
+  }
   if (query.has('world')) {
     const gateway = new URL(query.get('world'));
     if (!['ws:', 'wss:', 'https:'].includes(gateway.protocol) || gateway.username || gateway.password) {
@@ -29,7 +36,6 @@ async function start() {
     const transport = query.get('transport') || 'auto';
     if (!['auto','webtransport','websocket'].includes(transport)) throw Error('Transport inconnu.');
     const form = document.querySelector('#join-visit');
-    const button = document.querySelector('#door-action');
     const details = document.querySelector('#door-status');
     document.querySelector('#world-address').textContent = gateway.href;
     status.textContent = 'Rejoignez le monde pour charger son quartier.';
@@ -53,7 +59,8 @@ async function start() {
         canvas.style.visibility = 'hidden';
         document.querySelector('#reload-visit').hidden = false;
       }
-      button.disabled = !update.enabled;
+      actionEnabled = update.enabled;
+      button.disabled = graphicsLost || !actionEnabled;
       button.textContent = update.receipt ? 'Vérifier la dernière action' : doorState?.open ? 'Fermer la porte' : 'Ouvrir la porte';
       const label = doorState ? (doorState.open ? 'Ouverte' : 'Fermée')+' · révision '+doorState.revision : '';
       details.textContent = [label, update.message, update.transport].filter(Boolean).join(' · ');
@@ -115,6 +122,7 @@ async function start() {
   }
   const names={'collider/road':'Chaussée du pont','collider/quay':'Passage du quai','collider/rail':'Tablier du métro'};
   function draw() {
+    if (graphicsLost) return;
     camera.rotation.set(pitch,yaw,0,'YXZ');
     camera.position.set(current.x,current.y+1.65,current.z);
     renderer.render(scene,camera);
@@ -129,12 +137,27 @@ async function start() {
     camera.updateProjectionMatrix();
     draw();
   }
+  canvas.addEventListener('webglcontextlost',event=>{
+    event.preventDefault();
+    graphicsLost=true;
+    keys.clear();
+    button.disabled=true;
+    status.textContent='Affichage interrompu. La promenade reprendra à la restauration de l’image.';
+  });
+  canvas.addEventListener('webglcontextrestored',()=>{
+    graphicsLost=false;
+    previous=performance.now();
+    accumulator=0;
+    resize();
+    status.textContent=sceneStatus;
+    button.disabled=!actionEnabled;
+  });
   const observer=new ResizeObserver(resize);
   observer.observe(canvas);
   resize();
   document.querySelector('#start').disabled=false;
   document.querySelector('#start').onclick=()=>location.reload();
-  status.textContent='Appuis prêts. Chargement du décor du quartier…';
+  showSceneStatus('Appuis prêts. Chargement du décor du quartier…');
   async function loadVisual() {
     let bytes;
     if (content) {
@@ -155,9 +178,9 @@ async function start() {
     previewMaterials.forEach(material=>material.dispose());
     scene.add(gltf.scene);
     visual=true;
-    status.textContent='Façade et quartier chargés.';
+    showSceneStatus('Façade et quartier chargés.');
     draw();
-  }).catch(error=>{status.textContent='Chargement du décor interrompu. '+error.message;throw error;});
+  }).catch(error=>{showSceneStatus('Chargement du décor interrompu. '+error.message);throw error;});
   if (audit) {
     const rows=[];
     let travelled=0;
@@ -188,7 +211,7 @@ async function start() {
   }
   load.catch(()=>{});
   canvas.addEventListener('keydown',event=>{
-    if (!pressed.includes(event.code)) return;
+    if (graphicsLost || !pressed.includes(event.code)) return;
     keys.add(event.code);
     event.preventDefault();
   });
@@ -197,13 +220,16 @@ async function start() {
   window.addEventListener('blur',()=>keys.clear());
   canvas.addEventListener('pointerdown',event=>{canvas.focus();canvas.setPointerCapture(event.pointerId)});
   canvas.addEventListener('pointermove',event=>{
-    if (canvas.hasPointerCapture(event.pointerId)) {
+    if (!graphicsLost && canvas.hasPointerCapture(event.pointerId)) {
       yaw-=event.movementX*.004;
       pitch=THREE.MathUtils.clamp(pitch-event.movementY*.004,-1.45,1.45);
     }
   });
-  let previous=performance.now(), accumulator=0;
   function frame(t) {
+    if (graphicsLost) {
+      requestAnimationFrame(frame);
+      return;
+    }
     accumulator+=Math.min(.15,(t-previous)/1000);
     previous=t;
     while (accumulator>=stepTime) {

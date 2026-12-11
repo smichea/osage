@@ -224,6 +224,18 @@ def measure(args):
                                      "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tmp / transport}",
                                      "about:blank")
                     wait_http(DEBUGGER + "/json/version", chrome)
+                    if args.graphics:
+                        viewer = run(args.bin_dir / "osage-dev-credential", "s5-viewer", "A2", "osage-paris", "60",
+                                     capture_output=True).stdout.strip()
+                        entry = json.loads(args.manifest.read_text())["files"]["door"]
+                        door = json.loads((args.manifest.parent.parent / entry["path"]).read_bytes())
+                        probe = args.source / "worlds/ville-paris/visit/route/check-graphics.mjs"
+                        result = run("node", probe, DEBUGGER, SITE, GATEWAY, transport, digest, str(door["angle_deg"]),
+                                     env={**os.environ, "OSAGE_VISIT_CREDENTIAL": credential, "OSAGE_GRAPHICS_VIEWER": viewer},
+                                     capture_output=True, timeout=180)
+                        report["runs"].append(json.loads(result.stdout))
+                        receipt.write_text(json.dumps(report, indent=2) + "\n")
+                        continue
                     if args.content_only:
                         entry = json.loads(args.manifest.read_text())["files"]["contact"]
                         for fault in ("delay", "corrupt"):
@@ -264,6 +276,7 @@ if __name__ == "__main__":
     parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
+    mode.add_argument("--graphics", action="store_true", help="Recover a live browser scene after graphics loss and cache eviction")
     mode.add_argument("--observers", action="store_true", help="Compare each browser visit with native and MCP observers")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
