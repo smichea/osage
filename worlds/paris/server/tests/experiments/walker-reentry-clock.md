@@ -46,3 +46,17 @@ The second WebTransport pair ran baseline then candidate at 120 held tickets, re
 The candidate returned earlier in both WebSocket pairs. In WebTransport it returned earlier in the first pair and later in the repetition. Both repeated WebTransport runs returned at the first snapshot after an explicit clock pause. The four candidates and four paired baselines passed all 960 healthy checkpoint comparisons. Each recorded exactly one departure and one entry for actor 1258 in the uninterrupted stream on observer session 2, with the same traveller identity, ownership epoch 3 and final pose. These are two independent paired observations per transport. They cannot establish a percentile or a portable WebTransport latency improvement.
 
 The auxiliary shell wrapper for `candidate-webtransport-repeat` reported a separate command error after the Python trial had written its complete receipt. The browser and trial completed successfully. Independent reprocessing verified the raw signal record, continuous SDK sequence, tick trace, public and durable states, and the reported bounds for that directory.
+
+## How late was the worker at a missed projection?
+
+Region B logs two events in the same process. The main world records when it decides whether the image for tick *t* is present. The peer worker observes *t* after finishing its previous tick and before logging the completion of *t*. The two completion timestamps therefore bound the availability of the exact image without substituting the later journal confirmation for the observation itself. The analysis checks the actor, contiguous worker and world ticks, presence at worker completion, and a missing image at the corresponding world decision. It uses the process log's UTC timestamps for differences within B. The SDK entry remains tied to its own monotonic clock and snapshot tick.
+
+Across the eight paired visits above, there were 1,844 missing world projections strictly between SIGCONT's released ceiling and the first SDK return. On every one of those decisions the worker was still finishing an earlier tick at least 51.892 ms later. The median lower bound was 1.153 s. These measurements explain why increasing the wait by one 30 Hz frame is a poor first change to the live schedule.
+
+| Extra wait from B's original decision | Worker definitely finished the target in time | Availability falls across the cutoff | Previous tick still unfinished at cutoff |
+|---|---:|---:|---:|
+| One 30 Hz interval | 0 | 0 | 1,844 |
+| Two intervals | 0 | 6 | 1,838 |
+| Three intervals | 9 | 12 | 1,823 |
+
+The classifications use the recorded schedule. Changing the waiting policy would also change when the main world releases future tickets and serves its other players. The next controllable experiment is the peer's work per replayed tick under backlog, with the same exact checkpoints, moving SDK observer and clock-pause records. Add `--worker-bounds` to the existing command to reproduce the per-tick bounds. The eight local reports are under `bench/out/agent-roadmap/regional-walker-reentry/worker-bounds/`.

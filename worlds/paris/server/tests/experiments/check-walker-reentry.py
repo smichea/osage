@@ -4,6 +4,7 @@
 """Reconstruct the first SDK re-entry, its host-time bounds and the peer's progress from raw observations."""
 import argparse
 from collections import Counter
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -79,7 +80,64 @@ def audit(path):
             'inputs_sha256':{name:hashlib.sha256((path/name).read_bytes()).hexdigest() for name in files}}
 
 
+def worker_bounds(path, report):
+    """Bound worker observation(t) between the finish of tick t-1 and the finish of t."""
+    phase = report['phases']['recovery']
+    first, entered = phase['first_world_tick'], phase['last_world_tick']
+    finishes, decisions = {}, {}
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    for line in (path / 'region-B.log').read_text().splitlines():
+        if 'osage_walker_peer: walker ' not in line:
+            continue
+        fields = dict(re.findall(r'(\w+)=(\w+)', line))
+        if fields.get('actor') != report['actor']:
+            continue
+        if 'walker checkpoint finished ' in line:
+            tick = int(fields['worker_tick'])
+            if not first - 1 <= tick < entered:
+                continue
+            if fields['present'] != 'true' or int(fields['released_tick']) < tick:
+                raise ValueError(f'incomplete worker image at {tick}')
+            table = finishes
+        elif 'walker projection world_tick=' in line:
+            tick = int(fields['world_tick'])
+            if not first <= tick < entered:
+                continue
+            if fields['present'] != 'false' or int(fields['observed_tick']) >= tick:
+                raise ValueError(f'expected an earlier, missing projection at {tick}')
+            table = decisions
+        else:
+            continue
+        stamp = datetime.fromisoformat(line.split()[0].replace('Z', '+00:00'))
+        if tick in table or stamp.utcoffset() is None:
+            raise ValueError(f'duplicate or undated worker event at {tick}')
+        elapsed = stamp - epoch
+        table[tick] = (elapsed.days * 86400 + elapsed.seconds) * 1000000 + elapsed.microseconds
+    bounds = []
+    for tick in range(first, entered):
+        lower = finishes[tick-1] - decisions[tick]
+        upper = finishes[tick] - decisions[tick]
+        if lower > upper or upper < 0 or (tick > first and decisions[tick] < decisions[tick-1]):
+            raise ValueError(f'inconsistent process log times at {tick}')
+        bounds.append((tick, max(0, lower), upper))
+    budgets = {}
+    for frames in (1, 2, 3):
+        # Compare integer microseconds with an exact number of 30 Hz frames.
+        early = [t for t, _, hi in bounds if 30 * hi <= frames * 1000000]
+        late = [t for t, lo, _ in bounds if 30 * lo > frames * 1000000]
+        budgets[frames] = {'finished_within':len(early), 'started_too_late':len(late),
+                           'uncertain':len(bounds)-len(early)-len(late), 'first_finished_within':min(early, default=None)}
+    return {'missing_ticks':len(bounds), 'worker_observation_delay_us':[
+        {'tick':t, 'lower':lo, 'upper':hi} for t, lo, hi in bounds], 'extra_30hz_intervals':budgets}
+
+
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory',type=Path)
-    print(json.dumps(audit(parser.parse_args().directory),indent=2))
+    parser.add_argument('--worker-bounds', action='store_true',
+                        help='bound the time until each missed checkpoint could become observable')
+    args = parser.parse_args()
+    report = audit(args.directory)
+    if args.worker_bounds:
+        report['worker_bounds'] = worker_bounds(args.directory, report)
+    print(json.dumps(report, indent=2))
