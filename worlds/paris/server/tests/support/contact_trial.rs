@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Public SDK images of a split pair, alongside the same two inputs on a single Paris region.
-use super::{Peer, Region, SERVER, Trial, visit};
+use super::{Peer, Region, SERVER, Trial, mapped, visit};
 use osage_sdk::{components, types as core, v0::Role};
 use osage_server::world::bevy::math::{Vec2, Vec3, Vec3Swizzles};
 use osage_world_paris::{
@@ -18,10 +18,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::timeout;
-
-#[allow(dead_code, reason = "the contact oracle only uses the production bundle loader's verified walk grid")]
-#[path = "../../src/visit.rs"]
-mod mapped;
 
 struct ContactTrial {
     a_process: Region,

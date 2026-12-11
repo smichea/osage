@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Same public sporting action and fixed-walk inputs on a joined region and on two independent Paris regions.
-use super::{Peer, Region, Trial, visit};
+use super::{Peer, Region, Trial, mapped, visit};
 use osage_sdk::{
     components, types as core,
     v0::{ActionRequest, ActionResult, ActionStatus, Role, client_message, server_message},
@@ -22,10 +22,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::timeout;
-
-#[allow(dead_code, reason = "the sporting oracle uses the production bundle's verified walk grid")]
-#[path = "../../src/visit.rs"]
-mod mapped;
 
 struct TagTrial {
     a_process: Region,
@@ -333,6 +329,34 @@ impl TagTrial {
         self.observe().await;
         results
     }
+    async fn shoot_past_moving_target(
+        &mut self,
+        view: &View,
+        lateral: Vec2,
+        sequence: u64,
+        request: u64,
+    ) -> (ActionResult, ActionResult, f32) {
+        let original_target = position(&self.b, self.actors[1]);
+        let moves = [proto::Stroll { forward: -lateral.y, right: lateral.x, run: true, heading: 0. }; 6];
+        let first = self.b.pose(self.actors[1]).0.applied + 1;
+        tokio::join!(
+            self.b.steps(self.actors[1], first, &moves),
+            self.rb.steps(self.reference_actors[1], first, &moves)
+        );
+        self.advance(2).await;
+        let (hit, reference) = self.shoot(view, sequence, request).await;
+        let actual_target = position(&self.b, self.actors[1]);
+        assert_eq!(actual_target, position(&self.rb, self.reference_actors[1]));
+        let offset = (actual_target - original_target).xz().dot(lateral);
+        assert!(
+            offset > osage_world_paris::walk::RADIUS * 2f32.sqrt(),
+            "current target must have left the historical ray: {offset}"
+        );
+        assert_eq!(self.b.pose(self.actors[1]).0.applied, first + 5);
+        assert!(self.view().blocked, "moving gate now cuts the line");
+        (hit, reference, offset)
+    }
+
     fn check_score(&self, n: u64, revision: u64) {
         for (peer, id) in
             [(&self.b, self.actors[1]), (&self.b_observer, self.actors[1]), (&self.rb, self.reference_actors[1])]
@@ -360,22 +384,8 @@ async fn remote_tag_rewinds_the_gate_and_scores_the_same_100m_walk_as_one_region
     t.walk_100m().await;
     t.check_score(0, 0);
     let clear = t.next_view(false).await;
-    let original_target = position(&t.b, t.actors[1]);
     let lateral = Vec2::new(-t.axis.y, t.axis.x);
-    let moves = [proto::Stroll { forward: -lateral.y, right: lateral.x, run: true, heading: 0. }; 6];
-    let first = t.b.pose(t.actors[1]).0.applied + 1;
-    tokio::join!(t.b.steps(t.actors[1], first, &moves), t.rb.steps(t.reference_actors[1], first, &moves));
-    t.advance(2).await;
-    let (hit, reference) = t.shoot(&clear, 1, 201).await;
-    let actual_target = position(&t.b, t.actors[1]);
-    assert_eq!(actual_target, position(&t.rb, t.reference_actors[1]));
-    let offset = (actual_target - original_target).xz().dot(lateral);
-    assert!(
-        offset > osage_world_paris::walk::RADIUS * 2f32.sqrt(),
-        "current target must have left the historical ray: {offset}"
-    );
-    assert_eq!(t.b.pose(t.actors[1]).0.applied, first + 5);
-    assert!(t.view().blocked, "moving gate now cuts the line");
+    let (hit, reference, offset) = t.shoot_past_moving_target(&clear, lateral, 1, 201).await;
     let (a, r) = (decoded(&hit), decoded(&reference));
     assert_eq!((a.decision(), a.target), (Decision::Tagged, t.actors[1]));
     assert_eq!((r.decision(), r.target), (Decision::Tagged, t.reference_actors[1]));
@@ -415,9 +425,49 @@ async fn remote_tag_rewinds_the_gate_and_scores_the_same_100m_walk_as_one_region
     t.advance(1).await;
     t.check_score(1, a.revision);
     eprintln!("S4 expired view={} adjudication={} target_score=1", obstructed.tick, t.site.tick - 1);
+
+    let target = t.actors[1];
+    let capture = t.site.tick + 1;
+    t.site.run("transfer-walker", &["B", "A", &target.to_string(), &t.b.identity, &capture.to_string(), "1"]);
+    for _ in 0..2 {
+        t.advance(1).await;
+    }
+    let first = capture + 2;
+    assert_eq!(t.site.run("commit-walker", &[&first.to_string(), "1"]), "2");
+    t.advance(1).await;
+    assert_eq!(t.site.status()["owner"], "A");
+    let check_import = |t: &TagTrial, count, revision| {
+        t.check_score(count, revision);
+        let imported = score(&t.a, target);
+        assert_eq!((imported.times_tagged, imported.last_tag_revision), (count, revision));
+        let reference_pose = t.rb.pose(t.reference_actors[1]);
+        for peer in [&t.a, &t.b, &t.b_observer] {
+            assert_eq!(peer.actor(&t.b.identity), target);
+            assert_eq!(peer.pose(target), reference_pose);
+        }
+    };
+    check_import(&t, 1, a.revision);
+    let clear_again = t.next_view(false).await;
+    let (next_hit, next_reference, offset) = t.shoot_past_moving_target(&clear_again, -lateral, 4, 205).await;
+    let (next, control) = (decoded(&next_hit), decoded(&next_reference));
+    assert_eq!((next.decision(), next.target), (Decision::Tagged, target));
+    assert_eq!((control.decision(), control.target), (Decision::Tagged, t.reference_actors[1]));
+    assert_eq!((next.revision, next.commit_tick), (control.revision, control.commit_tick));
+    assert!(next.revision > b.revision);
+    assert_eq!(next.commit_tick, clear_again.tick + 4);
+    t.advance(1).await;
+    check_import(&t, 2, next.revision);
+    let (old_hit, old_reference) = t.shoot(&clear, 1, 206).await;
+    assert_eq!(old_hit.status(), ActionStatus::Ok);
+    assert_eq!(old_hit.result, hit.result);
+    assert_eq!(old_reference.result, reference.result);
+    check_import(&t, 2, next.revision);
+    eprintln!(
+        "S4 target={} moved B->A at {first}; view={} commit={} lateral_m={offset:.3} revision={} target_score=2 original_commit={}",
+        target, clear_again.tick, next.commit_tick, next.revision, a.commit_tick
+    );
 }
 
-#[cfg(target_os = "linux")]
 #[path = "tag_regional_faults.rs"]
 mod faults;
 

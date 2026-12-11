@@ -19,6 +19,10 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
+#[allow(dead_code, reason = "the SDK trials use the production bundle loader to verify the walk grid")]
+#[path = "../../src/visit.rs"]
+mod mapped;
+
 struct Trial {
     _directory: tempfile::TempDir,
     manifest: PathBuf,
