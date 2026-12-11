@@ -12,6 +12,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+osage-paris-walk-motion = { path = "../walk-motion" }
 osage-world-module-api.workspace = true
 bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor"] }
 prost.workspace = true

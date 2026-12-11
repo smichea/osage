@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "osage-paris-walk-motion"
+description = "Paris walker sweeps against verified mutable visit furniture, shared with browser prediction"
+license = "MIT OR Apache-2.0"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rapier3d = "0.36.1"

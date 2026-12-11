@@ -5408,6 +5408,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-paris-walk-motion"
+version = "0.1.0"
+dependencies = [
+ "rapier3d",
+]
+
+[[package]]
 name = "osage-procedural"
 version = "0.1.0"
 dependencies = [
@@ -5632,6 +5639,7 @@ dependencies = [
  "bevy",
  "crossbeam-channel",
  "libc",
+ "osage-paris-walk-motion",
  "osage-world-module-api",
  "prost",
  "prost-build",

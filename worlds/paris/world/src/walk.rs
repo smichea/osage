@@ -10,8 +10,9 @@
 //! Frame: the glTF's — x east, y up, z south; a walker's heading turns
 //! about y, 0 facing -z.
 
+#[cfg(test)]
 mod bollard;
-pub use bollard::{BollardCollision, TriangleMesh};
+pub use osage_paris_walk_motion::bollard::{BollardCollision, TriangleMesh};
 mod regions;
 mod route;
 
@@ -166,7 +167,7 @@ impl Walk {
     }
 
     pub fn with_bollard(mut self, collision: BollardCollision) -> Self {
-        self.bollard = Some((collision, bollard::PLAYER_RADIUS));
+        self.bollard = Some((collision, osage_paris_walk_motion::bollard::PLAYER_RADIUS));
         self
     }
 
@@ -299,7 +300,7 @@ impl Walk {
     }
     fn furniture_step(&self, from: Vec3, candidate: Vec3) -> Vec3 {
         let Some((collision, radius)) = &self.bollard else { return candidate };
-        let out = collision.movement(from, candidate, *radius);
+        let out = Vec3::from_array(collision.movement(from.to_array(), candidate.to_array(), *radius));
         if out.xz() != candidate.xz() && (from.xz() == candidate.xz() || !self.clear_segment(from.xz(), out.xz())) {
             // Furniture sliding can introduce a lateral component. Only the grid may
             // authorize a new ground segment, even when the static road mesh extends further.
