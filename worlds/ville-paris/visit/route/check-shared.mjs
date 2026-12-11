@@ -7,7 +7,8 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protobuf';
 import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt';
-import {v0} from '@osage/sdk';
+import {components, types, v0} from '@osage/sdk';
+import {WalkPrediction, stepTime} from './prediction.js';
 import {joinVisit, openContent} from './shared.js';
 import {openReplay} from './content.js';
 
@@ -49,7 +50,8 @@ class TestSocket extends EventTarget {
         return;
       }
       this.deliver('welcome', {identity:{level,perWorldId:who}, world:{contentBaseUrl:base},
-        schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'}]}});
+        schemas:{descriptors,types:[{id:1,name:'paris.world/1'},{id:2,name:'paris.door/1'},
+          {id:3,name:types.controller},{id:4,name:types.transform},{id:5,name:'paris.walk_steps/1'},{id:6,name:'paris.walk_pose/1'}]}});
       this.deliver('entityEnter', {entity:3n, components:[{type:1,value:encode(world, {manifestSha256:digest})}]});
       this.deliver('entityEnter', {entity:4n, components:[{type:2,value:encode(door, {id,open:false,revision:2n})}]});
     });
@@ -64,6 +66,27 @@ try {
   visit.ready();
   assert.equal(view.enabled, true);
   assert.equal(view.entity, 4n);
+  const grants = [];
+  visit.onWalk((entity, pose)=>grants.push([entity,pose]));
+  const controller = {type:3,value:encode(components.ControllerSchema,{perWorldId:who})};
+  const transform = {type:4,value:encode(components.TransformSchema,{translation:{x:10,y:2,z:3}})};
+  const grantSocket=sockets[0];
+  grantSocket.deliver('entityEnter',{entity:8n,components:[controller]});
+  assert.equal(grants.at(-1)[0],undefined);
+  grantSocket.deliver('state',{tick:12n,values:[{entity:8n,component:transform}]});
+  assert.equal(grants.at(-1)[0],8n);
+  assert.equal(grants.at(-1)[1].x,10);
+  grantSocket.deliver('entityLeave',{entity:8n});
+  assert.equal(grants.at(-1)[0],undefined);
+  // A re-grant can arrive with an acknowledged pose before the new transform.
+  const poseSchema=registry.getMessage('paris.v1.WalkPose');
+  grantSocket.deliver('entityEnter',{entity:9n,components:[controller]});
+  grantSocket.deliver('state',{tick:15n,values:[{entity:9n,component:{type:6,
+    value:encode(poseSchema,{applied:7n,x:12,y:2,z:3})}}]});
+  assert.equal(grants.at(-1)[0],9n);
+  assert.equal(grants.at(-1)[1].applied,7n);
+  grantSocket.deliver('entityLeave',{entity:9n});
+  assert.equal(grants.at(-1)[0],undefined);
   visit.submit();
   assert.equal(view.enabled, false);
   const initial = writes[0];
@@ -166,6 +189,31 @@ assert.equal(writes.at(-1).requestId,savedRequest.requestId+1n);
 assert.equal(fromBinary(action,writes.at(-1).arguments).incarnation,fromBinary(action,savedRequest.arguments).incarnation);
 await closePage(reload);
 
+// Reconcile the latest accepted state even when the server corrects feet
+// without consuming another input. An exact duplicate must not move the body.
+{
+  let foot, resets=0, sweeps=0;
+  const walker={
+    reset(p) {foot={x:p.x,y:p.y,z:p.z}; resets++;},
+    move(dx,dz) {foot={x:foot.x+dx,y:foot.y,z:foot.z+dz}; sweeps++; return foot;},
+  };
+  const prediction=new WalkPrediction(walker,9n,{applied:7n,x:10,y:2,z:3});
+  for (let i=0;i<3;i++) prediction.step({right:1,forward:0,heading:0});
+  prediction.reconcile({applied:8n,x:10.02,y:2,z:3});
+  const previous=prediction.display(0), count=resets, steps=sweeps;
+  const corrected={applied:8n,x:9.9,y:2,z:3};
+  prediction.reconcile(corrected);
+  assert.equal(resets,count+1);
+  assert.equal(sweeps,steps+2);
+  assert.equal(prediction.pending.length,2);
+  assert(Math.abs(foot.x-(corrected.x+2*1.4*stepTime))<1e-9);
+  assert(Math.abs(prediction.display(0).x-previous.x)<1e-9);
+  prediction.reconcile({...corrected});
+  prediction.reconcile({applied:7n,x:-9,y:0,z:0});
+  prediction.reconcile({applied:11n,x:50,y:0,z:0});
+  assert.equal(resets,count+1);
+  assert.equal(sweeps,steps+2);
+}
 const hash = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
 const file = new TextEncoder().encode('{"id":"grenelle-door"}');
 const manifest = new TextEncoder().encode(JSON.stringify({version:1,scene:'grenelle-ground',
@@ -212,4 +260,4 @@ try {
   http.closeAllConnections();
   http.close();
 }
-console.log('Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');
+console.log('Controlled walking passed delayed transforms, re-grants, corrected equal-ack poses, duplicate suppression and pending input replay. Browser SDK passed explicit retry across disconnect and reload, isolated writer journal, stale receipt, changed scene and manifest/file integrity.');

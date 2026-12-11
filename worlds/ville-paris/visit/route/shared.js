@@ -112,6 +112,7 @@ export function joinVisit(gateway, transport, credential, report) {
         const identity = welcome.identity;
         const stepSchema = type('paris.v1.WalkSteps'), poseSchema = type('paris.v1.WalkPose');
         const stepId = world.typeId('paris.walk_steps/1'), poseType = 'paris.walk_pose/1';
+        let mine;
         const hasWalk = stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId;
         active = {session, setSchema, stepSchema, stepId, writable:false, journal:null};
         pending = undefined;
@@ -144,11 +145,14 @@ export function joinVisit(gateway, transport, credential, report) {
             const events = world.apply(envelope);
             if (hasWalk) {
               const membership = events.some(e => e.kind !== 'changed' || e.typeName === types.controller);
-              const mine = membership ? world.controlledBy(identity.perWorldId) : actor;
+              if (membership) mine = world.controlledBy(identity.perWorldId);
               if (mine !== actor) {
+                // A control grant can precede translation. Keep the candidate until
+                // its accepted transform or atomic pose becomes available.
+                const pose = mine === undefined ? undefined : world.get(mine, poseType, poseSchema);
                 const feet = mine === undefined ? undefined : world.get(mine, types.transform, components.TransformSchema)?.translation;
-                const pose = feet && world.get(mine, poseType, poseSchema);
-                setWalk(feet ? mine : undefined, pose ?? (feet && {applied:0n, ...feet}));
+                if (pose || feet) setWalk(mine, pose ?? {applied:0n, ...feet});
+                else if (actor !== undefined) setWalk(undefined, undefined);
               } else if (mine !== undefined && events.some(e => e.entity === mine && (e.kind === 'entered' || e.typeName === poseType))) {
                 const pose = world.get(mine, poseType, poseSchema);
                 if (pose) setWalk(mine, pose);

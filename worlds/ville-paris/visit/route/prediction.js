@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import {stepTime} from './walker.js';
+export const stepTime = 1 / 60;
 
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
@@ -10,6 +10,7 @@ export class WalkPrediction {
     this.entity = entity;
     this.pending = [];
     this.applied = pose.applied;
+    this.lastPose = pose;
     this.offset = {x:0,y:0,z:0};
     this.position = {...pose};
     walker.reset(pose);
@@ -36,7 +37,9 @@ export class WalkPrediction {
 
   reconcile(pose) {
     const count = pose.applied - this.applied;
-    if (count <= 0n || count > BigInt(this.pending.length)) return;
+    if (count < 0n || count > BigInt(this.pending.length)) return;
+    if (!count && pose.x===this.lastPose.x && pose.y===this.lastPose.y && pose.z===this.lastPose.z) return;
+    this.lastPose = pose;
     const previous = this.position;
     this.applied = pose.applied;
     this.pending.splice(0, Number(count));
