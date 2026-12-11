@@ -79,3 +79,27 @@ The independent check reconstructs entry and exit per wheel and validates all 7,
 cargo run --offline -p osage-paris-server --example road_kerb > engineering.json
 python3 worlds/ville-paris/check-road-kerb.py "$DRY_MANIFEST" engineering.json
 ```
+
+## A continuous 100 m drive on the documented deck
+
+An explicit `--deck-station 2.75` departure puts the chassis near the permitted traffic entrance on the 106.01987 m IGN axis. The normal server loader creates the car at rest on the same `collider/road` as the earlier braking trial. The independent native driver settles for two seconds, accelerates with straight steering to 8 m/s, slows on approach, then holds full braking for three seconds. It uses ordinary throttle and brake throughout. Each result contains every 60 Hz input, rigid-body state and four contact rays. The distance is final minus initial projected chassis station, measured after suspension settlement. [Driver](https://github.com/smichea/osage/blob/main/worlds/paris/server/examples/road_crossing.rs) · [Independent geometric oracle](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-road-crossing.py)
+
+| Surface | Signed travel at stop / after hold | Wheel stations on IGN axis | Contact samples | Largest movement during hold |
+| --- | ---: | ---: | ---: | ---: |
+| Dry | 100.292 / 100.288 m | 1.468–104.325 m | 5,112 | 4.64 mm |
+| Wet | 100.313 / 100.309 m | 1.468–104.347 m | 5,120 | 4.49 mm |
+
+Speed passed 0.05 m/s at tick 121, remained above that threshold throughout the approach and stayed below it from ticks 1097 (dry) and 1099 (wet) through the final hold. All wheel contacts carried positive loads and intersected their named source triangles within 0.2 µm. The 32 triangles are part of the historical contact role. The independently projected wheel points stayed within 0.761 m of the axis and on their respective chassis-local rays. The largest discrepancy between a complete-step displacement and trapezoidal integration of its endpoint velocities was 0.291 mm. The oracle rejects a teleport, shortened hold, unsupported wheel, swapped wheel origins, off-face hit and reversed heading. Two fresh admissions per process and a second process per surface produced identical serialized input/state traces on the same machine. The replay exercises the production solver on a single sourced road segment. Its control sequence belongs to the standalone driver. No individual traffic lane or continuation into a junction was inferred.
+
+The dry/wet manifests are `a391a728…` and `805509ab…`. Complete local traces and independent reports are in `bench/out/agent-roadmap/grenelle-deck-crossing/`. The source is the unmodified S4 manifest `27dcb01d…`. Repeating the default dry cook and historical-heading cook retained digests `1faf9306…` and `6d07299f…`.
+
+```sh
+mkdir -p "$OUT"
+for surface in dry wet; do
+    manifest=$(python3 worlds/ville-paris/bundle-road-vehicle.py "$SOURCE" "$OUT/store" \
+        --surface "$surface-asphalt" --deck-station 2.75)
+    cargo run --offline -p osage-paris-server --example road_crossing -- "$manifest" > "$OUT/$surface.json"
+    python3 worlds/ville-paris/check-road-crossing.py "$OUT/$surface.json" "$manifest"
+    python3 worlds/ville-paris/test_road_crossing.py "$OUT/$surface.json" "$manifest"
+done
+```
