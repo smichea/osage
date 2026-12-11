@@ -93,6 +93,8 @@ def run_cell(binary, manifest, route, profile, policy, transport, seconds, logfi
         raise RuntimeError(f"Unexpected scoped queue receipts in {logfile}")
     for session in row["sessions"]:
         for phase in session["phases"]:
+            if session["role"] == "Player" and any(phase[k] is None for k in ("from_xz", "to_xz")):
+                raise ValueError(f"Missing player position in {logfile}")
             if policy == "public" and (phase["min_entities"] != 36 or phase["max_entities"] != 36):
                 raise ValueError(f"Public session lacks a member in {logfile}")
             if policy == "spatial" and session["role"] == "Observer" and phase["max_entities"] != 2:
@@ -108,6 +110,8 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--seconds", type=int, default=20, help="duration per phase")
+    parser.add_argument("--policy", choices=["public", "spatial", "both"], default="both")
+    parser.add_argument("--transport", choices=["ws", "wt", "both"], default="both")
     parser.add_argument("--profile", choices=["local", "s5", "both"], default="both")
     args = parser.parse_args()
     root = args.output.resolve()
@@ -124,8 +128,8 @@ def main():
         tmp.replace(root / "run.json")
     save_report()
     for profile in (("local","s5") if args.profile=="both" else (args.profile,)):
-        for transport in ("ws","wt"):
-            for policy in ("public","spatial"):
+        for transport in (("ws","wt") if args.transport=="both" else (args.transport,)):
+            for policy in (("public","spatial") if args.policy=="both" else (args.policy,)):
                 name = f"{profile}-{transport}-{policy}"
                 log = root / f"{name}.log"
                 result = subprocess.run(["unshare", "--user", "--map-root-user",sys.executable,__file__,
