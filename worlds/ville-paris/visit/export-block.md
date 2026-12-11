@@ -231,6 +231,34 @@ Run the same harness with `--replace-with OTHER_MANIFEST` to interrupt an old vi
 
 The observer trial requires the `ville-paris` and `osage-agent-mcp` binaries in the same directory as `paris-server` and `osage-dev-credential`. It requests a fresh delegation from the disposable gateway and keeps the same two observer processes running across all four browser actions. The selected transport applies to the browser. Each row records the door revision observed by all three clients after the interruption, along with the native client's negotiated transport.
 
+### Revisit with one missing HTTP cache entry
+
+Two S5 runs use the ordinary interactive browser in five successive Chromium processes. The page and SDK come from one loopback origin and the immutable content comes from a different port on the same site. The region connection uses WebSocket in one run and WebTransport in the other. HTTP carries the content in both. The actual page and its client module return `Cache-Control: no-store`. The manifest and its four browser objects return `public, max-age=31536000, immutable`, with CORS and Timing-Allow-Origin set to the page origin.
+
+| Visit in each run | Immutable GETs at origin | Response body bytes fetched | Chromium Resource Timing transferSize | CDP encodedDataLength |
+|---|---:|---:|---:|---:|
+| Reader, fresh private profile | 5 | 1,984,145 | 1,985,645 | 1,985,620 |
+| Reader, restarted with warm cache | 0 | 0 | 0 | 0 |
+| Different authenticated writer, same profile | 0 | 0 | 0 | 0 |
+| Reader, after loss of the detailed visual | 1 | 1,477,164 | 1,477,464 | 1,477,462 |
+| Reader, after the visual was restored | 0 | 0 | 0 | 0 |
+
+After a normal Chromium shutdown, the driver opens the private Linux Simple Cache v5 file headers, finds the exact partitioned keys for the five URLs and moves the file for the GLB into a temporary quarantine. The file occupied 1,477,772 bytes including Chromium metadata. The index and the other entries stay in place. A new Chromium process then handles the missing backing file without access to a previous renderer or memory cache. This models selective loss of one stored response. Eviction decisions under natural pressure, other browser cache formats and storage partitioning across different sites require independent tests. [Cache driver](route/check-partial-cache.py)
+
+The new visit fetched only the detailed visual. The 1,373-byte manifest, 5,732-byte route, 498,980-byte contact body and 896-byte door definition all had zero encoded transfer and a CDP disk-cache hit. For every object in every visit, the probe reads the browser response via CDP and independently checks its length and SHA-256 against the selected content. The ordinary client also performs its own content verification before reporting that the district is ready. Counts at the separate content origin corroborate the browser measurements. The table covers the five immutable HTTP resources. The HTML, modules, live region traffic and network framing are outside these totals. [Browser probe](route/check-partial-cache.mjs)
+
+The reader first joined with door entity 2, ID `grenelle-door`, closed at revision 0. Once that reader had left, another authenticated account opened it. On both subsequent joins the reader saw the same entity and manifest, open at revision 1. The region journal independently matched the reopened state. The manifest SHA-256 was `c7458fad2b6457a5263d6ffd33f16fdee8d04c0639392ce13c6922b896447355` and the restored GLB was `ca4dfdc4bc2889411c65460ba8cc4da1f2b397074b9a55d7d7510c1ebb4a484d`. The two reference runs used Chromium 155 with software WebGL on a shared laptop. Frame cadence, external CDN routing and GPU hardware performance are separate measurements.
+
+```sh
+python3 worlds/ville-paris/visit/route/check-partial-cache.py "$manifest" "$paris_server" \
+  "$credential_issuer" "$out/ws" --source "$built_checkout"
+python3 worlds/ville-paris/visit/route/check-partial-cache.py "$manifest" "$paris_server" \
+  "$credential_issuer" "$out/wt" --source "$built_checkout" --transport webtransport
+python3 worlds/ville-paris/visit/route/test_partial_cache.py
+```
+
+The maintainer's receipts are `bench/out/agent-roadmap/q17-partial/ws-final/receipt.json` (SHA-256 `741aa59c61c0af1f74004a63b8599fd1007be532856555bef05fae6fff0f036d`) and `q17-partial/wt/receipt.json` under the same roadmap directory (`6dd1f1329cc64fd827728a42b75aa13470aa46520c2fcfa6d415c5a4ecce697e`).
+
 ### Coverage of the Grenelle junction for the S3 crowd trial
 
 From the repository root, supply a cooked ground-visit manifest. The coverage check projects the surveyed road axes into the declared east/up/south frame, samples the selected road and quay collision triangles and reads the corresponding quarter-metre server grid cells. The Rust example uses the ordinary Paris world module, its routing and its pedestrian avoidance. Seed 17 selects the start order of 32 walkers of radius 0.20 m. Each walker follows its authored endpoints for 1,800 simulation ticks at 30 Hz. A crossing counts when a pedestrian trajectory intersects the finite 4.8 m gate. The receipt separates admission failures, walkers without a crossing and pauses of five seconds or more.
