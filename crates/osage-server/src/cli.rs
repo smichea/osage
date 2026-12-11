@@ -5,7 +5,7 @@
 //! `[--listen ADDR] [--webtransport ADDR|off] [--certificate PEM --private-key PEM]
 //!   [--tick HZ] [--world NAME] [--source-url URL]
 //!   [--issuers FILE.json] [--trust-dev-issuer] [--sanction PER_WORLD_ID]… [--max-agents N]
-//!   [--region-only ADDR | --region-at ADDR] [--entity-id-ledger PATH]`
+//!   [--region-only ADDR | --region-at ADDR] [--entity-id-ledger PATH] [--region-tick-file PATH]`
 //!
 //! `--create-entity-id-ledger PATH LEGACY_THROUGH BLOCK_SIZE` initializes a
 //! new ledger for `--world NAME` and exits.
@@ -77,6 +77,7 @@ pub fn run_with(
                 config.sanctioned.insert(value()?);
             }
             "--max-agents" => config.max_agents_per_human = value()?.parse().context("--max-agents")?,
+            "--region-tick-file" => config.region_tick_file = Some(PathBuf::from(value()?)),
             "--entity-id-ledger" => entity_id_ledger = Some(PathBuf::from(value()?)),
             "--create-entity-id-ledger" => {
                 let file = PathBuf::from(value()?);
@@ -91,7 +92,11 @@ pub fn run_with(
     }
 
     if let Some((file, through, span)) = initialize_ids {
-        if entity_id_ledger.is_some() || region_only.is_some() || region_at.is_some() {
+        if entity_id_ledger.is_some()
+            || config.region_tick_file.is_some()
+            || region_only.is_some()
+            || region_at.is_some()
+        {
             bail!("creating an ID ledger is a separate operation from starting a region or gateway");
         }
         crate::entity_ids::initialize(&file, &config.world_name, through, span)?;
@@ -99,6 +104,13 @@ pub fn run_with(
     }
     if region_at.is_some() && entity_id_ledger.is_some() {
         bail!("--entity-id-ledger belongs on the region process");
+    }
+    if let Some(path) = &config.region_tick_file {
+        if region_at.is_some() {
+            bail!("--region-tick-file belongs on the region process");
+        }
+        // Also check a standalone region before it begins waiting for its gateway.
+        crate::shared_tick::read(path)?;
     }
     if webtransport != "off" {
         let address = webtransport.parse().context("--webtransport takes ADDRESS:PORT or off")?;
@@ -122,8 +134,7 @@ pub fn run_with(
             tracing::info!(%address, "region waiting for its gateway");
             let (stream, gateway) = links.accept()?;
             tracing::info!(%gateway, "gateway linked");
-            crate::run_region_with_entity_ids(network::region_end(stream)?, &config, world, ids);
-            Ok(())
+            crate::run_configured_region(network::region_end(stream)?, &config, world, ids)
         }
         (None, Some(address)) => {
             let stream = TcpStream::connect(&address).with_context(|| format!("reaching the region at {address}"))?;
