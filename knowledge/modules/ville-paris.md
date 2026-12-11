@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/ville-paris
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, replay, physics]
-generated: { by: "OpenAI/Codex", at: "2026-11-24T07:11:38Z" }
+generated: { by: "openai-codex/gpt-6", at: "2026-12-11T05:23:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -40,6 +40,8 @@ The rigid replay can time a window of public physics steps with `--time-physics-
 The viewer follows the GLB object tree when placing static geometry. The headless inspector identifies the model path in each geometry channel. `--predict-impact` returns that path with the first instant of a geometric capsule contact. [Object profile](/modules/osage-objects.md) · [Ballistic impact](/algorithms/ballistic-impact.md)
 
 # Interfaces
+
+When a shared sporting visit advertises both tag component types, the browser displays the received-tag count, other players, and the course gates. The space key or button sends the camera ray and region tick from the last drawn frame. A tab journals one operation before transmission. After a disconnect or reload, the authenticated player can verify that operation with its original actor, epoch, sequence and argument bytes. The replica supplies the counter when the player rejoins. [Browser implementation and Chromium oracle](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport.md)
 
 Run `cargo run -p osage-ville-paris -- --walk-bridge` to follow a Quaternius pedestrian on the lower deck of Bir-Hakeim. The pedestrian walks at 1.4 m/s along a circle of radius 2 m. The world finds the named road in the collision geometry of the same GLB it draws. The two top triangles supply both point heights and support under each overlapping shoe face. Selecting the road by name keeps the railway overhead out of the foot solve. This route covers a flat deck with continuous turns. It requires the local humanoid assets listed in the manifest.
 

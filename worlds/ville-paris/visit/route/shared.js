@@ -4,6 +4,7 @@ import {components, connect, hello, RefusedError, types, v0, withIdentity, World
 import {create, createFileRegistry, fromBinary, toBinary} from '@bufbuild/protobuf';
 
 import {hex} from './content.js';
+import {sportingVisit} from './tag.js';
 export {openContent} from './content.js';
 
 const doorId = 'grenelle-door';
@@ -38,6 +39,8 @@ export function joinVisit(gateway, transport, credential, report) {
   const initial = Promise.withResolvers();
   let active, state, target, pending, sent = false, sequence = 0n, message = '';
   let digest, sceneReady = false, stopped = false, contentReady = false, reloadRequired = false, sessionDigest;
+  let tagListener;
+  const tagView=()=>tagListener?.(active?.tag,Boolean(active));
   let actor, lastWalkPose, walkListener, supportsWalk = false;
   function setWalk(next, pose) {
     actor = next;
@@ -48,13 +51,16 @@ export function joinVisit(gateway, transport, credential, report) {
     const ready = Boolean(active && sessionDigest === digest && digest && sceneReady && state);
     report({state:ready ? state : undefined, entity:ready ? target : undefined,
       pending:Boolean(pending), receipt:ready && pending && !sent, message, reloadRequired,
-      enabled:ready && !sent && active.writable, transport:active?.session.transport, digest:reloadRequired ? undefined : digest});
+      doorAvailable:active?.doorAvailable, enabled:ready && !sent && active.writable, transport:active?.session.transport, digest:reloadRequired ? undefined : digest});
   }
   function accept(next) {
     if (next.id === doorId && (!state || next.revision >= state.revision)) state = next;
   }
   function submit() {
     if (!active?.writable || !target || !state || sent || !sceneReady || sessionDigest !== digest || !digest) return;
+    if (active.tag?.waitingId === (pending?.requestId ?? sequence+1n)) {
+      message = 'Attendez le résultat du tag.'; view(); return;
+    }
     if (!pending) {
       const next = {requestId:sequence + 1n, open:!state.open, expectedRevision:state.revision};
       try {
@@ -106,7 +112,8 @@ export function joinVisit(gateway, transport, credential, report) {
         const type = name => registry.getMessage(name);
         const doorSchema = type('paris.v1.DoorState'), setSchema = type('paris.v1.DoorSet'), worldSchema = type('paris.v1.World');
         const world = new World(welcome);
-        if (!doorSchema || !setSchema || !worldSchema || !world.typeId(doorType) || !world.typeId(worldType)) {
+        const doorAvailable=Boolean(doorSchema && setSchema && world.typeId(doorType));
+        if (!worldSchema || !world.typeId(worldType)) {
           throw Error('Le monde ne fournit pas les composants de la visite.');
         }
         const identity = welcome.identity;
@@ -114,7 +121,10 @@ export function joinVisit(gateway, transport, credential, report) {
         const stepId = world.typeId('paris.walk_steps/1'), poseType = 'paris.walk_pose/1';
         let mine;
         supportsWalk = Boolean(stepSchema && poseSchema && stepId && world.typeId(poseType) && identity?.perWorldId);
-        active = {session, setSchema, stepSchema, stepId, writable:false, journal:null};
+        active = {session, doorAvailable, setSchema, stepSchema, stepId, writable:false, journal:null};
+        active.tag = sportingVisit(world,session,type,tagView);
+        if (!doorAvailable && !active.tag) throw Error('Le monde ne fournit pas les composants de la visite.');
+        tagView();
         pending = undefined;
         message = 'Lecture de l’état du monde';
         view();
@@ -122,6 +132,7 @@ export function joinVisit(gateway, transport, credential, report) {
           if (stopped) return;
           try {
             const m = envelope.message;
+            if (m.case === 'actionResult' && active.tag?.receive(m.value)) return;
             if (m.case === 'actionResult' && pending && m.value.requestId === pending.requestId) {
               if (m.value.status === v0.ActionStatus.OK) {
                 const confirmed = fromBinary(doorSchema, m.value.result);
@@ -143,6 +154,7 @@ export function joinVisit(gateway, transport, credential, report) {
               view();
             }
             const events = world.apply(envelope);
+            active.tag?.update(events,envelope);
             if (supportsWalk) {
               const membership = events.some(e => e.kind !== 'changed' || e.typeName === types.controller);
               if (membership) mine = world.controlledBy(identity.perWorldId);
@@ -166,7 +178,7 @@ export function joinVisit(gateway, transport, credential, report) {
                   if (section.manifestSha256?.length !== 32) throw Error('Le monde ne fournit pas le manifeste de Grenelle.');
                   const next = hex(section.manifestSha256);
                   if (digest && digest !== next) throw Error('Le quartier a changé. Rechargez la promenade.');
-                  if (!sessionDigest && identity?.perWorldId && identity.level >= v0.AssuranceLevel.A1) {
+                  if (doorAvailable && !sessionDigest && identity?.perWorldId && identity.level >= v0.AssuranceLevel.A1) {
                     try {
                       active.journal = writerJournal(gateway, identity.perWorldId, next);
                       sequence = active.journal.sequence;
@@ -176,7 +188,10 @@ export function joinVisit(gateway, transport, credential, report) {
                       message = 'Lecture seule · journal de cet onglet indisponible';
                     }
                   }
+                  if (!sessionDigest) active.tag?.open(gateway,next);
                   sessionDigest = next;
+                  if (!doorAvailable) message = '';
+                  tagView();
                   if (pending && !sent) message = 'État relu. Vérifiez le résultat de la dernière action.';
                   if (!digest) {
                     digest = next;
@@ -186,7 +201,7 @@ export function joinVisit(gateway, transport, credential, report) {
                   view();
                 }
               }
-              if (event.kind === 'entered' || event.typeName === doorType) {
+              if (doorAvailable && (event.kind === 'entered' || event.typeName === doorType)) {
                 const door = world.get(event.entity, doorType, doorSchema);
                 if (door?.id === doorId) {
                   target = event.entity;
@@ -217,6 +232,7 @@ export function joinVisit(gateway, transport, credential, report) {
         if (stopped && session) { try {session.close();} catch {} }
         active = state = target = sessionDigest = undefined;
         setWalk(undefined, undefined);
+        tagView();
         sent = false;
         view();
       }
@@ -225,6 +241,11 @@ export function joinVisit(gateway, transport, credential, report) {
   }
   run().catch(fail);
   return {descriptor:initial.promise, submit,
+    onTag(listener) {tagListener=listener; tagView();},
+    get tagReady() {return Boolean(!stopped && active?.tag && sceneReady && digest && sessionDigest===digest);},
+    tag(frame) {
+      if (!stopped && active?.tag && sceneReady && digest && sessionDigest===digest) active.tag.send(frame,pending?.requestId);
+    },
     get supportsWalk() {return supportsWalk;},
     onWalk(listener) {walkListener = listener; listener(actor, lastWalkPose);},
     sendWalk(entity, first, steps) {
@@ -232,7 +253,7 @@ export function joinVisit(gateway, transport, credential, report) {
       const packet = create(active.stepSchema, {first, steps});
       active.session.sendIntent(first + BigInt(steps.length) - 1n, entity, active.stepId, toBinary(active.stepSchema, packet));
     },
-    ready() {sceneReady = true; view();},
+    ready() {sceneReady = true; view(); tagView();},
     stop() {
       stopped = true;
       sceneReady = false;

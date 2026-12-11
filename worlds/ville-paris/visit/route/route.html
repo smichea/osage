@@ -4,7 +4,7 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Marcher du pont au quai · Osage</title>
 <link rel="stylesheet" href="/visit.css">
-<style>canvas{width:100%;height:min(70vh,780px);display:block;touch-action:none;outline-offset:2px}#surface{font-weight:650}#status{min-height:1.5em}.actions{display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin:.6em 0}</style>
+<style>canvas{width:100%;height:min(70vh,780px);display:block;touch-action:none;outline-offset:2px}#surface{font-weight:650}#status{min-height:1.5em}.actions{display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin:.6em 0}.game-viewport{position:relative}#tag-aim{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:8px;height:8px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #222;pointer-events:none}</style>
 <script type="importmap">{"imports":{"@dimforge/rapier3d-compat":"/rapier/rapier.es.js","three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/","@osage/sdk":"/osage-sdk/index.js","@bufbuild/protobuf":"/protobuf/index.js","@bufbuild/protobuf/codegenv2":"/protobuf/codegenv2/index.js","@bufbuild/protobuf/wkt":"/protobuf/wkt/index.js"}}</script></head>
 <body><header><strong>Osage</strong><span>Ville-Paris</span></header><main>
 <h1>Du pont de Bir-Hakeim au quai de Grenelle</h1>
@@ -12,7 +12,8 @@
 <label>Justificatif de joueur (facultatif) <input type="password" id="credential" autocomplete="off"></label>
 <button>Rejoindre la visite</button></form>
 <div id="shared-door" hidden><button id="door-action" disabled>Ouvrir la porte</button> <output id="door-status" role="status"></output> <button id="reload-visit" hidden>Recharger la visite</button></div>
-<canvas id="walk" tabindex="0" aria-label="Vue du piéton, déplacer avec les flèches ou ZQSD et glisser pour regarder"></canvas>
+<section id="tag-game" hidden aria-label="Jeu de tag"><button id="tag-action" disabled>Marquer (espace)</button> <output id="tag-score"></output> <output id="tag-status" role="status"></output></section>
+<div class="game-viewport"><canvas id="walk" tabindex="0" aria-label="Vue du piéton, déplacer avec les flèches ou ZQSD et glisser pour regarder"></canvas><span id="tag-aim" hidden aria-hidden="true"></span></div>
 <div class="actions"><button id="start" disabled>Revenir au départ</button><span id="surface" role="status"></span><output id="distance">0 m parcouru</output></div>
 <p>Avancez avec les flèches ou ZQSD. Glissez dans l’image pour tourner la tête. À la sortie du pont, prenez le passage vers le quai et la façade vitrée.</p>
 <p id="status" role="status">Chargement des appuis…</p></main><script type="module" src="/route/client.js"></script></body></html>

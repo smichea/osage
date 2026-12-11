@@ -1,0 +1,104 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import {components, types, v0} from '@osage/sdk';
+import {create, fromBinary, toBinary} from '@bufbuild/protobuf';
+
+const playerType='paris.tag_player/1', gateType='paris.tag_gate/1';
+const maxId=(1n<<64n)-1n;
+const point=p=>p && [p.x,p.y,p.z].every(Number.isFinite);
+const encode=bytes=>btoa(String.fromCharCode(...bytes));
+const decode=text=>Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+const uint=s=>typeof s==='string' && /^(0|[1-9][0-9]{0,19})$/.test(s) && BigInt(s)<=maxId;
+
+export function sportingVisit(world,session,type,notify) {
+  const player=type('paris.v1.TagPlayer'), gate=type('paris.v1.TagGate');
+  const attempt=type('paris.v1.TagAttempt'), result=type('paris.v1.TagResult');
+  if (!world.typeId(playerType) || !world.typeId(gateType) || !player || !gate || !attempt || !result) return;
+  const identity=session.welcome.identity;
+  const objects=new Map();
+  let key, sequence=0n, pending, sent=false, mine, state, tick=0n, message='', last;
+  function save(n,op) {
+    sessionStorage.setItem(key,JSON.stringify({sequence:String(n),pending:op??null}));
+  }
+  function open(gateway,digest) {
+    if (identity?.level<v0.AssuranceLevel.A1 || !identity?.perWorldId) return;
+    try {
+      key='osage.paris-tag/1/'+JSON.stringify([gateway,identity.perWorldId,digest]);
+      const raw=sessionStorage.getItem(key);
+      if (raw!==null) {
+        const data=JSON.parse(raw);
+        if (!uint(data.sequence)) throw Error();
+        sequence=BigInt(data.sequence);
+        if (data.pending!==null) {
+          const op=data.pending;
+          if (!uint(op?.actor) || BigInt(op.actor)===0n || typeof op.bytes!=='string' || op.bytes.length>344) throw Error();
+          const frozen=fromBinary(attempt,decode(op.bytes));
+          if (!sequence || frozen.sequence!==sequence || !frozen.epoch || !frozen.viewTick ||
+              !point(frozen.origin) || !point(frozen.direction)) throw Error();
+          pending=op;
+          message='Action à vérifier après reconnexion.';
+        }
+      }
+    } catch {key=undefined; message='Journal de jeu indisponible.';}
+    notify();
+  }
+  function update(events,envelope) {
+    if (!events.length) return;
+    const before=state;
+    if (events.some(e=>e.kind!=='changed' || e.typeName===types.controller)) mine=identity?.perWorldId ? world.controlledBy(identity.perWorldId) : undefined;
+    const msg=envelope.message;
+    if (msg.case==='state' && msg.value.tick>tick) tick=msg.value.tick;
+    if (msg.case==='entityEnter' && msg.value.snapshotTick>tick) tick=msg.value.snapshotTick;
+    for (const id of new Set(events.map(e=>e.entity))) {
+      const p=world.get(id,playerType,player), g=world.get(id,gateType,gate);
+      const t=(p || g) && world.get(id,types.transform,components.TransformSchema);
+      if (t?.translation && (p || g?.halfExtents)) objects.set(id,{player:p,gate:g,transform:t});
+      else objects.delete(id);
+    }
+    state=objects.get(mine)?.player;
+    if (before?.timesTagged!==state?.timesTagged || before?.lastTagRevision!==state?.lastTagRevision ||
+        before?.epoch!==state?.epoch || before?.lastActionRevision!==state?.lastActionRevision) notify();
+  }
+  function send(frame, doorId) {
+    if (!key || sent) return;
+    const next=pending ? sequence : sequence+1n;
+    if (next>=maxId || maxId-next===doorId) {message='Une autre action doit être confirmée.'; notify(); return;}
+    if (!pending) {
+      if (!state || !mine || frame?.actor!==mine || frame.epoch!==state.epoch || !frame.tick ||
+          !point(frame.origin) || !point(frame.direction)) return;
+      const bytes=toBinary(attempt,create(attempt,{epoch:state.epoch,sequence:next,viewTick:frame.tick,
+        origin:frame.origin,direction:frame.direction}));
+      const op={actor:String(mine),bytes:encode(bytes)};
+      try {save(next,op);} catch {message='Envoi suspendu, journal de jeu indisponible.'; notify(); return;}
+      sequence=next; pending=op;
+    }
+    sent=true; last=undefined; message='Tag en attente…';
+    notify();
+    try {session.send({case:'actionRequest',value:{requestId:maxId-sequence,target:BigInt(pending.actor),
+      action:'paris.tag/1',arguments:decode(pending.bytes)}});}
+    catch {sent=false; message='Envoi interrompu. Vérifiez le résultat après reconnexion.'; notify();}
+  }
+  function receive(response) {
+    if (!sent || !pending || maxId-sequence!==response.requestId) return false;
+    if (response.status===v0.ActionStatus.PENDING_APPROVAL) {
+      message='Tag en attente d’approbation…'; notify(); return true;
+    }
+    if (response.status===v0.ActionStatus.OK) {
+      const r=fromBinary(result,response.result);
+      const label=['','Tag réussi','Porte de jeu interposée','Aucun joueur touché'][r.decision];
+      if (!label || !r.revision || !r.commitTick ||
+          (r.decision===1)!==Boolean(r.target)) throw Error('Résultat de tag invalide.');
+      last=r; message=label+' · révision '+r.revision;
+    } else message=response.reason || 'Résultat à vérifier.';
+    sent=false;
+    if (response.status===v0.ActionStatus.OK || response.status===v0.ActionStatus.REJECTED) {
+      try {save(sequence,null); pending=undefined;}
+      catch {key=undefined; message+=' · Journal de jeu indisponible.';}
+    }
+    notify();
+    return true;
+  }
+  return {open,update,send,receive,objects,get actor(){return mine;},get epoch(){return state?.epoch;},get tick(){return tick;},
+    get waitingId(){return sent ? maxId-sequence : undefined;},
+    status(){return {state,pending:Boolean(pending),sent,canWrite:Boolean(key),message,last};}};
+}
