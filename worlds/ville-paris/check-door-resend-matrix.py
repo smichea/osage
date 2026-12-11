@@ -85,6 +85,7 @@ def trial(world, built, server, manifest, output, mode, transport, arm, assets):
         raise ValueError("missing walker transport writes or unexpected sender selection")
     subprocess.run([sys.executable, world / "check-door-network-trace.py", manifest, output,
                     output / "positions-and-latency.json"], check=True)
+    subprocess.run([sys.executable, world / "check-door-reconciliation.py", output], check=True)
 
 
 def main():
