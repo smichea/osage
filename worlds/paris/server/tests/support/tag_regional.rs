@@ -1,0 +1,465 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Same public sporting action and fixed-walk inputs on a joined region and on two independent Paris regions.
+use super::{Peer, Region, Trial, visit};
+use osage_sdk::{
+    components, types as core,
+    v0::{ActionRequest, ActionResult, ActionStatus, Role, client_message, server_message},
+};
+use osage_server::world::bevy::math::{Vec2, Vec3, Vec3Swizzles};
+use osage_world_paris::{
+    proto, tag,
+    walk::{EYES, RUN},
+    walk_steps::DT,
+};
+use prost::Message;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    net::{SocketAddr, TcpListener},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::time::timeout;
+
+#[allow(dead_code, reason = "the sporting oracle uses the production bundle's verified walk grid")]
+#[path = "../../src/visit.rs"]
+mod mapped;
+
+struct TagTrial {
+    a_process: Region,
+    b_process: Region,
+    b_address: SocketAddr,
+    r_process: Region,
+    a: Peer,
+    b: Peer,
+    b_observer: Peer,
+    ra: Peer,
+    rb: Peer,
+    actors: [u64; 2],
+    reference_actors: [u64; 2],
+    axis: Vec2,
+    site: Trial,
+}
+
+fn launch(site: &Trial, region: &str) -> (Region, SocketAddr) {
+    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let mut cmd = visit(&site.manifest);
+    cmd.args(["--visit-fixed-walk", "--trust-dev-issuer", "--region-tick-file"])
+        .arg(&site.clock)
+        .arg("--entity-id-ledger")
+        .arg(if region == "R" { &site.control_ledger } else { &site.ledger })
+        .arg("--visit-tag-store")
+        .arg(site.record.with_file_name(if region == "R" { "reference-score.json" } else { "score.json" }))
+        .arg("--visit-tag-course")
+        .arg(site.record.with_file_name("course.json"));
+    if region != "R" {
+        cmd.args([
+            "--visit-tag-region",
+            region,
+            "--visit-tag-peer",
+            if region == "A" { "B" } else { "A" },
+            "--visit-tag-gate-region",
+            "B",
+            "--visit-tag-history",
+        ])
+        .arg(site.record.with_file_name("history.json"))
+        .args(["--visit-walker-region", region, "--visit-walker-store"])
+        .arg(&site.record);
+    }
+    cmd.args(["--listen", &address.to_string()]);
+    (Region(cmd.stdout(Stdio::null()).spawn().unwrap()), address)
+}
+
+// The mapped course uses the same bridge direction and moving box as check-tag-wire.py --bridge-100m.
+// The flat CI bundle exercises the same 100 m ray and timings on a wider support grid.
+fn course(site: &Trial) -> Vec2 {
+    let visit = mapped::load(&site.manifest).unwrap();
+    let manifest: Value = serde_json::from_slice(&fs::read(&site.manifest).unwrap()).unwrap();
+    let root = site.manifest.parent().unwrap().parent().unwrap();
+    let route: Value =
+        serde_json::from_slice(&fs::read(root.join(manifest["files"]["route"]["path"].as_str().unwrap())).unwrap())
+            .unwrap();
+    let axis = match route.get("bridge_direction_xz") {
+        Some(raw) => -Vec2::from(serde_json::from_value::<[f32; 2]>(raw.clone()).unwrap()).normalize(),
+        None => {
+            assert_eq!(route, json!({}), "mapped course requires its bridge direction");
+            Vec2::X
+        }
+    };
+    let origin = visit.walk.start.xz();
+    for i in 0..=400 {
+        assert!(visit.walk.ground(origin + axis * (i as f32 / 4.)).is_some(), "unsupported bridge at sample {i}");
+    }
+    let mid = origin + axis * 50.;
+    let gate = json!({"centre":[mid.x,visit.walk.ground(mid).unwrap()+EYES,mid.y],
+                    "half_extents":[1.6,1.,1.6],"travel":[6.*axis.y,0.,-6.*axis.x],"period_ticks":48});
+    fs::write(
+        site.record.with_file_name("course.json"),
+        serde_json::to_vec(&json!({
+            "manifest_sha256":site.manifest.file_stem().unwrap().to_str().unwrap(),"gates":[gate]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    axis
+}
+
+fn position(peer: &Peer, id: u64) -> Vec3 {
+    let p = peer.world.get::<components::Transform>(id, core::TRANSFORM).unwrap().translation.unwrap();
+    Vec3::new(p.x, p.y, p.z)
+}
+
+fn score(peer: &Peer, id: u64) -> proto::TagPlayer {
+    peer.world.get(id, tag::PLAYER).expect("public sporting player state")
+}
+
+fn point(v: Vec3) -> proto::tag_attempt::Point {
+    proto::tag_attempt::Point { x: v.x, y: v.y, z: v.z }
+}
+
+fn gate(peer: &Peer) -> (Vec3, Vec3) {
+    let all: Vec<_> = peer
+        .world
+        .entities()
+        .filter_map(|id| {
+            let half = peer.world.get::<proto::TagGate>(id, tag::GATE)?.half_extents.unwrap();
+            Some((position(peer, id), Vec3::new(half.x, half.y, half.z)))
+        })
+        .collect();
+    assert_eq!(all.len(), 1, "one moving gate in its authority");
+    all[0]
+}
+
+// Intersect the segment with the public axis-aligned gate using clipped [0,1] parameters.
+fn blocked(from: Vec3, to: Vec3, centre: Vec3, half: Vec3) -> bool {
+    let delta = to - from;
+    let (mut begin, mut end) = (0f32, 1f32);
+    for i in 0..3 {
+        let lo = centre[i] - half[i] - from[i];
+        let hi = centre[i] + half[i] - from[i];
+        if delta[i].abs() < 1e-7 {
+            if lo > 0. || hi < 0. {
+                return false;
+            }
+        } else {
+            let a = lo / delta[i];
+            let b = hi / delta[i];
+            begin = begin.max(a.min(b));
+            end = end.min(a.max(b));
+        }
+    }
+    begin <= end
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    tick: u64,
+    origin: Vec3,
+    direction: Vec3,
+    blocked: bool,
+}
+
+async fn arm_peer(peer: &mut Peer, actor: u64, view: &View, sequence: u64, request: u64) {
+    let attempt = proto::TagAttempt {
+        epoch: score(peer, actor).epoch,
+        sequence,
+        view_tick: view.tick,
+        origin: Some(point(view.origin)),
+        direction: Some(point(view.direction)),
+    };
+    peer.session
+        .send(client_message::Message::ActionRequest(ActionRequest {
+            request_id: request,
+            action: tag::TAG.into(),
+            target: actor,
+            arguments: attempt.encode_to_vec(),
+        }))
+        .await
+        .unwrap();
+    peer.ingress_barrier().await;
+}
+
+async fn reply(peer: &mut Peer, request: u64) -> ActionResult {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let message = peer.session.next_message().await.unwrap().unwrap();
+            peer.world.apply(&message);
+            if let Some(server_message::Message::ActionResult(r)) = message.message {
+                assert_eq!(r.request_id, request);
+                return r;
+            }
+        }
+    })
+    .await
+    .expect("SDK action result")
+}
+
+impl TagTrial {
+    async fn new() -> Self {
+        let site = Trial::with_fixture(|root| super::super::fixture_with_grid(root, 224, 20));
+        let axis = course(&site);
+        let (mut a_process, address_a) = launch(&site, "A");
+        let (mut r_process, address_r) = launch(&site, "R");
+        let (a, ra) = tokio::join!(
+            Peer::connect(&mut a_process, address_a, Role::Player, "left"),
+            Peer::connect(&mut r_process, address_r, Role::Player, "left")
+        );
+        let (mut b_process, address_b) = launch(&site, "B");
+        let b_observer = Peer::connect(&mut b_process, address_b, Role::Observer, "watch").await;
+        let (b, rb) = tokio::join!(
+            Peer::connect(&mut b_process, address_b, Role::Player, "right"),
+            Peer::connect(&mut r_process, address_r, Role::Player, "right")
+        );
+        let mut t = Self {
+            site,
+            axis,
+            a_process,
+            b_process,
+            b_address: address_b,
+            r_process,
+            a,
+            b,
+            b_observer,
+            ra,
+            rb,
+            actors: [0; 2],
+            reference_actors: [0; 2],
+        };
+        t.advance(1).await;
+        assert!(t.b_address.ip().is_loopback());
+        for process in [&mut t.a_process, &mut t.b_process, &mut t.r_process] {
+            assert!(process.0.try_wait().unwrap().is_none());
+        }
+        t.actors = [t.a.actor(&t.a.identity), t.b.actor(&t.b.identity)];
+        t.reference_actors = [t.ra.actor(&t.ra.identity), t.rb.actor(&t.rb.identity)];
+        for (i, peer) in [&t.a, &t.b].into_iter().enumerate() {
+            peer.check_manifest(&t.site.manifest);
+            assert_eq!(position(peer, t.actors[i]), position(&t.ra, t.reference_actors[i]));
+        }
+        assert!(
+            t.a.world.entities().all(|id| t.a.world.get::<proto::TagGate>(id, tag::GATE).is_none()),
+            "A cannot use a local gate"
+        );
+        t
+    }
+
+    async fn observe(&mut self) {
+        let t = self.site.tick;
+        tokio::join!(self.a.at(t), self.b.at(t), self.ra.at(t), self.rb.at(t), self.b_observer.at(t));
+    }
+    async fn advance(&mut self, ticks: u64) {
+        self.site.release_through(self.site.tick + ticks);
+        self.observe().await;
+    }
+    async fn walk_100m(&mut self) {
+        let stride = |v: Vec2| proto::Stroll { forward: -v.y, right: v.x, heading: 0., run: true };
+        let start = position(&self.a, self.actors[0]);
+        let left = [stride(self.axis); 2];
+        tokio::join!(self.a.steps(self.actors[0], 1, &left), self.ra.steps(self.reference_actors[0], 1, &left));
+        self.advance(1).await;
+        let shooter = position(&self.a, self.actors[0]);
+        assert!(shooter.distance(start) > 0.05);
+        assert_eq!(shooter, position(&self.ra, self.reference_actors[0]));
+        let goal = shooter.xz() + 100. * self.axis;
+        let mut first = 1;
+        for _ in 0..120 {
+            let remaining = goal - position(&self.b, self.actors[1]).xz();
+            if remaining.length() < 0.002 {
+                break;
+            }
+            let count = ((remaining.length() / (RUN * DT)).ceil() as usize).clamp(1, 24);
+            let moves: Vec<_> = (0..count)
+                .map(|i| stride(remaining.normalize() * (remaining.length() / (RUN * DT) - i as f32).clamp(0., 1.)))
+                .collect();
+            tokio::join!(
+                self.b.steps(self.actors[1], first, &moves),
+                self.rb.steps(self.reference_actors[1], first, &moves)
+            );
+            self.advance(count.div_ceil(2) as u64).await;
+            first += count as u64;
+            let control = self.rb.pose(self.reference_actors[1]);
+            assert_eq!(self.b.pose(self.actors[1]), control);
+            assert_eq!(control.0.applied, first - 1, "every step confirmed by both servers");
+        }
+        let distance = (position(&self.b, self.actors[1]).xz() - shooter.xz()).length();
+        assert!((distance - 100.).abs() < 0.01, "walked separation {distance:.4} m; target={goal:?}");
+        eprintln!("S4 movement tick={} horizontal_m={distance:.4} target_steps={}", self.site.tick, first - 1);
+    }
+
+    fn view(&self) -> View {
+        let from = position(&self.a, self.actors[0]) + Vec3::Y * EYES;
+        let to = position(&self.b, self.actors[1]) + Vec3::Y * EYES;
+        assert_eq!(from, position(&self.ra, self.reference_actors[0]) + Vec3::Y * EYES);
+        assert_eq!(to, position(&self.ra, self.reference_actors[1]) + Vec3::Y * EYES);
+        let (centre, half) = gate(&self.b);
+        assert_eq!((centre, half), gate(&self.ra), "same published moving gate");
+        View {
+            tick: self.site.tick,
+            origin: from,
+            direction: (to - from).normalize(),
+            blocked: blocked(from, to, centre, half),
+        }
+    }
+
+    // Sample an actual change of the SDK gate image, then shoot the immediately preceding view.
+    async fn next_view(&mut self, obstruction: bool) -> View {
+        let mut previous = self.view();
+        for _ in 0..=48 {
+            self.advance(1).await;
+            let current = self.view();
+            if previous.blocked == obstruction && current.blocked != obstruction {
+                return previous;
+            }
+            previous = current;
+        }
+        panic!("gate never changed from {obstruction} on the public ray")
+    }
+
+    async fn arm(&mut self, view: &View, sequence: u64, request: u64) {
+        tokio::join!(
+            arm_peer(&mut self.a, self.actors[0], view, sequence, request),
+            arm_peer(&mut self.ra, self.reference_actors[0], view, sequence, request)
+        );
+    }
+    async fn replies(&mut self, request: u64) -> (ActionResult, ActionResult) {
+        tokio::join!(reply(&mut self.a, request), reply(&mut self.ra, request))
+    }
+    async fn shoot(&mut self, view: &View, seq: u64, id: u64) -> (ActionResult, ActionResult) {
+        self.arm(view, seq, id).await;
+        self.site.release();
+        let results = self.replies(id).await;
+        self.observe().await;
+        results
+    }
+    fn check_score(&self, n: u64, revision: u64) {
+        for (peer, id) in
+            [(&self.b, self.actors[1]), (&self.b_observer, self.actors[1]), (&self.rb, self.reference_actors[1])]
+        {
+            let state = score(peer, id);
+            assert_eq!(
+                (state.times_tagged, state.last_tag_revision),
+                (n, revision),
+                "target scoreboard at tick {}",
+                self.site.tick
+            );
+        }
+    }
+}
+
+fn decoded(result: &ActionResult) -> proto::TagResult {
+    assert_eq!(result.status(), ActionStatus::Ok, "{result:?}");
+    proto::TagResult::decode(result.result.as_slice()).unwrap()
+}
+
+#[tokio::test]
+async fn remote_tag_rewinds_the_gate_and_scores_the_same_100m_walk_as_one_region() {
+    use proto::tag_result::Decision;
+    let mut t = TagTrial::new().await;
+    t.walk_100m().await;
+    t.check_score(0, 0);
+    let clear = t.next_view(false).await;
+    let original_target = position(&t.b, t.actors[1]);
+    let lateral = Vec2::new(-t.axis.y, t.axis.x);
+    let moves = [proto::Stroll { forward: -lateral.y, right: lateral.x, run: true, heading: 0. }; 6];
+    let first = t.b.pose(t.actors[1]).0.applied + 1;
+    tokio::join!(t.b.steps(t.actors[1], first, &moves), t.rb.steps(t.reference_actors[1], first, &moves));
+    t.advance(2).await;
+    let (hit, reference) = t.shoot(&clear, 1, 201).await;
+    let actual_target = position(&t.b, t.actors[1]);
+    assert_eq!(actual_target, position(&t.rb, t.reference_actors[1]));
+    let offset = (actual_target - original_target).xz().dot(lateral);
+    assert!(
+        offset > osage_world_paris::walk::RADIUS * 2f32.sqrt(),
+        "current target must have left the historical ray: {offset}"
+    );
+    assert_eq!(t.b.pose(t.actors[1]).0.applied, first + 5);
+    assert!(t.view().blocked, "moving gate now cuts the line");
+    let (a, r) = (decoded(&hit), decoded(&reference));
+    assert_eq!((a.decision(), a.target), (Decision::Tagged, t.actors[1]));
+    assert_eq!((r.decision(), r.target), (Decision::Tagged, t.reference_actors[1]));
+    assert_eq!((a.revision, a.commit_tick), (r.revision, r.commit_tick));
+    assert_eq!(a.commit_tick, clear.tick + 4);
+    eprintln!(
+        "S4 clear view={} commit={} target={} revision={} moved_laterally_m={offset:.3}",
+        clear.tick, a.commit_tick, a.target, a.revision
+    );
+    t.advance(1).await;
+    t.check_score(1, a.revision);
+
+    let obstructed = t.next_view(true).await;
+    let (blocked, reference_blocked) = t.shoot(&obstructed, 2, 202).await;
+    let (b, rb) = (decoded(&blocked), decoded(&reference_blocked));
+    assert_eq!(b, rb);
+    assert_eq!((b.decision(), b.target, b.commit_tick), (Decision::Blocked, 0, obstructed.tick + 2));
+    assert!(b.revision > a.revision);
+    eprintln!("S4 blocked view={} commit={} revision={}", obstructed.tick, b.commit_tick, b.revision);
+    t.advance(1).await;
+    t.check_score(1, a.revision);
+
+    let (again, again_r) = t.shoot(&clear, 1, 203).await;
+    assert_eq!(decoded(&again), a);
+    assert_eq!(again.result, hit.result);
+    assert_eq!(decoded(&again_r), r);
+    assert_eq!(again_r.result, reference.result);
+    t.check_score(1, a.revision);
+    eprintln!("S4 duplicate view={} original_commit={} target_score=1", clear.tick, a.commit_tick);
+
+    t.advance(8).await;
+    let (old, old_r) = t.shoot(&obstructed, 3, 204).await;
+    for answer in [&old, &old_r] {
+        assert_eq!(answer.status(), ActionStatus::Rejected, "{answer:?}");
+        assert!(answer.reason.contains("expired"), "{answer:?}");
+    }
+    t.advance(1).await;
+    t.check_score(1, a.revision);
+    eprintln!("S4 expired view={} adjudication={} target_score=1", obstructed.tick, t.site.tick - 1);
+}
+
+#[cfg(target_os = "linux")]
+#[path = "tag_regional_faults.rs"]
+mod faults;
+
+#[tokio::test]
+async fn the_original_sporting_socket_uses_the_shooters_confirmed_pose_after_handoff() {
+    let mut t = TagTrial::new().await;
+    let actor = t.actors[0];
+    let initial = position(&t.a, actor);
+    let capture = t.site.tick + 1;
+    t.site.run("transfer-walker", &["A", "B", &actor.to_string(), &t.a.identity, &capture.to_string(), "1"]);
+    let strides = [proto::Stroll { forward: -t.axis.y, right: t.axis.x, run: true, heading: 0. }; 10];
+    tokio::join!(t.a.steps(actor, 1, &strides), t.ra.steps(t.reference_actors[0], 1, &strides));
+    for _ in 0..2 {
+        t.advance(1).await;
+    }
+    let first = capture + 2;
+    assert_eq!(t.site.run("commit-walker", &[&first.to_string(), "1"]), "2");
+    for _ in 0..3 {
+        t.advance(1).await;
+    }
+    assert_eq!(t.site.status()["owner"], "B");
+    assert_eq!(t.b.actor(&t.a.identity), actor);
+    assert_eq!(t.b.actor(&t.b.identity), t.actors[1]);
+    let confirmed = t.b.pose(actor);
+    assert_eq!(confirmed.0.applied, 10);
+    assert_eq!(confirmed, t.a.pose(actor));
+    assert_eq!(confirmed, t.ra.pose(t.reference_actors[0]));
+    assert!(initial.distance(position(&t.b, actor)) > 0.5);
+    let view = t.view();
+    assert!(!view.blocked);
+    let (regional, reference) = t.shoot(&view, 1, 220).await;
+    let (split, control) = (decoded(&regional), decoded(&reference));
+    assert_eq!((split.decision(), split.target), (proto::tag_result::Decision::Tagged, t.actors[1]));
+    assert_eq!((control.decision(), control.target), (split.decision(), t.reference_actors[1]));
+    assert_eq!((split.revision, split.commit_tick), (control.revision, control.commit_tick));
+    t.advance(1).await;
+    t.check_score(1, split.revision);
+    let (retried, _) = t.shoot(&view, 1, 221).await;
+    assert_eq!(retried.result, regional.result);
+    t.check_score(1, split.revision);
+    eprintln!(
+        "S4 migrated shooter={} owner=B pose={} commit={} target={} score=1",
+        actor, confirmed.0.applied, split.commit_tick, split.target
+    );
+}

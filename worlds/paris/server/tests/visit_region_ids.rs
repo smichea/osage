@@ -32,12 +32,17 @@ fn digest_hex(bytes: &[u8]) -> String {
 }
 
 fn fixture(root: &Path) -> PathBuf {
+    fixture_with_grid(root, 12, 12)
+}
+
+fn fixture_with_grid(root: &Path, columns: usize, rows: usize) -> PathBuf {
     // A flat, content-addressed fixture for CI. The same test accepts the cooked site bundle below.
     fs::create_dir(root.join("objects")).unwrap();
     fs::create_dir(root.join("manifests")).unwrap();
-    let header =
-        serde_json::to_vec(&json!({"cell":0.5,"columns":12,"rows":12,"origin":[-3,-3],"start":[0,0,0],"patrols":[]}))
-            .unwrap();
+    let header = serde_json::to_vec(
+        &json!({"cell":0.5,"columns":columns,"rows":rows,"origin":[-3,-3],"start":[0,0,0],"patrols":[]}),
+    )
+    .unwrap();
     let door = serde_json::to_vec(&json!({"id":"grenelle-door","hinge":[1.,0.,1.]})).unwrap();
     let mut files = Map::new();
     for (role, ext, bytes) in [
@@ -46,7 +51,7 @@ fn fixture(root: &Path) -> PathBuf {
         ("visual", "glb", vec![]),
         ("door", "json", door),
         ("walkHeader", "json", header),
-        ("walkHeights", "bin", vec![0; 12 * 12 * 4]),
+        ("walkHeights", "bin", vec![0; columns * rows * 4]),
     ] {
         let hash = digest_hex(&bytes);
         let path = format!("objects/{hash}.{ext}");

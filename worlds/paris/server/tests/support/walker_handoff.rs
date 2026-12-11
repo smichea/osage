@@ -31,6 +31,10 @@ struct Trial {
 
 impl Trial {
     fn new() -> Self {
+        Self::with_fixture(fixture)
+    }
+
+    fn with_fixture(fixture: impl FnOnce(&Path) -> PathBuf) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let manifest = std::env::var_os("OSAGE_ID_TEST_MANIFEST").map(PathBuf::from).unwrap_or_else(|| fixture(root));
@@ -342,3 +346,6 @@ mod slow_mirror;
 
 #[path = "contact_trial.rs"]
 mod contact_trial;
+
+#[path = "tag_regional.rs"]
+mod regional_tag;
