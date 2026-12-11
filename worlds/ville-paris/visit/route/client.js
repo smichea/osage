@@ -234,6 +234,7 @@ async function start() {
     return;
   }
   let walkTimer, simTime, remainder;
+  const deadlineClock=query.get('walk-clock')==='deadline';
   const held=(...codes)=>codes.some(c=>keys.has(c)) ? 1 : 0;
   function stride() {
     return {forward:held('KeyW','KeyZ','ArrowUp')-held('KeyS','ArrowDown'),
@@ -241,7 +242,8 @@ async function start() {
   }
   function tickWalk() {
     const now=performance.now();
-    remainder+=Math.min(.1,(now-simTime)/1000);
+    const elapsed=(now-simTime)/1000;
+    remainder+=deadlineClock ? elapsed : Math.min(.1,elapsed);
     simTime=now;
     if (graphicsLost || document.hidden) {remainder=0;return;}
     if (remainder<stepTime) return;
@@ -253,6 +255,21 @@ async function start() {
     distance+=Math.hypot(prediction.position.x-before.x,prediction.position.z-before.z);
     prediction.send(visitSession);
   }
+  function scheduleDeadline() {
+    tickWalk();
+    // Keep the original phase after a late callback. Authoritative time and
+    // numbered samples are never stretched to wait for a region acknowledgement.
+    const wait=(stepTime-remainder)*1000-(performance.now()-simTime);
+    walkTimer=setTimeout(scheduleDeadline,Math.max(0,Math.ceil(wait)));
+  }
+  function flushBeforeControlChange() {
+    if (deadlineClock && prediction) tickWalk();
+  }
+  function resetSuspendedClock() {
+    if (deadlineClock) {simTime=performance.now();remainder=0;}
+  }
+  document.addEventListener('visibilitychange',resetSuspendedClock,{signal});
+  canvas.addEventListener('webglcontextrestored',resetSuspendedClock,{signal});
   signal.addEventListener('abort',()=>clearInterval(walkTimer),{once:true});
   visitSession?.onWalk((actor,pose) => {
     if (actor === undefined) {
@@ -265,20 +282,24 @@ async function start() {
       clearInterval(walkTimer);
       simTime = performance.now();
       remainder = 0;
-      walkTimer = setInterval(tickWalk, 1000*stepTime);
+      walkTimer = deadlineClock ? setTimeout(scheduleDeadline,Math.ceil(1000*stepTime)) :
+        setInterval(tickWalk,1000*stepTime);
     } else prediction.reconcile(pose);
   });
   canvas.addEventListener('keydown',event=>{
     if (graphicsLost || (visitSession?.supportsWalk && !prediction) || !pressed.includes(event.code)) return;
+    flushBeforeControlChange();
     keys.add(event.code);
     event.preventDefault();
   });
-  window.addEventListener('keyup',event=>keys.delete(event.code));
-  canvas.addEventListener('blur',()=>keys.clear());
-  window.addEventListener('blur',()=>keys.clear());
+  window.addEventListener('keyup',event=>{flushBeforeControlChange();keys.delete(event.code);});
+  function clearKeys() {flushBeforeControlChange();keys.clear();}
+  canvas.addEventListener('blur',clearKeys);
+  window.addEventListener('blur',clearKeys);
   canvas.addEventListener('pointerdown',event=>{canvas.focus();canvas.setPointerCapture(event.pointerId)});
   canvas.addEventListener('pointermove',event=>{
     if (!graphicsLost && canvas.hasPointerCapture(event.pointerId)) {
+      flushBeforeControlChange();
       yaw-=event.movementX*.004;
       pitch=THREE.MathUtils.clamp(pitch-event.movementY*.004,-1.45,1.45);
     }
