@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Player and observer SDK sessions on a populated Grenelle visit. Driven by check-replication.py.
+#[path = "support/observer_wire.rs"]
+mod observer_wire;
 #[path = "../src/visit.rs"]
 mod visit;
 
@@ -40,11 +42,16 @@ struct Samples(Arc<Mutex<Vec<TickSample>>>);
 struct Measured<W> {
     world: W,
     samples: Samples,
+    globals: observer_wire::Globals,
+    manifest: [u8; 32],
 }
 
 impl<W: WorldModule> Plugin for Measured<W> {
     fn build(&self, app: &mut App) {
         self.world.build(app);
+        if self.world.spatial_interest().is_some() {
+            self.globals.install(app, self.manifest);
+        }
         let start = Arc::new(Mutex::new(Instant::now()));
         let before = start.clone();
         let samples = self.samples.clone();
@@ -72,10 +79,11 @@ impl<W: WorldModule> WorldModule for Measured<W> {
     }
 }
 
-fn start<W: WorldModule>(world: W, samples: Samples) {
+fn start<W: WorldModule>(world: W, samples: Samples, globals: observer_wire::Globals, manifest: [u8; 32]) {
     std::thread::spawn(move || {
         let config = Config { tick_hz: TICK_HZ, world_name: "osage-paris".into(), ..Default::default() };
-        osage_server::cli::run_with(Measured { world, samples }, config, []).expect("gateway and region");
+        osage_server::cli::run_with(Measured { world, samples, globals, manifest }, config, [])
+            .expect("gateway and region");
     });
 }
 
@@ -125,7 +133,9 @@ async fn session_run(
     start: Instant,
     phase: Duration,
     route: &[[f32; 2]],
+    globals: Option<observer_wire::Globals>,
 ) -> Result<Value> {
+    let mut audit = globals.map(|globals| (globals, observer_wire::Audit::default()));
     let (welcome, mut tx, mut rx) = session.split();
     let who = &welcome.identity.as_ref().context("identity")?.per_world_id;
     let mut world = World::new(&welcome);
@@ -176,6 +186,7 @@ async fn session_run(
                 }
                 frame = rx.next_message() => {
                     let frame=frame.context("session closed")??;
+                    if let Some((_, audit)) = &mut audit {audit.receive(&frame);}
                     let size = frame.encoded_len();
                     bytes_down += size;
                     if matches!(frame.message, Some(server_message::Message::State(_))) {
@@ -246,8 +257,22 @@ async fn session_run(
             "from_xz":origin,"to_xz":at,"displacement_m":displacement, "last_waypoint_reached":controlled.map(|_| target-1)}));
     }
     tx.send(client_message::Message::Goodbye(Default::default())).await?;
-    sleep(Duration::from_millis(400)).await;
-    Ok(json!({"session":welcome.session_id,"role":format!("{role:?}"),"controlled_entity":controlled,"phases":rows}))
+    let drain = Duration::from_millis(400);
+    let wire = if let Some((globals, mut audit)) = audit {
+        let _ = tokio::time::timeout(drain, async {
+            while let Some(Ok(frame)) = rx.next_message().await {
+                audit.receive(&frame);
+            }
+        })
+        .await;
+        Some(audit.report(&globals)?)
+    } else {
+        sleep(drain).await;
+        None
+    };
+    Ok(
+        json!({"session":welcome.session_id,"role":format!("{role:?}"),"controlled_entity":controlled,"observer_wire":wire,"phases":rows}),
+    )
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -274,10 +299,11 @@ async fn main() -> Result<()> {
         manifest_sha256: Some(visit.digest),
     };
     let samples = Samples::default();
+    let globals = observer_wire::Globals::default();
     if scope == "spatial" {
-        start(SpatialParis(world), samples.clone());
+        start(SpatialParis(world), samples.clone(), globals.clone(), visit.digest);
     } else {
-        start(world, samples.clone());
+        start(world, samples.clone(), globals.clone(), visit.digest);
     }
     let url = "ws://127.0.0.1:7878";
     let endpoint = tokio::time::timeout(Duration::from_secs(60), async {
@@ -305,7 +331,8 @@ async fn main() -> Result<()> {
     let mut readers = tokio::task::JoinSet::new();
     for (peer, role) in peers {
         let route = Arc::clone(&route);
-        readers.spawn(async move { session_run(peer, role, start, phase, &route).await });
+        let observed = (scope == "spatial" && role == Role::Observer).then(|| globals.clone());
+        readers.spawn(async move { session_run(peer, role, start, phase, &route, observed).await });
     }
     let mut sessions = Vec::new();
     while let Some(result) = readers.join_next().await {
