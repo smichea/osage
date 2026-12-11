@@ -13,8 +13,8 @@ fn add_object(root: &Path, extension: &str, bytes: &[u8]) -> Value {
     json!({"path":relative,"sha256":hash,"bytes":bytes.len()})
 }
 
-fn with_bollard(root: &Path, anchor: [f32; 3]) -> PathBuf {
-    let mut m: Value = serde_json::from_slice(&fs::read(fixture(root)).unwrap()).unwrap();
+pub(super) fn with_bollard(root: &Path, anchor: [f32; 3]) -> PathBuf {
+    let mut m: Value = serde_json::from_slice(&fs::read(fixture_with_grid(root, 168, 32)).unwrap()).unwrap();
     let model = add_object(root, "glb", include_bytes!("../../../../ville-paris/fixtures/furniture/bollard.glb"));
     let contact = json!({"scene_sha256":m["files"]["visual"]["sha256"],"shapes":[{"name":"collider/road",
         "positions":[-12,0,-12,-12,0,12,12,0,12,12,0,-12],"indices":[0,1,2,0,2,3]}]});
@@ -62,7 +62,7 @@ async fn state(s: &mut Session, w: &mut World, rev: u64) -> (u64, proto::Bollard
     .expect("SDK must receive bollard revision")
 }
 
-fn request(target: u64, seq: u64, expected: u64) -> ActionRequest {
+pub(super) fn request(target: u64, seq: u64, expected: u64) -> ActionRequest {
     ActionRequest {
         target,
         request_id: seq,
@@ -105,6 +105,12 @@ async fn durable_bollard_detaches_once_survives_reentry_and_replays_after_kill()
     assert_eq!(apply(&mut alice, request(id, 2, 9)).await.status(), ActionStatus::Rejected);
     assert_eq!(apply(&mut alice, request(id + 1000, 3, 0)).await.status(), ActionStatus::Rejected);
     let win = request(id, 4, 0);
+    let pending = root.join("bollard.json.pending");
+    let initial = fs::read(&file).unwrap();
+    fs::create_dir(&pending).unwrap(); // Failure before atomic replacement cannot publish revision 1.
+    assert_eq!(apply(&mut alice, win.clone()).await.status(), ActionStatus::Unknown);
+    assert_eq!(fs::read(&file).unwrap(), initial);
+    fs::remove_dir(pending).unwrap();
     alice.send(client_message::Message::ActionRequest(win.clone())).await.unwrap();
     // The writer intentionally abandons the result. Only ordinary replica observation is used as commit evidence.
     let (same, detached) = state(&mut observer, &mut w, 1).await;
@@ -150,3 +156,6 @@ async fn distant_identified_player_cannot_detach_a_bollard() {
     assert_eq!(answer.status(), ActionStatus::Rejected);
     assert!(answer.reason.contains("three metres"));
 }
+
+#[path = "bollard_walk.rs"]
+mod walk;

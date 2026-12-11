@@ -39,9 +39,15 @@ impl Trial {
     }
 
     fn with_fixture(fixture: impl FnOnce(&Path) -> PathBuf) -> Self {
+        Self::with_manifest(|root| {
+            std::env::var_os("OSAGE_ID_TEST_MANIFEST").map(PathBuf::from).unwrap_or_else(|| fixture(root))
+        })
+    }
+
+    fn with_manifest(fixture: impl FnOnce(&Path) -> PathBuf) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let manifest = std::env::var_os("OSAGE_ID_TEST_MANIFEST").map(PathBuf::from).unwrap_or_else(|| fixture(root));
+        let manifest = fixture(root);
         let ledger = root.join("world.ids");
         let control_ledger = root.join("control.ids");
         for path in [&ledger, &control_ledger] {
@@ -393,3 +399,6 @@ mod independent_service;
 
 #[path = "road_vehicle_visit.rs"]
 mod road_vehicle_visit;
+
+#[path = "bollard_scope.rs"]
+mod bollard_scope;
