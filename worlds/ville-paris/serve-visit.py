@@ -25,7 +25,8 @@ for name in ("visit.js", "door-mesh.js", "visit.css", "door.json", "map-context.
              "reference/bridge-river.jpg", "reference/bridge-road.jpg",
              "reference/bridge.geojson", "reference/block.geojson"):
     FILES["/" + name] = WORLD / "visit" / name
-for name in ("build/three.module.js", "build/three.core.js", "examples/jsm/loaders/GLTFLoader.js",
+for name in ("build/three.module.js", "build/three.core.js", "build/three.webgpu.js", "build/three.tsl.js",
+             "examples/jsm/loaders/GLTFLoader.js",
              "examples/jsm/utils/BufferGeometryUtils.js", "examples/jsm/utils/SkeletonUtils.js",
              "examples/jsm/controls/OrbitControls.js"):
     FILES["/three/" + name] = THREE / name
@@ -33,6 +34,7 @@ ROUTE = WORLD / "visit/route"
 ROUTE_OUT = WORLD.parents[1] / "bench/out/grenelle-route"
 FILES["/route.html"] = ROUTE / "route.html"
 FILES["/descent.html"] = ROUTE / "descent.html"
+FILES["/route/descent-webgpu.js"] = ROUTE / "descent-webgpu.js"
 FILES["/route/descent-pages.js"] = ROUTE / "descent-pages.js"
 FILES["/route/visual-pages.js"] = ROUTE / "visual-pages.js"
 FILES["/route/descent.js"] = ROUTE / "descent.js"

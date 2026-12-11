@@ -116,6 +116,17 @@ def start_browser(stack, args, tmp, profile, extra_args=()):
     return chrome
 
 
+def stop_browser(proc):
+    with urlopen(DEBUGGER+'/json/version') as response:
+        ws = json.load(response)['webSocketDebuggerUrl']
+    # A normal shutdown flushes the Simple Cache and its index.
+    subprocess.run(['node', '-e',
+        'const s=new WebSocket(process.argv[1]);s.onopen=()=>s.send(JSON.stringify({id:1,method:"Browser.close"}));',
+        ws], check=True, timeout=10, capture_output=True)
+    if proc.wait(timeout=10) != 0:
+        raise RuntimeError('Chromium did not shut down normally')
+
+
 def handshake_samples():
     values = []
     for _ in range(8):

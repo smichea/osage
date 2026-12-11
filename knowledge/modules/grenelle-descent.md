@@ -21,11 +21,11 @@ The named route specifies the initial capsule state in scene metres. The solver 
 
 # Architecture
 
-The cooker adds an optional immutable replay to the visit manifest. The browser verifies the replay, contact and GLB digests, copies the contact bytes into a private WebAssembly instance and renders the complete GLB in three.js by default. With a visual page index, the reader checks its source digest, displays the coarse district and replaces each selected tile when its verified fine geometry is ready. Each selected route creates a fresh instance of the Rust simulation over the resident meshes. The Wasm module retains its decoded meshes between routes. [Physics engine](/modules/osage-dynamics.md) · [City experiment](/modules/ville-paris.md)
+The cooker adds an optional immutable replay to the visit manifest. The browser verifies the replay, contact and GLB digests, copies the contact bytes into a private WebAssembly instance and renders the complete GLB in three.js by default. With a visual page index, the reader checks its source digest, displays the coarse district and replaces each selected tile when its verified fine geometry is ready. The optional WebGPU view submits eligible static meshes with indirect commands and retains direct rendering for instanced, skinned and grouped geometry. A missing adapter selects WebGL2. On device loss the existing simulation continues on a WebGL2 canvas. Each selected route creates a fresh instance of the Rust simulation over the resident meshes. The Wasm module retains its decoded meshes between routes. [Physics engine](/modules/osage-dynamics.md) · [City experiment](/modules/ville-paris.md)
 
 # Interfaces
 
-Use the visit cooker's `--descent-replay` option with a native version 1 replay. The walking page links to the descent when the manifest includes that file. The direct page is `/descent.html?manifest=<encoded manifest URL>`. [Wasm boundary](https://github.com/smichea/osage/blob/main/worlds/ville-paris/descent/src/web.rs) · [Browser playback](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/descent.js)
+Use the visit cooker's `--descent-replay` option with a native version 1 replay. The walking page links to the descent when the manifest includes that file. The direct page is `/descent.html?manifest=<encoded manifest URL>`. Add `renderer=webgpu` to trial indirect draws, or `renderer=webgpu-direct` for the same-backend direct control. [Wasm boundary](https://github.com/smichea/osage/blob/main/worlds/ville-paris/descent/src/web.rs) · [Browser playback](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/descent.js)
 
 # Invariants
 

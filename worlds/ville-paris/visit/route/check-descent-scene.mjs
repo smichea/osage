@@ -12,7 +12,7 @@ export function observeReplacements(tiles) {
   const audit=window.pageDraws={count:0,withFine:0,combined:0,issues:[],last:null,owners:{parent:null,tiles:{}}};
   const issue=s=>{if (audit.issues.length<10) audit.issues.push(s);};
   tools.addEventListener('observe',({detail:renderer})=>{
-    if (!renderer.isWebGLRenderer) return;
+    if (!renderer.isWebGLRenderer && !renderer.isWebGPURenderer) return;
     const render=renderer.render;
     renderer.render=function(scene,camera) {
       const parents=scene.children.filter(g=>g.name==='osage/visual-parent');
@@ -53,12 +53,17 @@ export function observeReplacements(tiles) {
 export async function capture(tab,out,id) {
   const dom = await tab.evaluate(`(()=>{
     const canvas = document.querySelector('canvas'), r = canvas.getBoundingClientRect();
+    if (JSON.parse(canvas.dataset.result || '{}').backend==='webgpu') {
+      const gpu=canvas.getContext('webgpu');
+      return {clip:{x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height,scale:1},
+        buffer:[gpu.canvas.width,gpu.canvas.height],renderer:window.gpuDraws?.adapter};
+    }
     const gl = canvas.getContext('webgl2'), ext = gl?.getExtension('WEBGL_debug_renderer_info');
     return {clip:{x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height,scale:1},
       buffer:[gl?.drawingBufferWidth,gl?.drawingBufferHeight], contextLost:gl?.isContextLost(),
       renderer:ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)};
   })()`);
-  assert.equal(dom.contextLost,false);
+  if (dom.contextLost !== undefined) assert.equal(dom.contextLost,false);
   assert.deepEqual(dom.buffer,[1280,720]);
   const picture = await tab.call('Page.captureScreenshot',{format:'png',fromSurface:true,clip:dom.clip,captureBeyondViewport:true});
   const bytes = Buffer.from(picture.data,'base64');
@@ -75,8 +80,11 @@ export async function capture(tab,out,id) {
     return {width:bitmap.width,height:bitmap.height,sampleColours:counts.size,
             nonModalSamples:80*45-Math.max(...counts.values())};
   })()`);
-  assert(pixels.sampleColours>16 && pixels.nonModalSamples>40,'canvas screenshot lacks scene variation');
   const file=id+'.png';
   await writeFile(join(out,file),bytes);
+  if (pixels.sampleColours<=16 || pixels.nonModalSamples<=40) {
+    const diagnostics=await tab.evaluate("({gpu:window.gpuDraws,result:document.querySelector('canvas').dataset.result})");
+    throw Error('Canvas screenshot lacks scene variation: '+JSON.stringify({pixels,diagnostics}));
+  }
   return {file,sha256:createHash('sha256').update(bytes).digest('hex'),...pixels,...dom};
 }

@@ -83,6 +83,15 @@ def visual_catalogue(index, scene_sha):
     return dict(index=index.name,parent=parent,assets=assets,tiles=tiles)
 
 
+# The same FFmpeg conversion on both compositor PNGs reports differences
+# on 8-bit RGB, independent of the PNG compression and file metadata.
+def rgb(root,row):
+    shot = row['screenshot']
+    path = root/shot['file']
+    assert digest(path)==shot['sha256'] and [shot['width'],shot['height']]==row['result']['viewport']
+    return subprocess.check_output(['ffmpeg','-v','error','-i',path,'-threads','1','-f','rawvideo','-pix_fmt','rgb24','-'])
+
+
 def compare_images(directory, reference, report):
     control_file = reference/'receipt.json'
     control = read(control_file)
@@ -94,13 +103,6 @@ def compare_images(directory, reference, report):
         assert not original['result'].get('visualPages')
         for key in ('route','manifest','tick','eye','aim','viewport'):
             assert original['result'][key] == observed['result'][key], (name,key)
-        # The same FFmpeg conversion on both compositor PNGs reports differences
-        # on 8-bit RGB, independent of the PNG compression and file metadata.
-        def rgb(root,row):
-            shot = row['screenshot']
-            path = root/shot['file']
-            assert digest(path)==shot['sha256'] and [shot['width'],shot['height']]==row['result']['viewport']
-            return subprocess.check_output(['ffmpeg','-v','error','-i',path,'-threads','1','-f','rawvideo','-pix_fmt','rgb24','-'])
         a,b=rgb(reference,original),rgb(directory,observed)
         width,height=original['result']['viewport']
         n=width*height
@@ -123,6 +125,34 @@ def compare_images(directory, reference, report):
                           max_channel=max(i for i,count in enumerate(histogram) if count),
                           resident_sha256=original['screenshot']['sha256'],paged_sha256=observed['screenshot']['sha256'])
     return dict(resident_receipt_sha256=digest(control_file),routes=result)
+
+
+def compare_direct(directory, reference, report):
+    control_file = reference/'receipt.json'
+    control = read(control_file)
+    assert control['complete'] and digest(reference/'references.json') == control['reference_sha256']
+    assert read(reference/'references.json')['renderer'] == 'webgpu-direct'
+    for key in ('browser', 'native_dynamics_sha256', 'page_source_sha256'):
+        assert control.get(key) == report.get(key), key
+    frames = {}
+    for name, observed in report['browser_result']['routes'].items():
+        original = control['browser_result']['routes'][name]
+        for key in ('route', 'manifest', 'tick', 'firstContact', 'eye', 'aim', 'viewport', 'backend'):
+            assert observed['result'][key] == original['result'][key], (name, key)
+        assert original['result']['backend'] == 'webgpu'
+        left, right = (row['result'].get('visualPages') for row in (original, observed))
+        if left or right:
+            assert left and right and left['index'] == right['index']
+            assert sorted(left['residentTiles']) == sorted(right['residentTiles']), name
+        assert original['gpuDraws']['adapter'] == observed['gpuDraws']['adapter']
+        assert original['gpuDraws']['indirect'] == 0 < observed['gpuDraws']['indirect']
+        for row in (original, observed):
+            assert row['gpuDraws']['errors'] == []
+        a, b = rgb(reference, original), rgb(directory, observed)
+        assert a == b, name+' direct and indirect framebuffer pixels differ'
+        frames[name] = dict(pixels=len(a)//3, direct=original['screenshot']['sha256'],
+                            indirect=observed['screenshot']['sha256'])
+    return dict(direct_receipt_sha256=digest(control_file), frames=frames)
 
 
 def compare_native_pages(prefix, report):
@@ -156,6 +186,7 @@ def run(args):
     subprocess.run(['ip','link','set','lo','up'],check=True)
     args.output.mkdir(parents=True,exist_ok=True)
     expected=fixture(args)
+    expected['renderer']=args.renderer
     if args.pages is not None:
         expected['pages']=visual_catalogue(args.pages,expected['objects']['visual']['sha256'])
         del expected['objects']['visual']
@@ -177,7 +208,9 @@ def run(args):
                 proc=NET['managed'](stack,args.output/(role+'.log'),sys.executable,script,'--port',
                                     str(port),'--state-file',tmp/(role+'.json'),*flags)
                 NET['wait_http'](f'http://127.0.0.1:{port}/descent.html',proc)
-            NET['start_browser'](stack,args,tmp,'descent')
+            flags = ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader',
+                     '--enable-features=Vulkan'] if args.renderer in ('webgpu','webgpu-direct') else []
+            chrome=NET['start_browser'](stack,args,tmp,'descent',extra_args=flags)
             with (args.output/'probe.log').open('w') as log:
                 rc=subprocess.run(['node',HERE/'check-web-descent.mjs',NET['DEBUGGER'],site,
                     assets+'/manifests/'+args.manifest.name,evidence,args.output],stdout=log,stderr=subprocess.STDOUT,
@@ -211,13 +244,23 @@ def run(args):
                 report['page_source_sha256']=read(args.pages)['source_sha256']
                 if args.native_pages:
                     report['native_page_comparison']=compare_native_pages(args.native_pages,report)
-                with (args.output/'navigation.log').open('w') as log:
-                    result=subprocess.run(['node',HERE/'check-descent-navigation.mjs',NET['DEBUGGER'],site,
+                if args.renderer=='webgl2':
+                    with (args.output/'navigation.log').open('w') as log:
+                        result=subprocess.run(['node',HERE/'check-descent-navigation.mjs',NET['DEBUGGER'],site,
+                            assets+'/manifests/'+args.manifest.name,evidence,args.output],stdout=log,stderr=subprocess.STDOUT,
+                            timeout=250)
+                    if result.returncode:
+                        raise RuntimeError('Navigation check failed, see '+str(args.output/'navigation.log'))
+                    report['navigation']=read(args.output/'navigation.log')
+            if args.device_loss:
+                with (args.output/'device-loss.log').open('w') as log:
+                    subprocess.run(['node',HERE/'check-descent-device-loss.mjs',NET['DEBUGGER'],site,
                         assets+'/manifests/'+args.manifest.name,evidence,args.output],stdout=log,stderr=subprocess.STDOUT,
-                        timeout=250)
-                if result.returncode:
-                    raise RuntimeError('Navigation check failed, see '+str(args.output/'navigation.log'))
-                report['navigation']=read(args.output/'navigation.log')
+                        check=True,timeout=500)
+                report['device_loss']=read(args.output/'device-loss.log')
+            NET['stop_browser'](chrome)
+            if args.direct_reference:
+                report['direct_comparison']=compare_direct(args.output,args.direct_reference,report)
             report['complete']=True
     finally:
         (args.output/'receipt.json').write_text(json.dumps(report,indent=2)+'\n')
@@ -228,12 +271,17 @@ if __name__=='__main__':
     for k in ('manifest','dynamics','s1','output'):
         parser.add_argument(k,type=Path)
     parser.add_argument('--source',type=Path,default=HERE.parents[3],help='Checkout serving the compiled Wasm and Three.js')
+    parser.add_argument('--renderer',choices=['webgl2','webgpu','webgpu-direct','webgpu-fallback'],default='webgl2')
     parser.add_argument('--pages',type=Path,help='Content-addressed visual page index')
     parser.add_argument('--resident',type=Path,help='Resident receipt and PNG directory (default: sibling browser/)')
     parser.add_argument('--native-pages',type=Path,help='Prefix of native -rail/-road/-roof.json headless page receipts')
+    parser.add_argument('--device-loss',action='store_true',help='Destroy the live WebGPU device on rail and roof and verify WebGL2 recovery')
+    parser.add_argument('--direct-reference',type=Path,help='Require identical pixels to a complete webgpu-direct control')
     parser.add_argument('--browser',default=shutil.which('chromium'))
     parser.add_argument('--inside',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.device_loss and args.renderer!='webgpu':
+        parser.error('--device-loss requires --renderer webgpu')
     if args.inside:
         for k in ('manifest','dynamics','s1','output','source'):
             setattr(args,k,getattr(args,k).resolve())
@@ -242,6 +290,10 @@ if __name__=='__main__':
             args.resident=(args.resident or args.output.parent/'browser').resolve()
             if args.resident==args.output:
                 parser.error('Use separate directories for resident references and paged evidence')
+        if args.direct_reference:
+            if args.renderer != 'webgpu' or args.output == args.direct_reference.resolve():
+                parser.error('Use --renderer webgpu and separate direct and indirect directories')
+            args.direct_reference=args.direct_reference.resolve()
         run(args)
     else:
         subprocess.run(['unshare','--user','--map-root-user',sys.executable,__file__,*sys.argv[1:],'--inside'],check=True)

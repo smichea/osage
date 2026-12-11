@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {observeReplacements, capture} from './check-descent-scene.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {openTab} from './browser-tab.mjs';
-import {capture, observeReplacements} from './check-descent-scene.mjs';
 
 const [debug, site, manifestUrl, evidence, out] = process.argv.slice(2);
 const fixture = JSON.parse(await readFile(evidence));
@@ -40,6 +40,9 @@ const tab = await openTab(debug,(method,p)=>{
   }
   if (method==='Network.responseReceived') responses.set(p.response.url,{id:p.requestId,...p.response});
   if (['Network.webSocketCreated','Network.webTransportCreated'].includes(method)) connections.push(p.url);
+  if (method==='Runtime.consoleAPICalled' && p.type==='error') {
+    failures.push(p.args.map(value=>value.value??value.description).join(' '));
+  }
   if (method==='Runtime.exceptionThrown') failures.push(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text);
 });
 
@@ -101,18 +104,46 @@ async function completed(id,ticks) {
   throw Error('No completed descent for '+id);
 }
 
+// Count the commands that reach Dawn, independently of three.js renderer statistics.
+function observeGPU(mode) {
+  if (mode==='webgpu-fallback') {
+    Object.defineProperty(navigator,'gpu',{value:undefined});
+    return;
+  }
+  const audit=window.gpuDraws={direct:0,indirect:0,errors:[],adapter:null};
+  for (const method of ['draw','drawIndexed','drawIndirect','drawIndexedIndirect']) {
+    const prototype=GPURenderPassEncoder.prototype, original=prototype[method];
+    prototype[method]=function(...args) {
+      audit[method.endsWith('Indirect')?'indirect':'direct']++;
+      return original.apply(this,args);
+    };
+  }
+  const original=GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice=async function(...args) {
+    const device=await original.apply(this,args), info=this.info;
+    audit.adapter={vendor:info.vendor,architecture:info.architecture,fallback:info.isFallbackAdapter};
+    device.addEventListener('uncapturederror', e=>audit.errors.push(e.error.message));
+    return device;
+  };
+}
+
 
 try {
   await tab.call('Network.enable',{maxTotalBufferSize:64000000,maxResourceBufferSize:20000000});
   await tab.call('Runtime.enable');
+  await tab.call('Page.enable');
+  if (fixture.renderer?.startsWith('webgpu')) {
+    await tab.call('Page.addScriptToEvaluateOnNewDocument',{source:'('+observeGPU.toString()+')('+JSON.stringify(fixture.renderer)+')'});
+  }
   if (paging) {
-    await tab.call('Page.enable');
     await tab.call('Page.addScriptToEvaluateOnNewDocument',{source:'('+observeReplacements.toString()+')('+JSON.stringify(paging.tiles)+')'});
   }
   await tab.call('Emulation.setDeviceMetricsOverride',{width:1280,height:880,deviceScaleFactor:1,mobile:false});
   await tab.call('Page.bringToFront');
   const url = new URL('/descent.html',site);
   url.search = new URLSearchParams({manifest:manifestUrl,route:'rail',audit:'1'});
+  if (fixture.renderer?.startsWith('webgpu')) url.searchParams.set('renderer',
+    fixture.renderer==='webgpu-fallback'?'webgpu':fixture.renderer);
   if (paging) url.searchParams.set('pages',pageBase+paging.index);
   await tab.call('Page.navigate',{url:url.href});
   await tab.waitFor("!!document.querySelector('canvas')");
@@ -136,12 +167,25 @@ try {
     assert.equal(result.tick,expected.ticks);
     assert.deepEqual(result.viewport,photo.buffer);
     assert(result.frameIntervals>0 && Number.isFinite(result.frameP95Ms) && result.frameP95Ms>0);
-    assert(Number.isInteger(result.triangles) && result.triangles>0);
+    const gpu = ['webgpu','webgpu-direct'].includes(fixture.renderer);
+    assert.equal(result.backend,gpu?'webgpu':'webgl2');
+    if (!gpu) assert(Number.isInteger(result.triangles) && result.triangles>0);
+    if (fixture.renderer==='webgpu-fallback') assert(await tab.evaluate("document.body.innerText.includes('WebGPU indisponible')"));
     const camera = {eye:separation(result.eye,expected.eye),aim:separation(result.aim,expected.aim)};
     assert(camera.eye<1e-5 && camera.aim<1e-5,'final camera differs from replay');
     assert(result.firstContact,'missing first contact on '+id);
     const error = separation(result.firstContact.point,expected.point);
     routes[id] = {result,expected,point_error_m:error,camera_error_m:camera,screenshot:photo};
+    if (gpu) {
+      const draws=await tab.evaluate('window.gpuDraws');
+      assert.equal(draws.adapter?.architecture,'swiftshader');
+      assert.deepEqual(draws.errors,[]);
+      assert(draws.direct>0);
+      const previous=Object.values(routes).at(-2)?.gpuDraws?.indirect ?? 0;
+      if (fixture.renderer==='webgpu') assert(draws.indirect>previous,'no indirect draw on '+id);
+      else assert.equal(draws.indirect,0);
+      routes[id].gpuDraws=draws;
+    }
     if (paging) routes[id].draws=await tab.evaluate('window.pageDraws');
     await writeFile(join(out,id+'-result.json'),JSON.stringify(routes[id],null,2)+'\n');
     assert.equal(result.firstContact.surface,'collider/'+expected.support);

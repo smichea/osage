@@ -8,7 +8,7 @@ import {descentEngine} from './descent-physics.js';
 const status = document.querySelector('#status');
 const select = document.querySelector('#route');
 const replayButton = document.querySelector('button');
-const canvas = document.querySelector('canvas');
+const originalCanvas = document.querySelector('canvas');
 const routeNames = {rail:'Tablier du métro', road:'Chaussée sous le métro', roof:'Toit de la Maison du Japon'};
 const query = new URLSearchParams(location.search);
 
@@ -41,18 +41,47 @@ async function visit(signal) {
     throw Error('Le décor et ses collisions proviennent de versions différentes.');
   }
   const scene = new THREE.Scene();
+  const requested = query.get('renderer');
+  let canvas = originalCanvas, gpu;
+  if (requested === 'webgpu' || requested === 'webgpu-direct') {
+    try {
+      const {webGPUView} = await import('./descent-webgpu.js');
+      gpu = await webGPUView(canvas, requested === 'webgpu');
+    } catch (error) {
+      gpu = {reason:error.message};
+    }
+  }
+  if (signal.aborted) {
+    await gpu?.dispose?.();
+    signal.throwIfAborted();
+  }
+  function replaceCanvas(next) {
+    next.style.cssText = canvas.style.cssText;
+    canvas.replaceWith(next);
+    canvas = next;
+  }
+  if (gpu?.surface) replaceCanvas(gpu.surface);
+  let renderer = gpu?.renderer ?? new THREE.WebGLRenderer({canvas, antialias:true});
+  signal.addEventListener('abort', () => gpu?.renderer ? gpu.dispose() : renderer.dispose(), {once:true});
+  function explainFallback(reason) {
+    const message = document.createElement('p');
+    message.textContent = 'WebGPU indisponible. La visite utilise WebGL2.';
+    message.title = reason;
+    status.before(message);
+  }
+  if (gpu?.reason) explainFallback(gpu.reason);
   async function loadScene() {
     if (query.has('pages')) {
       const {streamedDescent} = await import('./descent-pages.js');
-      return streamedDescent(new URL(query.get('pages'), location.href), contact.scene_sha256, scene, signal);
+      return streamedDescent(new URL(query.get('pages'), location.href), contact.scene_sha256, scene, signal, gpu?.prepare);
     }
     const visual = await content.file('visual');
     const gltf = await new GLTFLoader().parseAsync(visual, content.url.href);
+    gpu?.prepare?.(gltf.scene);
     scene.add(gltf.scene);
   }
   const [engine, pages] = await Promise.all([descentEngine(contactBytes, signal), loadScene()]);
   signal.throwIfAborted();
-  const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
   scene.background = new THREE.Color(0xafc4d3);
   scene.add(new THREE.HemisphereLight(0xfff4dd, 0x96a6ad, 2.3));
   const sun = new THREE.DirectionalLight(0xfff0d6, 2.2);
@@ -111,8 +140,8 @@ async function visit(signal) {
       if (intervals) {
         const ordered = [...intervals].sort((a, b) => a-b);
         canvas.dataset.result = JSON.stringify({route:route.id, tick, firstContact, manifest:content.digest, visualPages,
-          eye:camera.position.toArray(), aim:aim.toArray(), triangles:renderer.info.render.triangles,
-          viewport:[canvas.width, canvas.height], frameIntervals:intervals.length,
+          eye:camera.position.toArray(), aim:aim.toArray(), triangles:renderer.isWebGLRenderer ? renderer.info.render.triangles : undefined,
+          backend:renderer.isWebGLRenderer ? 'webgl2' : 'webgpu', viewport:[canvas.width, canvas.height], frameIntervals:intervals.length,
           frameP95Ms:ordered[Math.ceil(ordered.length * .95) - 1]});
       }
     }
@@ -135,18 +164,45 @@ async function visit(signal) {
   select.disabled = replayButton.disabled = false;
   select.onchange = startRoute;
   replayButton.form.onsubmit = e => { e.preventDefault(); startRoute(); };
-  canvas.addEventListener('webglcontextlost', e => {
+  originalCanvas.addEventListener('webglcontextlost', e => {
     e.preventDefault(); lost = true; cancelAnimationFrame(frame);
     status.textContent = 'Affichage interrompu.';
   });
-  canvas.addEventListener('webglcontextrestored', () => {
+  originalCanvas.addEventListener('webglcontextrestored', () => {
     lost = false; last = undefined;
     if (!signal.aborted) frame = requestAnimationFrame(advance);
   });
   const resized = new ResizeObserver(() => { if (route && !signal.aborted) draw(); });
+  if (gpu?.renderer) {
+    gpu.lost.then(info => {
+      if (signal.aborted || !gpu) return;
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+      const previous = gpu;
+      gpu = null;
+      previous.dispose().catch(error => console.warn(error));
+      replaceCanvas(originalCanvas);
+      try {
+        renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+        renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+        camera.coordinateSystem = THREE.WebGLCoordinateSystem;
+        camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+        camera.updateProjectionMatrix();
+        explainFallback(info.message);
+        last = undefined;
+        resized.observe(canvas);
+        frame = requestAnimationFrame(advance);
+      } catch (error) {
+        lost = true;
+        select.disabled = replayButton.disabled = true;
+        status.textContent = error.message;
+        status.dataset.failed = 'true';
+      }
+    });
+  }
   resized.observe(canvas);
   signal.addEventListener('abort', () => {
-    cancelAnimationFrame(frame); resized.disconnect(); renderer.dispose();
+    cancelAnimationFrame(frame); resized.disconnect();
   }, {once:true});
   startRoute();
 }

@@ -98,6 +98,7 @@ async function start() {
   if (content?.has('descent')) {
     const link = document.querySelector('#descent-link');
     const parameters = new URLSearchParams({manifest:content.url.href});
+    if (['webgpu', 'webgpu-direct'].includes(query.get('renderer'))) parameters.set('renderer', query.get('renderer'));
     if (query.has('pages')) parameters.set('pages', new URL(query.get('pages'), location.href).href);
     link.querySelector('a').href = '/descent.html?' + parameters;
     link.hidden = false;

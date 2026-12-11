@@ -15,7 +15,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 S5 = runpy.run_path(str(HERE/'check-s5.py'))
@@ -71,17 +70,6 @@ def evict(cache, quarantine, urls):
                 retained_keys=sorted(set(matches)-{'visual'}))
 
 
-def stop_browser(proc):
-    with urlopen(S5['DEBUGGER']+'/json/version') as response:
-        ws = json.load(response)['webSocketDebuggerUrl']
-    # A normal shutdown flushes the Simple Cache and its index.
-    subprocess.run(['node', '-e',
-        'const s=new WebSocket(process.argv[1]);s.onopen=()=>s.send(JSON.stringify({id:1,method:"Browser.close"}));',
-        ws], check=True, timeout=10, capture_output=True)
-    if proc.wait(timeout=10) != 0:
-        raise RuntimeError('Chromium did not shut down normally')
-
-
 def measure(args):
     args.output.mkdir(parents=True, exist_ok=True)
     S5['isolate_network']()
@@ -134,7 +122,7 @@ def measure(args):
                     if result.returncode:
                         raise RuntimeError('Browser probe failed: '+str(args.output/(phase+'.log')))
                     row=json.loads((args.output/(phase+'.log')).read_text().splitlines()[-1])
-                    stop_browser(chrome)
+                    S5['stop_browser'](chrome)
                 with assets_log.open('rb') as log:
                     log.seek(start)
                     gets=re.findall(rb'"GET (/(?:objects|manifests)/[^ ]+) HTTP/1\.[01]" (\d+)', log.read())

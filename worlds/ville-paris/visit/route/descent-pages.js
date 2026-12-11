@@ -14,7 +14,7 @@ function distanceToBounds(point, [lo, hi]) {
   return Math.sqrt(squared);
 }
 
-export async function streamedDescent(url, sourceHash, scene, signal) {
+export async function streamedDescent(url, sourceHash, scene, signal, prepare) {
   const pages = await openVisualPages(url, {signal});
   if (pages.index.source_sha256 !== sourceHash) {
     pages.dispose();
@@ -29,6 +29,7 @@ export async function streamedDescent(url, sourceHash, scene, signal) {
     throw error;
   }
   parent.name = 'osage/visual-parent';
+  prepare?.(parent);
   scene.add(parent);
   const tiles = pages.index.tiles.filter(tile => tile.visual);
   const resident = new Map(), flights = new Map(), failed = new Map();
@@ -52,6 +53,7 @@ export async function streamedDescent(url, sourceHash, scene, signal) {
         return;
       }
       group.name = `osage/visual-tile/${tile.x}/${tile.z}`;
+      prepare?.(group);
       scene.add(group);
       resident.set(tile, group);
       parentVisible(tile, false);
