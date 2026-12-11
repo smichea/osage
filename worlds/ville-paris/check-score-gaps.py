@@ -146,7 +146,8 @@ def audit(cell, unconfirmed=False):
     control = 'unconfirmed' if unconfirmed else 'qualified'
     if stream['historical_control'] != control:
         raise ValueError('transport control status disagrees with the selected receipt')
-    return dict(stream_sha256=hashlib.sha256(stream_bytes).hexdigest(), historical_control=control,
+    return dict(audit_sha256=QUIC['digest'](Path(__file__)), stream_sha256=hashlib.sha256(stream_bytes).hexdigest(),
+                historical_control=control,
                 target_summary=summarize(targets),
                 target_by_reader={p: summarize([r for r in targets if r['reader'] == p]) for p in ('a','b','o')},
                 rows=result)

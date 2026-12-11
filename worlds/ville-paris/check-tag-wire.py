@@ -219,7 +219,6 @@ def run(args, setup_inputs=inputs):
     page_suffix = getattr(args, 'page_suffix_reader', None)
     if reader_format:
         report['score_reader_format'] = reader_format
-        report['score_gap_audit_sha256'] = digest(HERE/'check-score-gaps.py')
         report['sdk_suffix_sha256'] = digest(args.sdk_root/'packages/sdk-ts/dist/suffix.js')
     if page_suffix:
         report['page_suffix_reader'] = page_suffix
@@ -382,6 +381,7 @@ def run(args, setup_inputs=inputs):
                         if reader_format:
                             gaps = runpy.run_path(str(HERE/'check-score-gaps.py'))['audit'](cell_dir, unconfirmed)
                             write(cell_dir/('score-gaps'+suffix+'.json'), gaps)
+                            summary['score_gap_audit_sha256'] = gaps['audit_sha256']
                             summary['score_prefix_gaps'] = gaps['target_summary']
                     if reader_format:
                         codec = runpy.run_path(str(HERE/'check-score-codec.py'))['audit'](cell_dir,report)
