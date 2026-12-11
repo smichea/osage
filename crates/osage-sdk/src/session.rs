@@ -32,7 +32,7 @@ use tokio::{
     task::JoinHandle,
     time::timeout,
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config, tungstenite::Message};
 use wtransport::{
     ClientConfig, Connection, Endpoint, RecvStream, SendStream, endpoint::endpoint_side::Client, tls::Sha256Digest,
 };
@@ -266,7 +266,9 @@ pub async fn discover(url: &str) -> Result<Option<WebTransportEndpoint>> {
 
 /// Connects over WebSocket (`ws://…`) only.
 pub async fn connect_websocket(url: &str, hello: Hello) -> Result<Session> {
-    let (socket, _) = connect_async(url).await.with_context(|| format!("connecting to {url}"))?;
+    // Real-time inputs are small frames. A delayed ACK must not hold the next input behind it.
+    let (socket, _) =
+        connect_async_with_config(url, None, true).await.with_context(|| format!("connecting to {url}"))?;
     let (sink, stream) = socket.split();
     let (sender, receiver) = (SessionSender(Sender::WebSocket(sink)), SessionReceiver(Receiver::WebSocket(stream)));
     handshake(sender, receiver, hello).await

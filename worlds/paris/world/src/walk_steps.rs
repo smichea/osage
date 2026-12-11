@@ -1,0 +1,288 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Sequenced steps on the Paris walk grid, shared by the authority and its native client.
+use std::collections::VecDeque;
+
+use bevy::prelude::Vec3;
+
+use crate::{
+    TICK_HZ, proto,
+    walk::{Stride, Walk},
+};
+
+pub const DT: f32 = 1. / (2 * TICK_HZ) as f32;
+// A full packet fits the datagram path, even with all four Stroll fields present.
+const PACKET: usize = 24;
+const HISTORY: usize = 48;
+
+fn stride(value: &proto::Stroll) -> Option<Stride> {
+    (value.forward.is_finite() && value.right.is_finite() && value.heading.is_finite()).then(|| Stride {
+        forward: value.forward.clamp(-1., 1.),
+        right: value.right.clamp(-1., 1.),
+        heading: value.heading,
+        run: value.run,
+    })
+}
+
+pub fn pose(applied: u64, feet: Vec3) -> proto::WalkPose {
+    proto::WalkPose { applied, x: feet.x, y: feet.y, z: feet.z }
+}
+
+#[derive(Default)]
+pub(crate) struct Authority {
+    pending: VecDeque<Stride>,
+    pub(crate) applied: u64,
+    credit: f32,
+}
+
+impl Authority {
+    // Consecutive packets may overlap. Keep the first accepted value for each step.
+    pub(crate) fn receive(&mut self, packet: proto::WalkSteps, last: u64) -> bool {
+        if packet.first == 0
+            || packet.steps.is_empty()
+            || packet.steps.len() > PACKET
+            || packet.first.checked_add(packet.steps.len() as u64 - 1) != Some(last)
+        {
+            return false;
+        }
+        let next = self.applied.saturating_add(self.pending.len() as u64).saturating_add(1);
+        if packet.first > next || last <= self.applied || last.saturating_sub(self.applied) > HISTORY as u64 {
+            return false;
+        }
+        let Some(input): Option<Vec<_>> =
+            packet.steps.iter().skip((next - packet.first) as usize).map(stride).collect()
+        else {
+            return false;
+        };
+        self.pending.extend(input);
+        true
+    }
+
+    pub(crate) fn advance(&mut self, walk: &Walk, feet: &mut Vec3, heading: &mut f32, seconds: f32) {
+        // Tick jitter can delay a packet. Only elapsed simulation time pays for catch-up.
+        if seconds <= 0. {
+            return;
+        }
+        self.credit = (self.credit + seconds / DT).min(HISTORY as f32);
+        // Recover an interrupted input stream over several world ticks. Taking all
+        // saved credit in one tick could move a capsule over a metre between snapshots.
+        for _ in 0..(self.credit as usize).min(4) {
+            let Some(input) = self.pending.pop_front() else { break };
+            *feet = walk.step(*feet, &input, DT);
+            *heading = input.heading;
+            self.applied += 1;
+            self.credit -= 1.;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Prediction {
+    pending: VecDeque<Stride>,
+    applied: u64,
+    accumulator: f32,
+    pub visual_offset: Vec3,
+    last_pose: Option<proto::WalkPose>,
+}
+
+impl Prediction {
+    /// Resume input numbering when an existing walker is granted back to this session.
+    pub fn at(applied: u64) -> Self {
+        Self { applied, ..Self::default() }
+    }
+
+    pub fn advance(&mut self, walk: &Walk, feet: &mut Vec3, input: Stride, seconds: f32) -> bool {
+        self.accumulator += seconds.clamp(0., 0.1);
+        let mut send = false;
+        while self.accumulator >= DT {
+            self.accumulator -= DT;
+            if self.pending.len() < HISTORY {
+                *feet = walk.step(*feet, &input, DT);
+                self.pending.push_back(input);
+            }
+            send = true;
+        }
+        self.visual_offset *= (-12. * seconds).exp();
+        send
+    }
+
+    /// Most recent input integrated into the local capsule.
+    pub fn last_predicted(&self) -> u64 {
+        self.applied + self.pending.len() as u64
+    }
+
+    pub fn packet(&self) -> Option<(u64, proto::WalkSteps)> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let steps: Vec<_> = self
+            .pending
+            .iter()
+            .take(PACKET)
+            .map(|s| proto::Stroll { forward: s.forward, right: s.right, heading: s.heading, run: s.run })
+            .collect();
+        Some((self.applied + steps.len() as u64, proto::WalkSteps { first: self.applied + 1, steps }))
+    }
+
+    pub fn reconcile(&mut self, walk: &Walk, feet: &mut Vec3, snapshot: &proto::WalkPose) {
+        if self.last_pose.as_ref() == Some(snapshot)
+            || snapshot.applied < self.applied
+            || snapshot.applied - self.applied > self.pending.len() as u64
+        {
+            return;
+        }
+        let previous = *feet;
+        self.pending.drain(..(snapshot.applied - self.applied) as usize);
+        self.applied = snapshot.applied;
+        self.last_pose = Some(*snapshot);
+        *feet = Vec3::new(snapshot.x, snapshot.y, snapshot.z);
+        for input in &self.pending {
+            *feet = walk.step(*feet, input, DT);
+        }
+        self.visual_offset += previous - *feet;
+        if self.visual_offset.length_squared() > 1. {
+            self.visual_offset = Vec3::ZERO;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::{Vec2, Vec3Swizzles};
+
+    // The same support grid with and without the delayed wall's blocked cells.
+    fn course(wall: bool) -> Walk {
+        let mut heights = vec![0.; 160 * 16];
+        if wall {
+            for row in 0..16 {
+                heights[row * 160 + 48] = f32::NAN;
+            }
+        }
+        Walk::new(0.25, 160, 16, Vec2::ZERO, heights, Vec3::new(1., 0., 2.))
+    }
+
+    // One seeded impairment schedule per direction. Application messages arrive at
+    // the next simulation sample after their 40 ± 10 ms one-way delay.
+    fn delivery(seed: &mut u32, ms: u32) -> Option<u32> {
+        *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        if *seed % 100 < 2 {
+            return None;
+        }
+        Some(ms + 30 + (*seed >> 9) % 21)
+    }
+
+    #[test]
+    fn the_server_spends_elapsed_time_once_for_each_contiguous_input() {
+        let walk = course(false);
+        let mut feet = walk.start;
+        let mut heading = 0.;
+        let mut authority = Authority::default();
+        let right = proto::Stroll { right: 1., ..Default::default() };
+        let batch = |first, steps| proto::WalkSteps { first, steps };
+        assert!(!authority.receive(batch(2, vec![right]), 2));
+        assert!(!authority.receive(batch(1, vec![right]), 2));
+        assert!(!authority.receive(batch(1, vec![right; PACKET + 1]), PACKET as u64 + 1));
+        assert!(!authority.receive(batch(1, vec![proto::Stroll { heading: f32::NAN, ..right }]), 1));
+        assert!(authority.receive(batch(1, vec![right; PACKET]), PACKET as u64));
+        assert!(authority.receive(batch(1, vec![proto::Stroll::default(); PACKET]), PACKET as u64));
+        authority.advance(&walk, &mut feet, &mut heading, DT);
+        assert_eq!(authority.applied, 1);
+        assert!((feet.x - walk.start.x - DT * crate::walk::WALK).abs() < 1e-6);
+        authority.advance(&walk, &mut feet, &mut heading, 0.);
+        assert_eq!(authority.applied, 1);
+        authority.advance(&walk, &mut feet, &mut heading, 10.);
+        assert_eq!(authority.applied, 5);
+    }
+
+    #[test]
+    fn delayed_walk_and_collision_on_the_authoritative_grid() {
+        let world = course(true);
+        let incomplete = course(false);
+        let mut feet = world.start;
+        let mut server = world.start;
+        let mut prediction = Prediction::default();
+        let mut authority = Authority::default();
+        let mut inputs = Vec::new();
+        let mut snapshots = Vec::new();
+        let (mut up, mut down) = (42, 43);
+        let (mut errors, mut applied_errors) = (Vec::new(), Vec::new());
+        let mut local_steps = vec![feet];
+        let mut collision = None;
+        let mut largest: f32 = 0.;
+        let mut last_visible_error = None;
+        let mut lost = [0, 0];
+        let mut heading = 0.;
+        for frame in 0..900 {
+            let ms = frame * 1000 / 60;
+            let grid = if collision.is_some_and(|hit| ms >= hit + 500) { &world } else { &incomplete };
+            inputs.retain(|(when, seq, packet): &(u32, u64, proto::WalkSteps)| {
+                if *when > ms {
+                    return true;
+                }
+                authority.receive(packet.clone(), *seq);
+                false
+            });
+            snapshots.retain(|(when, snap): &(u32, proto::WalkPose)| {
+                if *when > ms {
+                    return true;
+                }
+                let before = feet;
+                prediction.reconcile(grid, &mut feet, snap);
+                if collision.is_some() {
+                    largest = largest.max(before.distance(feet));
+                }
+                false
+            });
+            let input = Stride { right: if ms < 10000 { 1. } else { 0. }, ..Default::default() };
+            if prediction.advance(grid, &mut feet, input, 1. / 60.) {
+                let (last, packet) = prediction.packet().unwrap();
+                local_steps.push(feet);
+                if let Some(when) = delivery(&mut up, ms) {
+                    inputs.push((when, last, packet));
+                } else {
+                    lost[0] += 1;
+                }
+            }
+            if frame % 2 == 1 {
+                let before = server;
+                authority.advance(&world, &mut server, &mut heading, 2. * DT);
+                if collision.is_none()
+                    && server.x > 11.5
+                    && before == server
+                    && !world.clear_segment(server.xz(), server.xz() + Vec2::X * 0.1)
+                {
+                    collision = Some(ms);
+                }
+                if let Some(when) = delivery(&mut down, ms) {
+                    snapshots.push((when, pose(authority.applied, server)));
+                } else {
+                    lost[1] += 1;
+                }
+                if (500..7000).contains(&ms) {
+                    errors.push(server.distance(feet));
+                    applied_errors.push(server.distance(local_steps[authority.applied as usize]));
+                }
+                if collision.is_some() && server.distance(feet + prediction.visual_offset) > 0.01 {
+                    last_visible_error = Some(ms);
+                }
+            }
+        }
+        errors.sort_by(f32::total_cmp);
+        applied_errors.sort_by(f32::total_cmp);
+        let p95 = |samples: &[f32]| samples[(samples.len() * 95).div_ceil(100) - 1];
+        let hit = collision.expect("world grid blocked the capsule");
+        let settle_ms = last_visible_error.unwrap() + 34 - hit;
+        println!(
+            "S5 seeded walking: {} samples, simultaneous p95 {:.4} m, same input p95 {:.4} m, lost {lost:?}; collision at {hit} ms, largest capsule correction {largest:.4} m, visual within 1 cm after {settle_ms} ms",
+            errors.len(),
+            p95(&errors),
+            p95(&applied_errors)
+        );
+        assert!(p95(&errors) < 0.1 && p95(&applied_errors) < 0.001);
+        assert!(lost.iter().all(|&n| n > 0));
+        assert!(largest > 0.01 && settle_ms < 1500);
+        assert!(feet.distance(server) < 0.001 && prediction.visual_offset.length() < 0.001);
+    }
+}

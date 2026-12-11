@@ -52,3 +52,17 @@ message DoorSet {
   // Unique per writing client; retain it and the request sequence across reconnects.
   string incarnation = 4;
 }
+
+// Consecutive 60 Hz inputs. The sender repeats unacknowledged steps in order.
+message WalkSteps {
+  uint64 first = 1;
+  repeated Stroll steps = 2;
+}
+
+// One atomic sample after the indicated input was applied to the walk grid.
+message WalkPose {
+  uint64 applied = 1;
+  float x = 2;
+  float y = 3;
+  float z = 4;
+}

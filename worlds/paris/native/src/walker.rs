@@ -26,6 +26,8 @@ pub struct Grid(pub Arc<Walk>);
 #[derive(Resource, Debug, Clone)]
 pub struct Me {
     pub feet: Vec3,
+    pub prediction: Option<osage_world_paris::walk_steps::Prediction>,
+    pub send_steps: bool,
     /// Radians about y, 0 facing -z.
     pub heading: f32,
     /// Radians, up positive.
@@ -62,6 +64,8 @@ impl Plugin for WalkerPlugin {
 fn setup(mut commands: Commands, grid: Res<Grid>, options: Res<Options>) {
     let me = match &options.shot {
         Some(shot) => Me {
+            prediction: None,
+            send_steps: false,
             feet: shot.eyes - Vec3::Y * EYES,
             heading: shot.heading,
             pitch: 0.0,
@@ -73,6 +77,8 @@ fn setup(mut commands: Commands, grid: Res<Grid>, options: Res<Options>) {
             let (feet, heading) = (options.at.map_or(grid.0.start, |eyes| eyes - Vec3::Y * EYES), options.heading);
             Me {
                 feet,
+                prediction: None,
+                send_steps: false,
                 heading,
                 pitch: 0.0,
                 stride: Stride { heading, ..Stride::default() },
@@ -178,13 +184,19 @@ fn step(time: Res<Time>, grid: Res<Grid>, options: Res<Options>, mut me: ResMut<
     let dt = time.delta_secs().min(0.1);
     let from = me.feet;
     let stride = me.stride;
-    me.feet = grid.0.step(from, &stride, dt);
+    let me = &mut *me;
+    if let Some(prediction) = &mut me.prediction {
+        me.send_steps = prediction.advance(&grid.0, &mut me.feet, stride, dt);
+    } else {
+        me.feet = grid.0.step(from, &stride, dt);
+    }
     me.velocity = if dt > 0.0 { (me.feet - from) / dt } else { Vec3::ZERO };
     me.speed = me.velocity.length();
 }
 
 fn follow(me: Res<Me>, mut cameras: Query<&mut Transform, With<OsageCamera>>) {
-    let (eyes, look) = (me.eyes(), Quat::from_euler(EulerRot::YXZ, me.heading, me.pitch, 0.0));
+    let visual_offset = me.prediction.as_ref().map_or(Vec3::ZERO, |p| p.visual_offset);
+    let (eyes, look) = (me.eyes() + visual_offset, Quat::from_euler(EulerRot::YXZ, me.heading, me.pitch, 0.0));
     for mut camera in &mut cameras {
         // Written only when the eyes move: a camera marked as moved starts
         // the reference path tracer's average again every frame.

@@ -31,9 +31,10 @@ pub struct NetPlugin;
 
 impl Plugin for NetPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Replica>()
-            .add_systems(Startup, start)
-            .add_systems(Update, (replicate, stroll, others.after(crate::walker::Walking)).chain());
+        app.init_resource::<Replica>().add_systems(Startup, start).add_systems(
+            Update,
+            (replicate.before(crate::walker::Walking), stroll.after(crate::walker::Walking), others).chain(),
+        );
     }
 }
 
@@ -125,19 +126,33 @@ fn replicate(
     mut light: ResMut<LightServer>,
     mut walker: ResMut<WalkerId>,
     mut me: ResMut<Me>,
+    grid: Res<crate::walker::Grid>,
 ) {
     let Some(link) = link else { return };
     for net in link.inbox.try_iter() {
         match net {
             Net::Welcome(welcome) => {
+                walker.0 = None;
+                me.prediction = None;
                 replica.me = welcome.identity.clone().unwrap_or_default().per_world_id;
                 replica.world = Some(World::new(&welcome));
                 info!("paris: in the world as {}", replica.me);
             }
-            Net::Closed(reason) => warn!("paris: disconnected: {reason}"),
+            Net::Closed(reason) => {
+                warn!("paris: disconnected: {reason}");
+                replica.world = None;
+                walker.0 = None;
+                me.prediction = None;
+            }
             Net::Message(message) => {
                 let Some(world) = replica.world.as_mut() else { continue };
                 for event in world.apply(&message) {
+                    if let WorldEvent::Left(entity) = event
+                        && walker.0 == Some(entity)
+                    {
+                        walker.0 = None;
+                        me.prediction = None;
+                    }
                     if let WorldEvent::Entered(entity) = event
                         && let Some(about) = world.get::<proto::World>(entity, paris::WORLD)
                         && about.light_port != 0
@@ -155,17 +170,40 @@ fn replicate(
             walker.0 = Some(mine);
             // Where the server put the walker on arrival.
             me.feet = to_bevy(world.get(mine, types::TRANSFORM)).translation;
-        } else {
+            me.prediction = (world.types().id(paris::WALK_STEPS).is_some()
+                && world.types().id(paris::WALK_POSE).is_some())
+            .then(|| {
+                let applied = world.get::<proto::WalkPose>(mine, paris::WALK_POSE).map_or(0, |pose| pose.applied);
+                osage_world_paris::walk_steps::Prediction::at(applied)
+            });
+        } else if let Some(snapshot) = world.get::<proto::WalkPose>(mine, paris::WALK_POSE)
+            && let Me { prediction: Some(prediction), feet, .. } = &mut *me
+        {
+            prediction.reconcile(&grid.0, feet, &snapshot);
+        } else if me.prediction.is_none() {
             let there = to_bevy(world.get(mine, types::TRANSFORM)).translation;
             if there.distance(me.feet) > PARTED {
                 me.feet = there;
             }
         }
+    } else {
+        walker.0 = None;
+        me.prediction = None;
     }
 }
 
 fn stroll(time: Res<Time>, link: Option<Res<Link>>, me: Res<Me>, mut replica: ResMut<Replica>) {
     let Some(link) = link else { return };
+    if let Some(prediction) = &me.prediction {
+        if me.send_steps
+            && let Some((last, steps)) = prediction.packet()
+            && let Some(world) = &replica.world
+            && let (Some(mine), Some(type_id)) = (world.controlled_by(&replica.me), world.types().id(paris::WALK_STEPS))
+        {
+            let _ = link.outbox.send(intent(last, mine, type_id, &steps));
+        }
+        return;
+    }
     replica.since += time.delta_secs();
     if replica.since < PERIOD {
         return;
