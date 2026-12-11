@@ -101,3 +101,46 @@ pub extern "C" fn motion_step(x: f32, y: f32, z: f32, tx: f32, ty: f32, tz: f32,
         i.result.as_ptr()
     })
 }
+
+thread_local! {
+    static DOOR: RefCell<(Option<crate::door::DoorPanel>, [f32; 3])> = const { RefCell::new((None, [0.; 3])) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn door_panel_init(
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    width: f32,
+    height: f32,
+    thickness: f32,
+    yaw_deg: f32,
+    angle_deg: f32,
+) -> bool {
+    DOOR.with_borrow_mut(|i| {
+        i.0 = crate::door::DoorPanel::new([hx, hy, hz], [width, height, thickness], yaw_deg, angle_deg);
+        i.0.is_some()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn door_panel_step(
+    open: u32,
+    fx: f32,
+    fy: f32,
+    fz: f32,
+    cx: f32,
+    cy: f32,
+    cz: f32,
+    radius: f32,
+    height: f32,
+) -> *const f32 {
+    DOOR.with_borrow_mut(|i| {
+        let Some(panel) = &i.0 else { return std::ptr::null() };
+        if open > 1 || !valid([fx, fy, fz], [cx, cy, cz], radius) || !height.is_finite() || height < 2. * radius {
+            return std::ptr::null();
+        }
+        i.1 = panel.constrain(open != 0, [fx, fy, fz], [cx, cy, cz], radius, height);
+        i.1.as_ptr()
+    })
+}

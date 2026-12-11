@@ -3,6 +3,7 @@
 
 //! The same Paris furniture sweep serves the regional walker and its browser predictor.
 pub mod bollard;
+pub mod door;
 
 #[cfg(target_arch = "wasm32")]
 mod web;
