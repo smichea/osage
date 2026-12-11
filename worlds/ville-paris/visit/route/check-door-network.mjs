@@ -36,6 +36,15 @@ async function waitFile(path,timeout=10000){
   throw Error('Timed out waiting for '+path);
 }
 const output=(path,data)=>writeFile(path,JSON.stringify(data,null,2)+'\n');
+// This check also operates on the serialized client receipt, after Chromium exits.
+export function checkHeldKeys(record){
+  for(const press of record.presses){
+    const keys=record.keys.filter(k=>k.atUnixMs>=press.downAtUnixMs && k.atUnixMs<=press.upAtUnixMs);
+    assert.deepEqual(keys.map(k=>[k.name,k.trusted,k.target]),[['keydown',true,'walk'],['keyup',true,'walk']]);
+    const click=record.clicks.find(c=>c.revision===press.opening);
+    assert(click && keys[0].atUnixMs<click.atUnixMs && click.atUnixMs<keys[1].atUnixMs);
+  }
+}
 export async function exerciseDoorNetwork({walker,operator,walk,observer,door,geometry,out,state,mode,transport,region,manifest}){
   const actor=await walker.evaluate('scopeProbe.actor');
   for(const tab of [walker,operator])await tab.evaluate('('+observeUI.toString()+')('+JSON.stringify(actor)+')');
@@ -150,6 +159,7 @@ export async function exerciseDoorNetwork({walker,operator,walk,observer,door,ge
   assert.deepEqual(otherState.answers.map(a=>[a.status,a.revision]),[1,2,3,4].map(n=>[1,String(n)]));
   r.keys=await walker.evaluate('doorNetwork.keys');r.operatorActions=otherState.actions;
   r.peerViews={operator:await operator.evaluate('doorRead.networkRemote'),walker:await walker.evaluate('doorRead.networkRemote')};
+  checkHeldKeys(r);
   await output(join(out,'network-client.json'),r);
   await output(join(out,'page-states.json'),{entity:r.entity,mode,manifest_sha256:manifest,history:otherState.states,
     session:o.session,witness:{history:walkerState.states,session:w.session},receipts:otherState.answers});
