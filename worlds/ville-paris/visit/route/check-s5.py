@@ -171,6 +171,7 @@ def measure(args):
         "git", "-C", args.source, "status", "--porcelain", capture_output=True).stdout)
     report["scope"] = {
         "route": "cooked Grenelle ground route",
+        "region_interest": "spatial" if args.spatial_interest else "public",
         "join_ms": "from form submission to loaded visual; page navigation precedes this interval",
         "asset_bytes": "Chromium Resource Timing transferSize for manifests and objects",
         "udp_loss": "all gateway QUIC UDP packets, including stream and datagram packets",
@@ -187,6 +188,7 @@ def measure(args):
                                 "--state-file", tmp / "http.json")
             wait_http(SITE + "/route.html", site_proc)
             server = managed(stack, args.output / "gateway.log", args.bin_dir / "paris-server",
+                             *(["--visit-spatial-interest"] if args.spatial_interest else []),
                              "--visit-manifest", args.manifest, "--content-url", SITE+"/",
                              "--visit-door-store", world_state, "--trust-dev-issuer",
                              "--listen", f"127.0.0.1:{WS}", "--webtransport", f"127.0.0.1:{WT}")
@@ -233,6 +235,7 @@ if __name__ == "__main__":
     for name in ("source", "manifest", "bin-dir", "output"):
         parser.add_argument("--"+name, required=True, type=lambda path: Path(path).resolve())
     parser.add_argument("--browser", default="chromium", help="Chromium executable name or path (e.g. google-chrome)")
+    parser.add_argument("--spatial-interest", action="store_true", help="Use the scoped Paris replication policy")
     parser.add_argument("--content-only", action="store_true", help="Run contact delay and integrity cases")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
