@@ -74,6 +74,17 @@ The result covers final images and per-render placement ownership. The road had 
 
 The paged browser check also clicks the descent link on the walking page with a manifest and page index on a second origin. It pauses the rail approach’s first fine HTTP responses after the server has returned headers. With all four responses held, all 379 coarse placements remained visible. Selecting the roof with the keyboard cancelled the four rail responses in Chromium. Every placement had one visible representation throughout 222 observed draws in the first run and 185 in a fresh repeat. At the roof, seven fine tiles replaced 79 coarse placements and the 1280 × 720 screenshot matched the uninterrupted roof replay byte for byte. The navigation run disables the browser cache and runs after the cold-transfer accounting. The combined receipt is `bench/out/agent-roadmap/q17-descent-navigation-integrated/receipt.json`, SHA-256 `f918bb4bc95be504d4e4a5530e9d7ea54cd994841bf1fac3ac9572252063adda`.
 
+### Recovering a running descent after WebGPU device loss
+
+The device-loss oracle starts the rail and roof descents on the indirect WebGPU renderer, lets the real capsule advance at least 180 ticks, then destroys the device through Chromium DevTools. The ordinary viewer receives the device’s `lost` promise and continues on WebGL2. The oracle counts the calls to the underlying Wasm exports and checks for one instance, one trajectory start and all 900 simulation steps. It compares the first contact tick, surface and point, the final camera, the triangle count and the compositor PNG against a fresh WebGL2-only run on the same browser. When the visit includes district pages it also compares the final detailed tiles and checks for loader errors.
+
+Run the standalone probe against the two local origins and Chromium debugger used by the hosted descent check. Pass the immutable manifest URL and the native `references.json` from that check. SwiftShader needs Vulkan surface presentation for the compositor capture.
+
+```sh
+node worlds/ville-paris/visit/route/check-descent-device-loss.mjs \
+  "$debug_url" "$site_origin" "$manifest_url" "$references" "$out"
+```
+
 ## Scene coverage and render workload
 
 | Metric | Historical procedural fixture | Mapped Grenelle GLB | Full S1 |
