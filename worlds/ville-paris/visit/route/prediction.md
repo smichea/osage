@@ -84,3 +84,5 @@ python3 worlds/ville-paris/visit/route/check-walk-recovery.py "$before_s5" "$aft
 | Original fixed input window | `5ce3fd3bf35ec9df331cc6366104dbfc382f683399a1cc17bd24dd55ee5d6d92` |
 | Drain 1 | `27466d5bb945547c6bebfd0b776865fa1a02d2cd0353a07a67e9c62a2dd50892` |
 | Drain 2 | `3dcf62547a82f6bf43aa30cc13e6cab886dbf5d230d9019d63af4c883cf63dc7` |
+
+A default-clock compatibility run on integrated client `889dd63` used the same executable, public interest and same-origin content. WebSocket and WebTransport both confirmed the complete 48-step window before producing new input. The physical holds were 2.31 and 2.43 s. Ordinary pre-cut same-time p95 was 9.3 and 11.6 cm, and measured 7.0 and 9.3 cm after the new steps began. The local `drain-default/receipt.json` SHA-256 is `3fc31a76bece3719609c09f36d435339dc9a13629e8adefef900abff4e81c3a0`.
