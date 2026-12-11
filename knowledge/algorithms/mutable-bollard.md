@@ -50,7 +50,20 @@ The shared door journal supports ownership epochs and transfers. This bollard ha
 
 `cargo test --offline -p osage-paris-server --test visit_region_ids bollard -- --nocapture` exercises the authenticated SDK, a lost reply, competing and stale operations, journal write failure, re-entry and process restart. Set `OSAGE_BOLLARD_TEST_MANIFEST` to a cooked Grenelle bollard manifest to use the real placement. The smoke test keeps a second reader alive during the commit, discards the issuer's reply and kills the process. Returning clients must observe the same ID, model and revision, and replay must leave the journal bytes identical. [Durable SDK trial](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/bollard.rs) · [Walking out of scope and back](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/bollard_scope.rs)
 
-On the cooked Grenelle route, player 1035 sent 1,096 numbered running steps over the same WebSocket. Bollard 1001 left its interest set at observed XZ (97.276, 104.266) and re-entered at (95.865, 105.020). The reliable re-entry snapshot carried detached revision one, with identical journal bytes before and after the walk. The flat fixture exercised the same two edges over 528 steps.
+In the two-client scoped journey, the traveler and the stationary witness each have a real player avatar and a separate WebSocket. The witness starts within three metres of the post and remains within 1 cm of its initial XZ at every observed batch. It receives a single snapshot at revision zero and one reliable change to revision one. The traveler receives one out-of-scope leave and one complete revision-one return snapshot per excursion. At each turning point the witness also loses sight of the traveler while keeping the post. On each return both actors and the post retain their IDs. After both clients disconnect and the regional process restarts, the original principal recovers its successful action result for the same post. The journal bytes stay identical throughout both walks and the restart. [Two-client SDK oracle](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/bollard_scope.rs)
+
+| Visit and turning point | Excursions | Acknowledged running steps | Horizontal distance |
+| --- | ---: | ---: | ---: |
+| Flat control | 1 | 2,104 | 140.000 m |
+| Original Grenelle walk grid, near the mapped door | 1 | 2,850 | 188.517 m |
+| Extended Grenelle grid, door and Passy end of the bridge | 2 | 8,876 | 590.117 m |
+
+Distances sum the horizontal displacements between observed batch endpoints. On extended manifest `aa2e9830`, traveler 1035 reached XZ (112.229, 88.220) on the cooked itinerary, returned to the departure point, then crossed the bridge to XZ (−55.752, −102.019) and returned to XZ (52.048, 66.604). Witness 1036 remained near post 1001. All 8,876 inputs were acknowledged in order on one connection. This exercise covers travel outside the doorway and across the river. The route geometry checker separately locates the river banks and evaluates courtyard coverage. [Mapped route coverage](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-s6-route-geometry.py)
+
+```sh
+OSAGE_BOLLARD_TEST_MANIFEST="$EXTENDED_MANIFEST" OSAGE_BOLLARD_CROSS_PASSY=1 \
+  cargo test --offline -p osage-paris-server --test visit_region_ids bollard_leaves_interest -- --nocapture
+```
 
 The ordinary Chromium main-thread and worker controls load the same immutable mesh, activate the ordinary action and rebuild the fallen state after a new session. Run `python3 worlds/ville-paris/check-bollard-page.py BUILT_ROOT PARIS_SERVER BOLLARD_MANIFEST OUT`; repeat with `--walk-worker`. The worker physics witness hit the upright post at 0.962 m with its high ray, then passed above the fallen post. The low side ray first missed and then hit the fallen post at 0.962892 m, including after reloading. [Web page, framebuffer and worker procedures](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/bollard-page.md)
 
