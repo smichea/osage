@@ -146,7 +146,8 @@ impl EntityIds {
         validate: impl Fn(u64, u64) -> io::Result<()> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let mut ids = Self::with_durable_reservations(namespace, reserve)?;
-        ids.shared = Some(SharedValidation { owned: vec![ids.issued + 1..=ids.through], validate: Box::new(validate) });
+        let first_reservation = ids.issued + 1..=ids.through;
+        ids.shared = Some(SharedValidation { owned: vec![first_reservation], validate: Box::new(validate) });
         Ok(ids)
     }
 
