@@ -82,6 +82,10 @@ def account(ack, replay, first, authority):
         "before_m": horizontal(before, end[3]) if end else None,
         "after_m": horizontal(after, end[3]) if end else None,
         "correction_m": horizontal(after, before),
+        # Different sequence numbers whenever inputs are outstanding. These
+        # distances illustrate spatial lead; they do not measure prediction error.
+        "head_to_ack_before_m": horizontal(before, actual),
+        "head_to_ack_after_m": horizontal(after, actual),
         "pending_steps": head - seq,
         "regional_head_available": bool(end),
         "head_already_applied_at_ack": end[0] <= ack["atUnixMs"] if end else None,
@@ -336,6 +340,12 @@ def reduce(folder):
         "session": session,
         "all_ack_coverage": dict(counts),
         "all_accepted": summary(rows),
+        "head_to_earlier_ack_over_1m": [
+            r
+            for r in rows
+            if r["head"] != r["seq"]
+            and max(r["head_to_ack_after_m"], r["head_to_ack_before_m"]) > 1
+        ],
         "all_over_1m": [
             r
             for r in rows
