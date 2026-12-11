@@ -32,11 +32,22 @@ export async function createWalker(path, mesh) {
     if (!contacts || !control.computedGrounded()) return null;
     const normal = control.computedCollision(0).normal1;
     const climb = Math.cos(control.maxSlopeClimbAngle());
-    if (normal.y <= climb) return null;
-    for (let i = 1; i < contacts; i++) {
-      if (control.computedCollision(i).normal1.y <= climb) return null;
+    const hits=Array.from({length:contacts},(_,i)=>control.computedCollision(i));
+    if (hits.every(hit=>hit.normal1.y>climb)) return {normal, separation:0};
+    // Rapier 0.12 can return a steep edge normal on the diagonal shared by two
+    // coplanar triangles. Certify every witness against the actual supporting plane.
+    const p=body.translation(), ray=new RAPIER.Ray(p,{x:0,y:-1,z:0});
+    const floor=world.castRayAndGetNormal(ray,foot+.09,true,undefined,undefined,capsule,body);
+    if (!floor || floor.normal.y<=climb || owners.get(floor.collider.handle)!=='collider/road') return null;
+    const n=floor.normal, y=p.y-floor.toi;
+    for (const hit of hits) {
+      const w=hit.witness1;
+      if (hit.collider?.handle!==floor.collider.handle || hit.normal1.y<=0 ||
+          Math.abs(n.x*(w.x-p.x)+n.y*(w.y-y)+n.z*(w.z-p.z))>.001) return null;
     }
-    return normal;
+    // Restore a sub-millimetre initial penetration if a purely tangent sweep
+    // still sticks. Keep this extra motion inside the controller's skin.
+    return {normal:n, separation:Math.min(control.offset(), Math.max(0,foot-floor.toi)+.0005)};
   }
 
   function supportAt(position) {
@@ -67,11 +78,16 @@ export async function createWalker(path, mesh) {
     if ((dx || dz) && m.x === 0 && m.y === 0 && m.z === 0) {
       // Rapier can exhaust its slide iterations at zero displacement against the
       // same walkable face. Retry along that face, still sweeping every collider.
-      const normal = blockedOnGround();
-      if (normal) {
+      const face = blockedOnGround();
+      if (face) {
+        const {normal,separation} = face;
         const rise = -(dx*normal.x + dz*normal.z) / normal.y;
         control.computeColliderMovement(capsule, {x:dx, y:rise, z:dz});
         m = control.computedMovement();
+        if (separation && m.x===0 && m.z===0) {
+          control.computeColliderMovement(capsule, {x:dx, y:rise+separation, z:dz});
+          m = control.computedMovement();
+        }
       }
     }
     const p = body.translation();
