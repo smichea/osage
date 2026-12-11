@@ -3,9 +3,18 @@
 
 # Bir-Hakeim shared visit — agent study and development plan
 
-Planning proposal, 11 December 2026. Reference commit 3601393 on local main. At inspection, main was merging 3d124b0 (crowd contacts), with unresolved entries in design/decisions.md and knowledge/log.md. Record the integrated revision before comparing measurements. Work from a named clean revision in separate worktrees. Leave the existing merge to its owner.
+The shared ground visit is integrated on local main. Cold and warm visits on WebSocket and WebTransport carry the same manifest, object ID, door revision and 3,399-step contact trace across a browser, native watcher and delegated agent. The original review below records the starting point at `3601393`. The execution receipts follow the plan.
 
-## What the team can build on
+## Current assignments
+
+| Owner | Evidence that determines the next step | Deliverable |
+|---|---|---|
+| Region replication | With 32 passers and two players, the public and initial scoped gateways exceeded 56 kB/s per player in some phases. Pacing at 16,000 B/s left one S5 WebSocket receiver at 16,383 B/s p95. | Measure receiver-side one-second windows for both transports at 14,400 B/s emission. Then run 31 independent players and one observer, report individual exceptions, passer update frequency and the region tick distribution. The full S3 target also requires vehicles, animals and dedicated reference CPUs. [Corridor comparison](q14-region-interest.md) |
+| Walking and rendering | Six headless runs crossed the mapped bridge-to-quay handoff. In the ordinary native window one of three WebTransport passes reached 11.67 cm p95 while rendering at approximately 24 frames/s. | Separate input and packet timing from display cadence, retain each run and compare at 24 frames/s. Measure remote walker motion between sparse updates and after a leave and re-entry. [Native Paris client](../knowledge/modules/paris-native.md) |
+| Ground and city production | The bridge-to-quay patrol admits 32 of 32. The mapped boulevard admits zero. Recolouring one panel publishes 2,269 bytes and rebuilds the 53,505-cell walk grid. | Obtain the approved junction measurements before extending collision. For Q19, measure grid reuse against changes in the support geometry, route and cooker. [Junction and production evidence](#junction-coverage-and-the-next-content-dependency) |
+| Integration and review | The roof has three of eleven independent window centres outside the 0.50 m band. The shared visit uses the ground route. | Keep Gate 2 with the maintainer. Preserve the three-client outage test while integrating the corridor work. Revisit Q15 once the Q14 measurements establish which targets the pilot meets. [Gate measurements](../worlds/ville-paris/visit/export-block.md) |
+
+## Initial project review at 3601393
 
 | Area | Evidence and consequence |
 |---|---|
