@@ -3,7 +3,7 @@
 
 # Controlled browser walking on the Grenelle bridge
 
-The shared browser uses the controlling identity from Welcome, the SDK's accepted entity components, and the existing Paris WalkSteps and WalkPose descriptors. The first accepted pose or translation places the Rapier capsule at the server spawn. A 60 Hz main-thread timer samples held keys independently of the render callback. A packet repeats the oldest 24 pending inputs. At 48 pending the capsule holds its place until an acknowledgement frees space. On acknowledgement the browser restores the server position and replays the remaining inputs against the scene's contact mesh. Only the view carries a decaying correction. The controller's physical support and the server's sampled grid differ. [Implementation](prediction.js) · [Paris movement contract](../../../paris/world/src/walk_steps.rs)
+The shared browser uses the controlling identity from Welcome, the SDK's accepted entity components, and the existing Paris WalkSteps and WalkPose descriptors. The first accepted pose or translation places the Rapier capsule at the server spawn. A 60 Hz main-thread timer samples held keys independently of the render callback. A packet repeats the oldest 24 pending inputs. At 48 pending the capsule holds its place and continues resending the oldest packet. A full-window acknowledgement releases the next 60 Hz input. On acknowledgement the browser restores the server position and replays the remaining inputs against the scene's contact mesh. Only the view carries a decaying correction. The controller's physical support and the server's sampled grid differ. [Implementation](prediction.js) · [Paris movement contract](../../../paris/world/src/walk_steps.rs)
 
 ## Ordinary route on impaired loopback
 
@@ -55,3 +55,32 @@ Local measurement receipts are stored under `bench/out/q14-web/`.
 | `corrections/receipt.json` | `ba201d549c592df6b4fcb7703bc9ae700053e3a5054be920cfaa7fb3dbe0d313` |
 
 With the walking schema negotiated, an ordinary browser holds its position and displays `En attente du piéton` until its first controlled actor has an authoritative pose. The S5 browser check delays delivery of the real control grant to the page while the independent SDK replica continues to receive it. Holding the forward arrow for at least 800 ms produced zero metres of movement and zero walk intents over eight rendered frames on WebSocket and seven on WebTransport. After delivery of the grant, the region measured 6.86 m and 6.63 m of actor movement over the full exercise, respectively. This controls for delayed admission messages. The separate capacity test exercises the region's queue when the entrance is occupied.
+
+## A saturated input window on the fixed server clock
+
+The same public manifest, release region executable and S5 profile were exercised with spatial interest, separate page and content origins and two fixed 60 Hz server substeps per region tick. Client `49cf943` immediately produced another step after a partial acknowledgement. Client `fbefb3b` continued to resend pending steps and correct its physical pose, then sampled new movement only after the region acknowledged all 48. The timer discarded its elapsed stopped intervals. In each updated run the first new sequence followed the actual full acknowledgement, including cases with 15 or more partial acknowledgements on the client replica. [Raw trace comparison](check-walk-recovery.py)
+
+**Hold** starts at saturation and ends at the first position more than 1.2 cm away. The camera column uses the first ordinary draw at or after saturation. **Resume** measures from the probe's observed end of the network cut to the first newly numbered step. The final two columns compare server feet at their source timestamp with the most recent local physics step. The full recovery interval runs from restored connectivity to key release. The resumed walking interval starts when the browser numbers its first new step.
+
+| Client | Transport | Physics / camera hold | Resume after restoration | Ordinary p95 before cut | Full recovery p95 | Resumed walking p95 (samples) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Original | WS | 2.04 / 2.02 s | 488 ms | 23.2 cm | 76.7 cm | 76.7 cm (44) |
+| Original | WT | 1.52 / 1.50 s | 5 ms | 20.9 cm | 102.3 cm | 102.3 cm (56) |
+| Drain 1 | WS | 2.51 / 2.52 s | 980 ms | 23.2 cm | 69.6 cm | 11.6 cm (29) |
+| Drain 1 | WT | 2.62 / 2.71 s | 1058 ms | 34.9 cm | 60.5 cm | 11.6 cm (26) |
+| Drain 2 | WS | 2.82 / 2.80 s | 1181 ms | 20.9 cm | 69.7 cm | 18.6 cm (22) |
+| Drain 2 | WT | 2.65 / 2.65 s | 1188 ms | 23.2 cm | 76.7 cm | 11.6 cm (23) |
+
+The browser accumulated less positional error after it resumed producing inputs. This required a longer hold while the old inputs reached the region. The full-recovery metric also includes that wait. Ordinary fixed-clock walking exceeded 10 cm p95 before the cut in every cell. The shared host, single walking direction and short resumed windows limit comparisons of timing across runs. The comparison verifies hashed raw traces, matching executable, manifest, network configuration and zero new sequence numbers during partial acknowledgement in the updated implementation.
+
+For each client, run the S5 prediction command above with `--fixed-walk --spatial-interest --split-content-origin` and a distinct output directory. Then compare their receipts.
+
+```sh
+python3 worlds/ville-paris/visit/route/check-walk-recovery.py "$before_s5" "$after_s5"
+```
+
+| Measurement receipt | SHA-256 |
+| --- | --- |
+| Original fixed input window | `5ce3fd3bf35ec9df331cc6366104dbfc382f683399a1cc17bd24dd55ee5d6d92` |
+| Drain 1 | `27466d5bb945547c6bebfd0b776865fa1a02d2cd0353a07a67e9c62a2dd50892` |
+| Drain 2 | `3dcf62547a82f6bf43aa30cc13e6cab886dbf5d230d9019d63af4c883cf63dc7` |
