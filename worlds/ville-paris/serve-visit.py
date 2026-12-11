@@ -40,6 +40,9 @@ FILES["/route/descent-pages.js"] = ROUTE / "descent-pages.js"
 FILES["/route/visual-pages.js"] = ROUTE / "visual-pages.js"
 FILES["/route/descent.js"] = ROUTE / "descent.js"
 FILES["/route/descent-physics.js"] = ROUTE / "descent-physics.js"
+for name in ("footsteps.js", "footsteps-worklet.js"):
+    FILES["/sound/" + name] = WORLD.parents[1] / "crates/osage-sound-web/web" / name
+FILES["/sound/osage_sound_web.wasm"] = BUILT / "target/wasm32-unknown-unknown/release/osage_sound_web.wasm"
 FILES["/route/bollard-motion.wasm"] = BUILT / "target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm"
 FILES["/route/descent.wasm"] = BUILT / "target/wasm32-unknown-unknown/release/osage_grenelle_descent.wasm"
 FILES["/rapier/rapier.es.js"] = THREE.parent / "@dimforge/rapier3d-compat/rapier.es.js"

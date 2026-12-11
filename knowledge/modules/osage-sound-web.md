@@ -15,7 +15,7 @@ Play [osage-sound](/modules/osage-sound.md) in a browser client (issue #16): the
 
 # Concepts
 
-- **The module:** `osage_sound_web.wasm`, built for `wasm32-unknown-unknown`; it imports nothing and exports its memory and ten functions.
+- **The module:** `osage_sound_web.wasm`, built for `wasm32-unknown-unknown`; it imports nothing and exports its memory, the scene API and the discrete footstep API.
 - **The worklet:** an `AudioWorkletProcessor` named `osage-sound` that opens the engine on a scene and makes one block in each call of `process()`. The context must run at 48 kHz, the engine's rate.
 - **A pose:** a node's placement in its parent and its velocity, posted to the worklet's port; it is given to the engine before the next block (`Engine::drive`).
 
@@ -44,6 +44,21 @@ The engine's tally reads no clock on this target (`wasm32-unknown-unknown` has n
 # Interfaces
 
 The exported functions above; `osage_sound_web::open(scene, quality, listening, start)` for Rust callers; `Sound` and `QUALITIES` in `web/osage-sound.js`; the processor `osage-sound` (options `module`, `scene`, `quality`, `headphones`, `start`; port messages `drive`, `node`, `cost`).
+
+## Event-driven footfalls on the Paris walk
+
+The optional ordinary visit sound uses the same seeded asphalt heel, scuff and delayed sole as the ambient footsteps voice. Each accepted distance crossing starts exactly one explicit strike. Its tail renders at zero driving speed, so the audio clock cannot start another heel. The generic scene API retains its continuous footstep voice. [Voice](https://github.com/smichea/osage/blob/main/crates/osage-sound-voices/src/ambient.rs) · [Wasm bank](https://github.com/smichea/osage/blob/main/crates/osage-sound-web/src/footsteps.rs)
+
+The browser adapter accepts a user gesture in `activate()`, creates a 48 kHz interactive context and loads the worklet and Wasm from the same origin. `strike(id, speed)` accepts strictly increasing nonnegative safe-integer IDs, positive finite float32 speed and at most 32 outstanding events. It returns whether the page admitted this strike. The worklet tries one queued strike per 128-sample quantum, with up to eight simultaneously decaying voices. The same mono waveform feeds the two channels. `reset()` advances the generation and clears queued strikes and ongoing tails when the worklet receives it. `dispose()` closes the audio context. Each optional `onStrike` receipt includes the event ID, generation, context frame, sample rate and first nonzero frame of the individual synthesized strike before mixing. A render-frame receipt does not measure a physical speaker delay. [Adapter](https://github.com/smichea/osage/blob/main/crates/osage-sound-web/web/footsteps.js) · [Worklet](https://github.com/smichea/osage/blob/main/crates/osage-sound-web/web/footsteps-worklet.js)
+
+Build from the repository root with the installed offline target and dependencies:
+
+```sh
+cargo build --locked --offline --release --target wasm32-unknown-unknown -p osage-sound-web
+node crates/osage-sound-web/web/check-footsteps.mjs target/wasm32-unknown-unknown/release/osage_sound_web.wasm
+```
+
+The normal Paris HTTP host serves `/sound/osage_sound_web.wasm` from the build root alongside its two JS modules. All three use the engine's AGPL licence with the repository's additional permissions. No recording or third-party sound asset is needed. The offline worklet test checks duplicate and stale IDs, first PCM onset, bounded queue pressure, deterministic restart and uninterrupted silence after reset. [HTTP host](https://github.com/smichea/osage/blob/main/worlds/ville-paris/serve-visit.py) · [Worklet test](https://github.com/smichea/osage/blob/main/crates/osage-sound-web/web/check-footsteps.mjs)
 
 # Invariants
 
