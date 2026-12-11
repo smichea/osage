@@ -124,7 +124,9 @@ fn live_regions_validate_other_reservations_without_spending_ids() {
     let remote = second.next_id().0;
     let before = fs::read(&file.0).unwrap();
     first.validate_shared_id(ns, remote).unwrap();
-    assert!(first.validate_shared_id([0; 16], remote).is_err());
+    let mut wrong_namespace = ns;
+    wrong_namespace[0] ^= 1;
+    assert!(first.validate_shared_id(wrong_namespace, remote).is_err());
     for invalid in [0, 100, 101, 102, 105] {
         assert!(first.validate_shared_id(ns, invalid).is_err());
     }
@@ -140,6 +142,10 @@ fn live_regions_validate_other_reservations_without_spending_ids() {
     first.validate_shared_id(ns, remote).unwrap();
     assert!(EntityIds::default().validate_shared_id(ns, remote).is_err());
     OpenOptions::new().append(true).open(&file.0).unwrap().write_all(b"108").unwrap();
+    assert!(first.validate_shared_id(ns, remote).is_err());
+    // A valid earlier prefix can still contain the requested ID and lose the
+    // latest local reservation. Fail closed on that detectable rollback.
+    fs::write(&file.0, before).unwrap();
     assert!(first.validate_shared_id(ns, remote).is_err());
 }
 
