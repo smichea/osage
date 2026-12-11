@@ -286,6 +286,11 @@ fn archive(file: &JournalFile, bytes: u64, receipt: &Receipt) -> io::Result<u64>
     serde_json::to_writer(&mut history, receipt)?;
     history.write_all(b"\n")?;
     history.sync_all()?;
+    if bytes == 0 {
+        // Make the sidecar name durable before the journal rename can expose
+        // its first receipt, even if the machine stops between the two writes.
+        file.sync_directory()?;
+    }
     history.stream_position()
 }
 
