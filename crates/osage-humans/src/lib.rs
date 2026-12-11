@@ -29,7 +29,7 @@ pub use stride_heading::StrideHeading;
 mod stance;
 pub use stance::{
     ContactHeight, FootChain, FootCycle, FootCyclePhase, FootGround, FootPlantPlugin, FootRig, PlannedHumanSteps,
-    PlantFeet, SolePoints, SoleSkin, solve_two_bone, triangle_support_lift,
+    PlantFeet, SolePoints, SoleSkin, Stance as FootStance, solve_two_bone, triangle_support_lift,
 };
 
 use std::{collections::HashMap, path::Path, time::Duration};

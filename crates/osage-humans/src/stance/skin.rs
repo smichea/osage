@@ -149,6 +149,20 @@ impl SoleSkin {
         Self::from_triangles(samples, faces).ok_or("empty or invalid foot skin")
     }
 
+    /// World positions of the same drawn shoe vertices in stable binding order.
+    pub fn posed_vertices(&self, joints: [GlobalTransform; 4], offset: Vec3) -> impl Iterator<Item = Vec3> + '_ {
+        let matrices = joints.map(|j| j.to_matrix());
+        self.points.iter().map(move |point| {
+            let mut position = offset;
+            for (joint, &lane) in matrices.iter().zip(point) {
+                if lane.w > 0. {
+                    position += (*joint * lane).truncate();
+                }
+            }
+            position
+        })
+    }
+
     pub(super) fn lift(
         &self,
         joints: [GlobalTransform; 4],
@@ -157,16 +171,7 @@ impl SoleSkin {
         root_y: f32,
         positions: &mut Vec<Vec3>,
     ) -> Option<f32> {
-        let matrices = joints.map(|j| j.to_matrix());
-        let posed = self.points.iter().map(|point| {
-            let mut position = offset;
-            for (joint, &lane) in matrices.iter().zip(point) {
-                if lane.w > 0. {
-                    position += (*joint * lane).truncate();
-                }
-            }
-            position
-        });
+        let posed = self.posed_vertices(joints, offset);
         let vertex_lift = |p: Vec3| {
             let height = match ground {
                 Some(g) => g.support(p, root_y)?,
