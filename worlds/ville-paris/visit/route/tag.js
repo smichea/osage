@@ -115,10 +115,10 @@ export function sportingVisit(world,session,type,notify) {
     if (before?.timesTagged!==state?.timesTagged || before?.lastTagRevision!==state?.lastTagRevision ||
         before?.epoch!==state?.epoch || before?.lastActionRevision!==state?.lastActionRevision) notify();
   }
-  function send(frame, doorId) {
+  function send(frame, doorId, bollardId) {
     if (!key || sent) return;
     const next=pending ? sequence : sequence+1n;
-    if (next>=maxId || maxId-next===doorId) {message='Une autre action doit être confirmée.'; notify(); return;}
+    if (next>=maxId || maxId-next===doorId || maxId-next===bollardId) {message='Une autre action doit être confirmée.'; notify(); return;}
     if (!pending) {
       if (!state || !mine || frame?.actor!==mine || frame.epoch!==state.epoch || !frame.tick ||
           !point(frame.origin) || !point(frame.direction)) return;

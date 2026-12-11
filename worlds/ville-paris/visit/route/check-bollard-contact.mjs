@@ -53,6 +53,8 @@ assert.deepEqual(old.rays,[true,false]);
 assert.deepEqual(down.rays,[false,true]);
 assert.deepEqual(absent.rays,[false,false]);
 assert(old.base.z<-.20 && old.end.z>.7);
+assert(down.base.z < -.15 && down.base.z > old.base.z+.04);
+assert(down.end.z > .6 && down.end.z < old.end.z-.05);
 assert(absent.base.z>.7 && absent.end.z>.7);
 assert.deepEqual(down.rays,reentered.rays);
 for(const k of ['base','end']) assert(Math.abs(down[k].z-reentered[k].z)<.03);

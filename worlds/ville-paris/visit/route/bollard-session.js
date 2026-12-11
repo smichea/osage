@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import {components, types, v0} from '@osage/sdk';
-import {create, toBinary} from '@bufbuild/protobuf';
+import {create, fromBinary, toBinary} from '@bufbuild/protobuf';
 import {hex} from './content.js';
 
 const component = 'paris.bollard/1';
@@ -13,9 +13,10 @@ export function bollardSession(world, session, type, notify) {
   if (!schema || !command || !world.typeId(component)) return;
   const writable = session.welcome.identity?.level >= v0.AssuranceLevel.A1;
   let incarnation, target, state, anchor, pending, reason = '';
+  let confirmed = false;
   let sequence = 1n << 63n;
   function report() {
-    notify(state && {state, anchor, model:hex(state.modelSha256), enabled:writable && !state.detached && !pending, reason});
+    notify(state && {state, anchor, model:hex(state.modelSha256), enabled:writable && !state.detached && !confirmed && !pending, reason});
   }
   return {
     update(events) {
@@ -36,7 +37,7 @@ export function bollardSession(world, session, type, notify) {
       }
     },
     send(doorId, tagId) {
-      if (!target || !state || state.detached || pending || !writable) return;
+      if (!target || !state || state.detached || confirmed || pending || !writable) return;
       do { sequence++; } while (sequence === doorId || sequence === tagId);
       incarnation ??= crypto.randomUUID();
       const args = create(command, {id:state.id, expectedRevision:state.revision, incarnation});
@@ -53,7 +54,15 @@ export function bollardSession(world, session, type, notify) {
     receive(response) {
       if (!pending || response.requestId !== pending) return false;
       pending = undefined;
-      reason = response.status === v0.ActionStatus.OK ? '' : response.reason || 'Action refusée';
+      if (response.status === v0.ActionStatus.OK) {
+        const receipt = fromBinary(schema, response.result);
+        if (receipt.id !== 'grenelle-bollard' || !receipt.detached || receipt.revision !== 1n ||
+            (state && hex(receipt.modelSha256) !== hex(state.modelSha256))) throw Error('Reçu de borne divergent.');
+        confirmed = true;
+        reason = '';
+      } else {
+        reason = response.reason || 'Action refusée';
+      }
       report();
       return true;
     },

@@ -85,7 +85,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
   function submit() {
     if (!active?.writable || !target || !state || sent || !sceneReady || sessionDigest !== digest || !digest) return;
     if (pending?.entity!==undefined && pending.entity!==target) return;
-    if (active.tag?.waitingId === (pending?.requestId ?? sequence+1n)) {
+    if ([active.tag?.waitingId,active.bollard?.pending].includes(pending?.requestId ?? sequence+1n)) {
       message = 'Attendez le résultat du tag.'; view(); return;
     }
     if (!pending) {
@@ -318,7 +318,7 @@ export function joinVisit(gateway, transport, credential, report, openSession=co
     onTag(listener) {tagListener=listener; tagView();},
     get tagReady() {return Boolean(!stopped && active?.tag && sceneReady && digest && sessionDigest===digest);},
     tag(frame) {
-      if (!stopped && active?.tag && sceneReady && digest && sessionDigest===digest) active.tag.send(frame,pending?.requestId);
+      if (!stopped && active?.tag && sceneReady && digest && sessionDigest===digest) active.tag.send(frame,pending?.requestId,active.bollard?.pending);
     },
     get supportsWalk() {return supportsWalk;},
     onWalk(listener) {walkListener = listener; listener(actor, lastWalkPose);},
