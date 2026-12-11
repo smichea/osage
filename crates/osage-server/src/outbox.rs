@@ -27,6 +27,7 @@ pub(crate) enum Outbox {
 
 pub(crate) struct Outgoing {
     queue: OutputQueue,
+    mirror_probe: Option<crate::mirror_timing::Probe>,
     suffix: osage_proto::suffix::Bases,
 }
 
@@ -105,11 +106,21 @@ impl Outbox {
 
 impl Outgoing {
     fn new(queue: OutputQueue) -> Self {
-        Self { queue, suffix: Default::default() }
+        Self { queue, mirror_probe: None, suffix: Default::default() }
     }
 
     pub(crate) async fn recv(&mut self) -> Option<Delivery> {
         let mut delivery = self.queue.recv().await?;
+        if let Some(probe) = &self.mirror_probe {
+            let now = crate::now_us();
+            if let Some(stamp) = probe.stamp(&delivery) {
+                stamp.record("pop", now, now);
+            }
+        } else if let Delivery::Automatic(packet) = &delivery
+            && matches!(packet.message, Some(Message::Welcome(_)))
+        {
+            self.mirror_probe = crate::mirror_timing::Probe::welcome(packet);
+        }
         // Only this transport's surviving, ordered reliable deliveries can become references.
         if let Delivery::Automatic(packet) = &mut delivery {
             self.suffix.encode(packet);

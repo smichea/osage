@@ -107,6 +107,8 @@ For same-socket, same-tick comparison of sporting geometry against motion datagr
 
 A reader can explicitly negotiate the projection of remote sporting mirrors at the original State tick. The 48-tick comparison keeps the actual selection for each recipient before filtering, including spatial budget decisions. Its independent replay compares the union of projected and delivered ordinary components to that same connection, validates identities and preserves all controlled input acknowledgements. [Protocol, real-socket byte accounting and limitations](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#negotiated-projection-of-sporting-mirrors)
 
+The live S5 comparison lets the shared clock advance continuously while simultaneous absolute and projected readers consume each remote body. In two impaired WebTransport runs the projected lane filled missing ticks and used fewer bytes, while its p95 generic pose was older after writer dequeue. [Per-socket observations and scope](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md#mirror-freshness-under-s5-impairment)
+
 Set `OSAGE_ID_TEST_MANIFEST` to a cooked visit manifest to run the same trial on its bridge. By default the trial generates its own walkable test grid.
 
 # Reuse

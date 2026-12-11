@@ -317,6 +317,7 @@ impl Gateway {
             let (id, _, _) = self.independent_pairing()?;
             (w.independent_components.as_slice() == [id]).then_some(id)
         });
+        let queue_probe = crate::mirror_timing::Probe::welcome(&welcome);
         out.send(Delivery::automatic(welcome))?;
         let snapshot_tick_floor = hello.capabilities.as_ref().is_some_and(|caps| caps.snapshot_tick_floor);
         let member = Member {
@@ -340,6 +341,12 @@ impl Gateway {
             routes.router.open_with_checked_sink(session, snapshot_tick_floor, move |mut message| {
                 crate::mirror_projection::trace_selection(session, &message);
                 projection.borrow_mut().prepare(&mut message);
+                if let Some(stamp) = queue_probe.as_ref().and_then(|p| p.stamp(&message)) {
+                    let before = crate::now_us();
+                    let sent = route.send(message).is_ok();
+                    stamp.record(if sent { "offer" } else { "failed" }, before, crate::now_us());
+                    return sent;
+                }
                 route.send(message).is_ok()
             });
         }
