@@ -12,7 +12,7 @@ use osage_world_module_api::{
     Discrete, Owner, RegionSet, Replicated, Schema, SessionKind, Tick, TypeSpec, WorldAction, WorldActionReply,
     WorldModule,
     osage_proto::{
-        components::Controller,
+        components::{Controller, ControllerKind},
         types as core,
         v0::{ActionResult, ActionStatus, Role},
     },
@@ -22,7 +22,7 @@ use prost::Message;
 use crate::{
     ParisWorld, door,
     proto::{TagAttempt, tag_attempt::Point, tag_result::Decision},
-    tag_geometry::{TagFocus, TagGeometry, TagGeometrySet, TagHistory},
+    tag_geometry::{RegionalTagHistory, TagFocus, TagGeometry, TagGeometrySet, TagHistory},
 };
 use store::Operation;
 
@@ -33,6 +33,7 @@ pub const GATE: &str = "paris.tag_gate/1";
 pub struct SportingParis {
     world: ParisWorld,
     course: TagCourse,
+    regional_history: Option<RegionalTagHistory>,
     store: std::sync::Mutex<Option<TagStore>>,
 }
 
@@ -40,15 +41,30 @@ impl SportingParis {
     pub fn new(world: ParisWorld, store: TagStore, course: TagCourse) -> Result<Self, &'static str> {
         let manifest = world.manifest_sha256.map(|hash| hash.iter().map(|b| format!("{b:02x}")).collect::<String>());
         course.validate(manifest.as_deref().unwrap_or(&course.manifest_sha256))?;
-        Ok(Self { world, course, store: std::sync::Mutex::new(Some(store)) })
+        Ok(Self { world, course, regional_history: None, store: std::sync::Mutex::new(Some(store)) })
+    }
+
+    pub fn with_regional_history(mut self, history: Option<RegionalTagHistory>) -> Self {
+        self.regional_history = history;
+        self
     }
 }
 
 impl Plugin for SportingParis {
     fn build(&self, app: &mut App) {
         self.world.build(app);
+        let store = self.store.lock().expect("tag store lock").take().expect("one region owns each tag store");
+        assert_eq!(
+            store.history_path(),
+            self.regional_history.as_ref().map(RegionalTagHistory::journal_path),
+            "regional score and sporting history must share their configured binding"
+        );
+        if let Some(history) = &self.regional_history {
+            assert_eq!(store.path(), history.score_path(), "regional history belongs to another scoreboard");
+            app.insert_resource(history.clone());
+        }
         app.add_plugins(TagGeometry)
-            .insert_resource(self.store.lock().expect("tag store lock").take().expect("one region owns each tag store"))
+            .insert_resource(store)
             .insert_resource(self.course.clone())
             .add_systems(Startup, course::spawn)
             .add_systems(Update, course::advance.before(TagGeometrySet).in_set(RegionSet::World))
@@ -90,18 +106,26 @@ struct Participant {
     last_played_tick: Option<u64>,
 }
 
-type NewParticipants = (With<Owner>, Without<Participant>, With<crate::Striding>);
+type NewParticipants = (Without<Participant>, With<crate::Striding>);
 
 fn register(
     mut commands: Commands,
     schema: Res<Schema>,
     store: Res<TagStore>,
-    mut players: Query<(Entity, &mut Discrete), NewParticipants>,
+    mut players: Query<(Entity, Option<&Owner>, &mut Discrete), NewParticipants>,
 ) {
     let controller = schema.id(core::CONTROLLER).expect("controller registered");
     let state = schema.id(PLAYER).expect("tag player registered");
-    for (entity, mut discrete) in &mut players {
+    for (entity, owner, mut discrete) in &mut players {
+        if owner.is_none() && store.history_path().is_none() {
+            continue;
+        }
         let Some(id) = discrete.get::<Controller>(controller) else { continue };
+        if owner.is_none()
+            && (!matches!(id.kind(), ControllerKind::Human | ControllerKind::Agent) || id.per_world_id.is_empty())
+        {
+            continue;
+        }
         discrete.set(state, &store.state(&id.per_world_id));
         commands.entity(entity).insert(Participant {
             principal: id.per_world_id,
@@ -112,7 +136,7 @@ fn register(
 }
 
 type Players<'w, 's> =
-    Query<'w, 's, (&'static Replicated, &'static Owner, &'static mut Participant, &'static mut Discrete)>;
+    Query<'w, 's, (&'static Replicated, Option<&'static Owner>, &'static mut Participant, &'static mut Discrete)>;
 
 fn point(p: &Point) -> Vec3 {
     Vec3::new(p.x, p.y, p.z)
@@ -123,15 +147,20 @@ fn rejected(reason: impl Into<String>) -> Failure {
     (ActionStatus::Rejected, reason.into())
 }
 
-fn act(
-    action: &WorldAction,
-    tick: u64,
-    now: std::time::Duration,
-    history: &TagHistory,
-    players: &mut Players,
-    state_type: u32,
-    store: &mut TagStore,
-) -> Result<Vec<u8>, Failure> {
+fn persistence_failure(err: std::io::Error) -> Failure {
+    if err.kind() == std::io::ErrorKind::WouldBlock {
+        return (ActionStatus::Unknown, "scoreboard busy; retry the same tag".into());
+    }
+    tracing::error!(%err, "could not persist sporting visit");
+    (ActionStatus::Failed, "tag persistence failed".into())
+}
+
+fn act(action: &WorldAction, round: &mut TagRound, state_type: u32) -> Result<Vec<u8>, Failure> {
+    let tick = round.tick.0;
+    let now = round.time.elapsed();
+    let history = &round.history;
+    let store = &mut round.store;
+    let players = &mut round.players;
     if !action.persistent_identity || action.kind != SessionKind::Human || action.role != Role::Player {
         return Err(rejected("tag requires an identified player"));
     }
@@ -154,7 +183,7 @@ fn act(
         sequence: args.sequence,
         arguments: &canonical,
     };
-    if let Some(answer) = store.previous(&op) {
+    if let Some(answer) = store.previous(&op).map_err(persistence_failure)? {
         return answer.map_err(rejected);
     }
     if args.epoch != store.epoch() {
@@ -163,13 +192,31 @@ fn act(
     let (_, _, actor, _) = players
         .iter()
         .find(|(id, owner, actor, _)| {
-            id.0 == request.target && owner.0 == action.session && actor.principal == action.principal
+            id.0 == request.target
+                && owner.is_some_and(|owner| owner.0 == action.session)
+                && actor.principal == action.principal
         })
         .ok_or_else(|| rejected("tag requires your current avatar"))?;
-    if args.sequence <= actor.last_sequence {
+    if round.regional.is_none() && args.sequence <= actor.last_sequence {
         return Err(rejected("tag sequence expired"));
     }
-    let decision = if actor.last_played_tick.is_some_and(|previous| tick.saturating_sub(previous) < 3) {
+    let decision = if let Some(regional) = &round.regional {
+        match history.resolve_regional(
+            regional,
+            now,
+            &action.principal,
+            request.target,
+            args.view_tick,
+            point(origin),
+            point(direction),
+        ) {
+            Ok((TagFocus::Avatar(id), Some(principal))) => Ok((Decision::Tagged, id, Some(principal))),
+            Ok((TagFocus::Avatar(_), None)) => Err("tag target identity unavailable"),
+            Ok((TagFocus::Blocked, _)) => Ok((Decision::Blocked, 0, None)),
+            Ok((TagFocus::Miss, _)) => Ok((Decision::Miss, 0, None)),
+            Err(e) => Err(e.as_str()),
+        }
+    } else if actor.last_played_tick.is_some_and(|previous| tick.saturating_sub(previous) < 3) {
         Err("tag cooldown")
     } else {
         match history.resolve(now, action.session, request.target, args.view_tick, point(origin), point(direction)) {
@@ -184,10 +231,7 @@ fn act(
         }
     };
     let recorded = decision.as_ref().map(|(d, t, p)| (*d, *t, p.as_deref())).map_err(|e| *e);
-    let answer = store.commit(&op, tick, recorded).map_err(|err| {
-        tracing::error!(%err,"could not persist sporting visit");
-        (ActionStatus::Failed, "tag persistence failed".into())
-    })?;
+    let answer = store.commit(&op, tick, recorded).map_err(persistence_failure)?;
     let recipient = decision.ok().and_then(|(_, _, p)| p);
     for (id, _, mut player, mut discrete) in players.iter_mut() {
         if id.0 == request.target {
@@ -209,6 +253,7 @@ struct TagRound<'w, 's> {
     time: Res<'w, Time<Real>>,
     schema: Res<'w, Schema>,
     history: Res<'w, TagHistory>,
+    regional: Option<Res<'w, RegionalTagHistory>>,
     store: ResMut<'w, TagStore>,
     players: Players<'w, 's>,
 }
@@ -217,15 +262,7 @@ fn handle(mut requests: MessageReader<WorldAction>, mut replies: MessageWriter<W
     let state_type = round.schema.id(PLAYER).expect("tag player registered");
     for action in requests.read().filter(|a| a.request.action == TAG) {
         let mut result = ActionResult { request_id: action.request.request_id, ..default() };
-        match act(
-            action,
-            round.tick.0,
-            round.time.elapsed(),
-            &round.history,
-            &mut round.players,
-            state_type,
-            &mut round.store,
-        ) {
+        match act(action, &mut round, state_type) {
             Ok(bytes) => {
                 result.status = ActionStatus::Ok.into();
                 result.result = bytes;
@@ -236,5 +273,19 @@ fn handle(mut requests: MessageReader<WorldAction>, mut replies: MessageWriter<W
             }
         }
         replies.write(WorldActionReply { session: action.session, result });
+    }
+    if round.regional.is_some() {
+        if let Err(err) = round.store.refresh() {
+            if err.kind() != std::io::ErrorKind::WouldBlock {
+                tracing::error!(%err, "could not refresh regional sporting score");
+            }
+            return;
+        }
+        for (_, _, player, mut discrete) in &mut round.players {
+            let score = round.store.state(&player.principal);
+            if discrete.get::<crate::proto::TagPlayer>(state_type).as_ref() != Some(&score) {
+                discrete.set(state_type, &score);
+            }
+        }
     }
 }
