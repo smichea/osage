@@ -232,6 +232,16 @@ class VisitBundle(unittest.TestCase):
                         self.assertIsNone(response.headers.get("Access-Control-Allow-Origin"))
                     reader = "https://visit.example.org"
                     server.content_reader_origin = reader
+                    server.visual_pages = output / "pages"
+                    for suffix, mime in (("glb", "model/gltf-binary"), ("jpg", "image/jpeg"),
+                                         ("cpage", "application/octet-stream"), ("zst", "application/octet-stream")):
+                        entry = immutable(output, "pages", "." + suffix, b"page fixture")
+                        with urlopen(Request(base + entry["path"], headers={"Origin": reader})) as response:
+                            self.assertEqual(response.read(), b"page fixture")
+                            self.assertEqual(response.headers.get_content_type(), mime)
+                            self.assertEqual(response.headers["Access-Control-Allow-Origin"], reader)
+                            self.assertIn("immutable", response.headers["Cache-Control"])
+
                     with urlopen(Request(base + path.relative_to(output).as_posix(),
                                          headers={"Origin": "https://elsewhere.example.org"})) as response:
                         self.assertEqual(response.headers["Access-Control-Allow-Origin"], reader)

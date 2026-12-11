@@ -52,7 +52,8 @@ ROUTE_ARTIFACTS = ("route.glb", "route-path.json", "contact.json")
 for name in ROUTE_ARTIFACTS:
     FILES["/route/data/" + name] = ROUTE_OUT / name
 
-MIME = {".vpage": "application/octet-stream", ".coarse": "application/octet-stream", ".png": "image/png",
+PAGE_SUFFIXES = {"json", "glb", "vpage", "coarse", "png", "jpg", "ktx2", "cpage", "zst", "model", "models"}
+MIME = {".png": "image/png", ".ktx2": "image/ktx2",
         ".wasm": "application/wasm", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css", ".glb": "model/gltf-binary", ".json": "application/json",
         ".bin": "application/octet-stream", ".jpg": "image/jpeg", ".geojson": "application/geo+json"}
@@ -121,11 +122,12 @@ class Handler(BaseHTTPRequestHandler):
         if root and re.fullmatch(r"/(?:manifests/[0-9a-f]{64}\.json|objects/[0-9a-f]{64}\.(?:json|glb|bin))", path):
             file = root / path[1:]
         pages = getattr(self.server, "visual_pages", None)
-        if pages and re.fullmatch(r"/pages/[0-9a-f]{64}\.(?:json|coarse|vpage|png)", path):
-            file = pages / path.removeprefix("/pages/")
+        page = re.fullmatch(r"/pages/([0-9a-f]{64}\.([a-z0-9]+))", path)
+        if pages and page and page[2] in PAGE_SUFFIXES:
+            file = pages / page[1]
         if file is not None:
             if file.is_file():
-                self.send_bytes(file.read_bytes(), MIME[file.suffix], "public, max-age=31536000, immutable",
+                self.send_bytes(file.read_bytes(), MIME.get(file.suffix, "application/octet-stream"), "public, max-age=31536000, immutable",
                                 getattr(self.server, "content_reader_origin", None))
             else:
                 self.send_error(404)
