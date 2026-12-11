@@ -198,7 +198,7 @@ async fn crossings(count: u64, independent: bool) {
         site.tick
     );
     if independent {
-        assert_eq!(site.status()["owner"], if count % 2 == 0 { "A" } else { "B" });
+        assert_eq!(site.status()["owner"], if count.is_multiple_of(2) { "A" } else { "B" });
         let first = site.tick + 1;
         let last = first + 59;
         let movement = [direction; 6];
