@@ -204,8 +204,6 @@ def measure(args):
                   "git", "-C", args.source, "rev-parse", "HEAD", capture_output=True).stdout.strip(),
               "browser": run(args.browser, "--version", capture_output=True).stdout.strip(),
               "seed": 42, "runs": [], "complete": False}
-    if not args.static_replay:
-        report["server_binary_sha256"] = file_digest(args.bin_dir / "paris-server")
     report["source_has_local_changes"] = bool(run(
         "git", "-C", args.source, "status", "--porcelain", capture_output=True).stdout)
     content_site = f"http://127.0.0.1:{ASSETS}" if args.split_content_origin else SITE
@@ -256,8 +254,16 @@ def measure(args):
                 report["complete"] = True
                 return
 
+            # Cargo may replace target executables between the first join and a
+            # region restart. Hash and run the same private copies in every trial.
+            binaries = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=args.output, prefix=".executables-")))
+            names = ["paris-server", "osage-dev-credential"]
+            if args.observers:
+                names.extend(("ville-paris", "osage-agent-mcp"))
+            run("cp", "--reflink=auto", "--", *(args.bin_dir / name for name in names), binaries)
+            report["server_binary_sha256"] = file_digest(binaries / "paris-server")
             def start_region(manifest, log):
-                server = managed(stack, log, args.bin_dir / "paris-server",
+                server = managed(stack, log, binaries / "paris-server",
                                  *(["--visit-spatial-interest"] if args.spatial_interest else []),
                                  *(["--visit-fixed-walk"] if args.fixed_walk else []),
                                  "--visit-manifest", manifest, "--content-url", content_site+"/",
@@ -268,20 +274,20 @@ def measure(args):
 
             current = args.manifest
             server = start_region(current, args.output / "gateway.log")
-            credential = run(args.bin_dir / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
+            credential = run(binaries / "osage-dev-credential", "s5-writer", "A2", "osage-paris", "60",
                              capture_output=True).stdout.strip()
             compare = None
             if args.observers:
-                report["observer_binary_sha256"] = {name: file_digest(args.bin_dir / name)
+                report["observer_binary_sha256"] = {name: file_digest(binaries / name)
                                                     for name in ("ville-paris", "osage-agent-mcp")}
-                grant = subprocess.run([args.bin_dir / "osage-agent-mcp", "delegate", "--world", GATEWAY,
+                grant = subprocess.run([binaries / "osage-agent-mcp", "delegate", "--world", GATEWAY,
                                         "--credential", credential], capture_output=True, text=True, timeout=30)
                 if grant.returncode or not grant.stdout.strip():
                     raise RuntimeError("The S5 gateway did not issue an observer delegation")
                 sys.path.insert(0, str(args.source / "worlds/ville-paris"))
                 from visit_observers import observe
                 runner = stack.enter_context(asyncio.Runner())
-                observers = observe(args.bin_dir, GATEWAY, grant.stdout.strip())
+                observers = observe(binaries, GATEWAY, grant.stdout.strip())
                 compare = runner.run(observers.__aenter__())
                 stack.callback(lambda: runner.run(observers.__aexit__(None, None, None)))
             values = handshake_samples()
@@ -335,7 +341,7 @@ def measure(args):
                         receipt.write_text(json.dumps(report, indent=2) + "\n")
                         continue
                     if args.graphics:
-                        viewer = run(args.bin_dir / "osage-dev-credential", "s5-viewer", "A2", "osage-paris", "60",
+                        viewer = run(binaries / "osage-dev-credential", "s5-viewer", "A2", "osage-paris", "60",
                                      capture_output=True).stdout.strip()
                         entry = json.loads(args.manifest.read_text())["files"]["door"]
                         door = json.loads((args.manifest.parent.parent / entry["path"]).read_bytes())
@@ -375,6 +381,10 @@ def measure(args):
             report["stderr"] = err.stderr
         raise
     finally:
+        head = subprocess.run(["git", "-C", args.source, "rev-parse", "HEAD"], capture_output=True, text=True)
+        status = subprocess.run(["git", "-C", args.source, "status", "--porcelain"], capture_output=True, text=True)
+        report["source_commit_at_exit"] = head.stdout.strip() if head.returncode == 0 else None
+        report["source_has_local_changes_at_exit"] = bool(status.stdout) if status.returncode == 0 else None
         receipt.write_text(json.dumps(report, indent=2) + "\n")
 
 
