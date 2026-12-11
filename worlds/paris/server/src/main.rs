@@ -62,6 +62,7 @@ fn run_scoped_visit(
 fn main() -> anyhow::Result<()> {
     let mut door_path: Option<PathBuf> = None;
     let mut door_region = None;
+    let mut route_door_actions = false;
     let mut ledger_path = None;
     let mut tag_course: Option<PathBuf> = None;
     let mut tag_store: Option<PathBuf> = None;
@@ -98,6 +99,7 @@ fn main() -> anyhow::Result<()> {
                 anyhow::ensure!(door_region.is_none(), "duplicate --door-region");
                 door_region = Some(args.next().context("--door-region needs a logical region name")?);
             }
+            "--visit-route-door-actions" => route_door_actions = true,
             "--street" => street = Some(args.next().context("--street needs a folder")?.into()),
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
@@ -115,6 +117,7 @@ fn main() -> anyhow::Result<()> {
         "tag requires both --visit-tag-course and --visit-tag-store"
     );
     anyhow::ensure!(tag_course.is_none() || visit_manifest.is_some(), "tag requires --visit-manifest");
+    anyhow::ensure!(!route_door_actions || door_region.is_some(), "--visit-route-door-actions requires --door-region");
     if door_region.is_some() {
         anyhow::ensure!(
             visit_manifest.is_some() && door_path.is_some(),
@@ -149,7 +152,13 @@ fn main() -> anyhow::Result<()> {
         let door = door_path
             .map(|path| match door_region {
                 Some(region) => {
-                    DoorStore::open_region(path, region, visit.digest, ledger_path.expect("checked shared ledger"))
+                    let door = DoorStore::open_region(
+                        path,
+                        region,
+                        visit.digest,
+                        ledger_path.expect("checked shared ledger"),
+                    )?;
+                    if route_door_actions { door.with_action_relay() } else { Ok(door) }
                 }
                 None => DoorStore::open(path),
             })
