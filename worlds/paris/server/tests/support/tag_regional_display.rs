@@ -91,23 +91,60 @@ async fn loss_of_a_region_withdraws_its_display_entities_on_the_surviving_gatewa
     let mut t = TagTrial::new().await;
     let target = t.actors[1];
     let old_gate = gate_id(&t.b);
+    // The first tick produced by each newly admitted region primes its lease's history.
+    // A can wait for the peer at the next tick once both have completed the first.
+    t.advance(1).await;
     read_until(&mut t.a, |p| present(p, target) && present(p, old_gate)).await;
     t.b_process.0.kill().unwrap();
     t.b_process.0.wait().unwrap();
     t.site.release();
-    read_until(&mut t.a, |p| !present(p, target) && !present(p, old_gate) && marker(p).is_some_and(|m| !m.complete))
-        .await;
+    let withdrawn_at = t.site.tick;
+    read_until(&mut t.a, |p| {
+        !present(p, target) && !present(p, old_gate) && marker(p).is_some_and(|m| m.tick == withdrawn_at && !m.complete)
+    })
+    .await;
+    let old_ids_stay_absent = |p: &Peer| {
+        assert!(
+            !present(p, target) && !present(p, old_gate),
+            "retired display reappeared at SDK tick {}",
+            p.world.tick()
+        );
+    };
     let (mut new_region, address) = launch(&t.site, "B");
     let mut visitor = Peer::connect(&mut new_region, address, Role::Player, "right").await;
     t.site.release();
-    tokio::join!(t.a.at(t.site.tick), visitor.at(t.site.tick));
+    let first = t.site.tick;
+    // The first B frame has no T-1 from this generation. A may have retired this
+    // tick as incomplete before B captured it. Synchronize on both first frames.
+    tokio::join!(
+        read_until(&mut t.a, |p| {
+            old_ids_stay_absent(p);
+            p.world.tick() == first
+        }),
+        visitor.at(first)
+    );
     let replacement = visitor.actor(&visitor.identity);
     let new_gate = gate_id(&visitor);
     assert_ne!(target, replacement);
     assert_ne!(old_gate, new_gate);
-    read_until(&mut t.a, |p| present(p, replacement) && present(p, new_gate)).await;
-    assert!(!present(&t.a, target) && !present(&t.a, old_gate));
-    assert_eq!(position(&t.a, replacement), position(&visitor, replacement));
+    // Follow the complete frame and two further ticks, checking every message
+    // on the shooter's socket for even a transient re-entry under an old ID.
+    for _ in 0..3 {
+        t.site.release();
+        let tick = t.site.tick;
+        tokio::join!(
+            read_until(&mut t.a, |p| {
+                old_ids_stay_absent(p);
+                [replacement, new_gate].iter().all(|&id| {
+                    p.world.get::<proto::TagDisplay>(id, DISPLAY).is_some_and(|m| m.complete && m.tick == tick)
+                }) && marker(p).is_some_and(|m| m.complete && m.tick == tick)
+                    && p.world.tick() == tick
+            }),
+            visitor.at(tick)
+        );
+        assert_eq!(gate_id(&t.a), new_gate);
+        assert_eq!(position_at(&t.a, replacement, tick), position(&visitor, replacement));
+    }
 }
 
 #[cfg(target_os = "linux")]
