@@ -60,9 +60,9 @@ export function walkThread(signal) {
   }
   return {open,
     bollardGeometry(shape){bollardShape=shape;post('bollardShape',shape);},
-    scene(path,mesh,confirmedIdle,doorShape){
+    scene(path,mesh,walkOptions,doorShape){
       if (doorShape && worker && doorAdvertised && !supportsDoorPanel) throw outdatedPanel();
-      scene={path,mesh,confirmedIdle,doorShape};
+      scene={path,mesh,...walkOptions,doorShape};
       post('scene',scene);
     },
     grant(id){if(grant!==id){grant=id;latest=undefined;post('grant',id);}},

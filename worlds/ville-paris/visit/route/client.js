@@ -11,6 +11,7 @@ import {createWalker, pointOnRoute, speed, stepTime} from './walker.js';
 const canvas=document.querySelector('#walk');
 const status=document.querySelector('#status');
 const query=new URLSearchParams(location.search);
+const walkOptions={confirmedIdle:query.get('confirmed-idle')==='1',twoPackets:query.get('walk-send')==='two-packets'};
 const audit=query.has('audit');
 let visitSession, thread;
 const keys=new Set();
@@ -196,7 +197,7 @@ async function start() {
     }
     doorShape={module:kernel,spec:door,available:doorAvailable};
   }
-  thread?.scene(path,mesh,query.get('confirmed-idle')==='1',doorShape);
+  thread?.scene(path,mesh,walkOptions,doorShape);
   const walker=await createWalker(path,mesh,doorShape);
   doorPanel=walker.doorPanel;
   doorPanel?.announce(Boolean(doorAvailable));
@@ -460,7 +461,7 @@ async function start() {
       prediction = undefined;
       keys.clear();
     } else if (prediction?.entity !== actor) {
-      prediction = new WalkPrediction(walker, actor, pose, {confirmedIdle:query.get('confirmed-idle')==='1'});
+      prediction = new WalkPrediction(walker, actor, pose, walkOptions);
       current = prediction.position;
       clearInterval(walkTimer);
       simTime = performance.now();

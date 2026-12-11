@@ -25,13 +25,14 @@ export class FootstepCadence {
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
 export class WalkPrediction {
-  constructor(walker, entity, pose, {confirmedIdle = false} = {}) {
+  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false} = {}) {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
     this.panelHistory = walker.doorPanel && [];
     this.draining = false;
     this.confirmedIdle = confirmedIdle;
+    this.twoPackets = twoPackets;
     this.idle = null;
     this.applied = pose.applied;
     this.lastPose = pose;
@@ -83,7 +84,14 @@ export class WalkPrediction {
   }
 
   send(session) {
-    if (this.pending.length) session.sendWalk(this.entity, this.applied+1n, this.pending.slice(0,24));
+    if (!this.pending.length) return;
+    const first=this.applied+1n;
+    session.sendWalk(this.entity, first, this.pending.slice(0,24));
+    // The region accepts consecutive packets of at most 24 steps within its
+    // 48-step history. Always repeat the prefix first, including after loss.
+    if (this.twoPackets && this.pending.length>24) {
+      session.sendWalk(this.entity, first+24n, this.pending.slice(24,48));
+    }
   }
 
   reconcile(pose) {

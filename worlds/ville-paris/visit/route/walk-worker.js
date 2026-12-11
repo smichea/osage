@@ -8,7 +8,7 @@ import {createWalker} from './walker.js';
 import {FootstepCadence,WalkPrediction,stepTime} from './prediction.js';
 
 let session, world, who, actor, grant, pose, stepSchema, poseSchema, stepId;
-let walker, prediction, confirmedIdle, enabled=false, timer, next, offsetTime;
+let walker, prediction, walkOptions, enabled=false, timer, next, offsetTime;
 let bollard, bollardShape, bollardRow, placeBollard;
 let doorSchema, doorEntity;
 function observeDoor(events) {
@@ -98,7 +98,7 @@ function activate() {
   if(walker && pose && actor!==undefined && actor===grant) {
     if(prediction?.entity===actor) return;
     cadence.reset();
-    prediction=new WalkPrediction(walker,actor,pose,{confirmedIdle});
+    prediction=new WalkPrediction(walker,actor,pose,walkOptions);
     offsetTime=performance.now();travelled=0;publish();
   } else prediction=undefined;
   schedule();
@@ -141,7 +141,7 @@ async function open({url,hello,options}) {
 self.onmessage=async({data:{type,data}})=>{
   try {
     if(type==='open') await open(data);
-    if(type==='scene'){walker=await createWalker(data.path,data.mesh,data.doorShape);observeDoor();confirmedIdle=data.confirmedIdle;installBollard();activate();}
+    if(type==='scene'){walker=await createWalker(data.path,data.mesh,data.doorShape);observeDoor();walkOptions={confirmedIdle:data.confirmedIdle,twoPackets:data.twoPackets};installBollard();activate();}
     if(type==='bollardShape'){bollardShape=data;installBollard();}
     if(type==='grant'){grant=data;activate();}
     if(type==='input') input=data;
