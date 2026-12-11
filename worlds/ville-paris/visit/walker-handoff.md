@@ -64,6 +64,15 @@ The return decision yields epoch 3. Repeat the procedure with the new owner and 
 
 An exact repeat of a completed request or decision reads its historical receipt. For example, retrying the first decision for tick 106 with expected epoch 1 still returns 2 after A has recovered ownership at epoch 3. A new request made against epoch 1 is refused. Both peers must use the same journal and its adjacent `.decisions` file. Back up the pair together at a quiescent point. The active record carries only the committed length of the receipt history. A restart ignores a partial append beyond that length.
 
+Use `walker-owner-at` to identify which region simulated a completed tick, including after further transfers. For the timeline above, query 108 to obtain B at epoch 2, then query 109 after A confirms it to obtain A at epoch 3.
+
+```bash
+paris-server walker-owner-at "$journal" "$actor" 108
+paris-server walker-owner-at "$journal" "$actor" 109
+```
+
+The answer names the actor, tick, simulator and epoch. A decision for 109 alone is insufficient to answer 109. A tick before the first captured state, an unexecuted tick, or another actor yields an error. Positions and per-substep contact geometry require their own history.
+
 When deploying the new journal format, stop both processes that use the old format before starting an upgraded region. Status and exact receipt retries can inspect a live old journal. A region admission or administrative write that would upgrade a live old journal returns an error. In a trial with two original v1 executables, both regions subsequently completed tick 101. Once they stopped, upgraded executables opened the same file in version 2. Restarting the home process ends its original socket.
 
 ## Reproduction
