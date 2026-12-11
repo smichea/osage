@@ -3,7 +3,7 @@
 
 export const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 
-async function verifiedBytes(base, path, expected, length, signal) {
+export async function verifiedBytes(base, path, expected, length, signal) {
   if (!/^[a-f0-9]{64}$/.test(expected)) throw Error('Empreinte de contenu invalide.');
   const url = new URL(path, base);
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) throw Error('Chemin de contenu invalide.');
@@ -29,7 +29,7 @@ export async function openContent(base, digest, signal) {
     if (!f || typeof f.path !== 'string' || !Number.isSafeInteger(f.bytes) || f.bytes < 0) throw Error('Manifeste incomplet : '+name);
     return verifiedBytes(base, f.path, f.sha256, f.bytes, signal);
   }
-  return {digest, url:new URL('manifests/'+digest+'.json', base), has:name => Object.hasOwn(manifest.files, name), file, json:async name => parse(await file(name))};
+  return {digest, url:new URL('manifests/'+digest+'.json', base), has:name => Object.hasOwn(manifest.files, name), sha256:name => manifest.files?.[name]?.sha256, file, json:async name => parse(await file(name))};
 }
 
 // A published replay URL pins the manifest and determines its content-store root.
