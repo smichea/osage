@@ -15,6 +15,7 @@ impl Course {
         let mut app = App::new();
         app.add_plugins((TimePlugin, TagGeometry))
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(40)))
+            .add_message::<Left>()
             .insert_resource(Tick(1));
         let actor = Self::avatar(&mut app, 1, 11, Vec3::ZERO);
         let target = Self::avatar(&mut app, 2, 22, Vec3::Z * 100.);

@@ -31,7 +31,7 @@ A request names an exact recorded tick. Its session must have owned its actor at
 
 # Invariants
 
-Every pose and volume in one selection comes from the same exact tick. A view 200 ms old remains eligible. An older view expires. A future or unavailable frame cannot select an avatar. A client origin within tolerance never shifts the actual selection line. Only player-owned walking actors enter the target list.
+Every pose and volume in one selection comes from the same exact tick. A view 200 ms old remains eligible. An older view expires. A future or unavailable frame cannot select an avatar. A client origin within tolerance never shifts the actual selection line. Only player-owned walking actors enter the target list. Departures take effect in their published tick even though the region physically despawns their entities in its later replication phase.
 
 # Cost
 
@@ -47,7 +47,7 @@ A larger virtual course could index its shapes spatially. An interaction requiri
 
 # Oracle
 
-`cargo test -p osage-world-paris --lib tag_geometry` runs a synthetic, asset-free 100 m course. It checks the first avatar, an occluder, a translated and rotated occluder, moving players, invalid origins and directions, disconnection, range, time boundaries and deterministic ties.
+`cargo test -p osage-world-paris --lib tag_geometry` runs a synthetic, asset-free 100 m course. It checks the first avatar, an occluder, a translated and rotated occluder, moving players, invalid origins and directions, disconnection, range, time boundaries and deterministic ties. The integration test `cargo test -p osage-paris-server --test tag_history` admits two players with the real region harness, positions their avatars on a synthetic 100 m strip, then resolves the open, obscured and departed cases at ticks read from the observing player’s SDK replica.
 
 # Reuse
 

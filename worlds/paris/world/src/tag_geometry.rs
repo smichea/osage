@@ -8,7 +8,7 @@ use bevy::{
     prelude::*,
     shape::{Aabb3d, RayCast3d},
 };
-use osage_world_module_api::{Owner, RegionSet, Replicated, Tick};
+use osage_world_module_api::{Left, Owner, RegionSet, Replicated, Tick};
 use std::{collections::VecDeque, time::Duration};
 
 const WINDOW: Duration = Duration::from_millis(200);
@@ -118,9 +118,12 @@ fn capture(
     tick: Res<Tick>,
     time: Res<Time<Real>>,
     avatars: Query<(&Replicated, &Owner, &Transform), With<Striding>>,
-    blockers: Query<(&Transform, &TagBlocker)>,
+    blockers: Query<(&Transform, &TagBlocker, Option<&Owner>)>,
+    mut departures: MessageReader<Left>,
     mut history: ResMut<TagHistory>,
 ) {
+    // The region removes orphaned entities later in its replication phase.
+    let departed: Vec<_> = departures.read().map(|left| left.session).collect();
     let at = time.elapsed();
     while history.frames.front().is_some_and(|f| at.saturating_sub(f.at) > WINDOW || history.frames.len() >= MAX_FRAMES)
     {
@@ -131,9 +134,14 @@ fn capture(
         at,
         avatars: avatars
             .iter()
+            .filter(|(_, owner, _)| !departed.contains(&owner.0))
             .map(|(id, owner, t)| Avatar { id: id.0, session: owner.0, feet: t.translation })
             .collect(),
-        blockers: blockers.iter().map(|(transform, blocker)| BoxPose::from_transform(transform, blocker)).collect(),
+        blockers: blockers
+            .iter()
+            .filter(|(_, _, owner)| owner.is_none_or(|s| !departed.contains(&s.0)))
+            .map(|(transform, blocker, _)| BoxPose::from_transform(transform, blocker))
+            .collect(),
     });
 }
 
