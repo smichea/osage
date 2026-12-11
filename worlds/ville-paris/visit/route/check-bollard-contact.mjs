@@ -92,6 +92,7 @@ if (process.argv[3]) {
       const predicted = predictor.position;
       const delta = ['x','y','z'].map(k=>predicted[k]-end[k]);
       assert(delta.every(Number.isFinite));
+      if (module) assert(Math.hypot(...delta)<.01, 'shared predictor exceeds 1 cm on the recorded approach');
       checkpoints.push({applied:end.applied,delta_m:delta,distance_m:Math.hypot(...delta)});
       predictor.reconcile(authoritative);
       assert.deepEqual(['x','y','z'].map(k=>predictor.position[k]),['x','y','z'].map(k=>end[k]));

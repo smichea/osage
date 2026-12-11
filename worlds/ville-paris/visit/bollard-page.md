@@ -6,6 +6,7 @@
 Run this local page test with the compiled TypeScript SDK and Three.js installed under `BUILT_ROOT`, an `osage-dev-credential` binary in its `target/debug`, and a Paris server with regional bollard support. The worker variant also uses `BUILT_ROOT/bench/out/walk-worker/walk-worker.bundle.js`. Each invocation starts one headless Chromium with SwiftShader in a disposable network namespace with only loopback, a fresh regional journal and a fresh ID ledger.
 
 ```sh
+cargo build --locked --offline --release --target wasm32-unknown-unknown -p osage-paris-walk-motion
 python3 worlds/ville-paris/check-bollard-page.py "$BUILT_ROOT" "$PARIS_SERVER" "$BOLLARD_MANIFEST" "$OUT/main"
 python3 worlds/ville-paris/check-bollard-page.py "$BUILT_ROOT" "$PARIS_SERVER" "$BOLLARD_MANIFEST" "$OUT/worker" --walk-worker
 ```
@@ -24,4 +25,18 @@ The worker can be checked inside its own Rapier world with the following additio
 
 ```sh
 python3 worlds/ville-paris/check-bollard-worker-contact.py "$BUILT_ROOT" "$SERVER" "$MANIFEST" "$OUTPUT"
+```
+
+## Comparing the regional and browser predictors
+
+The deployed application serves its own fixed-step module at `/route/bollard-motion.wasm`. Only a shared visit with a bollard requests it. The page gives the worker the compiled module and verified mesh buffers. On a continuously supported part of the walk grid near either pose, both invoke the regional capsule solver. The browser keeps its full-scene sweep at other objects and where the grid footprint is incomplete. A host without the module can still display the prop and run the previous JavaScript predictor. The bollard status identifies that compatibility mode.
+
+Record the six SDK approaches with the real manifest and pass their log to the browser replay. Each of the 24 comparisons measures the discrepancy **before** applying the matching server acknowledgement. On the recorded 516 inputs the previous browser path reached 375.735 mm, and rounding the input or fixing downward acceleration alone gave no reduction. The shared solver brought the maximum down to 2.278 mm in two captures. The replay requires under 10 mm on these six approaches. This comparison includes the transition from ordinary browser walking into the local furniture solver. It has no simulation of network delay.
+
+```sh
+OSAGE_BOLLARD_TEST_MANIFEST="$MANIFEST" cargo test --offline -p osage-paris-server --test visit_region_ids \
+  public_steps_cross_the_two_footprints -- --nocapture > sdk-walk.log 2>&1
+node worlds/ville-paris/visit/route/check-bollard-contact.mjs "$MANIFEST" sdk-walk.log
+node worlds/ville-paris/visit/route/check-bollard-contact.mjs "$MANIFEST" sdk-walk.log \
+  target/wasm32-unknown-unknown/release/osage_paris_walk_motion.wasm
 ```

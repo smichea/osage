@@ -147,7 +147,8 @@ async function start() {
   if (visitSession && content?.has('bollard')) {
     const {installBollard} = await import('./bollard-view.js');
     const {loadBollardKernel} = await import('./bollard-motion.js');
-    const apply = await installBollard(content,walker,scene,signal,thread,await loadBollardKernel(signal));
+    const kernel = await loadBollardKernel(signal);
+    const apply = await installBollard(content,walker,scene,signal,thread,kernel);
     const panel = document.querySelector('#bollard'), detach = document.querySelector('#detach-bollard');
     const label = document.querySelector('#bollard-status');
     detach.onclick = () => visitSession.detachBollard();
@@ -155,7 +156,7 @@ async function start() {
       apply(row);
       panel.hidden = !row;
       detach.disabled = !row?.enabled;
-      if (row) label.textContent = [row.state.detached ? 'Borne détachée' : 'Borne ancrée', 'révision '+row.state.revision, row.reason].filter(Boolean).join(' · ');
+      if (row) label.textContent = [row.state.detached ? 'Borne détachée' : 'Borne ancrée', 'révision '+row.state.revision, row.reason, kernel ? '' : 'Prédiction de compatibilité'].filter(Boolean).join(' · ');
     });
   }
   const drawTag=visitSession && installTagView(visitSession,scene,canvas,signal);

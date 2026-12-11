@@ -4,6 +4,8 @@
 // The module is part of the application build. Visits provide only verified geometry and grid samples.
 export async function loadBollardKernel(signal) {
   const response = await fetch('/route/bollard-motion.wasm',{signal,redirect:'error'});
+  // Older hosts can serve the original bollard bundle without the shared solver.
+  if (response.status === 404) return undefined;
   if (!response.ok) throw Error('Moteur de contact de la borne indisponible.');
   return WebAssembly.compile(await response.arrayBuffer());
 }
