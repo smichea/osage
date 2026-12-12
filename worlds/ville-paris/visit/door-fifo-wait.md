@@ -110,3 +110,30 @@ RUST_LOG=info,osage_input_timing=trace python3 worlds/ville-paris/check-courtyar
 python3 worlds/ville-paris/check-door-network-trace.py "$manifest" "$fresh_visit" "$fresh_visit/positions-and-latency.json"
 python3 worlds/ville-paris/check-door-walk-bytes.py "$fresh_visit" "$fresh_visit/walk-bytes.json"
 ```
+
+## Alternating FIFO hints in both orders
+
+Sixteen Chromium visits ran in eight matched pairs. The page and Worker each used WebSocket and WebTransport in both orders. AB runs the ordinary prefix first and BA runs the alternating sender first. All sixteen first attempts finished both crossings with the same surviving sessions and the four durable door revisions. Both arms received hints from the same server and used the same assets and mapped manifest within each pair. The two client lanes ran concurrently on a shared machine.
+
+Times start at restoration of the two-second network cut. Crossing is the region's first entry into the courtyard. Agreement starts at the first ACK of the final run within 1 cm spanning at least 100 ms and four distinct inputs. Each table entry gives ordinary / alternating values. Cut bytes are application payloads offered during the first two seconds of the cut.
+
+| Client / transport / order | Cut bytes | Shifted writes in the candidate | Crossing (s) | Agreement (s) |
+|---|---:|---:|---|---|
+| Page / WS / AB | 19,576 / 24,520 | 0 | 0.285 / 1.168 | 1.763 / 1.952 |
+| Page / WS / BA | 26,132 / 21,688 | 3 | 2.577 / 1.319 | 3.341 / 1.903 |
+| Page / WT / AB | 28,952 / 26,640 | 41 | 3.958 / 0.479 | 14.188 / 6.866 |
+| Page / WT / BA | 23,100 / 26,664 | 42 | 4.520 / 0.509 | 15.563 / 9.339 |
+| Worker / WS / AB | 36,960 / 35,100 | 58 | 0.851 / 0.399 | 1.426 / 1.489 |
+| Worker / WS / BA | 36,960 / 28,952 | 53 | 0.837 / 0.327 | 1.453 / 1.274 |
+| Worker / WT / AB | 37,268 / 36,036 | 57 | 1.560 / 0.201 | 3.695 / 7.347 |
+| Worker / WT / BA | 32,956 / 30,492 | 0 | 1.929 / 2.304 | 8.457 / unobserved |
+
+The candidate crossed earlier in six of eight pairs. Sustained agreement arrived earlier in four of seven pairs with agreement in both arms and later in three. The eighth candidate crossed, then had no eligible open-door ACK after the walker observed the opening. Its agreement time is unknown. In two candidates the received hint never shifted a write. Across all visits the reducers verified 5,533 pose callbacks and 2,130 ACKs during the two door approaches. The sender offered 241,904 B across the eight ordinary cuts and 230,092 B across the eight candidate cuts. Different numbers of calls and different loss histories also contribute to this difference.
+
+In all sixteen visits the first packet to replenish the empty regional queue after restoration was an ordinary prefix. Later, nine extensions admitted 93 commands attributable to shifted offers. Keep the ordinary sender as default. The most consistent gain worth isolating next is page WebTransport, where both orders favoured the candidate for crossing and for agreement. Compare the time to the first applicable command and the subsequent position error on matched recovery traces. [Ingress attribution](door-hinted-ingress.md)
+
+The local raw data are under `bench/out/agent-roadmap/grenelle-admission-balanced/`. The reducer checks both clocks for order, verifies all four durable revisions, reconstructs the actual walking writes and recomputes agreement from the received poses. From the repository root, with the server and manifest used above
+
+```sh
+python3 worlds/ville-paris/summarize-door-admission.py "$matrix" "$server" "$manifest" "$matrix/comparison.json"
+```
