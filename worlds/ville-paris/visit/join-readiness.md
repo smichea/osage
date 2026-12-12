@@ -18,6 +18,8 @@ The observer installed before navigation has no browser imports. Three.js, Rapie
 
 On 12 December 2026 Chromium 155.0.8059.84 on Arch Linux used SwiftShader with a 574 × 275 drawing buffer on a shared development host. There was one final visit per cell. The first supported frame exceeded the 5 s cold or 2 s warm target on all four observations. Each supported frame showed the interim road mesh, with 43–47 sampled colours. The first detailed frame submitted 82 draws from the 2,580,044-byte district GLB and produced 122–130 sampled colours.
 
+The first SDK request started 0.19–0.26 s after submission in these four traces. The client sent its Hello at 3.40–3.78 s and first requested the content manifest at 3.67–5.40 s. On each visit the page host recorded 75 distinct successful SDK or Protobuf module GETs (9 SDK and 66 Protobuf), including both warm visits. Even the earliest Hello came after the 2 s warm target. The next comparison should serve the same module graph as a bundle and measure submission → Hello, Hello → manifest and manifest → first supported frame separately. The intervals include connection setup and work on the client, so the request count alone cannot predict the saving.
+
 | Transport / disk cache | Supported frame (s) | First moving offer (s) | Region applies (s) | ACK at page (s) | Supported frame after ACK (s) | Detailed frame (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | WebSocket cold | 11.309 | 11.476 | 11.558–11.562 | 11.736 | 11.874 | 15.716 |
