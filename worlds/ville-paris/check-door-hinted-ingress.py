@@ -49,6 +49,19 @@ def head_at(first, tails):
     return "clock_overlap"
 
 
+def hint_coverage(head, tail):
+    if tail is None:
+        return "absent"
+    offset = tail - (head - 1)
+    if offset == 0:
+        return "no_queued_command"
+    if offset == 48:
+        return "entire_window_admitted"
+    if 0 < offset < 48:
+        return "partial_window_admitted"
+    return "outside_window"
+
+
 def fifo_extensions(writes, snapshots, gateway, clock_lo, cap):
     """Bind a FIFO extension to a native write only when every other offered range is impossible."""
     ends = defaultdict(list)
@@ -115,9 +128,10 @@ def measure(folder):
         first, last = int(w["first"]), int(w["last"])
         head = int(p["applied"]) + 1
         shifted = first != head
-        require(not shifted or first == int(p["admittedThrough"]) + 1, "shift detached from pose")
+        hint = int(p["admittedThrough"]) if "admittedThrough" in p else None
+        require(not shifted or (hint is not None and first == hint + 1), "shift detached from pose")
         row = dict(write_id=w["id"], cycle=p["cycle"], generation=p["generation"],
-                   first=first, last=last, ordinary_first=head,
+                   first=first, last=last, ordinary_first=head, hint_tail=hint,
                    kind="shifted" if shifted else "ordinary", host_ms=[low, high],
                    phase=phase_at(low, high, install, removal))
         rows.append(row)
@@ -162,6 +176,7 @@ def measure(folder):
             by_id[source]["uniquely_admitted"] = [ext["first"], ext["last"]]
     return dict(cell=folder.name, mode=cost["mode"], transport=cost["transport"], sender=cost["sender"],
                 manifest=cost["manifest"], server_sha256=net["server_sha256"], host_clock_offset_ms=[lo, hi],
+                install_bracket_ms=install, removal_bracket_ms=removal, native_coverage_ends_at_ms=cap,
                 files={p: digest(folder / p)
                        for p in ("network.json", "network-trace.json", "region.log", "walk-bytes.json")},
                 offers=rows, fifo_extensions_with_a_possible_shifted_source=relevant)
@@ -169,11 +184,13 @@ def measure(folder):
 
 def summarize(cells):
     counts, unique_heads, unique_new = defaultdict(Counter), defaultdict(set), defaultdict(set)
+    coverage = defaultdict(Counter)
     for cell in cells:
         for row in cell["offers"]:
             key = (cell["sender"], row["kind"], row["phase"])
             c = counts[key]
             c["offers"] += 1
+            coverage[key][hint_coverage(row["ordinary_first"], row["hint_tail"])] += 1
             if "uniquely_admitted" in row:
                 first, last = row["uniquely_admitted"]
                 c["writes_proven_to_extend_fifo"] += 1
@@ -198,6 +215,7 @@ def summarize(cells):
                     ext["commands_beyond_every_compatible_ordinary_prefix"]
                 )
     return [dict(sender=k[0], kind=k[1], phase=k[2], **({"offers": 0} | v),
+                 received_hint_at_offer=dict(coverage[k]),
                  distinct_missing_heads=len(unique_heads[k]), distinct_newly_covered_missing=len(unique_new[k]))
             for k, v in sorted(counts.items())]
 

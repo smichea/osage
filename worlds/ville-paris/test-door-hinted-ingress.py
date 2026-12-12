@@ -22,7 +22,7 @@ class HintedIngress(unittest.TestCase):
 
     def test_repeated_heads_are_counted_per_visit_and_generation(self):
         base = dict(kind="shifted", phase="after_restoration", bounded=True, generation=1,
-                    first=4, fifo_start="exactly_next_in_fifo", head_location="not_yet_at_gateway",
+                    first=4, ordinary_first=2, hint_tail=3, fifo_start="exactly_next_in_fifo", head_location="not_yet_at_gateway",
                     newly_covered_missing=[28, 29])
         cells = [dict(cell=name, sender="admitted-prefix", offers=[base, base],
                       fifo_extensions_with_a_possible_shifted_source=[]) for name in ("page", "worker")]
