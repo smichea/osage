@@ -194,3 +194,50 @@ python3 worlds/ville-paris/check-door-resend-matrix.py "$built" "$server" "$mani
 python3 worlds/ville-paris/summarize-door-resend.py "$out" "$out/comparison.json"
 python3 worlds/ville-paris/test-door-walk-bytes.py
 ```
+
+## Full-prefix pacing in both orders
+
+The balanced campaign reuses the four verified worker visits above and adds twelve serial visits from the same frozen server, application, worker bundles and measurement scripts. Each predictor/transport combination ran once in each order. AB runs the ordinary sender first and BA runs the candidate first. The arrows in the table always read **ordinary → paced**.
+
+| Predictor, transport, order | Walking API bytes in first 2 s of blackout | Restore to crossing, s | Restore to sustained agreement, s | Whole visit, s | Whole-visit walking API bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Worker WS AB | 36,652 → 14,476 | 0.812 → 0.629 | 1.438 → 1.210 | 156.3 → 159.5 | 1,403,827 → 1,422,732 |
+| Worker WS BA | 36,344 → 13,552 | 0.624 → 0.760 | 1.313 → 1.407 | 151.0 → 152.5 | 1,444,076 → 1,416,286 |
+| Worker WT AB | 37,268 → 16,016 | 3.427 → 1.970 | 11.497 → 11.731 | 273.1 → 178.0 | 3,559,650 → 1,748,368 |
+| Worker WT BA | 36,344 → 12,936 | 2.153 → 0.251 | 15.339 → 8.237 | 187.2 → 176.7 | 2,138,817 → 1,770,895 |
+| Page WS AB | 27,412 → 6,199 | 0.562 → 0.783 | 1.354 → 0.723 | 150.0 → 158.2 | 1,158,783 → 1,095,879 |
+| Page WS BA | 27,940 → 12,320 | 0.308 → 1.039 | 1.235 → 1.605 | 150.5 → 154.3 | 1,137,585 → 1,118,513 |
+| Page WT AB | 27,688 → 13,512 | 0.515 → 0.958 | 6.131 → 7.549 | 166.1 → 215.2 | 1,361,103 → 1,913,844 |
+| Page WT BA | 30,800 → 12,628 | 3.601 → 2.799 | 8.872 → 14.938 | 285.3 → 209.8 | 3,200,971 → 1,721,444 |
+
+Sixteen visits completed in seventeen attempts. Each observed the four durable door changes on both authenticated connections. Across 4,526 moving inputs, all 2,087 received movement ACKs matched the authoritative foot for that sequence. The first Page WT BA ordinary visit expired at the third approach waypoint, 4.76 m short, after 260.3 s and 2,164 executed inputs. Its raw receipt is retained under `page-webtransport-ba-single-attempt-1`. Its adjacent repeat used the same bytes and 90 s waypoint deadline. Whole-visit time includes the approach and the two door pushes.
+
+### What pacing changed at the candidate's own send times
+
+One page WS AB visit offered 6,199 bytes with the option selected. The predictor reached 48 pending inputs only once in the armed trace and never repeated that full prefix. The ordinary policy would have offered exactly the same 6,199 bytes on its call and ACK schedule. Consequently the 77.4% difference between these two visits cannot be attributed to pacing.
+
+In the other seven candidate recordings, serialize the ordinary prefix at each actual call omitted while that exact prefix was full. The previous offer of those input numbers was observed on the same connection, actor, generation and transport lane. All observed offers of those numbers had the same serialized length, 308 bytes for every omitted call in these recordings. The reducer rejects inconsistent lengths, a missing preceding offer, an early repeat, a certainly overdue omission or a changed prefix whose first offer was skipped. The bounds include call entry/return and the measured predictor-to-kernel clock offset. They agree on every omitted call in this two-second window.
+
+| Candidate | Full calls / identical repeats, entire armed trace | Suppressed calls in 2 s | Extra API bytes under ordinary policy, same calls | Modeled ordinary API bytes in 2 s |
+| --- | ---: | ---: | ---: | ---: |
+| Worker WS AB | 128 / 127 | 74 | 22,792 | 37,268 |
+| Worker WS BA | 131 / 130 | 73 | 22,484 | 36,036 |
+| Worker WT AB | 351 / 349 | 69 | 21,252 | 37,268 |
+| Worker WT BA | 269 / 267 | 78 | 24,024 | 36,960 |
+| Page WS AB | 1 / 0 | 0 | 0 | 6,199 |
+| Page WS BA | 91 / 90 | 42 | 12,936 | 25,256 |
+| Page WT AB | 149 / 146 | 40 | 12,320 | 25,524–25,832 |
+| Page WT BA | 323 / 315 | 47 | 14,476 | 27,104 |
+
+The fixed-schedule total was **423 omitted calls and 130,284 application bytes**. This calculation holds the observed ACK progress and browser scheduling fixed. It does not predict how the added offers would change delivery, congestion or the eventual trajectory. Across the seven pairs that exercised suppression, the candidate offered 51.2–64.4% fewer bytes than its separately run counterpart during the blackout. Sustained agreement occurred earlier in two pairs and later in five. Page WT BA took 6.066 s longer to reach agreement despite crossing 0.802 s earlier. Whole-visit offered bytes fell in six of the eight pairs. Retain the option for bandwidth-sensitive trials and the ordinary sender as the default.
+
+The archive `bench/out/agent-roadmap/grenelle-full-prefix-balanced` records the original worker anchor, all subsequent attempts, the raw driver traces, the equal-sequence position checks, and the paired comparison. The index SHA-256 is `cf0fee74b58261cd5b1d528bf6b4e39bbe717feec0a901b35395f421b3042e9c`. The comparison SHA-256 is `3c15ac8bef93f9b08880d810baf85cd2f891c219b64cf1a532e2db0c8603b7f4`. [Candidate schedule replay](../door_full_prefix_cost.py) · [Cadence, cost and edge controls](../test-door-walk-bytes.py)
+
+```sh
+anchor="$bench/grenelle-full-prefix-worker"
+out="$bench/grenelle-full-prefix-balanced-repeat"
+python3 worlds/ville-paris/check-door-resend-matrix.py "$built" "$server" "$manifest" "$out" \
+    --full-prefix --full-prefix-anchor "$anchor" --worker-bundles "$anchor"
+python3 worlds/ville-paris/summarize-door-resend.py "$out" "$out/comparison.json"
+python3 worlds/ville-paris/test-door-walk-bytes.py
+```

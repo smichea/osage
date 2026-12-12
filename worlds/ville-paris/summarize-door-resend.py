@@ -6,6 +6,7 @@
 import argparse
 import hashlib
 import json
+import runpy
 from pathlib import Path
 
 
@@ -195,8 +196,17 @@ def summarize(folder):
             )
             if arm == "paced-full-prefix":
                 control = cost["full_prefix_cadence"]
-                require(control["deadline_ms"] == 50 and control.get("identical_suppressed", 0) > 0
-                        and control.get("changed_offered", 0) > 0, f"{name}: full prefix cadence was not exercised")
+                require(control["deadline_ms"] == 50 and control.get("changed_offered", 0) > 0,
+                        f"{name}: no first offer from a full window")
+                suppressed = control.get("identical_suppressed", 0)
+                if balanced_prefix:
+                    # Keep an admitted and measured visit even when the page rendered
+                    # too few successive full-window calls to exercise this policy.
+                    pair[arm]["observed_full_prefix_suppression"] = suppressed > 0
+                    reprice = runpy.run_path(str(Path(__file__).with_name("door_full_prefix_cost.py")))["cut_cost"]
+                    pair[arm]["fixed_call_schedule"] = reprice(read(folder / name / "network-trace.json"), cost)
+                else:
+                    require(suppressed > 0, f"{name}: full prefix cadence was not exercised")
                 pair[arm]["full_prefix_cadence"] = control
             if arm == "paced-suffix":
                 require(

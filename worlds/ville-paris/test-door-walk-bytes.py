@@ -44,14 +44,87 @@ def audit(samples, mode="paced-suffix"):
     return check_calls(rows, calls, mode, "1024", "3")
 
 
+class FixedSchedule(unittest.TestCase):
+    measure = staticmethod(
+        runpy.run_path(str(Path(__file__).with_name("door_full_prefix_cost.py")))[
+            "measure"
+        ]
+    )
+
+    def test_exact_prefix_size_and_uncertain_clock_edge(self):
+        def call(cycle, at, pending=48):
+            return {
+                "cycle": cycle,
+                "generation": 1,
+                "atUnixMs": at,
+                "doneUnixMs": at + 0.1,
+                "pending": pending,
+                "applied": "12",
+            }
+
+        calls = [
+            call(1, 10),
+            call(2, 100),
+            call(3, 160),
+            call(4, 175),
+            call(5, 2060, 0),
+        ]
+
+        def offered(c):
+            return {
+                "predictor": c,
+                "first": "13",
+                "last": "36",
+                "count": 24,
+                "wireBytes": 308,
+                "lane": "websocket",
+            }
+
+        rows = [offered(calls[0]), offered(calls[2])]
+        window = {
+            "start_unix_ms": 100,
+            "end_unix_ms": 2100,
+            "clock_aligned_bytes_lower": 308,
+            "clock_aligned_bytes_upper": 308,
+        }
+        calls[-1] = call(5, 2120, 0)
+        control = {"identical_suppressed": 2, "identical_retried": 1}
+        report = self.measure(calls, rows, window, [-0.5, 0.5], control)
+        self.assertEqual(report["suppressed_calls_in_cut"], [1, 2])
+        self.assertEqual(
+            report["extra_default_api_bytes_at_same_calls_in_cut"], [308, 616]
+        )
+        self.assertEqual(report["modeled_default_api_bytes_in_cut"], [616, 924])
+        for bad in (
+            [rows[1]],
+            [rows[0], {**rows[1], "wireBytes": 307}],
+            [rows[0], {**rows[1], "lane": "wt-stream"}],
+            rows + [rows[1]],
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.measure(calls, bad, window, [-0.5, 0.5], control)
+
+    def test_first_saturation_without_repeat(self):
+        samples = [(0, 10, 45, 1), (10, 10, 48, 1), (70, 14, 20, 1)]
+        c = audit(samples, "paced-full-prefix")["full_prefix_cadence"]
+        self.assertEqual(c["changed_offered"], 1)
+        self.assertNotIn("identical_retried", c)
+        self.assertNotIn("identical_suppressed", c)
+
+
 class Cadence(unittest.TestCase):
     def test_full_prefix_saturation_deadline_and_ack(self):
         first = [(0, 0, 47, 1), (1, 0, 48, 1), (15, 0, 48, 0), (52, 0, 48, 1)]
         result = audit(first + [(54, 1, 47, 1), (55, 1, 48, 1)], "paced-full-prefix")
         self.assertEqual(result["two_batch_calls"], 0)
         self.assertEqual(result["full_prefix_cadence"]["identical_suppressed"], 1)
-        for wrong in [(60, 0, 48, 1), (110, 0, 48, 0), (53, 1, 48, 0),
-                      (53, 1, 47, 0), (53, 1, 48, 2)]:
+        for wrong in [
+            (60, 0, 48, 1),
+            (110, 0, 48, 0),
+            (53, 1, 48, 0),
+            (53, 1, 47, 0),
+            (53, 1, 48, 2),
+        ]:
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 audit(first + [wrong], "paced-full-prefix")
 
