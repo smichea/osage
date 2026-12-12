@@ -23,7 +23,7 @@ The recovery check scans every FIFO extension, including partial-window ordinary
 
 ## Sixteen counterbalanced visits
 
-At filter removal, **all sixteen regional queues were empty** throughout the measured time bracket. In every visit, all compatible sources of the first queue extension after restoration were ordinary prefixes. The receiver hint changed which later commands reached the FIFO in six of the eight candidate visits.
+At filter removal, **all sixteen regional queues were empty** throughout the measured time bracket. In every visit, all compatible sources of the first queue extension after restoration were ordinary prefixes. Six of the eight candidate visits later admitted commands whose only compatible sources were shifted offers.
 
 | Candidate and order | Shifted native offers | Starts exactly at next FIFO command | FIFO extensions requiring shifted writes | New commands in those extensions |
 | --- | ---: | ---: | ---: | ---: |
@@ -41,7 +41,7 @@ Of the 254 shifted offers, 205 began at a command already executed. Four more be
 
 In 244 shifted offers the part beyond the ordinary prefix exposed a command still missing at the gateway. After deduplicating by visit and command number, these were **93 distinct commands**. Comparing the numbers directly identified exactly the same set of 93 in the nine FIFO extensions whose only compatible sources were shifted writes. Three extensions carrying 42 commands could be traced to an individual native write. The remaining six could be traced to shifted copies of the same endpoint.
 
-In all nine of those extensions a fixed second-half packet would also have covered the next required command at the observed FIFO state. No such packet was sent in these visits. The separate pilot below supplies cases where that packet would skip a required command. Both the first refill and the later accepted commands matter when comparing a new sending policy.
+In all nine of those extensions a fixed second-half packet would also have covered the next required command at the observed FIFO state. The live candidate selected each of its starts from the received pose. The separate pilot below supplies cases where that packet would skip a required command. Both the first refill and the later accepted commands matter when comparing a new sending policy.
 
 ## Four-visit pilot
 
