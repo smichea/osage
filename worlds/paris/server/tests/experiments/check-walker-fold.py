@@ -9,7 +9,6 @@ import json
 import re
 from pathlib import Path
 
-TICKS = list(range(108, 172))
 TRANSACTION = re.compile(
     r"durable walker transaction region=(\w+) old_start=(\d+) old_finish=(\d+) "
     r"started=(\d+) finished=(\d+) lock_us=(\d+) change_us=(\d+) save_us=(\d+)"
@@ -23,22 +22,40 @@ COMPLETION = re.compile(
 )
 
 
-def transactions(lines, region):
+def transactions(lines, region, ticks):
     rows = []
     for who, *fields in TRANSACTION.findall(lines):
         old_start, old_finish, start, finish, lock, change, save = map(int, fields)
-        if start in TICKS and (old_start, old_finish) != (start, finish):
+        if start in ticks and (old_start, old_finish) != (start, finish):
             assert who == region
             rows.append((old_start, old_finish, start, finish, lock, change, save))
     return rows
 
 
 def reduce(cell):
+    sdk = (cell / "sdk.log").read_bytes()
+    assert b"test result: ok. 1 passed;" in sdk
+    result = re.search(rb"drained_(\d+)_us=(\d+) from_input=(\d+) to_input=24[^\n]*", sdk)
+    assert result is not None
+    backlog, elapsed, first_input = map(int, result.groups())
+    stop_match = re.search(rb" stopped_at=(\d+)", result[0])
+    stop = int(stop_match[1]) if stop_match else 107
+    assert 107 <= stop <= 112 and 12 <= backlog <= 128 and first_input == 2 * (stop - 101)
+    snapshot = {}
+    match = re.search(rb"stop_snapshot_sha256=([0-9a-f]{64}) same_state_sha256=([0-9a-f]{64})", sdk)
+    checkpoint = cell / "stopped.checkpoint"
+    assert bool(match) == checkpoint.is_file(), f"incomplete stop snapshot in {cell}"
+    if match:
+        assert stop_match and sdk.count(b"stop_snapshot_sha256=") == 1
+        raw, state = (v.decode() for v in match.groups())
+        assert hashlib.sha256(checkpoint.read_bytes()).hexdigest() == raw
+        snapshot = {"stop_snapshot_sha256": raw, "same_state_sha256": state}
+    ticks = range(stop + 1, stop + backlog + 1)
     traces = {name: (cell / f"{name}.log").read_bytes() for name in ("A", "B")}
     a, b = (traces[name].decode() for name in ("A", "B"))
-    rows = {"A": transactions(a, "A"), "B": transactions(b, "B")}
+    rows = {"A": transactions(a, "A", ticks), "B": transactions(b, "B", ticks)}
     home_marks = []
-    for t in TICKS:
+    for t in ticks:
         home_marks.extend([(t - 1, t - 1, t, t - 1), (t, t - 1, t, t)])
     assert [row[:4] for row in rows["A"]] == home_marks
     direct = [row[2] for row in rows["B"]]
@@ -46,22 +63,22 @@ def reduce(cell):
     folds = []
     for observed, confirmed in FOLD.findall(a):
         tick = int(observed)
-        if tick in TICKS:
+        if tick in ticks:
             assert tick + 1 == int(confirmed)
             folds.append(tick)
-    assert sorted(folds + direct) == TICKS
-    worker = [(int(t), actor, present) for t, actor, present in COMPLETION.findall(b) if int(t) in TICKS]
-    assert [t for t, _, _ in worker] == TICKS
+    assert sorted(folds + direct) == list(ticks)
+    worker = [(int(t), actor, present) for t, actor, present in COMPLETION.findall(b) if int(t) in ticks]
+    assert [t for t, _, _ in worker] == list(ticks)
     assert len({actor for _, actor, _ in worker}) == 1
     assert all(present == "true" for _, _, present in worker)
 
-    sdk = (cell / "sdk.log").read_bytes()
-    assert b"test result: ok. 1 passed;" in sdk
-    elapsed = int(re.search(rb"drained_64_us=(\d+) from_input=12 to_input=24", sdk)[1])
     hashes = [line.split()[0] for line in (cell / "inputs.sha256").read_text().splitlines()]
     assert len(hashes) == 3
     return {
         "cell": cell.name,
+        **({"stopped_at": stop, "released_through": stop + backlog, "applied_before_stop": first_input}
+           if stop_match else {}),
+        **snapshot,
         "sdk_sha256": hashes[0],
         "binary_sha256": hashes[1],
         "manifest_sha256": hashes[2],
@@ -92,4 +109,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     data = [reduce(p) for p in args.cells]
     assert len({r["sdk_sha256"] for r in data}) == len({r["manifest_sha256"] for r in data}) == 1
+    for stop in {r["stopped_at"] for r in data if "same_state_sha256" in r}:
+        assert len({r["same_state_sha256"] for r in data if r.get("stopped_at") == stop}) == 1
     args.output.write_text(json.dumps(data, indent=2) + "\n")

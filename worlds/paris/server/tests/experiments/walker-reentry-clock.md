@@ -99,3 +99,32 @@ for cell in ordinary-1 folded-1 folded-2 ordinary-2; do
 done
 python3 "$EX/check-walker-fold.py" "$OUT/ordinary-1" "$OUT/folded-1" "$OUT/folded-2" "$OUT/ordinary-2" --output "$OUT/comparison.json"
 ```
+
+## Release depth and the mirror's wait
+
+Two campaigns each ran an ordinary, folded, folded, ordinary sequence at four stop/depth combinations. A stopped at 107 with 12 applied inputs or at 111 with 20. The world had moved the traveller A→B→A in both cases. B accumulated 16 or 96 ticks. Every run checked each authoritative home pose against the independent SDK control, completed the same number of consecutive mirror ticks, then displayed the final traveller with input 24. Together the two campaigns verified 1,792 replayed ticks. The second campaign captured the durable home checkpoint before SIGSTOP. Its entire decoded state matched across both modes and depths for each stop after clearing the fresh ledger's 16-byte namespace. The reports retain the original checkpoint bytes and their hashes.
+
+| Stop / depth | Ordinary saves | Folded saves, first / second campaign | Ordinary drain in ms, second campaign | Folded drain in ms, second campaign |
+|---|---:|---|---|---|
+| 107 / 16 | 48 | 35, 38 / 34, 33 | 759, 777 | 528, 421 |
+| 111 / 16 | 48 | 34, 36 / 33, 33 | 330, 531 | 482, 549 |
+| 107 / 96 | 288 | 193, 197 / 194, 193 | 2,116, 2,630 | 2,197, 2,166 |
+| 111 / 96 | 288 | 196, 197 / 196, 194 | 2,648, 4,139 | 2,761, 2,634 |
+
+At depth 96 the first campaign's four folded drains all beat their matched controls. The repeated trials crossed in both stop groups. The reduction in complete journal replacements reproduced in every cell. These elapsed times include shared-host scheduling.
+
+A separate benchmark build changed only the mirror wait in `handoff/runtime/settled.rs` from 33 to 8 ms. The driver ran folded confirmation throughout, in order 33, 8, 8, 33 ms. The checkpoint digests, disk, manifest and SDK matched the second campaign. These eight runs verified another 448 worker ticks.
+
+| Stop / depth | Saves at 33 ms | Saves at 8 ms | Drain at 33 ms (ms) | Drain at 8 ms (ms) |
+|---|---|---|---|---|
+| 111 / 16 | 33, 33 | 46, 47 | 505, 435 | 565, 589 |
+| 107 / 96 | 194, 193 | 280, 264 | 2,818, 2,667 | 3,077, 2,571 |
+
+With the home held after publishing its image, the first durable fallback took 44.1 and 50.4 ms at 33 ms, and 25.0 and 30.9 ms at 8 ms. Killing the mirror after its offer and replacing it also passed on the 8 ms build. A shorter deadline helped the stopped-home case while sacrificing most of the avoided writes in these backlog trials. Keep ordinary confirmations as the default and retain the 33 ms opt-in for browser trials that can measure how long the traveller stays absent.
+
+The baseline server SHA-256 is `f40c8e5464e7fc5846d9eca716840f2dfebfecf1f6d4183b253a462ae8db998a`. The 8 ms build is `fe8ec7cbae701be85d51ef720db1d553488f6f85245a2cf288607d55843f83c2`. The local reports, patch, pinned SDK test, inputs and traces are in `bench/out/agent-roadmap/regional-walker-backlog-curve/`. Select each mode, suspension and depth using the runner above, for example
+
+```sh
+"$EX/run-walker-fold.sh" "$DRIVER" "$BAKED" "$PINNED" "$MANIFEST" "$OUT/111-96-folded-1" \
+    selected_backlog_and_suspension folded 111 96
+```

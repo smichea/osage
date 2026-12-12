@@ -24,27 +24,43 @@ enum TrialMode {
 
 #[tokio::test]
 async fn independent_peer_drains_a_stopped_homes_64_ticks_without_retagging_a_pose() {
-    drain(TrialMode::Independent).await;
+    drain(TrialMode::Independent, 107, 64).await;
 }
 
 #[tokio::test]
 async fn folded_peer_drains_a_stopped_homes_64_ticks_without_retagging_a_pose() {
-    drain(TrialMode::Folded).await;
+    drain(TrialMode::Folded, 107, 64).await;
 }
 
 #[tokio::test]
 async fn dead_peers_offered_receipt_cannot_advance_home_until_replacement() {
-    drain(TrialMode::LostOffer).await;
+    drain(TrialMode::LostOffer, 107, 64).await;
 }
 
 #[tokio::test]
 async fn living_peer_falls_back_when_home_sleeps_after_publishing_its_image() {
-    drain(TrialMode::SleepingHome).await;
+    drain(TrialMode::SleepingHome, 107, 64).await;
 }
 
 #[tokio::test]
 async fn ordinary_peer_saves_its_checkpoint_while_home_sleeps() {
-    drain(TrialMode::SleepingHomeOrdinary).await;
+    drain(TrialMode::SleepingHomeOrdinary, 107, 64).await;
+}
+
+#[tokio::test]
+#[ignore = "run-walker-fold.sh supplies the selected suspension, backlog and confirmation mode"]
+async fn selected_backlog_and_suspension() {
+    let mode = match std::env::var("OSAGE_FOLD_TRIAL_MODE").unwrap().as_str() {
+        "ordinary" => TrialMode::Independent,
+        "folded" => TrialMode::Folded,
+        other => panic!("unknown confirmation mode {other}"),
+    };
+    let stop = std::env::var("OSAGE_FOLD_STOP_TICK").unwrap().parse().unwrap();
+    let backlog = std::env::var("OSAGE_FOLD_BACKLOG").unwrap().parse().unwrap();
+    // Stop after the return to A while the traveller still has moving inputs.
+    // B needs twelve released ticks to apply the resident's 24 local inputs.
+    assert!((107..=112).contains(&stop) && (12..=128).contains(&backlog));
+    drain(mode, stop, backlog).await;
 }
 
 fn proc_stopped(pid: u32) -> bool {
@@ -68,7 +84,8 @@ fn signal(pid: u32, which: &str) {
     assert!(Command::new("kill").args([which, &pid.to_string()]).status().unwrap().success());
 }
 
-async fn drain(mode: TrialMode) {
+async fn drain(mode: TrialMode, stop_tick: u64, backlog: u64) {
+    let ceiling = stop_tick + backlog;
     let mut site = Trial::new();
     let dir = site.record.parent().unwrap().to_owned();
     let hook = dir.join("receipt-stop.so");
@@ -127,7 +144,7 @@ async fn drain(mode: TrialMode) {
     let steps = [forward, turn].repeat(12);
     tokio::join!(a.steps(id, 1, &steps), control.steps(id, 1, &steps));
     let mut saw_traveller = false;
-    for t in 102..=107 {
+    for t in 102..=stop_tick {
         match t {
             102 => {
                 site.run("transfer-walker", &["A", "B", &text, &name, "102", "1"]);
@@ -158,13 +175,34 @@ async fn drain(mode: TrialMode) {
     let pid = home.0.id();
     let file = site.record.clone();
     let journal = || serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap();
-    wait_for("B at 107", || journal()["regions"]["B"]["finished"] == 107).await;
+    wait_for("B at the last pre-stop tick", || journal()["regions"]["B"]["finished"] == stop_tick).await;
+    if let Some(path) = std::env::var_os("OSAGE_FOLD_STOP_SNAPSHOT") {
+        use super::super::digest_hex;
+        use osage_world_paris::checkpoint::WalkerCheckpoint;
+        use prost::Message as _;
+
+        let record = journal();
+        let image = &record["operation"]["confirmed"];
+        let bytes: Vec<u8> = serde_json::from_value(image["data"].clone()).unwrap();
+        let mut checkpoint = WalkerCheckpoint::decode(bytes.as_slice()).unwrap();
+        assert_eq!((checkpoint.tick, checkpoint.actor, checkpoint.applied), (stop_tick, id, first));
+        assert_eq!(checkpoint.pending.len() as u64, 24 - first);
+        assert_eq!(checkpoint.namespace.len(), 16);
+        fs::write(path, &bytes).unwrap();
+        // The fresh ledger intentionally has its own namespace in each isolated run.
+        checkpoint.namespace.clear();
+        println!(
+            "stop_snapshot_sha256={} same_state_sha256={}",
+            digest_hex(&bytes),
+            digest_hex(&checkpoint.encode_to_vec())
+        );
+    }
     signal(pid, "-STOP");
     wait_for("stopped home", || proc_stopped(pid)).await;
     b.steps(resident, 1, &steps).await;
     let original = a.pose(id);
-    site.release_through(171);
-    b.at(171).await;
+    site.release_through(ceiling);
+    b.at(ceiling).await;
     assert!(!b.world.entities().any(|e| e == id), "peer relabelled a stale image");
     assert_eq!(b.pose(resident).0.applied, 24);
     assert_ne!(b.pose(resident).1, resident_position);
@@ -235,7 +273,7 @@ async fn drain(mode: TrialMode) {
             // The one-shot stop hook is disarmed after the first receipt.
         }
     }
-    for tick in 108..=171 {
+    for tick in stop_tick + 1..=ceiling {
         tokio::join!(a.at(tick), control.at(tick));
         assert_eq!(a.pose(id), control.pose(id), "authoritative pose at {tick}");
     }
@@ -243,8 +281,8 @@ async fn drain(mode: TrialMode) {
     timeout(Duration::from_secs(12), async {
         loop {
             let r: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-            if r["regions"]["B"]["finished"] == 171 {
-                assert_eq!(r["operation"]["confirmed"]["tick"], 171);
+            if r["regions"]["B"]["finished"] == ceiling {
+                assert_eq!(r["operation"]["confirmed"]["tick"], ceiling);
                 break;
             }
             sleep(Duration::from_millis(2)).await;
@@ -254,7 +292,7 @@ async fn drain(mode: TrialMode) {
     .unwrap();
     let drain = start.elapsed();
     site.release();
-    tokio::join!(a.at(172), b.at(172), control.at(172));
+    tokio::join!(a.at(ceiling + 1), b.at(ceiling + 1), control.at(ceiling + 1));
     assert_eq!(a.pose(id), control.pose(id));
     assert_eq!(b.pose(id), control.pose(id));
     assert_eq!(b.pose(id).0.applied, 24);
@@ -267,7 +305,7 @@ async fn drain(mode: TrialMode) {
         assert_eq!(b.session.welcome().session_id, sessions.1);
     }
     println!(
-        "drained_64_us={} from_input={first} to_input=24 home_pid={pid} peer_pid={}",
+        "drained_{backlog}_us={} from_input={first} to_input=24 home_pid={pid} peer_pid={} stopped_at={stop_tick}",
         drain.as_micros(),
         region.0.id()
     );
