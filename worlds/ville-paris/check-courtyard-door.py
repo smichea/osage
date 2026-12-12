@@ -36,13 +36,15 @@ def main():
     trial.add_argument("--live-audio", action="store_true", help="capture the remote and local worklet outputs at the passage")
     parser.add_argument("--s5", choices=("websocket", "webtransport"),
                         help="impair two authenticated clients and cut only the visitor pressing against the leaf")
-    parser.add_argument("--walk-send", choices=("two-packets", "paced-suffix", "paced-full-prefix"), help="select the S5 walker’s bounded resend policy")
+    parser.add_argument("--walk-send", choices=("two-packets", "paced-suffix", "paced-full-prefix", "admitted-prefix"), help="select the S5 walker’s bounded resend policy")
+    parser.add_argument("--walk-admission-hint", action="store_true",
+                        help="include the server hint when running an ordinary S5 sender control")
     parser.add_argument("--browser", default="chromium")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.s5 and not args.collision:
         parser.error("--s5 requires --collision page or worker")
-    if args.walk_send and not args.s5:
+    if (args.walk_send or args.walk_admission_hint) and not args.s5:
         parser.error("--walk-send requires an S5 collision trial")
     if not args.inside:
         subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, __file__, *sys.argv[1:], "--inside"], check=True)
@@ -109,11 +111,14 @@ def main():
             baseline_log = region_env.get("RUST_LOG") or "info"
             region_env.update(RUST_LOG=f"{baseline_log},osage_door_motion=trace,osage_server::gateway=info", NO_COLOR="1")
             network.report["region_log_filter"] = region_env["RUST_LOG"]
-        region = S5["managed"](stack, args.output/"region.log", *flags, "--visit-fixed-walk", "--trust-dev-issuer",
+        advisory = ["--visit-walk-admission-hint"] if args.walk_admission_hint or args.walk_send == "admitted-prefix" else []
+        region = S5["managed"](stack, args.output/"region.log", *flags, "--visit-fixed-walk", *advisory, "--trust-dev-issuer",
                                "--entity-id-ledger", ledger, "--visit-door-store", journal, "--door-region", region_name,
                                "--visit-bollard-store", tmp/"bollard.json", "--webtransport", f"{bind}:{S5['WT']}" if network else "off",
                                "--listen", f"{bind}:{S5['WS']}", env=region_env)
         if network:
+            if advisory:
+                network.report["walk_admission_hint"] = True
             network.report["walker_send_query"] = args.walk_send
             network.ready(stack, region)
         principals = ["courtyard-walker","courtyard-operator"] if network else ["courtyard-writer","courtyard-reader"]

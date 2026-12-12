@@ -44,6 +44,28 @@ def audit(samples, mode="paced-suffix"):
     return check_calls(rows, calls, mode, "1024", "3")
 
 
+class AdmissionHint(unittest.TestCase):
+    def test_native_packet_uses_only_the_received_tail_then_returns_to_prefix(self):
+        calls, writes = [], []
+        for i, first in enumerate((4, 7, 4, 7), 1):
+            call = dict(actor="5", session="2", realm="page", generation=1, cycle=i,
+                        admittedThrough="6", applied="3", pending=47 if i == 1 else 48,
+                        atUnixMs=i, doneUnixMs=i+0.5)
+            calls.append(call)
+            writes.append(dict(first=str(first), count=24, atUnixMs=i, doneUnixMs=i+0.1,
+                               predictor=dict(call, packetIndex=1)))
+        def measure():
+            return check_calls(writes, calls, "admitted-prefix", "5", "2")["admission_hints"]
+        self.assertEqual(measure()["shifted"], 2)
+        writes[2]["first"] = "7"
+        with self.assertRaisesRegex(ValueError, "alternation"):
+            measure()
+        writes[2]["first"] = "4"
+        writes[3]["first"] = "8"
+        with self.assertRaisesRegex(ValueError, "interval"):
+            measure()
+
+
 class FixedSchedule(unittest.TestCase):
     measure = staticmethod(
         runpy.run_path(str(Path(__file__).with_name("door_full_prefix_cost.py")))[

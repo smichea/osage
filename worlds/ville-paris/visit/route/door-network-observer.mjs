@@ -44,7 +44,8 @@ export function watchDoorPrediction(prototype, sessionId) {
   prototype.send=function(...args) {
     if(!globalThis.doorNetworkRecording)return send.apply(this,args);
     const prior=globalThis.doorPredictionSend;
-    const call={...identity(this),cycle:++cycle,applied:String(this.applied),pending:this.pending.length};
+    const call={...identity(this),cycle:++cycle,applied:String(this.applied),pending:this.pending.length,
+      ...(this.lastPose?.admittedThrough!=null && {admittedThrough:String(this.lastPose.admittedThrough)})};
     const atUnixMs=stamp();
     globalThis.doorPredictionSend={...call,packetIndex:0};
     try{return send.apply(this,args);}finally{
@@ -87,10 +88,10 @@ export function watchDoorPrediction(prototype, sessionId) {
     let result;
     try {result=reconcile.call(this,authority);} finally {replaying.delete(this);}
     const accepted=this.lastPose!==previous;
-    // The published WalkPose carries coordinates and applied sequence only.
     // The panel reported here is from this predictor's replica at reconciliation.
     emit('ack',{...identity(this),atUnixMs,doneUnixMs:stamp(),accepted,previousApplied:String(previousApplied),
-      seq:String(authority.applied),feet:xyz(authority),before,after:xyz(this.position),headSeq:String(head),
+      seq:String(authority.applied),...(authority.admittedThrough!=null && {admittedThrough:String(authority.admittedThrough)}),
+      feet:xyz(authority),before,after:xyz(this.position),headSeq:String(head),
       ...pose(this.walker.doorPanel?.pose),replayed:batch.rows});
     return result;
   };

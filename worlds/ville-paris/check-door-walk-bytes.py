@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import runpy
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -72,7 +73,7 @@ def check_calls(rows, calls, mode, actor, session):
             groups[predictor["generation"], predictor["cycle"]].append(row)
     check(groups, "no calls scoped to the armed predictor")
     if calls is None:
-        check(mode not in ("paced-suffix", "paced-full-prefix"), "missing independent send calls for paced sender")
+        check(mode not in ("paced-suffix", "paced-full-prefix", "admitted-prefix"), "missing independent send calls for paced sender")
         # Older captures predate the call-entry/return observer. They certify
         # the range of every observed batch, but cannot detect a wholly missing call.
         calls = [bundle[0]["predictor"] for bundle in groups.values()]
@@ -90,6 +91,7 @@ def check_calls(rows, calls, mode, actor, session):
     tolerance = 0.2  # ms, allowing the observed Chromium timer quantization.
     counts = Counter()
     previous_key = previous_stamp = None
+    last_shifted = None
     seen = set()
     for i, call in enumerate(calls):
         check(
@@ -112,6 +114,22 @@ def check_calls(rows, calls, mode, actor, session):
             len(bundle) in (0, 1) if full_prefix else len(bundle) in ((1, 2) if pending > 24 else (int(pending > 0),)),
             "missing prefix or extra batch",
         )
+        start_offset = 0
+        if mode == "admitted-prefix":
+            hint = int(call.get("admittedThrough", applied))
+            stamp = (call["generation"], applied)
+            valid = pending == 48 and applied < hint < applied + pending
+            shifted = bool(bundle and int(bundle[0]["first"]) != applied + 1)
+            # The observer may have been armed in the middle of an alternation.
+            if valid and i == 0:
+                counts["unobserved_previous_phase"] += 1
+            else:
+                check(shifted == (valid and last_shifted != stamp), "wrong admission hint alternation")
+            if shifted:
+                check(valid, "shift without a usable FIFO hint")
+                start_offset = hint - applied
+            counts["shifted" if shifted else "ordinary"] += bool(pending)
+            last_shifted = stamp if shifted else None
         for offset, row in enumerate(bundle):
             predictor = row["predictor"]
             check(
@@ -121,8 +139,8 @@ def check_calls(rows, calls, mode, actor, session):
                 "send call lost its sequence scope",
             )
             check(
-                int(row["first"]) == applied + 1 + 24 * offset
-                and row["count"] == min(24, pending - 24 * offset),
+                int(row["first"]) == applied + 1 + start_offset + 24 * offset
+                and row["count"] == min(24, pending - start_offset - 24 * offset),
                 "actual serialized interval differs from pending window",
             )
             if bracketed:
@@ -218,6 +236,7 @@ def check_calls(rows, calls, mode, actor, session):
     )
     return {
         "armed_send_calls": len(calls),
+        **({"admission_hints": dict(counts)} if mode == "admitted-prefix" else {}),
         "two_batch_calls": sum(len(g) == 2 for g in groups.values()),
         **({"full_prefix_cadence": {
             "deadline_ms": 50,
@@ -252,7 +271,7 @@ def reduce(folder):
     )
     expected_mode = client["walkSend"]["walker"]
     check(
-        expected_mode in (None, "two-packets", "paced-suffix", "paced-full-prefix"), "unknown walking sender"
+        expected_mode in (None, "two-packets", "paced-suffix", "paced-full-prefix", "admitted-prefix"), "unknown walking sender"
     )
     offers = trace["walkWrites"]
     check(
@@ -314,6 +333,23 @@ def reduce(folder):
     call_summary = check_calls(
         rows, trace.get("sendCalls"), expected_mode, actor, session
     )
+    if expected_mode == "admitted-prefix" or net.get("walk_admission_hint"):
+        fifo_audit = runpy.run_path(str(Path(__file__).with_name("check-door-fifo-wait.py")))
+        check(net["region_log_sha256"] == sha(folder / "region.log"), "regional trace changed")
+        _, _, _, states, _ = fifo_audit["regional"](folder / "region.log", actor, session)
+        at_application = {}
+        last = 0
+        for _, applied, tail in states:
+            if applied > last:
+                at_application[applied] = tail
+                last = applied
+        observed = [a for a in trace["acks"] if a["accepted"] and int(a["seq"]) > 0]
+        check(observed and all(int(a.get("admittedThrough", -1)) == at_application.get(int(a["seq"]))
+                               for a in observed), "received hint disagrees with the authority")
+        check(all(int(c["admittedThrough"]) == at_application.get(int(c["applied"]))
+                  for c in trace["sendCalls"] if "admittedThrough" in c),
+              "prediction used a hint from a different substep")
+        call_summary.setdefault("admission_hints", {})["verified_pose_callbacks"] = len(observed)
     street, court = client["presses"]
     w = net["outage"]
     inst = w["clock_after_install"]

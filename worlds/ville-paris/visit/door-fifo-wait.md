@@ -85,3 +85,28 @@ The alternating policy can reach later commands in seven of eight recovery visit
 r=bench/out/agent-roadmap/grenelle-full-prefix-balanced
 python3 worlds/ville-paris/check-door-fifo-wait.py "$r" "$r/received-fifo-tails.json" --admission-hints
 ```
+
+### Live FIFO hints on the mapped courtyard
+
+The local fixed server can publish the contiguous tail of its input queue in the same pose as the applied command and coordinates. It samples all five fields at the same substep. The opt-in browser sender alternates between the next command after that tail and the ordinary oldest packet when its 48-command window is full. Only the applied sequence releases history.
+
+In a WebSocket control with two substeps per externally released tick, both real servers executed all 50 commands once and the public SDK observed the same 25 positions. The candidate sent inputs 1–24 and received a pose at input 2 with 24 admitted. The probe deliberately omitted the first shifted offer, 25–48, before it reached the socket. The next offer, 3–26, advanced admission to 26. A further offer from the old pose extended it to 48. The ordinary server omitted field 5 throughout. A separate run killed the server with 48 inputs pending at the predictor, including 22 admitted and unexecuted in the region. Restarting with the same entity ledger yielded a new actor which began at input 1. A submission targeting the retired actor changed none of the new actor's 50 authoritative positions or 25 public poses. [Executable SDK trial](route/check-walk-admission-wire.mjs)
+
+| Chromium path and sender | Walking bytes offered during the two-second cut | Shifted writes during recording | Restored link to crossing | Restored link to sustained agreement |
+| --- | ---: | ---: | ---: | ---: |
+| Page, WebSocket, ordinary | 19,468 | 0 | 0.304 s | No qualifying sample |
+| Page, WebSocket, alternating | 22,472 | 37 | 2.545 s | 3.265 s |
+| Worker, WebTransport, ordinary | 36,960 | 0 | 1.463 s | 8.638 s |
+| Worker, WebTransport, alternating | 33,700 | 53 | 0.399 s | 6.779 s |
+
+All four live visits crossed the courtyard in both directions and restored the fourth durable door revision. Both arms used the same server executable with hints enabled. The packet audit checked 574 accepted pose callbacks in the two candidate visits against the actual regional FIFO tail, and verified the starting sequence and length of all 90 shifted writes. The regional position check also covered the four runs' 496 movement acknowledgements during the two door presses. The candidate ran before its ordinary control on both paths. These individual visits give opposite crossing and byte differences. Retain the page control with its missing agreement observation in any comparison.
+
+The locally frozen pilot executable predates a subsequent fix for a duplicate at the maximum representable sequence number. The live pilot used ordinary sequence numbers. Its binary digest, both served application digests and individual traces are in `bench/out/agent-roadmap/grenelle-admission-hint/`. Use a fresh directory per run. With the ordinary Worker bundle rebuilt, repeat either browser path with `--walk-send admitted-prefix` for the candidate or `--walk-admission-hint` for the ordinary control.
+
+```sh
+node worlds/ville-paris/visit/route/check-walk-admission-wire.mjs "$server" "$manifest" "$fresh_wire"
+RUST_LOG=info,osage_input_timing=trace python3 worlds/ville-paris/check-courtyard-door.py \
+  "$built" "$server" "$manifest" "$fresh_visit" --collision worker --s5 webtransport --walk-send admitted-prefix
+python3 worlds/ville-paris/check-door-network-trace.py "$manifest" "$fresh_visit" "$fresh_visit/positions-and-latency.json"
+python3 worlds/ville-paris/check-door-walk-bytes.py "$fresh_visit" "$fresh_visit/walk-bytes.json"
+```
