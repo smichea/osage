@@ -81,6 +81,31 @@ class FIFO(unittest.TestCase):
             with self.subTest(events=events), self.assertRaises(ValueError):
                 AUDIT["reconstruct"](events)
 
+    def test_only_a_delivered_pose_can_move_the_offer(self):
+        binding = {"actor": "5", "session": "2", "realm": "page", "generation": 1}
+        identity = tuple(binding.values())
+        states = [(1, 0, 4), (2, 1, 4), (3, 1, 22), (4, 2, 22)]
+        calls = [dict(binding, cycle=i, applied="1", pending=48, atUnixMs=i*10, doneUnixMs=i*10+1)
+                 for i in range(1, 6)]
+        ack = dict(binding, seq="1", accepted=True, doneUnixMs=15)
+        rows = [dict(cycle=c["cycle"], head=2) for c in calls]
+
+        def measure(acks):
+            return AUDIT["received_fifo_tails"](
+                rows, calls, acks, states, identity, [0, 0],
+                {"start_unix_ms": 0, "end_unix_ms": 25}, [29, 30], [70, 71],
+            )
+
+        offers = measure([ack])
+        self.assertEqual([(o["cycle"], o["first"], o["once"], o["alternating"]) for o in offers],
+                         [(2, 5, True, True), (4, 5, False, True)])
+        self.assertIsNone(rows[0]["pose_hint"])
+        self.assertEqual(rows[-1]["pose_hint"]["shift"], 3)
+        self.assertEqual(measure([dict(ack, doneUnixMs=20)]), [])
+        self.assertEqual(measure([dict(ack, accepted=False)]), [])
+        with self.assertRaisesRegex(ValueError, "identity"):
+            measure([dict(ack, generation=2)])
+
     def test_duplicate_endpoints_bound_covers(self):
         writes = [
             {"first": "8", "last": "9", "count": 2, "atUnixMs": 1},

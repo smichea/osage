@@ -297,6 +297,14 @@ def ingress_at_call(n, first, last, cap, possible, certain, fifo, applied):
                       None if latest is None else math.ceil((latest - first) * 1000) / 1000]
 
 
+def call_window(first, last, cut, restore, end):
+    if cut["start_unix_ms"] <= first and last < cut["end_unix_ms"]:
+        return "cut_first_2s"
+    if restore[1] <= first and last <= end[0]:
+        return "restored_to_settled"
+    return None
+
+
 def full_prefix_heads(calls, writes, possible, certain, fifo, applied, clock, cap, cut, restore, end):
     """Locate the repeated 24-command prefix of each saturated 48-command window."""
     transmitted = {(w["predictor"]["generation"], w["predictor"]["cycle"]) for w in writes if w.get("predictor")}
@@ -313,11 +321,8 @@ def full_prefix_heads(calls, writes, possible, certain, fifo, applied, clock, ca
             continue
         first = call["atUnixMs"] + clock[0]
         last = call["doneUnixMs"] + clock[1]
-        if cut["start_unix_ms"] <= first and last < cut["end_unix_ms"]:
-            phase = "cut_first_2s"
-        elif restore[1] <= first and last <= end[0]:
-            phase = "restored_to_settled"
-        else:
+        phase = call_window(first, last, cut, restore, end)
+        if phase is None:
             continue
         head = key[1]
         positions = [ingress_at_call(n, first, last, cap, possible, certain, fifo, applied)
@@ -345,6 +350,105 @@ def full_prefix_heads(calls, writes, possible, certain, fifo, applied, clock, ca
     return observations
 
 
+def received_fifo_tails(rows, calls, acks, snapshots, identity, clock, cut, restore, end):
+    """Sample a hypothetical FIFO tail only at the pose's application substep."""
+    tails = {}
+    previous = 0
+    for _, applied, tail in snapshots:
+        if applied > previous:
+            require(applied == previous + 1 and applied <= tail <= applied + 48,
+                    "invalid application snapshot for pose hint")
+            tails[applied] = tail
+            previous = applied
+
+    def binding(event):
+        return (event["actor"], event["session"], event["realm"], event["generation"])
+
+    delivered = {}
+    for ack in acks:
+        require(binding(ack) == identity, "pose hint crossed predictor identity")
+        if ack["accepted"]:
+            number = int(ack["seq"])
+            require(number in tails or number == 0, "accepted ACK lacks application substep")
+            # Repeated delivery of a pose keeps its original FIFO sample.
+            delivered[number] = min(ack["doneUnixMs"], delivered.get(number, float("inf")))
+    repeated = {row["cycle"]: row for row in rows}
+    consumed = set()
+    offers = []
+    prior_shift = None
+    ambiguous = set()
+    last_cycle = 0
+    for call in calls:
+        cycle = call["cycle"]
+        require(binding(call) == identity and cycle > last_cycle, "unbound or unordered send cycle")
+        last_cycle = cycle
+        if call["pending"] != 48:
+            prior_shift = None
+            continue
+        applied = int(call["applied"])
+        seen = delivered.get(applied)
+        row = repeated.get(cycle)
+        shift = tails.get(applied, applied) - applied
+        if row is not None:
+            require(row["head"] == applied + 1, "pose hint joined to the wrong call")
+            row["pose_hint"] = None
+        if not applied or seen is None or seen > call["atUnixMs"]:
+            continue
+        require(0 <= shift <= call["pending"], "FIFO hint beyond local history")
+        if seen == call["atUnixMs"]:
+            # The callback may already have consumed the opportunity at this call.
+            if shift:
+                consumed.add(applied)
+                ambiguous.add(applied)
+            continue
+        age = round(call["atUnixMs"] - seen, 6)
+        if row is not None:
+            row["pose_hint"] = dict(shift=shift, age_ms=age)
+        if not 0 < shift < 48 or applied in ambiguous:
+            prior_shift = None
+            continue
+        once = applied not in consumed
+        alternating = prior_shift != applied
+        prior_shift = applied if alternating else None
+        consumed.add(applied)
+        phase = call_window(call["atUnixMs"] + clock[0], call["doneUnixMs"] + clock[1],
+                            cut, restore, end)
+        if phase is not None and (once or alternating):
+            offers.append(dict(phase=phase, cycle=cycle, applied=applied,
+                               first=applied+shift+1, count=min(24, 48-shift), age_ms=age,
+                               once=once, alternating=alternating))
+    return offers
+
+
+def hint_totals(cells):
+    totals = defaultdict(Counter)
+    for cell in cells:
+        for row in cell["full_prefix_heads"]:
+            kind = "written" if row["write"] else "suppressed"
+            arm = "single" if cell["cell"].endswith("-single") else "paced-full-prefix"
+            counts = totals[(row["phase"], arm, kind)]
+            counts["calls"] += 1
+            hint = row["pose_hint"]
+            if hint is None:
+                counts["unmatched"] += 1
+                continue
+            shift = hint["shift"]
+            counts["exact_pose"] += 1
+            if shift:
+                counts["advances_start"] += 1
+                counts["old_prefix_commands_skipped"] += min(24, shift)
+                counts["new_commands_offered"] += min(shift, 24, 48 - shift)
+                counts["all_pending_already_in_fifo"] += shift == 48
+                counts["advances_within_50ms_of_receipt"] += hint["age_ms"] < 50
+                missing = row["first_definitely_missing"]
+                if missing:
+                    require(missing["sequence"] >= row["head"] + shift,
+                            "delivered FIFO tail skips a provably missing input")
+                    counts["starts_at_first_definitely_missing"] += missing["sequence"] == row["head"] + shift
+    return [dict(phase=phase, sender=arm, offer=kind, **counts)
+            for (phase, arm, kind), counts in sorted(totals.items())]
+
+
 def prefix_totals(cells):
     groups = {}
     for cell in cells:
@@ -368,7 +472,7 @@ def prefix_totals(cells):
     return groups
 
 
-def reduce(folder, trial, comparison, inspect_prefix=False):
+def reduce(folder, trial, comparison, inspect_prefix=False, inspect_hints=False):
     net, client, trace, cost, positions = (
         read(folder / p)
         for p in (
@@ -494,6 +598,11 @@ def reduce(folder, trial, comparison, inspect_prefix=False):
             trace["sendCalls"], writes, possible, certain, fifo, applied, clock, cap,
             cost["windows"]["cut_first_2s"], start, end,
         )
+    if inspect_hints:
+        recovery["sampled_hint_offers"] = received_fifo_tails(
+            recovery["full_prefix_heads"], trace["sendCalls"], trace["acks"], snapshots,
+            next(iter(keys)), clock, cost["windows"]["cut_first_2s"], start, end,
+        )
     # The counting interval below is the predictor's own clock with uncertain
     # start aligned to the kernel; its endpoint is the actual ACK in this realm.
     endpoint = acks[0]["atUnixMs"]
@@ -568,10 +677,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("matrix", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--admission-hints", action="store_true",
+                        help="measure FIFO tails available through the poses actually received")
     args = parser.parse_args()
     matrix = read(args.matrix / "paired-trials.json")
     comparison = read(args.matrix / "comparison.json")
     inspect_prefix = matrix.get("comparison") == "full-prefix-balanced"
+    require(not args.admission_hints or inspect_prefix, "pose hint study requires full-prefix visits")
     candidate = "paced-full-prefix" if inspect_prefix else "paced-suffix"
     require(
         comparison["matrix_sha256"] == digest(args.matrix / "paired-trials.json")
@@ -598,7 +710,7 @@ def main():
                 args.matrix / t["name"],
                 t,
                 comparison["pairs"][pair][t["sender"] or "single"],
-                inspect_prefix,
+                inspect_prefix, args.admission_hints,
             )
         )
     args.output.write_text(
@@ -612,6 +724,7 @@ def main():
                     for t in ("websocket", "webtransport")
                 },
                 **({"repeated_full_prefix": prefix_totals(cells)} if inspect_prefix else {}),
+                **({"received_fifo_tails": hint_totals(cells)} if args.admission_hints else {}),
                 "cells": cells,
             },
             indent=2,

@@ -67,3 +67,21 @@ Between restoration and sustained agreement, the guard suppressed 542 repeated c
 r=bench/out/agent-roadmap/grenelle-full-prefix-balanced
 python3 worlds/ville-paris/check-door-fifo-wait.py "$r" "$r/fifo-wait.json"
 ```
+
+### What could a FIFO hint in an already delivered pose tell the browser?
+
+The optional `--admission-hints` reduction samples the contiguous FIFO tail **at the exact application substep of each pose actually accepted by the predictor**. Every send uses the latest applied number already observed in its own actor, session, realm and generation. The reducer excludes unresolved callback ordering from the policy replay and carries prior sends across both measurement windows. Running it on the archived sixteen visits leaves the offered packets and delivery schedules fixed.
+
+In the eight ordinary visits, 337 of 1,034 repeated full-window calls between restoration and sustained agreement could shift the start of the packet using that pose. Only two of those calls would start exactly at the first member of the old prefix that was provably still missing at the gateway. All 337 pose receipts were at least 50 ms old by the time of the call.
+
+| Shifted calls on the recorded schedule | Ordinary sender, cut / recovery | Paced sender, cut / recovery |
+| --- | ---: | ---: |
+| Use each pose hint once | 7 / 0 | 7 / 0 |
+| Alternate the indicated range with the ordinary prefix | 305 / 167 | 308 / 151 |
+
+The alternating policy can reach later commands in seven of eight recovery visits in each arm. A fresh prefix is immediately eligible on the following call with the same pose. These counts select an experiment. Actual application times, delivered bytes and recovery under a changed sending schedule require a live trial.
+
+```sh
+r=bench/out/agent-roadmap/grenelle-full-prefix-balanced
+python3 worlds/ville-paris/check-door-fifo-wait.py "$r" "$r/received-fifo-tails.json" --admission-hints
+```
