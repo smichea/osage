@@ -6,9 +6,10 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import runpy
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -275,7 +276,99 @@ def timeline(
     }
 
 
-def reduce(folder, trial, comparison):
+def ingress_at_call(n, first, last, cap, possible, certain, fifo, applied):
+    earliest = possible.get(n)
+    lower = cap if earliest is None else earliest
+    uppers = [m[n] for m in (certain, fifo) if n in m]
+    latest = min(uppers) if uppers else None
+    require(last <= cap and (latest is None or lower <= latest),
+            "unbounded capture or conflicting gateway/FIFO evidence")
+    if applied.get(n, float("inf")) <= first:
+        location = "already_applied"
+    elif fifo.get(n, float("inf")) <= first:
+        location = "already_admitted"
+    elif latest is not None and latest <= first:
+        location = "already_at_gateway"
+    elif earliest is None or earliest > last:
+        location = "not_yet_at_gateway"
+    else:
+        location = "clock_or_packet_ambiguity"
+    return location, [math.floor((lower - last) * 1000) / 1000,
+                      None if latest is None else math.ceil((latest - first) * 1000) / 1000]
+
+
+def full_prefix_heads(calls, writes, possible, certain, fifo, applied, clock, cap, cut, restore, end):
+    """Locate the repeated 24-command prefix of each saturated 48-command window."""
+    transmitted = {(w["predictor"]["generation"], w["predictor"]["cycle"]) for w in writes if w.get("predictor")}
+    offers = defaultdict(list)
+    for w in writes:
+        for sequence in range(int(w["first"]), int(w["last"]) + 1):
+            offers[sequence].append(w["atUnixMs"])
+    previous = None
+    observations = []
+    for call in calls:
+        key = (call["generation"], int(call["applied"]) + 1) if call["pending"] == 48 else None
+        repeated, previous = key is not None and key == previous, key
+        if not repeated:
+            continue
+        first = call["atUnixMs"] + clock[0]
+        last = call["doneUnixMs"] + clock[1]
+        if cut["start_unix_ms"] <= first and last < cut["end_unix_ms"]:
+            phase = "cut_first_2s"
+        elif restore[1] <= first and last <= end[0]:
+            phase = "restored_to_settled"
+        else:
+            continue
+        head = key[1]
+        positions = [ingress_at_call(n, first, last, cap, possible, certain, fifo, applied)
+                     for n in range(head, head + 24)]
+        missing = next((i for i, (where, _) in enumerate(positions) if where == "not_yet_at_gateway"), None)
+        wrote = (call["generation"], call["cycle"]) in transmitted
+        missing_case = None
+        if missing is not None:
+            sequence = head + missing
+            missing_case = {"sequence": sequence, "gateway_minus_call_ms": positions[missing][1]}
+            if not wrote:
+                # Even a write with an overlapping timestamp could have been sent after the call.
+                times = offers[sequence]
+                i = bisect_left(times, first - clock[1])
+                next_lower = times[i] + clock[0] if i < len(times) else cap
+                upper = min((m[sequence] for m in (certain, fifo) if sequence in m), default=None)
+                missing_case["arrived_from_a_prior_write"] = i > 0 and upper is not None and upper < next_lower
+        observations.append(dict(
+            phase=phase, cycle=call["cycle"], head=head, location=positions[0][0],
+            write=wrote,
+            gateway_minus_call_ms=positions[0][1],
+            prefix_members=dict(Counter(where for where, _ in positions)),
+            first_definitely_missing=missing_case,
+        ))
+    return observations
+
+
+def prefix_totals(cells):
+    groups = {}
+    for cell in cells:
+        arm = "single" if cell["cell"].endswith("-single") else "paced-full-prefix"
+        for row in cell["full_prefix_heads"]:
+            phase = groups.setdefault(row["phase"], {})
+            arm_counts = phase.setdefault(arm, {})
+            counts = arm_counts.setdefault("written" if row["write"] else "suppressed", Counter())
+            counts["calls"] += 1
+            counts["head_already_applied"] += row["location"] == "already_applied"
+            counts["all_24_already_applied"] += row["prefix_members"].get("already_applied") == 24
+            counts["all_24_already_at_gateway"] += sum(
+                row["prefix_members"].get(key, 0) for key in ("already_at_gateway", "already_admitted", "already_applied")
+            ) == 24
+            missing = row["first_definitely_missing"]
+            if missing is not None:
+                counts["contains_a_definitely_missing_command"] += 1
+                counts["missing_for_at_least_50_ms_more"] += missing["gateway_minus_call_ms"][0] >= 50
+                if not row["write"]:
+                    counts["missing_but_arrived_from_a_prior_write"] += missing["arrived_from_a_prior_write"]
+    return groups
+
+
+def reduce(folder, trial, comparison, inspect_prefix=False):
     net, client, trace, cost, positions = (
         read(folder / p)
         for p in (
@@ -396,6 +489,11 @@ def reduce(folder, trial, comparison):
     recovery = timeline(
         fifo, applied, idle, snapshots, ranges, possible, certain, start, end, target
     )
+    if inspect_prefix:
+        recovery["full_prefix_heads"] = full_prefix_heads(
+            trace["sendCalls"], writes, possible, certain, fifo, applied, clock, cap,
+            cost["windows"]["cut_first_2s"], start, end,
+        )
     # The counting interval below is the predictor's own clock with uncertain
     # start aligned to the kernel; its endpoint is the actual ACK in this realm.
     endpoint = acks[0]["atUnixMs"]
@@ -473,6 +571,8 @@ def main():
     args = parser.parse_args()
     matrix = read(args.matrix / "paired-trials.json")
     comparison = read(args.matrix / "comparison.json")
+    inspect_prefix = matrix.get("comparison") == "full-prefix-balanced"
+    candidate = "paced-full-prefix" if inspect_prefix else "paced-suffix"
     require(
         comparison["matrix_sha256"] == digest(args.matrix / "paired-trials.json")
         and len(matrix["trials"]) == 16
@@ -484,7 +584,7 @@ def main():
         for mode in ("page", "worker")
         for transport in ("websocket", "webtransport")
         for order in ("ab", "ba")
-        for arm in ("single", "paced-suffix")
+        for arm in ("single", candidate)
     }
     require(
         {t["name"] for t in matrix["trials"]} == expected,
@@ -498,6 +598,7 @@ def main():
                 args.matrix / t["name"],
                 t,
                 comparison["pairs"][pair][t["sender"] or "single"],
+                inspect_prefix,
             )
         )
     args.output.write_text(
@@ -510,6 +611,7 @@ def main():
                     t: totals([c for c in cells if f"-{t}-" in c["cell"]])
                     for t in ("websocket", "webtransport")
                 },
+                **({"repeated_full_prefix": prefix_totals(cells)} if inspect_prefix else {}),
                 "cells": cells,
             },
             indent=2,

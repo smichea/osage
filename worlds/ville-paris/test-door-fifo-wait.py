@@ -43,6 +43,30 @@ def visits():
 
 
 class FIFO(unittest.TestCase):
+    def test_retried_head_can_be_applied_while_the_rest_of_its_prefix_is_in_flight(self):
+        def call(cycle, when, pending=48, generation=1):
+            return dict(cycle=cycle, generation=generation, pending=pending, applied="0",
+                        atUnixMs=when, doneUnixMs=when + 1)
+
+        calls = [call(1, 1), call(2, 10), call(3, 18, 20), call(4, 20), call(5, 25, generation=2)]
+        known = {1: 2, 2: 15, 3: 11, 4: 5}
+        writes = [{"atUnixMs": 1, "first": 1, "last": 24}, {"atUnixMs": 20, "first": 1, "last": 24}]
+        args = (calls, writes, known, {1: 2, 2: 15, 3: 14, 4: 5}, {1: 3, 4: 6}, {1: 4}, [-1, 1], 40,
+                {"start_unix_ms": 0, "end_unix_ms": 30}, [30, 31], [38, 39])
+        row, = AUDIT["full_prefix_heads"](*args)
+        self.assertEqual((row["cycle"], row["write"], row["location"]), (2, False, "already_applied"))
+        self.assertEqual(row["prefix_members"], {
+            "already_applied": 1, "already_admitted": 1, "not_yet_at_gateway": 21, "clock_or_packet_ambiguity": 1})
+        self.assertEqual(row["first_definitely_missing"], {
+            "sequence": 2, "gateway_minus_call_ms": [3, 6], "arrived_from_a_prior_write": True})
+        writes[1]["atUnixMs"] = 15
+        ambiguous, = AUDIT["full_prefix_heads"](*args)
+        self.assertFalse(ambiguous["first_definitely_missing"]["arrived_from_a_prior_write"])
+        self.assertEqual(AUDIT["ingress_at_call"](9, 9, 12, 40, {}, {}, {}, {}),
+                         ("not_yet_at_gateway", [28, None]))
+        self.assertEqual(AUDIT["ingress_at_call"](9, 9, 12, 40, {}, {}, {9: 45}, {}),
+                         ("not_yet_at_gateway", [28, 36]))
+
     def test_queues_each_number_once_and_consumes_at_most_two(self):
         fifo, applied, idle, _, _ = AUDIT["reconstruct"](visits())
         self.assertEqual(fifo, {1: 20, 2: 21})

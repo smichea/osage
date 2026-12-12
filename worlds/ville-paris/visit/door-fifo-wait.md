@@ -52,3 +52,18 @@ python3 worlds/ville-paris/check-door-fifo-wait.py "$r" "$r/fifo-wait.json"
 ```
 
 The tests include conflicting packet ranges with the same endpoint, loss of a regional substep, invented commands, an inverted clock, an already-applied target and an apparent gap that was covered before the idle substep. Substituting a changed network receipt for one archived visit also fails its hash check. [FIFO reducer](../check-door-fifo-wait.py) · [Adversarial inputs](../test-door-fifo-wait.py)
+
+## Was any part of a repeated full prefix still missing?
+
+On a complete `full-prefix-balanced` matrix, the same reducer also follows the 24 commands in each repeated prefix while the predictor's 48-command window is full. It counts a call only if the generation and oldest pending sequence match the immediately preceding full call. The first window covers calls whose entire clock interval lies inside the first two seconds of the cut. The second covers calls wholly between confirmed filter removal and the earliest bound on the first sustained acknowledgement.
+
+For each sequence, the gateway's earliest compatible dequeue gives a lower bound on arrival. A dequeue that certainly covers the sequence or its admission to the regional FIFO supplies an upper bound. The clock bounds determine whether it was already applied, already present in the FIFO or gateway, definitely absent, or ambiguous. For a suppressed call with a definitely missing member, the reducer follows the oldest such member. It credits an earlier transmission only when the upper bound on arrival precedes every later or clock-overlapping native write that could contain it. A lower bound above 50 ms means the command was still missing one retry interval later under the observed schedule. A counterfactual packet could encounter different network conditions.
+
+The sixteen qualified visits had an empty regional input FIFO when the link returned. During the two-second cut the guard suppressed 423 full prefixes. The head had already been applied in every case. All 24 commands had been applied in 42 cases. In each of the other 381, at least one command remained absent from the gateway for another 50 ms under the recorded schedule.
+
+Between restoration and sustained agreement, the guard suppressed 542 repeated calls. Every head had already been applied. All 24 commands were already at the gateway for 389 calls, including 371 where all had been applied. In the remaining 153 calls a later member was provably missing. These repeated observations covered only six distinct visit/sequence pairs. In 142 calls the member remained missing for at least another 50 ms. In five calls (two distinct visit/sequence pairs), an earlier transmission provably supplied the missing member before any possible subsequent write. The captures do not identify which copy delivered a command. [Paired byte and positional measurements](door-network.md#full-prefix-pacing-in-both-orders)
+
+```sh
+r=bench/out/agent-roadmap/grenelle-full-prefix-balanced
+python3 worlds/ville-paris/check-door-fifo-wait.py "$r" "$r/fifo-wait.json"
+```
