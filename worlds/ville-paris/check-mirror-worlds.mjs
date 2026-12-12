@@ -140,7 +140,7 @@ assert(output && (!selected || cells.includes(selected)),
 const summary = {};
 for (const cell of selected ? [selected] : cells) {
   const dir = join(directory, cell);
-  const audit = JSON.parse(readFileSync(join(dir, observed && cell !== 'control' ? 'observed.json' : 'audit.json')));
+  const audit = JSON.parse(readFileSync(join(dir, observed ? 'observed.json' : 'audit.json')));
   const receipt = JSON.parse(readFileSync(join(dir, 'cell.json')));
   assert(receipt.complete && receipt.transport === 'webtransport');
   const ids = ['A', 'B'].map(region => {
@@ -152,7 +152,7 @@ for (const cell of selected ? [selected] : cells) {
     .filter(r => r.kind === 'result');
   assert.deepEqual(shots.map(s => s.request), [1, 2, 3, 4]);
   const revisions = shots.filter(s => s.outcome[0] === 1 && BigInt(s.outcome[1]) === ids[1]).map(s => s.outcome[2]);
-  if (!observed || cell === 'control') assert.deepEqual(revisions, [1, 2, 3, 4]);
+  if (!observed) assert.deepEqual(revisions, [1, 2, 3, 4]);
   assert.deepEqual(shots, audit.results);
   const sockets = {};
   for (const [index, region] of ['A', 'B'].entries()) {

@@ -219,19 +219,38 @@ def audit(directory, campaign_segments=None, record_expiries=False):
         udp_qdisc_drops=drops,
         results=results,
     )
-    if record_expiries:
+    if record_expiries or cell.get("action_clocks"):
         player = logs["A-player"]
         triggers = [row for row in player if "shot" in row]
         require([row["shot"] for row in triggers] == [1, 2, 3, 4], "missing action trigger")
+        decisions = {}
+        if cell.get("action_clocks"):
+            clock = runpy.run_path(str(Path(__file__).with_name("check-tag-action-clock.py")))
+            server_log = directory / "server.log"
+            actual = clock["reduce"](server_log, server_log, directory / "score.json")
+            decisions = {r["request"]: r for r in actual if r["session"] == player[0]["session"]}
+            require(len(actual) == len(decisions) == len(triggers), "missing or unrelated action clock")
         report["action_timing"] = []
         for trigger, answer in zip(triggers, results, strict=True):
             tick = trigger["tick"]
             applied, returned = trigger["applied_us"], answer["read_us"]
             require(shooter_starts[tick] <= applied <= returned, "action clocks disagree")
-            report["action_timing"].append(dict(
+            times = dict(
                 request=answer["request"], view_tick=tick, outcome=answer["detail"] or "scored",
                 region_prepare_to_sdk_trigger_us=applied-shooter_starts[tick], sdk_trigger_to_reply_us=returned-applied,
-            ))
+            )
+            if decisions:
+                d = decisions[answer["request"]]
+                require((d["actor"], d["sequence"], d["view_tick"], d["reason"]) ==
+                        (actors["A"], answer["request"], tick, answer["detail"]), "SDK and action clock differ")
+                stages = [applied, d["gateway_unix_us"], d["region_unix_us"], d["lookup_unix_us"],
+                          d["recorded_unix_us"], d["reply_queued_unix_us"], returned]
+                require(stages == sorted(stages), "action stage clocks disagree")
+                names = ("sdk_trigger_to_gateway", "gateway_to_region", "region_to_lookup", "lookup_to_record",
+                         "record_to_queued_reply", "queued_reply_to_sdk")
+                times["wall_us"] = dict(zip(names, (b-a for a, b in zip(stages, stages[1:])), strict=True))
+                times["adjudication"] = d
+            report["action_timing"].append(times)
     name = "observed.json" if record_expiries else "audit.json"
     (directory / name).write_text(json.dumps(report, indent=2) + "\n")
     return report
@@ -241,18 +260,19 @@ if __name__ == "__main__":
     path = Path(sys.argv[-1])
     if sys.argv[1] in ("--campaign", "--campaign-with-expiries"):
         record_expiries = sys.argv[1] == "--campaign-with-expiries"
-        control = audit(path / "control")
+        control = audit(path / "control", record_expiries=record_expiries)
         control_receipt = json.loads((path / "control/cell.json").read_bytes())
         candidate = None
         totals = {role: Counter() for role in ("new", "rescue")}
         comparisons = {}
-        actions = {}
+        actions = {"control": [row["detail"] or "scored" for row in control["results"]]}
         combined = {"new": [], "rescue": []}
         for name in ("even-ab", "odd-ba", "odd-ab", "even-ba"):
             receipt = json.loads((path / name / "cell.json").read_bytes())
             require(
                 all(receipt[k] == control_receipt[k] for k in ("manifest", "readers"))
-                and receipt.get("netem_seed", 42) == control_receipt.get("netem_seed", 42),
+                and receipt.get("netem_seed", 42) == control_receipt.get("netem_seed", 42)
+                and bool(receipt.get("action_clocks")) == bool(control_receipt.get("action_clocks")),
                 "capture generation differs",
             )
             require(

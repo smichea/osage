@@ -74,8 +74,9 @@ def main():
 
 def run_cell(args, directory, transport, order, reader_args=(), seed=42):
     directory.mkdir()  # Keep every earlier pass or failure.
+    clocks = ",osage_action_timing=trace,osage_tag_timing=trace" if os.environ.get("OSAGE_MIRROR_ACTION_CLOCKS") == "1" else ""
     os.environ.update(
-        RUST_LOG="info,osage_mirror_queue=trace",
+        RUST_LOG="info,osage_mirror_queue=trace" + clocks,
         OSAGE_TRACE_MIRROR_SOURCE="paris.tag_display/1",
         NO_COLOR="1",
     )
@@ -92,6 +93,7 @@ def run_cell(args, directory, transport, order, reader_args=(), seed=42):
         complete=False,
         reader_args=reader_args,
         netem_seed=seed,
+        action_clocks=bool(clocks),
     )
     write = wire["write"]
     write(directory / "cell.json", receipt)

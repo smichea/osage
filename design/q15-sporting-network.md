@@ -713,3 +713,16 @@ node worlds/ville-paris/check-mirror-worlds.mjs "$OUT" "$OUT/worlds.json" --reco
 ```
 
 Local receipts are in `bench/out/agent-roadmap/grenelle-mirror-worlds-73/`. The observations use software clocks on one machine and the rescue remains a gateway experiment.
+
+#### Live action clocks under two S5 loss draws
+
+Two five-cell WebTransport campaigns repeated the full-message trial with action clocks enabled in the stock and experimental gateways. Both executables used the region at `bb4e56c`. The experimental executable also used the same half-rate rescue patch. Each campaign ran a control and the four parity/order combinations. All 8 control and 32 experimental actions scored. The audit joined the shooter's callback, gateway ingress, regional history lookup, durable result, queued reply and client receipt for each request. Both SDKs replayed the 71,829 complete application messages. The optional World setting eliminated 452 and 444 duplicate Transform callbacks in the measured intervals.
+
+| Netem seed | Ordinary / rescue pose age p95 | Display and State payload, ordinary / rescue | Logical age of a scored view |
+| --- | ---: | ---: | ---: |
+| 73 | 134.022 / 86.422 ms | 277,009 / 302,065 B (+9.05%) | 99,999,999–199,999,998 ns |
+| 131 | 134.592 / 91.302 ms | 276,231 / 300,846 B (+8.91%) | 99,999,999–166,666,665 ns |
+
+One scored view was only 2 ns inside the 200 ms history limit. Across the 40 actions, SDK trigger to gateway took 30.495–50.223 ms, gateway to region 1.469–34.664 ms and regional ingress to lookup 4.662–14.231 ms on the shared host clock. Neither campaign observed an expiry. The earlier two seed-73 expiries remain in their original report and lack these stage timestamps. A controlled WebSocket stop separately recorded an accepted view at 33.333 ms logical age after 272.157 ms of gateway-to-region delay. [History clock and stop control](../knowledge/algorithms/paris-tag-history.md)
+
+Use the preceding commands in a fresh directory for each seed and set `OSAGE_MIRROR_ACTION_CLOCKS=1` alongside `OSAGE_CAPTURE_MIRROR_WORLDS=1`. Pass `--seed 73` or `--seed 131`. Each cell's `observed.json` retains the per-action joins in `action_timing`. The executable hashes, complete World streams and comparison reports are in `bench/out/agent-roadmap/grenelle-mirror-worlds-clock-{73,131}/`.

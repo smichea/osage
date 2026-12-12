@@ -5,6 +5,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -33,24 +34,28 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.seed <= 0xffffffff:
         parser.error("netem seed must be a nonzero unsigned 32-bit integer")
+    observe = ["--record-expiries"] if args.record_expiries else []
     if args.inside:
         order, phase = CELLS[args.inside]
         if args.inside == "control":
             args.server = args.baseline
         runner["run_cell"](args, args.out / args.inside, "webtransport", order, [str(phase)], args.seed)
-        observe = ["--record-expiries"] if args.record_expiries and args.inside != "control" else []
         subprocess.run([sys.executable, audit, *observe, args.out / args.inside], check=True)
         return
     args.out.mkdir(exist_ok=True, parents=True)
     if runner["wire"]["digest"](args.baseline) == runner["wire"]["digest"](args.server):
         raise ValueError("experiment needs a distinct patched binary")
-    require_control = lambda: subprocess.run([sys.executable, audit, args.out / "control"], check=True)
+    require_control = lambda: subprocess.run([sys.executable, audit, *observe, args.out / "control"], check=True)
     for cell in CELLS:
         if cell == "control" and (args.out / "control").exists():
             require_control()
             receipt = json.loads((args.out / "control/cell.json").read_bytes())
             if receipt.get("netem_seed", 42) != args.seed:
                 raise ValueError("wrong control netem seed")
+            if bool(receipt.get("action_clocks")) != (os.environ.get("OSAGE_MIRROR_ACTION_CLOCKS") == "1"):
+                raise ValueError("wrong control action clock setting")
+            if "OSAGE_CAPTURE_MIRROR_WORLDS" in os.environ and len(list((args.out / "control").glob("*.world"))) != 6:
+                raise ValueError("control lacks all six SDK message captures")
             for key, path in [
                 ("server", args.baseline),
                 ("readers", args.readers),
