@@ -9,7 +9,7 @@ range and latest possible gateway time. A command admitted only by shifted write
 have arrived later under a different policy. Counts describe the observed schedule.
 """
 import argparse
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
@@ -103,6 +103,25 @@ def fifo_extensions(writes, snapshots, gateway, clock_lo, cap):
     return extensions
 
 
+def first_restored_extension(extensions, snapshots, times, removal, source_types):
+    require(times[0] < removal[0] <= removal[1] < times[-1], "restoration outside regional trace")
+    start = bisect_left(times, removal[0]) - 1
+    stop = bisect_right(times, removal[1])
+    depths = [tail - head for _, head, tail in snapshots[start:stop]]
+    out = dict(fifo_depth_at_removal=[min(depths), max(depths)], candidates=[])
+    for ext in extensions:
+        at = ext["admitted_host_ms"]
+        if at < removal[0]:
+            continue
+        out["candidates"].append(dict(first=ext["first"], last=ext["last"],
+                                      possible_writes=ext["possible_writes"],
+                                      source_types=sorted({source_types.get(w, "unscoped") for w in ext["possible_writes"]}),
+                                      after_removal_ms=[at-removal[1], at-removal[0]]))
+        if at > removal[1]:
+            break
+    return out
+
+
 def measure(folder):
     net, cost, trace = (read(folder / p) for p in ("network.json", "walk-bytes.json", "network-trace.json"))
     require(cost["sender"] in ("admitted-prefix", "single") and cost["admission_hints"]["verified_pose_callbacks"] > 0,
@@ -128,7 +147,7 @@ def measure(folder):
     cut = net["outage"]
     install = interval([cut["install_start_ns"], cut["installed_ns"]], cut["clock_after_install"])
     removal = interval([cut["remove_start_ns"], cut["removed_ns"]], cut["clock_after_removal"])
-    require(install[1] < removal[0], "overlapping filter intervals")
+    require(install[1] < removal[0] and removal[1] < cap, "overlapping or incompletely captured filter intervals")
     rows = []
     for w in writes:
         p = w.get("predictor")
@@ -146,11 +165,13 @@ def measure(folder):
                    phase=phase_at(low, high, install, removal))
         rows.append(row)
         require(low <= high, "inverted native write bracket")
-        if high > cap or low < times[0]:
+        if high > cap or low <= times[0]:
             row["bounded"] = False
             continue
         row["bounded"] = True
-        row["fifo_tail"] = [snapshots[bisect_right(times, t) - 1][2] for t in (low, high)]
+        # Equal clock stamps at a boundary cannot order two distinct processes.
+        row["fifo_tail"] = [snapshots[bisect_left(times, low) - 1][2],
+                           snapshots[bisect_right(times, high) - 1][2]]
         row["fifo_start"] = head_at(first, row["fifo_tail"])
         require(row["fifo_start"] != "skips_unadmitted_input", "sender skipped a still missing predecessor")
         row["head_location"], row["gateway_minus_offer_ms"] = FIFO["ingress_at_call"](
@@ -166,8 +187,12 @@ def measure(folder):
             "unaccounted shifted native write")
     by_id = {row["write_id"]: row for row in rows}
     shifted_ids = {r["write_id"] for r in rows if r["kind"] == "shifted"}
+    source_types = {w["id"]: "ordinary" for w in writes if w.get("predictor") is not None}
+    source_types.update(dict.fromkeys(shifted_ids, "shifted"))
+    extensions = fifo_extensions(writes, snapshots, gateway, lo, cap)
+    first_restored = first_restored_extension(extensions, snapshots, times, removal, source_types)
     relevant = []
-    for ext in fifo_extensions(writes, snapshots, gateway, lo, cap):
+    for ext in extensions:
         possible_shifted = shifted_ids.intersection(ext["possible_writes"])
         if not possible_shifted:
             continue
@@ -190,7 +215,8 @@ def measure(folder):
                 install_bracket_ms=install, removal_bracket_ms=removal, native_coverage_ends_at_ms=cap,
                 files={p: digest(folder / p)
                        for p in ("network.json", "network-trace.json", "region.log", "walk-bytes.json")},
-                offers=rows, fifo_extensions_with_a_possible_shifted_source=relevant)
+                offers=rows, first_restored_fifo_extension=first_restored,
+                fifo_extensions_with_a_possible_shifted_source=relevant)
 
 
 def summarize(cells):

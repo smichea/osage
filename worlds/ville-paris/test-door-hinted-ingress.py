@@ -37,6 +37,16 @@ class HintedIngress(unittest.TestCase):
         self.assertEqual((group["offers"], group["not_yet_at_gateway"], group["distinct_missing_heads"]), (4, 4, 2))
         self.assertEqual(group["distinct_newly_covered_missing"], 4)
 
+    def test_an_extension_inside_the_filter_bracket_keeps_both_first_candidates(self):
+        extensions = [dict(first=1, last=3, admitted_host_ms=10, possible_writes=[8]),
+                      dict(first=4, last=4, admitted_host_ms=12, possible_writes=[12, 13])]
+        states = [(7, 0, 0), (10, 0, 3), (11, 1, 3), (12, 1, 4)]
+        result = AUDIT["first_restored_extension"](extensions, states, [s[0] for s in states], (10, 11),
+                                                  {8: "ordinary", 12: "shifted", 13: "ordinary"})
+        self.assertEqual(result["fifo_depth_at_removal"], [0, 3])
+        self.assertEqual([r["first"] for r in result["candidates"]], [1, 4])
+        self.assertEqual(result["candidates"][1]["source_types"], ["ordinary", "shifted"])
+
     def test_fifo_attribution_keeps_all_compatible_native_writes(self):
         def write(ident, first, last, at):
             return dict(id=ident, first=first, last=last, atUnixMs=at)
