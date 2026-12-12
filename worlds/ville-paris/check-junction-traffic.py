@@ -4,11 +4,13 @@
 """Audit the evidence for vehicle movements at both mapped Grenelle junction nodes, offline."""
 
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import math
 from pathlib import Path
 import runpy
+from urllib.parse import urlencode
 
 HERE = Path(__file__).resolve().parent
 JUNCTION = runpy.run_path(str(HERE / "check-junction.py"))
@@ -52,7 +54,77 @@ def probe_approach(line, node, frame, road):
             "road_supported": sum(JUNCTION["mesh_at"](point, road) for point in stations)}
 
 
-def audit(manifest_path, height_receipt, original_roads=None):
+def recent_request(ids):
+    predicate = "cleabs IN (" + ",".join(f"'{key}'" for key in sorted(ids)) + ")"
+    return "https://data.geopf.fr/wfs/ows?" + urlencode({
+        "SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": "BDTOPO_V3:troncon_de_route",
+        "SRSNAME": "CRS:84", "CQL_FILTER": predicate, "COUNT": len(ids), "OUTPUTFORMAT": "application/json",
+    })
+
+
+def recent_records(path, digest, axes):
+    """Describe an independent WFS snapshot. Never merge new attributes into historical features."""
+    raw = verified(path, digest)
+    if raw.get("type") != "FeatureCollection":
+        raise ValueError("expected a GeoPF feature collection")
+    crs = raw["crs"]["properties"]["name"]
+    if crs not in {"urn:ogc:def:crs:EPSG::4326", "urn:ogc:def:crs:OGC:1.3:CRS84", "CRS:84"}:
+        raise ValueError("expected a geographic coordinate reference system")
+    features = raw["features"]
+    n = len(features)
+    if (raw["numberReturned"] != n or raw["numberMatched"] != n
+            or raw.get("totalFeatures", n) != n or n > len(axes)):
+        raise ValueError("WFS response is truncated or counts disagree")
+    timestamp = raw["timeStamp"]
+    if datetime.fromisoformat(timestamp).utcoffset() is None:
+        raise ValueError("WFS response timestamp must specify an offset")
+    records = {key: {"geometry_relation": "id_not_returned"} for key in sorted(axes)}
+    seen = set()
+    for feature in features:
+        p, geom = feature["properties"], feature["geometry"]
+        key = p["cleabs"]
+        if key not in records or key in seen:
+            raise ValueError(f"unexpected or duplicate source ID: {key}")
+        seen.add(key)
+        if feature.get("type") != "Feature" or geom["type"] != "LineString":
+            raise ValueError(f"expected road LineString for {key}")
+        points = geom["coordinates"]
+        if len(points) < 2 or not all(
+            isinstance(point, list) and len(point) in (2, 3)
+            and all(type(v) in (int, float) and math.isfinite(v) for v in point)
+            and abs(point[0]) <= 180 and abs(point[1]) <= 90 for point in points
+        ):
+            raise ValueError(f"invalid geographic line for {key}")
+        xy = [tuple(pt[:2]) for pt in points]
+        old = axes[key]
+        if xy == old:
+            relation = "same_xy_order"
+        elif list(reversed(xy)) == old:
+            relation = "reversed_xy_order"
+        else:
+            relation = "changed_xy"
+        attrs = {k: p.get(k) for k in ATTRIBUTES}
+        # Translate only published, understood directions on the same intact line.
+        directions = {"Sens direct": "forward", "Sens inverse": "reverse", "Double sens": "both"}
+        direction = directions.get(attrs["sens_de_circulation"])
+        if relation == "changed_xy":
+            direction = None
+        elif relation == "reversed_xy_order":
+            direction = {"forward": "reverse", "reverse": "forward"}.get(direction, direction)
+        records[key] = {
+            "wfs_feature_id": feature.get("id"), "created": p.get("date_creation"),
+            "modified": p.get("date_modification"), "object_state": p.get("etat_de_l_objet"),
+            "geometry_relation": relation, "new_vertices": len(xy), "new_endpoints": [xy[0], xy[-1]],
+            "retained_vertices": len(old), "retained_endpoints": [old[0], old[-1]],
+            "current_attributes": attrs, "absent_keys": [k for k in ATTRIBUTES if k not in p],
+            "null_keys": [k for k in ATTRIBUTES if k in p and p[k] is None],
+            "current_direction_in_retained_xy_order": direction,
+        }
+    return {"response_sha256": digest, "request_url": recent_request(axes), "service_timestamp": timestamp,
+            "response_crs": crs, "number_returned": n, "requested_ids": sorted(axes), "features": records}
+
+
+def audit(manifest_path, height_receipt, original_roads=None, recent_roads=None, recent_sha256=None):
     manifest = verified(manifest_path, manifest_path.stem)
     frame = manifest["frame"]
     if (manifest["scene"], frame["horizontal"], frame["axes"], frame["units"]) != (
@@ -154,11 +226,17 @@ def audit(manifest_path, height_receipt, original_roads=None):
                            "forward_dot_stored_axis": (fx * dx + fz * dz) / (scale * length)}
 
     shared = set.intersection(*(set(n["approaches"]) for n in nodes.values()))
-    return {"sources": receipts, "nodes": nodes, "bridge_deck": deck, "shared_axes": sorted(shared),
+    report = {"sources": receipts, "nodes": nodes, "bridge_deck": deck, "shared_axes": sorted(shared),
             "distinct_incident_axes": len(all_incident),
             "incident_axes_with_attributes": {k: sum(properties[key].get(k) is not None for key in all_incident)
                                               for k in ATTRIBUTES},
             "lane_movements_and_signal_phases": "unestablished in these road-axis and collision sources"}
+
+    if (recent_roads is None) != (recent_sha256 is None):
+        raise ValueError("supply both --recent-roads and --recent-sha256 from the acquisition record")
+    if recent_roads is not None:
+        report["recent_wfs"] = recent_records(recent_roads, recent_sha256, {k: roads[k] for k in all_incident})
+    return report
 
 
 if __name__ == "__main__":
@@ -166,5 +244,7 @@ if __name__ == "__main__":
     cli.add_argument("manifest", type=Path)
     cli.add_argument("height_receipt", type=Path, help="grenelle-route/heights.json alongside altimetry/road-axis.json")
     cli.add_argument("--original-roads", type=Path, help="optional original WFS response matching the tracked block digest")
+    cli.add_argument("--recent-roads", type=Path, help="separate GeoPF WFS response for the nine incident IDs")
+    cli.add_argument("--recent-sha256", help="SHA-256 of the recent raw response as recorded on acquisition")
     args = cli.parse_args()
-    print(json.dumps(audit(args.manifest, args.height_receipt, args.original_roads), indent=2, allow_nan=False))
+    print(json.dumps(audit(args.manifest, args.height_receipt, args.original_roads, args.recent_roads, args.recent_sha256), indent=2, allow_nan=False))

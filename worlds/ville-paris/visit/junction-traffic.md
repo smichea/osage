@@ -22,3 +22,22 @@ python3 worlds/ville-paris/check-junction-traffic.py "$VEHICLE_MANIFEST" \
 ```
 
 The selected populated visit (`8254377b…`) and original S4 visit (`27dcb01d…`) produced identical junction tables. Both use road collision object `70e0bdf7…`. The offline checker verifies the source response against the digest in the local altimetry receipt and checks the manifest and collision bytes. If the original block-wide WFS road response is recovered, pass `--original-roads FILE` to verify its digest (`648530f8…`), feature IDs and ordered coordinates before attaching road attributes. The currently available distinct single-segment WFS response (`12b2d3b7…`) cannot stand in for that response. [Offline checker](../check-junction-traffic.py)
+
+## Receiving a later IGN snapshot
+
+Request the nine retained IDs together. This is the exact WFS 2.0.0 GET URL derived from the incident endpoints, using the same GeoPF layer and longitude/latitude request as the archived deck control.
+
+```text
+https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3%3Atroncon_de_route&SRSNAME=CRS%3A84&CQL_FILTER=cleabs+IN+%28%27TRONROUT0000000000193944%27%2C%27TRONROUT0000000000193945%27%2C%27TRONROUT0000000000193951%27%2C%27TRONROUT0000000000194804%27%2C%27TRONROUT0000000000194806%27%2C%27TRONROUT0000000000194810%27%2C%27TRONROUT0000000330588197%27%2C%27TRONROUT0000000330588199%27%2C%27TRONROUT0000002203983064%27%29&COUNT=9&OUTPUTFORMAT=application%2Fjson
+```
+
+At acquisition, retain the original response bytes, URL, UTC retrieval time, response headers and SHA-256 alongside the source attribution (IGN BD TOPO, Licence Ouverte 2.0). The offline checker takes the raw bytes and the digest recorded by the retriever. It reports the expected request URL, the WFS service timestamp and each returned feature’s service ID, creation and modification times and lifecycle state where supplied. The checksum identifies the retained response. Its origin is established by the acquisition record.
+
+```sh
+python3 worlds/ville-paris/check-junction-traffic.py "$VEHICLE_MANIFEST" \
+  bench/out/grenelle-route/heights.json --recent-roads "$RESPONSE" \
+  --recent-sha256 "$ACQUISITION_SHA256" > junction-with-recent.json
+python3 worlds/ville-paris/test_junction_traffic.py
+```
+
+The additional `recent_wfs` table preserves the newer source attributes. It compares the complete ordered XY polyline with the historical extract, which omits height. For an exact reversal it translates the newer direction into the historical coordinate order. Any other geometry change leaves that translation unknown, even when the feature ID survives. An omitted ID is reported separately and does not prove deletion. Missing keys, explicit nulls and unrecognised direction values remain visible. Foreign IDs, repeated IDs, count mismatches, projected coordinates identified by a different CRS and wrong response digests invalidate the comparison. No later record establishes historical traffic attributes or assigns a turn, signal phase or lane to the current simulation. The unmodified single-feature bridge response exercises the parser offline. Mutated copies cover reversal, changed geometry, incomplete data and invalid provenance.
