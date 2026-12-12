@@ -69,6 +69,33 @@ The paired release check generated 0, 64 and 384 retained receipts from real sco
 
 A second run paired the same exclusive full-decoding reference with the production cached reader under a shared lock. At 384 receipts the unchanged-read p95 was 2,757 µs for the reference and 118 µs for the production reader. After the next commit the respective p95s were 2,660 and 2,121 µs. The reference timings changed between runs. These paired measurements show the cost per refresh on warm pages. Reader contention is measured separately in the [two-region S5 score campaign](https://github.com/smichea/osage/blob/main/design/q15-sporting-network.md). Run `cargo test --release -p osage-world-paris --lib regional_score_refresh_cost -- --ignored --nocapture`. [Reader, baseline and equality checks](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/tag/store/tests.rs)
 
+## Trace the actual 200 ms decision
+
+Enable `RUST_LOG=info,osage_action_timing=trace,osage_tag_timing=trace` on the shooter's gateway and region. Gateway ingress starts when the authenticated connection task dequeues a decoded action for forwarding. Region ingress ends when the admitted session's request enters the world action queue for that Update. The two stages record Unix microseconds and process-local monotonic microseconds. Compare monotonic values only in the same process. These boundaries exclude the client's send and the transport's earlier receive/decode work. The reply timestamp marks the world's reply submission.
+
+The handler compares Bevy `Time<Real>::elapsed()` at adjudication with the value at capture of the *requested* geometry tick. The deadline is capture + 200,000,000 ns. The age test is strictly greater than 200 ms. The file-driven region advances this clock by one configured period per released tick. The trace records eviction and whether age, the 64-frame capacity, or both were reached. A `geometry` event follows successful retrieval of the local or regional geometry. A retry answered from a previous operation can skip lookup entirely. The durable outcome uses authenticated principal, incarnation, actor and input sequence. The reader checks the serialized attempt's view tick and ties result or rejection to that key. Ambiguous request IDs, missing samples and incomplete evidence fail the reduction.
+
+A local Grenelle WebSocket trial used real A/B regions and a single-region control. The SDK held the file clock for 250 ms after confirming gateway receipt of its numbered shot. The shooter then reused the identical view for a new sequence after eight additional released ticks. Both SDK replies matched the journal.
+
+| Request / sequence | View → decision tick | Gateway → region (monotonic ms) | Region → lookup (same host wall ms) | Age on decision clock (ms) | Geometry retrieved | Result |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| 501 / 1 | 107 → 108 | 272.157 | 13.700 | 33.333333 | 107 | Tagged actor 1035 |
+| 502 / 2 | 107 → 117 | 7.535 | 17.552 | 333.333330 | None | View tick expired |
+
+For both requests the capture clock was 233,333,331 ns and the deadline 433,333,331 ns. The region evicted 107 at tick 114 because of its age. These controlled trials separate waiting at ingress from ageing of a captured frame. Previously collected seed-73 traces have no corresponding ingress or adjudication timestamps.
+
+```sh
+# Use an empty output directory and select just this test when emitting raw traces.
+mkdir "$OUT"
+OSAGE_TAG_TIMING_DIR="$OUT" OSAGE_ID_TEST_MANIFEST="$MANIFEST" cargo test --offline \
+  -p osage-paris-server --test visit_region_ids \
+  walker_handoff::regional_tag::tag_age_uses_the_frame_clock_across_a_controlled_gateway_wait -- --exact --nocapture
+python3 worlds/ville-paris/check-tag-action-clock.py "$OUT/A.log" "$OUT/score.json" \
+  --sdk "$OUT/sdk.json" --output "$OUT/clocks.json"
+```
+
+For a live sporting campaign run the same reader with the shooter's region trace and the saved score, omitting `--sdk`. Supply `--gateway-log` if the forwarding gateway ran separately. The reader expects a single process incarnation, a recorded geometry capture and an outcome still retained for each evaluated shot. The raw captures, binary, fixture, hashes and report for this trial are in `bench/out/agent-roadmap/regional-tag-expiry/grenelle/`. [Clock and journal reducer](https://github.com/smichea/osage/blob/main/worlds/ville-paris/check-tag-action-clock.py)
+
 # Reuse
 
 Install `TagGeometry` with the sporting action, and read `TagHistory` from a handler ordered after `TagGeometrySet` in the world phase. Persistent outcomes, replay suppression and network delivery belong to the caller.

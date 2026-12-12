@@ -341,6 +341,9 @@ fn receive(
                     if world_actions.0.contains(&request.action.as_str()) =>
                 {
                     if let Some(member) = sessions.members.get(&session) {
+                        tracing::trace!(target:"osage_action_timing", stage="region", pid=std::process::id(), monotonic_us=crate::action_trace_us(), unix_us=now_us(),
+                            session, request_id=request.request_id, actor=request.target, tick=tick.0,
+                            action=%request.action);
                         actions.write(world_action(session, member, request));
                     }
                 }

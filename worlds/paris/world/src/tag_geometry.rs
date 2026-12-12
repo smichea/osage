@@ -241,7 +241,11 @@ fn capture(
     let at = time.elapsed();
     while history.frames.front().is_some_and(|f| at.saturating_sub(f.at) > WINDOW || history.frames.len() >= MAX_FRAMES)
     {
-        history.expired_through = history.frames.pop_front().map(|f| f.tick);
+        let frame = history.frames.pop_front().expect("front checked");
+        tracing::trace!(target:"osage_tag_timing", stage="evict", frame_tick=frame.tick, tick=tick.0,
+            frame_ns=%frame.at.as_nanos(), now_ns=%at.as_nanos(),
+            over_window=at.saturating_sub(frame.at)>WINDOW, at_capacity=history.frames.len()+1>=MAX_FRAMES);
+        history.expired_through = Some(frame.tick);
     }
     let mut avatars = if regional.is_some() && sources.clock.is_some() {
         assert_eq!(simulated.tick.take(), Some(tick.0), "regional fixed tag sample did not run for this tick");
@@ -267,6 +271,8 @@ fn capture(
             .expect("regional tag requires a shared ID ledger");
         regional.record(tick.0, namespace, &geometry).expect("publish regional tag geometry");
     }
+    tracing::trace!(target:"osage_tag_timing", stage="capture", unix_us=crate::tag::timing::now(),
+        frame_tick=tick.0, frame_ns=%at.as_nanos(), window_ns=%WINDOW.as_nanos());
     history.frames.push_back(Frame { tick: tick.0, at, geometry });
 }
 
@@ -292,6 +298,7 @@ impl TagHistory {
         direction: Vec3,
     ) -> Result<TagFocus, TagError> {
         let frame = self.frame(now, view_tick)?;
+        tracing::trace!(target:"osage_tag_timing", stage="geometry", mode="local", geometry_tick=frame.tick);
         let owner = frame
             .geometry
             .avatars
@@ -314,6 +321,7 @@ impl TagHistory {
     ) -> Result<(TagFocus, Option<String>), TagError> {
         self.frame(now, view_tick)?;
         let geometry = regional.assemble(view_tick)?;
+        tracing::trace!(target:"osage_tag_timing", stage="geometry", mode="regional", geometry_tick=view_tick);
         let owner = geometry
             .avatars
             .iter()

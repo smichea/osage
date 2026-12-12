@@ -207,6 +207,13 @@ fn random_secret() -> Vec<u8> {
     secret
 }
 
+/// Monotonic offsets for opt-in action tracing. Only compare values from the same process.
+pub(crate) fn action_trace_us() -> u64 {
+    use std::{sync::OnceLock, time::Instant};
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
 /// Microseconds since the Unix epoch: the protocol's server time.
 pub(crate) fn now_us() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64)

@@ -81,7 +81,13 @@ fn launch_configured(
         .arg(&site.record);
     }
     cmd.args(["--listen", &address.to_string()]);
-    cmd.stdout(Stdio::null());
+    if let Some(dir) = std::env::var_os("OSAGE_TAG_TIMING_DIR") {
+        let log = std::path::Path::new(&dir).join(format!("{region}.log"));
+        cmd.stdout(fs::File::create_new(log).expect("fresh regional timing output"))
+            .env("RUST_LOG", "info,osage_action_timing=trace,osage_tag_timing=trace");
+    } else {
+        cmd.stdout(Stdio::null());
+    }
     configure(&mut cmd);
     (Region(cmd.spawn().unwrap()), address)
 }
@@ -438,6 +444,65 @@ impl TagTrial {
 fn decoded(result: &ActionResult) -> proto::TagResult {
     assert_eq!(result.status(), ActionStatus::Ok, "{result:?}");
     proto::TagResult::decode(result.result.as_slice()).unwrap()
+}
+
+#[tokio::test]
+async fn tag_age_uses_the_frame_clock_across_a_controlled_gateway_wait() {
+    let mut t = TagTrial::new().await;
+    let away = [proto::Stroll { forward: -t.axis.y, right: t.axis.x, run: true, ..Default::default() }; 12];
+    tokio::join!(t.b.steps(t.actors[1], 1, &away), t.rb.steps(t.reference_actors[1], 1, &away));
+    t.advance(6).await;
+    // The nearby target is on the shooter's side of the gate; no gate crossing is required.
+    let first = t.site.tick;
+    let view = loop {
+        let tick = t.site.tick;
+        let (a, b) = tokio::join!(display::capture_at(&mut t.a, tick), display::capture_at(&mut t.b, tick));
+        if a && b {
+            break t.view();
+        }
+        assert!(tick - first < 6, "no common display tick for timing trial");
+        t.advance(1).await;
+    };
+    assert!(!view.blocked);
+    t.arm(&view, 1, 501).await;
+    // The authenticated socket's ingress barrier proves the shot reached its gateway.
+    // Leave the operator clock stationary while wall time passes the 200 ms limit.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    t.site.release();
+    let (fresh, reference) = t.replies(501).await;
+    t.observe().await;
+    let result = decoded(&fresh);
+    assert_eq!(result.decision(), proto::tag_result::Decision::Tagged);
+    assert_eq!(result.target, t.actors[1]);
+    assert_eq!(decoded(&reference).commit_tick, result.commit_tick);
+    t.advance(8).await;
+    let (expired, old_ref) = t.shoot(&view, 2, 502).await;
+    for response in [&expired, &old_ref] {
+        assert_eq!(response.status(), ActionStatus::Rejected);
+        assert_eq!(response.reason, "view tick expired");
+    }
+    let path = t.site.record.with_file_name("score.json");
+    let journal: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let principal = &t.a.identity;
+    let rows = journal["score"]["players"][principal]["outcomes"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (n, row) in rows.iter().enumerate() {
+        let bytes: Vec<u8> = serde_json::from_value(row["arguments"].clone()).unwrap();
+        let shot = proto::TagAttempt::decode(bytes.as_slice()).unwrap();
+        assert_eq!((shot.sequence, shot.view_tick), (n as u64 + 1, view.tick));
+        assert_eq!(row["actor"], t.actors[0]);
+    }
+    assert_eq!(rows[0]["result"], json!(fresh.result));
+    assert_eq!(rows[1]["rejection"], expired.reason);
+    if let Some(dir) = std::env::var_os("OSAGE_TAG_TIMING_DIR") {
+        let dir = std::path::Path::new(&dir);
+        fs::copy(path, dir.join("score.json")).unwrap();
+        let receipt = json!({"session":t.a.session.welcome().session_id,"principal":principal,"actor":t.actors[0],
+            "view_tick":view.tick,"target":result.target,"requests":[fresh.request_id,expired.request_id],
+            "accepted_tick":result.commit_tick,"rejected_tick":t.site.tick,
+            "accepted_result":fresh.result,"rejection":expired.reason});
+        fs::write(dir.join("sdk.json"), serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
+    }
 }
 
 #[tokio::test]

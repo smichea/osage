@@ -378,6 +378,10 @@ impl Gateway {
                             actor = intent.entity, last = intent.sequence
                         );
                     }
+                    if let client_message::Message::ActionRequest(request) = &message {
+                        tracing::trace!(target:"osage_action_timing", stage="gateway", pid=std::process::id(), monotonic_us=crate::action_trace_us(), unix_us=crate::now_us(),
+                            session, request_id=request.request_id, actor=request.target, transport);
+                    }
                     self.region.send(ToRegion::Client { session, message })?;
                 }
                 None => {}

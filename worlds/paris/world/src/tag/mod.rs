@@ -211,7 +211,13 @@ fn act(action: &WorldAction, round: &mut TagRound, state_type: u32) -> Result<Ve
     if round.regional.is_none() && args.sequence <= actor.last_sequence {
         return Err(rejected("tag sequence expired"));
     }
+    let lookup = || {
+        tracing::trace!(target:"osage_tag_timing", stage="lookup", unix_us=timing::now(),
+        sequence=args.sequence, epoch=args.epoch, principal=?action.principal,
+        view_tick=args.view_tick, tick, now_ns=%now.as_nanos())
+    };
     let decision = if let Some(regional) = &round.regional {
+        lookup();
         match history.resolve_regional(
             regional,
             now,
@@ -234,6 +240,7 @@ fn act(action: &WorldAction, round: &mut TagRound, state_type: u32) -> Result<Ve
     } else if actor.last_played_tick.is_some_and(|previous| tick.saturating_sub(previous) < 3) {
         Err("tag cooldown")
     } else {
+        lookup();
         match history.resolve(now, action.session, request.target, args.view_tick, point(origin), point(direction)) {
             Ok(TagFocus::Avatar(target)) => players
                 .iter()
@@ -247,6 +254,9 @@ fn act(action: &WorldAction, round: &mut TagRound, state_type: u32) -> Result<Ve
     };
     let recorded = decision.as_ref().map(|(d, t, p)| (*d, *t, p.as_deref())).map_err(|e| *e);
     let answer = store.commit(&op, tick, recorded).map_err(persistence_failure)?;
+    tracing::trace!(target:"osage_tag_timing", stage="recorded", unix_us=timing::now(), sequence=args.sequence,
+        epoch=args.epoch, view_tick=args.view_tick, tick, accepted=answer.is_ok(),
+        reason=answer.as_ref().err().map(String::as_str).unwrap_or(""));
     let recipient = decision.ok().and_then(|(_, _, p)| p);
     for (id, _, mut player, mut discrete) in players.iter_mut() {
         if id.0 == request.target {
@@ -276,6 +286,9 @@ struct TagRound<'w, 's> {
 fn handle(mut requests: MessageReader<WorldAction>, mut replies: MessageWriter<WorldActionReply>, mut round: TagRound) {
     let state_type = round.schema.id(PLAYER).expect("tag player registered");
     for action in requests.read().filter(|a| a.request.action == TAG) {
+        let _span = tracing::trace_span!(target:"osage_tag_timing","tag_attempt",session=action.session,
+            request_id=action.request.request_id,actor=action.request.target)
+        .entered();
         let mut result = ActionResult { request_id: action.request.request_id, ..default() };
         match act(action, &mut round, state_type) {
             Ok(bytes) => {
@@ -287,6 +300,8 @@ fn handle(mut requests: MessageReader<WorldAction>, mut replies: MessageWriter<W
                 result.reason = reason;
             }
         }
+        tracing::trace!(target:"osage_tag_timing", stage="reply", unix_us=timing::now(), status=?result.status(),
+            reason=?result.reason);
         replies.write(WorldActionReply { session: action.session, result });
     }
     if round.regional.is_some() {
