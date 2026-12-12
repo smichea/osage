@@ -41,12 +41,16 @@ def traffic_forward(frame, spawn):
     return forward
 
 
-def cook(source, output, surface, walking_replay=False, deck_station=None):
+def cook(source, output, surface, walking_replay=False, deck_station=None, deck_crossing=False):
     manifest = copy_visit_manifest(source, output)
     files = manifest["files"]
     route, contact = (json.loads((output / files[key]["path"]).read_bytes()) for key in ("route", "contact"))
     if route["scene_sha256"] != contact["scene_sha256"] or not any(s["name"] == "collider/road" for s in contact["shapes"]):
         raise ValueError("missing matching road support")
+    if deck_crossing:
+        if deck_station not in (None, 2.75):
+            raise ValueError("100 m crossing requires departure station 2.75")
+        deck_station = 2.75
     if deck_station is not None:
         if walking_replay:
             raise ValueError("a traffic station cannot select the historical walking heading")
@@ -66,6 +70,8 @@ def cook(source, output, surface, walking_replay=False, deck_station=None):
             forward = traffic_forward(manifest["frame"], spawn)
     course = dict(version=1, id="grenelle-bridge-car", collider="collider/road", surface=surface,
                   spawn_xz=spawn, forward_xz=forward)
+    if deck_crossing:
+        course["drive"] = "grenelle-deck-100m/1"
     files["roadVehicle"] = immutable(output, "objects", ".json", encoded(course))
     return output / immutable(output, "manifests", ".json", encoded(manifest))["path"]
 
@@ -77,5 +83,6 @@ if __name__ == "__main__":
     parser.add_argument("--surface", choices=["dry-asphalt", "wet-asphalt"], default="dry-asphalt")
     parser.add_argument("--walking-replay", action="store_true", help="reproduce the historical walking-route heading")
     parser.add_argument("--deck-station", type=float, help="departure metres from the first point in documented traffic direction")
+    parser.add_argument("--deck-crossing", action="store_true", help="drive the measured 100 m course from station 2.75 and park")
     args = parser.parse_args()
-    print(cook(args.source, args.output, args.surface, args.walking_replay, args.deck_station))
+    print(cook(args.source, args.output, args.surface, args.walking_replay, args.deck_station, args.deck_crossing))

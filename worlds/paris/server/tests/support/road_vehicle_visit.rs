@@ -298,3 +298,6 @@ fn road_vehicle_refuses_missing_or_unsupported_admissions() {
     fs::write(root.join(object), b"{}").unwrap();
     reject(&path, "bytes differ from manifest");
 }
+
+#[path = "road_crossing.rs"]
+mod crossing;

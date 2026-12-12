@@ -170,6 +170,7 @@ def verify(data, manifest):
         contact_sha256=doc["files"]["contact"]["sha256"],
         feature=attrs["cleabs"],
         axis_length_m=length,
+        forward_xz=along,
         departure_station_m=start,
         stopped_station_m=stations[stop],
         final_station_m=stations[-1],
@@ -191,9 +192,75 @@ def verify(data, manifest):
     )
 
 
+def network(trace, frames, along):
+    """The SDK fixture starts its regional clock at 100, then advances two physics steps per tick."""
+    states = trace["states"]
+    final_tick = 100 + (trace["stop_tick"] + 1) // 2 + 100
+    require([r["tick"] for r in frames] == list(range(103, final_tick + 1)), "incomplete recipient trace")
+    public_samples = 0
+    spatial_ticks = set()
+    car_ids = set()
+    spatial_ids = set()
+    for frame in frames:
+        tick = frame["tick"]
+        require(
+            len(frame["public"]) == 2 and frame["public"][0] == frame["public"][1], "public sockets disagree"
+        )
+        for sample in frame["public"]:
+            car_ids.add(sample["id"])
+            require(sample["tick"] == tick, "public transform missing on tick")
+        samples = [frame["public"][0]]
+        if frame["spatial"]:
+            sample = frame["spatial"]
+            require(100 < sample["tick"] <= tick, "invalid spatial pose stamp")
+            spatial_ids.add(sample["id"])
+            spatial_ticks.add(sample["tick"])
+            samples.append(sample)
+        for sample in samples:
+            step = (sample["tick"] - 100) * 2
+            if step < len(states):
+                require(
+                    all(sample[k] == states[step][k] for k in ("center_m", "rotation_xyzw")),
+                    "SDK pose differs from the original native step",
+                )
+        public_samples += int((tick - 100) * 2 < len(states))
+    require(
+        len(car_ids) == len(spatial_ids) == 1 and len(spatial_ticks) > 100,
+        "vehicle identity or spatial coverage",
+    )
+    held = [f["public"][0]["center_m"] for f in frames if 2 * (f["tick"] - 100) >= trace["stop_tick"]]
+    start = next(f["public"][0]["center_m"] for f in frames if f["tick"] == 160)
+    signed = dot(minus(held[-1][::2], start[::2]), along)
+    require(signed >= 100, "network trajectory short of 100 m along the source road")
+    require((max(spatial_ticks) - 100) * 2 >= trace["stop_tick"], "spatial reader missed the parked vehicle")
+    drift = max(math.dist(p, held[0]) for p in held)
+    require(len(held) >= 91 and drift < 0.04, "network hold")
+    return dict(
+        signed_travel_after_hold_m=signed,
+        public_samples_each=public_samples,
+        public_frames_each=len(frames),
+        public_id=car_ids.pop(),
+        spatial_id=spatial_ids.pop(),
+        spatial_unique_ticks=len(spatial_ticks),
+        hold_samples=len(held),
+        max_drift_m=drift,
+        last_center_m=held[-1],
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt", type=Path)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument(
+        "--sdk-frames",
+        type=Path,
+        help="check the two public and one spatial regional readers against native steps",
+    )
     args = parser.parse_args()
-    print(json.dumps(verify(json.loads(args.receipt.read_bytes()), args.manifest), indent=2))
+    trace = json.loads(args.receipt.read_bytes())
+    report = verify(trace, args.manifest)
+    if args.sdk_frames:
+        with args.sdk_frames.open() as rows:
+            report["network"] = network(trace, [json.loads(line) for line in rows], report["forward_xz"])
+    print(json.dumps(report, indent=2))

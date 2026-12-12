@@ -16,16 +16,58 @@ use std::sync::Mutex;
 pub struct Driver {
     key: String,
     car: RoadVehicle,
+    crossing: Option<DeckCrossing>,
 }
 
 impl Driver {
     pub fn new(key: String, car: RoadVehicle) -> Self {
-        Self { key, car }
+        Self { key, car, crossing: None }
+    }
+
+    pub fn with_deck_crossing(mut self) -> Self {
+        self.crossing = Some(DeckCrossing::new(self.car.state()));
+        self
     }
 
     /// Run an independent driving trial on the same validated chassis and road.
     pub fn into_vehicle(self) -> RoadVehicle {
         self.car
+    }
+}
+
+/// Longitudinal drive from the admitted pose. Loss of support or reaching the target latches the brake.
+pub struct DeckCrossing {
+    origin: [f32; 3],
+    forward: [f32; 2],
+    parking: bool,
+}
+
+impl DeckCrossing {
+    pub fn new(initial: VehicleState) -> Self {
+        let [x, y, z, w] = initial.rotation_xyzw;
+        Self { origin: initial.center_m, forward: [2. * (x * z + w * y), 1. - 2. * (x * x + y * y)], parking: false }
+    }
+
+    pub fn parking(&self) -> bool {
+        self.parking
+    }
+
+    pub fn input(&mut self, state: VehicleState) -> DriverInput {
+        let travel = (state.center_m[0] - self.origin[0]) * self.forward[0]
+            + (state.center_m[2] - self.origin[2]) * self.forward[1];
+        self.parking |= travel >= 100.2
+            || !state.wheel_contacts.iter().all(|&hit| hit)
+            || !state.wheel_loads_n.iter().all(|&load| load > 0.);
+        if state.tick < 120 || self.parking {
+            return DriverInput { brake: 1., ..Default::default() };
+        }
+        let speed = state.velocity_m_s[0].hypot(state.velocity_m_s[2]);
+        let target = (3. * (100.2 - travel).max(0.)).sqrt().clamp(0.9, 8.);
+        DriverInput {
+            throttle: ((target - speed) * 1.1).clamp(0., 1.),
+            brake: ((speed - target) * 0.75).clamp(0., 1.),
+            steering: 0.,
+        }
     }
 }
 
@@ -71,10 +113,10 @@ fn announce(
 
 fn drive(mut cars: Query<(&mut Driver, &mut Transform)>) {
     for (mut driver, mut chassis) in &mut cars {
-        // One short straight departure on the bridge, followed by a sustained
-        // brake. The motion and stopping distance come from the wheel contacts.
-        let tick = driver.car.state().tick;
-        let input = if (60..180).contains(&tick) {
+        let state = driver.car.state();
+        let input = if let Some(crossing) = &mut driver.crossing {
+            crossing.input(state)
+        } else if (60..180).contains(&state.tick) {
             DriverInput { throttle: 0.45, ..Default::default() }
         } else {
             DriverInput { brake: 1., ..Default::default() }
@@ -104,5 +146,28 @@ impl<W: WorldModule> WorldModule for RoadVisit<W> {
             });
         }
         types
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lost_wheel_latches_the_crossing_brake() {
+        let mut state = VehicleState {
+            rotation_xyzw: [0., 0., 0., 1.],
+            wheel_contacts: [true; 4],
+            wheel_loads_n: [3000.; 4],
+            tick: 120,
+            ..Default::default()
+        };
+        let mut driver = DeckCrossing::new(state);
+        assert!(driver.input(state).throttle > 0.);
+        state.wheel_contacts[0] = false;
+        assert_eq!(driver.input(state).brake, 1.);
+        state.wheel_contacts[0] = true;
+        assert_eq!(driver.input(state).brake, 1.);
+        assert!(driver.parking());
     }
 }

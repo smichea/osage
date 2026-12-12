@@ -183,7 +183,8 @@ pub fn load_features(
         })
         .transpose()?;
     let walk = if let Some(b) = &bollard { walk.with_bollard(b.collision.clone()) } else { walk };
-    let driver = road_enabled.then(|| road_vehicle::admit(&road, &contact)).transpose()?;
+    let driver =
+        road_enabled.then(|| road_vehicle::admit(&road, &contact, &manifest.files["visual"].sha256)).transpose()?;
     let door = door_recipe.context("missing door")?;
     let door_panel = passage_recipe
         .map(|p| -> Result<DoorPanel> {

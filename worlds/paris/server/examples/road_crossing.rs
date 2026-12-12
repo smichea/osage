@@ -6,48 +6,31 @@
 #[path = "../src/visit.rs"]
 mod visit;
 use anyhow::{Context, Result, ensure};
-use osage_world_paris::road_vehicle::{DriverInput, STEP_SECONDS};
+use osage_world_paris::{road_vehicle::STEP_SECONDS, road_visit::DeckCrossing};
 use serde_json::{Value, json};
 use std::path::Path;
 
 fn drive(path: &Path) -> Result<Value> {
     let (manifest, driver) = visit::load_with_road(path, true)?;
     let mut car = driver.context("missing vehicle")?.into_vehicle();
-    let origin = car.state().center_m;
-    let [x, y, z, w] = car.state().rotation_xyzw;
-    let direction = [2. * (x * z + w * y), 1. - 2. * (x * x + y * y)];
+    let mut drive = DeckCrossing::new(car.state());
     let mut states = vec![car.state()];
     let mut inputs = Vec::new();
     let mut stop_tick = None;
-    let mut parking = false;
     for _ in 0..3600 {
-        let state = car.state();
-        let travel = (state.center_m[0] - origin[0]) * direction[0] + (state.center_m[2] - origin[2]) * direction[1];
-        let speed = state.velocity_m_s[0].hypot(state.velocity_m_s[2]);
-        // Taper the 8 m/s cruise target with sqrt(2*a*d), then approach at 0.9 m/s.
-        let target = (3. * (100.2 - travel).max(0.)).sqrt().clamp(0.9, 8.);
-        parking |= travel >= 100.2;
-        let input = if state.tick < 120 || parking {
-            DriverInput { brake: 1., ..Default::default() }
-        } else {
-            DriverInput {
-                throttle: ((target - speed) * 1.1).clamp(0., 1.),
-                brake: ((speed - target) * 0.75).clamp(0., 1.),
-                steering: 0.,
-            }
-        };
+        let input = drive.input(car.state());
         let s = car.step(input);
         inputs.push([input.throttle, input.brake, input.steering]);
         for i in 0..4 {
             ensure!(
                 s.wheel_contacts[i] && s.wheel_loads_n[i] > 0. && s.support_triangles[i].is_some(),
-                "lost wheel {i} at tick {}, {travel:.3} m after departure, center {:?}",
+                "lost wheel {i} at tick {}, center {:?}",
                 s.tick,
                 s.center_m
             );
         }
         states.push(s);
-        if parking && s.velocity_m_s.iter().map(|v| v * v).sum::<f32>().sqrt() < 0.05 {
+        if drive.parking() && s.velocity_m_s.iter().map(|v| v * v).sum::<f32>().sqrt() < 0.05 {
             if s.tick - *stop_tick.get_or_insert(s.tick) >= 180 {
                 break;
             }

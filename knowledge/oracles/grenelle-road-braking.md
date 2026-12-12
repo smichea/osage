@@ -89,7 +89,7 @@ An explicit `--deck-station 2.75` departure puts the chassis near the permitted 
 | Dry | 100.292 / 100.288 m | 1.468–104.325 m | 5,112 | 4.64 mm |
 | Wet | 100.313 / 100.309 m | 1.468–104.347 m | 5,120 | 4.49 mm |
 
-Speed passed 0.05 m/s at tick 121, remained above that threshold throughout the approach and stayed below it from ticks 1097 (dry) and 1099 (wet) through the final hold. All wheel contacts carried positive loads and intersected their named source triangles within 0.2 µm. The 32 triangles are part of the historical contact role. The independently projected wheel points stayed within 0.761 m of the axis and on their respective chassis-local rays. The largest discrepancy between a complete-step displacement and trapezoidal integration of its endpoint velocities was 0.291 mm. The oracle rejects a teleport, shortened hold, unsupported wheel, swapped wheel origins, off-face hit and reversed heading. Two fresh admissions per process and a second process per surface produced identical serialized input/state traces on the same machine. The replay exercises the production solver on a single sourced road segment. Its control sequence belongs to the standalone driver. No individual traffic lane or continuation into a junction was inferred.
+Speed passed 0.05 m/s at tick 121, remained above that threshold throughout the approach and stayed below it from ticks 1097 (dry) and 1099 (wet) through the final hold. All wheel contacts carried positive loads and intersected their named source triangles within 0.2 µm. The 32 triangles are part of the historical contact role. The independently projected wheel points stayed within 0.761 m of the axis and on their respective chassis-local rays. The largest discrepancy between a complete-step displacement and trapezoidal integration of its endpoint velocities was 0.291 mm. The oracle rejects a teleport, shortened hold, unsupported wheel, swapped wheel origins, off-face hit and reversed heading. Two fresh admissions per process and a second process per surface produced identical serialized input/state traces on the same machine. The replay exercises the production solver on a single sourced road segment. The regional drive below now uses the same control sequence. No individual traffic lane or continuation into a junction was inferred.
 
 The dry/wet manifests are `a391a728…` and `805509ab…`. Complete local traces and independent reports are in `bench/out/agent-roadmap/grenelle-deck-crossing/`. The source is the unmodified S4 manifest `27dcb01d…`. Repeating the default dry cook and historical-heading cook retained digests `1faf9306…` and `6d07299f…`.
 
@@ -101,5 +101,34 @@ for surface in dry wet; do
     cargo run --offline -p osage-paris-server --example road_crossing -- "$manifest" > "$OUT/$surface.json"
     python3 worlds/ville-paris/check-road-crossing.py "$OUT/$surface.json" "$manifest"
     python3 worlds/ville-paris/test_road_crossing.py "$OUT/$surface.json" "$manifest"
+done
+```
+
+## The complete drive on the regional State stream
+
+The normal Paris server runs the same longitudinal controller when the manifest explicitly selects `grenelle-deck-100m/1` and the vehicle is enabled. The existing dry and wet braking traces remain intact. The new populated dry/wet native traces have exactly the same 60 Hz states and inputs as the earlier empty-road crossings. Their road meshes have identical positions and indices (SHA-256 `81e3486b…` over little-endian coordinates followed by indices). Shifted spawn, reverse orientation, changed mesh, a stale visual binding and an unknown drive were each rejected at server startup.
+
+For each surface, a public regional process served a player and an observer. An independent spatial process served a player with its normal three-by-three cell interest and bandwidth quota. A third process ran the same pedestrian population with no car. Each fixture started at tick 100. After admission, every public sample from tick 103 was recorded through the final hold. The per-entity source tick is also retained on the spatial connection. The same 192 numbered walking inputs moved the three players toward the end of the deck.
+
+| Surface | Signed distance, last public sample | Public samples per reader / exact native comparisons | Distinct spatial source ticks | Passer comparisons | Max parked drift on SDK |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dry | 100.28757 m | 647 / 636 | 630 | 20,704 | 5.18 mm |
+| Wet | 100.30920 m | 648 / 637 | 631 | 20,736 | 4.98 mm |
+
+Both independent public replicas received the same vehicle ID 1034 and exact centre/quaternion at every measured tick. The overlap with archived native steps was 6–1276 dry and 6–1278 wet. Each run continued for 11 public frames beyond the archived native trace, for a total of 101 consecutive parked samples. In the separate spatial process the anchored reader kept the vehicle in scope through the whole exercise, lagging the current tick by at most three ticks. Each overlapping spatial pose matched its own native source step. All 32 pedestrian IDs and poses agreed with the vehicle-free process at every tick. The earlier populated short recipe still moved 3.58766 m in its original test. These are region-local loopback observations, with an externally driven simulation clock. They establish neither real-time performance nor cross-region ownership. [Shared controller](https://github.com/smichea/osage/blob/main/worlds/paris/world/src/road_visit.rs) · [Ordinary SDK readers](https://github.com/smichea/osage/blob/main/worlds/paris/server/tests/support/road_crossing.rs)
+
+The evidence directory is `bench/out/agent-roadmap/grenelle-deck-crossing-sdk/`. Initial experiments retained in that directory requested a trace by a relative path or waited on the first admission tick before a scoped State was due. The recorded runs match complete source ticks from 103 and retain every following tick. Set `SOURCE` to the absolute populated manifest `6bd693ba…` and use an absolute fresh `OUT`.
+
+```sh
+mkdir -p "$OUT"
+for surface in dry wet; do
+    manifest=$(python3 worlds/ville-paris/bundle-road-vehicle.py "$SOURCE" "$OUT/store" \
+        --surface "$surface-asphalt" --deck-crossing)
+    cargo run --offline -p osage-paris-server --example road_crossing -- "$manifest" > "$OUT/native-$surface.json"
+    OSAGE_ROAD_CONTROL_MANIFEST="$SOURCE" OSAGE_DECK_CROSSING_MANIFEST="$manifest" \
+      OSAGE_DECK_CROSSING_REPLAY="$OUT/native-$surface.json" OSAGE_DECK_SDK_FRAMES="$OUT/$surface.frames.jsonl" \
+      cargo test --offline -p osage-paris-server --test visit_region_ids sdk_full_deck_crossing -- --ignored --nocapture
+    python3 worlds/ville-paris/check-road-crossing.py "$OUT/native-$surface.json" "$manifest" \
+        --sdk-frames "$OUT/$surface.frames.jsonl"
 done
 ```
