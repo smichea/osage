@@ -141,7 +141,7 @@ async function open({url,hello,options}) {
 self.onmessage=async({data:{type,data}})=>{
   try {
     if(type==='open') await open(data);
-    if(type==='scene'){walker=await createWalker(data.path,data.mesh,data.doorShape);observeDoor();walkOptions={confirmedIdle:data.confirmedIdle,twoPackets:data.twoPackets,pacedSuffix:data.pacedSuffix,pacedFullPrefix:data.pacedFullPrefix};installBollard();activate();}
+    if(type==='scene'){walker=await createWalker(data.path,data.mesh,data.doorShape);observeDoor();walkOptions={confirmedIdle:data.confirmedIdle,twoPackets:data.twoPackets,pacedSuffix:data.pacedSuffix,pacedFullPrefix:data.pacedFullPrefix,admittedPrefix:data.admittedPrefix};installBollard();activate();}
     if(type==='bollardShape'){bollardShape=data;installBollard();}
     if(type==='grant'){grant=data;activate();}
     if(type==='input') input=data;

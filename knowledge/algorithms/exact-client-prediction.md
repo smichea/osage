@@ -82,6 +82,9 @@ Paris applies the same rule to its walk grid. The client retains up to 48 steps 
 
 The opt-in Paris sender `walk-send=paced-full-prefix` sends the oldest 24 steps immediately when the history first reaches 48. While the same 48 pending inputs stall further movement it offers that same prefix at most once every 50 ms. A cumulative ACK that advances the head immediately resumes the usual prefix sends. If an offer is lost, retry requires a subsequent send call. Each predictor starts its own retry clock.
 
+The Paris visit also offers `walk-send=admitted-prefix` for a local fixed region that publishes its consecutive FIFO tail in `WalkPose.admitted_through`. At saturation the predictor alternates a packet starting after the tail with the ordinary oldest prefix. Only the cumulative applied pose removes pending commands and advances the replay base. [Packet sequence and outage evidence](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/door-fifo-wait.md#live-fifo-hints-on-the-mapped-courtyard)
+
+
 A Paris region replay with a crossing passer shows the limit of correcting only the controlled actor. Assigning even one empty physical slot to past movement changed a passer pose that the region had published, while the same wire input could also come from a producer pause. Replaying all affected actors from a prior region state recovered the original trajectory when the missing input placement was known. [Numbered walk and contact replay](https://github.com/smichea/osage/blob/main/design/q14-region-interest.md#reassigning-empty-slots-with-interacting-passers).
 
 # Reuse

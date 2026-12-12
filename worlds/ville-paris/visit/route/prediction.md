@@ -7,6 +7,9 @@ The shared browser uses the controlling identity from Welcome, the SDK's accepte
 
 For a full retained history, `walk-send=paced-full-prefix` experiments with retrying the oldest 24 inputs every 50 ms. The first full prefix, each changed prefix and every partial window are eligible immediately. It uses the same single-packet format and 60 Hz movement steps on the page and in the Worker.
 
+With `walk-send=admitted-prefix`, the page or Worker can use a local fixed region's optional `WalkPose.admitted_through`. When all 48 inputs are pending, it offers up to 24 starting just past the admitted range and sends the ordinary oldest prefix on the following call for that pose. The two offers alternate while the window stays full. The predictor keeps every pending command until its applied pose arrives. An older server, a partial window or a hint outside the known input range uses the ordinary prefix. Recreating the predictor for a new actor clears the advisory. [Controlled and S5 trials](../door-fifo-wait.md#live-fifo-hints-on-the-mapped-courtyard)
+
+
 ## Ordinary route on impaired loopback
 
 The Linux runner starts a real region and Chromium with a fresh profile for each transport. It selects the ordinary route, joins with a local player credential and sends a trusted W key to the focused canvas. A second SDK replica independently identifies that player's actor and decodes its transforms and atomic poses. The probe reads the actual Rapier rigid body, projected Three camera and emitted walk intents. All timestamps use one machine. A kernel input filter cuts traffic for two seconds while the key remains held. The probe checks the queue limit, outstanding input replay, recovery and final authority agreement after key release. [Browser probe](check-prediction.mjs) · [S5 runner](check-s5.py)

@@ -112,3 +112,53 @@ test('only a stalled full window spaces retries of its oldest 24 inputs', t=>{
   for(const cmd of commands.slice(0,48)) reconnected.step(cmd);
   assert.deepEqual(packets(reconnected),head,'a new connection has its own deadline');
 });
+
+test('admission feedback alternates a targeted packet and an unconditional recovery prefix',()=>{
+  const p=predictor({admittedPrefix:true});
+  commands.slice(0,24).forEach(input=>p.step(input));
+  const hint={...spawn,applied:base+2n,admittedThrough:base+24n};
+  p.reconcile(hint);
+  assert.deepEqual(packets(p),[[base+3n,commands.slice(2,24)]],'partial window uses its ordinary prefix');
+  for (let i=24;i<50;i++) p.step(commands[i%commands.length]);
+  const retained=p.pending.slice();
+  const targeted=[[base+25n,retained.slice(22,46)]], ordinary=[[base+3n,retained.slice(0,24)]];
+  assert.deepEqual(packets(p),targeted);
+  p.reconcile(hint);
+  p.reconcile({...spawn,applied:base+1n,admittedThrough:base+9n});
+  p.reconcile({...spawn,applied:base+51n,admittedThrough:base+51n});
+  assert.deepEqual(packets(p),ordinary,'loss of the targeted packet or duplicate/old/impossible ACK');
+  assert.deepEqual(packets(p),targeted,'retry the same missing command while the ACK is lost');
+  assert.deepEqual(packets(p),ordinary);
+  assert.deepEqual(p.pending,retained,'admission never retires unexecuted commands');
+  p.reconcile({...spawn,applied:base+3n});
+  assert.deepEqual(packets(p),[[base+4n,retained.slice(1,25)]]);
+});
+
+test('an absent, invalid or exhausted admission cursor never shifts the prefix',()=>{
+  const ordinary=[[base+1n,commands.slice(0,24)]];
+  for(const admittedThrough of [undefined,base-1n,base,base+49n,base+48n]){
+    const p=predictor({admittedPrefix:true});
+    commands.slice(0,48).forEach(input=>p.step(input));
+    p.reconcile({...spawn,admittedThrough});
+    assert.deepEqual(packets(p),ordinary);
+    assert.deepEqual(packets(p),ordinary);
+  }
+  const p=predictor({admittedPrefix:true});
+  commands.slice(0,5).forEach(input=>p.step(input));
+  const future={...spawn,admittedThrough:base+47n};
+  p.reconcile(future);
+  commands.slice(5,48).forEach(input=>p.step(input));
+  p.reconcile(future);
+  assert.deepEqual(packets(p),ordinary,'a later backlog cannot legitimize an impossible cursor');
+  const fresh=predictor({admittedPrefix:true});
+  commands.slice(0,48).forEach(input=>fresh.step(input));
+  fresh.reconcile(future);
+  assert.deepEqual(packets(fresh),[[base+48n,[commands[47]]]],'a short tail offers only its last input');
+  const replacement=predictor({admittedPrefix:true});
+  commands.slice(0,48).forEach(input=>replacement.step(input));
+  assert.deepEqual(packets(replacement),ordinary,'fresh controller generation, even with the same actor and numbering');
+  const historical=predictor();
+  commands.slice(0,48).forEach(input=>historical.step(input));
+  historical.reconcile(future);
+  assert.deepEqual(packets(historical),ordinary,'a historical sender ignores the region extension');
+});

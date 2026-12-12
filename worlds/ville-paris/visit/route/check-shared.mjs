@@ -91,6 +91,7 @@ class TestSocket extends EventTarget {
   send(bytes) {
     const {message} = fromBinary(v0.ClientMessageSchema, bytes);
     if (message.case === 'actionRequest') writes.push(message.value);
+    if (message.case === 'intent') (this.intents ??= []).push(message.value);
     if (message.case !== 'hello') return;
     this.displayOffer=message.value.capabilities.suffixComponents;
     queueMicrotask(() => {
@@ -153,6 +154,38 @@ try {
     value:encode(poseSchema,{applied:7n,x:12,y:2,z:3})}}]});
   assert.equal(grants.at(-1)[0],9n);
   assert.equal(grants.at(-1)[1].applied,7n);
+  const admissionField = poseSchema.fields.find(f=>f.number===5 && f.localName==='admittedThrough');
+  if (process.argv.includes('--require-admission')) assert(admissionField,'expected WalkPose field 5 in the test descriptor');
+  if (admissionField) {
+    // The real SDK decodes this controlled actor's WalkPose and the real visit
+    // serializes the resulting WalkSteps inside its outgoing Intent.
+    const walker={reset(){},move(){return {x:12,y:2,z:3,grounded:true};}};
+    const p=new WalkPrediction(walker,9n,grants.at(-1)[1],{admittedPrefix:true});
+    const input={forward:1,right:0,heading:1,run:false};
+    for(let i=0;i<24;i++) p.step(input);
+    visit.onWalk((entity,pose)=>{
+      grants.push([entity,pose]);
+      if(entity===p.entity && pose) p.reconcile(pose);
+    });
+    grantSocket.deliver('state',{tick:16n,values:[{entity:9n,component:{type:6,
+      value:encode(poseSchema,{applied:9n,x:12,y:2,z:3,admittedThrough:31n})}}]});
+    assert.equal(grants.at(-1)[1].admittedThrough,31n);
+    for(let i=0;i<26;i++) p.step(input);
+    const stepSchema=registry.getMessage('paris.v1.WalkSteps');
+    for(const [first,last] of [[32n,55n],[10n,33n],[32n,55n]]) {
+      p.send(visit);
+      const intent=grantSocket.intents.at(-1);
+      assert.equal(intent.entity,9n);
+      assert.equal(intent.sequence,last);
+      assert.equal(intent.input.type,5);
+      const packet=fromBinary(stepSchema,intent.input.value);
+      assert.equal(packet.first,first);
+      assert.equal(packet.steps.length,24);
+      assert(packet.steps.every(command=>command.heading===1 && command.forward===1));
+    }
+    assert.equal(p.applied,9n);
+    assert.equal(p.pending.length,48);
+  }
   grantSocket.deliver('entityLeave',{entity:9n});
   assert.equal(grants.at(-1)[0],undefined);
   visit.submit();

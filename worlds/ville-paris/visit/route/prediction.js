@@ -25,7 +25,7 @@ export class FootstepCadence {
 // Same bounded 60 Hz sequence and packet windows as paris::walk_steps.
 // The browser sweeps its existing Rapier capsule, the region samples its walk grid.
 export class WalkPrediction {
-  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false, pacedSuffix = false, pacedFullPrefix = false} = {}) {
+  constructor(walker, entity, pose, {confirmedIdle = false, twoPackets = false, pacedSuffix = false, pacedFullPrefix = false, admittedPrefix = false} = {}) {
     this.walker = walker;
     this.entity = entity;
     this.pending = [];
@@ -37,6 +37,10 @@ export class WalkPrediction {
     this.lastSuffix = undefined;
     this.pacedFullPrefix = pacedFullPrefix;
     this.lastFullPrefix = undefined;
+    this.admittedPrefix = admittedPrefix;
+    this.admissionPose = undefined;
+    this.admittedThrough = undefined;
+    this.prefixDue = false;
     this.idle = null;
     this.applied = pose.applied;
     this.lastPose = pose;
@@ -90,6 +94,19 @@ export class WalkPrediction {
   send(session) {
     if (!this.pending.length) return;
     const first=this.applied+1n;
+    if (this.admittedPrefix) {
+      if (!this.prefixDue && this.pending.length === 48 && this.admittedThrough !== undefined) {
+        const offset = Number(this.admittedThrough - this.applied);
+        if (offset > 0 && offset < this.pending.length) {
+          this.prefixDue = true;
+          session.sendWalk(this.entity, first + BigInt(offset), this.pending.slice(offset, offset + 24));
+          return;
+        }
+      }
+      this.prefixDue = false;
+      session.sendWalk(this.entity, first, this.pending.slice(0,24));
+      return;
+    }
     if (this.pacedFullPrefix && this.pending.length === 48) {
       // A full history holds the capsule until an ACK advances the window.
       // The first offer and every new prefix stay eligible immediately.
@@ -121,6 +138,23 @@ export class WalkPrediction {
   reconcile(pose) {
     const count = pose.applied - this.applied;
     if (count < 0n || count > BigInt(this.pending.length)) return;
+    if (this.admittedPrefix) {
+      if (count > 0n) {
+        this.admittedThrough = undefined;
+        this.prefixDue = false;
+      }
+      // Check against commands that existed when this pose arrived. A later
+      // step must never make an out-of-window cursor retrospectively valid.
+      if (pose.admittedThrough === undefined) {
+        this.admittedThrough = undefined;
+      } else if (this.admissionPose !== pose.applied) {
+        this.admissionPose = pose.applied;
+        if (typeof pose.admittedThrough === 'bigint' && pose.admittedThrough > pose.applied &&
+            pose.admittedThrough <= this.applied + BigInt(this.pending.length)) {
+          this.admittedThrough = pose.admittedThrough;
+        }
+      }
+    }
     if (!count && pose.x===this.lastPose.x && pose.y===this.lastPose.y && pose.z===this.lastPose.z) return;
     // A new authoritative foot placement can invalidate previously measured support.
     const recheck=this.idle && pose.applied>=this.idle.first &&

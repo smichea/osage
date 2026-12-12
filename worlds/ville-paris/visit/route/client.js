@@ -17,6 +17,7 @@ const walkOptions={
   twoPackets:walkSend==='two-packets',
   pacedSuffix:walkSend==='paced-suffix',
   pacedFullPrefix:walkSend==='paced-full-prefix',
+  admittedPrefix:walkSend==='admitted-prefix',
 };
 const audit=query.has('audit');
 let visitSession, thread;
