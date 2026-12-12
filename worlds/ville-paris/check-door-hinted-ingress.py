@@ -62,6 +62,16 @@ def hint_coverage(head, tail):
     return "outside_window"
 
 
+def fixed_second_packet(required, possible_writes):
+    """Would the second half of this same 48-command window cover the admitted extension start?"""
+    starts = [row["ordinary_first"] + 24 for row in possible_writes]
+    if min(starts) > required:
+        return "skips_required_command"
+    if max(starts) <= required:
+        return "covers_required_command"
+    return "depends_on_source_write"
+
+
 def fifo_extensions(writes, snapshots, gateway, clock_lo, cap):
     """Bind a FIFO extension to a native write only when every other offered range is impossible."""
     ends = defaultdict(list)
@@ -166,6 +176,7 @@ def measure(folder):
             options = [by_id[wid] for wid in possible_shifted]
             phases = {r["phase"] for r in options}
             ext["offer_phase"] = phases.pop() if len(phases) == 1 else "multiple_possible_phases"
+            ext["fixed_second_packet_at_unchanged_fifo"] = fixed_second_packet(ext["first"], options)
             ordinary_limit = max(r["ordinary_first"] + 23 for r in options)
             ext["commands_beyond_every_compatible_ordinary_prefix"] = max(
                 0, ext["last"] - max(ordinary_limit, ext["first"] - 1))
@@ -184,7 +195,7 @@ def measure(folder):
 
 def summarize(cells):
     counts, unique_heads, unique_new = defaultdict(Counter), defaultdict(set), defaultdict(set)
-    coverage = defaultdict(Counter)
+    coverage, second_packets = defaultdict(Counter), defaultdict(Counter)
     for cell in cells:
         for row in cell["offers"]:
             key = (cell["sender"], row["kind"], row["phase"])
@@ -208,14 +219,16 @@ def summarize(cells):
             unique_new[key].update((*identity, n) for n in missing)
         for ext in cell["fifo_extensions_with_a_possible_shifted_source"]:
             if ext["every_compatible_write_shifted"]:
-                c = counts[(cell["sender"], "shifted", ext["offer_phase"])]
+                group = (cell["sender"], "shifted", ext["offer_phase"])
+                c = counts[group]
+                second_packets[group][ext["fixed_second_packet_at_unchanged_fifo"]] += 1
                 c["extensions_requiring_a_shifted_offer"] += 1
                 c["commands_admitted_by_a_shifted_offer"] += ext["last"] - ext["first"] + 1
                 c["admissions_beyond_every_compatible_ordinary_prefix"] += (
                     ext["commands_beyond_every_compatible_ordinary_prefix"]
                 )
     return [dict(sender=k[0], kind=k[1], phase=k[2], **({"offers": 0} | v),
-                 received_hint_at_offer=dict(coverage[k]),
+                 received_hint_at_offer=dict(coverage[k]), fixed_second_packet_at_unchanged_fifo=dict(second_packets[k]),
                  distinct_missing_heads=len(unique_heads[k]), distinct_newly_covered_missing=len(unique_new[k]))
             for k, v in sorted(counts.items())]
 

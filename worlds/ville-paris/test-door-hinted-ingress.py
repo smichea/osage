@@ -20,6 +20,13 @@ class HintedIngress(unittest.TestCase):
                               (202, 203, "after_restoration")):
             self.assertEqual(AUDIT["phase_at"](lo, hi, (100, 102), (200, 202)), label)
 
+    def test_second_half_must_cover_the_required_start_for_every_possible_source(self):
+        measure = AUDIT["fixed_second_packet"]
+        options = [dict(ordinary_first=head) for head in (5, 7)]
+        self.assertEqual(measure(28, options), "skips_required_command")
+        self.assertEqual(measure(29, options), "depends_on_source_write")
+        self.assertEqual(measure(31, options), "covers_required_command")
+
     def test_repeated_heads_are_counted_per_visit_and_generation(self):
         base = dict(kind="shifted", phase="after_restoration", bounded=True, generation=1,
                     first=4, ordinary_first=2, hint_tail=3, fifo_start="exactly_next_in_fifo", head_location="not_yet_at_gateway",
