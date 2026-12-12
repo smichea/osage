@@ -32,6 +32,52 @@ impl<W: WorldModule> WorldModule for FixedParisWalk<W> {
     }
 }
 
+#[derive(Resource)]
+pub(super) struct AdmissionHint;
+
+/// Add the optional local FIFO advisory to a fixed walk; never enable it in a
+/// transferred or regionally mirrored sporting world.
+impl<W: WorldModule> FixedParisWalk<W> {
+    pub fn with_admission_hint(self, enabled: bool) -> impl WorldModule {
+        ConfiguredWalk { fixed: self, enabled }
+    }
+}
+
+struct ConfiguredWalk<W> {
+    fixed: FixedParisWalk<W>,
+    enabled: bool,
+}
+
+impl<W: WorldModule> Plugin for ConfiguredWalk<W> {
+    fn build(&self, app: &mut App) {
+        self.fixed.build(app);
+        if self.enabled {
+            app.add_systems(Startup, |world: &mut World| {
+                if !world.contains_resource::<handoff::WalkerCoordinator>()
+                    && !world.contains_resource::<tag_geometry::RegionalTagHistory>()
+                {
+                    world.insert_resource(AdmissionHint);
+                }
+            });
+        }
+    }
+}
+
+impl<W: WorldModule> WorldModule for ConfiguredWalk<W> {
+    fn spatial_interest(&self) -> Option<SpatialInterest> {
+        self.fixed.spatial_interest()
+    }
+    fn actions(&self) -> &'static [&'static str] {
+        self.fixed.actions()
+    }
+    fn component_types(&self) -> Vec<TypeSpec> {
+        self.fixed.component_types()
+    }
+    fn descriptors(&self) -> Vec<u8> {
+        self.fixed.descriptors()
+    }
+}
+
 /// Work completed during this region tick, measured inside the actual movement systems.
 #[derive(Resource, Clone, Copy, Default)]
 pub struct WalkTick {

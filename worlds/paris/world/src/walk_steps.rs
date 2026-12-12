@@ -26,7 +26,7 @@ fn stride(value: &proto::Stroll) -> Option<Stride> {
 }
 
 pub fn pose(applied: u64, feet: Vec3) -> proto::WalkPose {
-    proto::WalkPose { applied, x: feet.x, y: feet.y, z: feet.z }
+    proto::WalkPose { applied, x: feet.x, y: feet.y, z: feet.z, admitted_through: None }
 }
 
 #[derive(Default)]
@@ -63,6 +63,11 @@ impl Authority {
         self.pending.len()
     }
 
+    pub(crate) fn admitted_through(&self) -> u64 {
+        // Both receive and from_queue require a representable final sequence.
+        self.applied + self.pending.len() as u64
+    }
+
     // Consecutive packets may overlap. Keep the first accepted value for each step.
     pub(crate) fn receive(&mut self, packet: proto::WalkSteps, last: u64) -> bool {
         if packet.first == 0
@@ -72,13 +77,15 @@ impl Authority {
         {
             return false;
         }
-        let next = self.applied.saturating_add(self.pending.len() as u64).saturating_add(1);
-        if packet.first > next || last <= self.applied || last.saturating_sub(self.applied) > HISTORY as u64 {
+        let tail = self.admitted_through();
+        if packet.first > tail.saturating_add(1) || last <= self.applied || last - self.applied > HISTORY as u64 {
             return false;
         }
-        let Some(input): Option<Vec<_>> =
-            packet.steps.iter().skip((next - packet.first) as usize).map(stride).collect()
-        else {
+        if last <= tail {
+            return true;
+        }
+        let overlap = (tail + 1 - packet.first) as usize;
+        let Some(input): Option<Vec<_>> = packet.steps.iter().skip(overlap).map(stride).collect() else {
             return false;
         };
         self.pending.extend(input);
@@ -212,6 +219,20 @@ mod tests {
             return None;
         }
         Some(ms + 30 + (*seed >> 9) % 21)
+    }
+
+    #[test]
+    fn replaying_the_final_sequence_preserves_the_contiguous_tail() {
+        let start = u64::MAX - 3;
+        let mut authority = Authority::from_queue(start, &[]).unwrap();
+        let packet = |first, count| proto::WalkSteps { first, steps: vec![proto::Stroll::default(); count] };
+        assert!(!authority.receive(packet(u64::MAX, 1), u64::MAX));
+        assert_eq!(authority.admitted_through(), start);
+        assert!(authority.receive(packet(start + 1, 2), start + 2));
+        assert!(authority.receive(packet(start + 2, 2), u64::MAX));
+        assert!(authority.receive(packet(u64::MAX, 1), u64::MAX));
+        assert_eq!(authority.admitted_through(), u64::MAX);
+        assert_eq!(authority.pending_count(), 3);
     }
 
     #[test]

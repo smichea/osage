@@ -43,7 +43,7 @@ use std::{
 
 use bevy::prelude::*;
 use osage_world_module_api::{
-    Discrete, EntityIds, IntentReceived, RegionSet, Replicated, Schema, Tick, TypeSpec, Volatile, WorldModule,
+    Discrete, EntityIds, IntentReceived, Owner, RegionSet, Replicated, Schema, Tick, TypeSpec, Volatile, WorldModule,
     osage_proto::types as core,
 };
 use prost::Message as _;
@@ -281,27 +281,34 @@ fn stroll(
     }
 }
 
+type MovingWalker<'a> = (&'a mut Striding, &'a mut Transform, &'a mut Volatile, Option<&'a Replicated>, Has<Owner>);
+
 /// Moves each walker one tick on the walk grid.
 fn step(
     time: Res<Time>,
     grid: Res<Grid>,
     ids: Res<Ids>,
-    mut walkers: Query<
-        (&mut Striding, &mut Transform, &mut Volatile, Option<&Replicated>),
-        Without<checkpoint::WalkerProxy>,
-    >,
+    mut walkers: Query<MovingWalker, Without<checkpoint::WalkerProxy>>,
     mut fixed: Option<ResMut<WalkTick>>,
+    hint: Option<Res<fixed_walk::AdmissionHint>>,
     tick: Option<Res<Tick>>,
 ) {
     let dt = if fixed.is_some() { walk_steps::DT } else { time.delta_secs() };
-    for (mut striding, mut transform, mut volatile, id) in &mut walkers {
+    for (mut striding, mut transform, mut volatile, id, owned) in &mut walkers {
         let from = transform.translation;
         if striding.sequenced {
             let batch_grid = striding.batch_grid.clone();
             let walk = batch_grid.as_deref().unwrap_or(&grid.0);
             let steps = &mut striding.steps;
             let before = steps.applied;
-            move_numbered(steps, walk, &mut transform, &mut volatile, ids.walk_pose, dt, fixed.is_some());
+            let mode = if fixed.is_none() {
+                NumberedMode::Realtime
+            } else if owned && hint.is_some() {
+                NumberedMode::FixedWithHint
+            } else {
+                NumberedMode::Fixed
+            };
+            move_numbered(steps, walk, &mut transform, &mut volatile, ids.walk_pose, dt, mode);
             if fixed.is_some() && steps.applied > before {
                 tracing::trace!(
                     target: "osage_door_motion", stage = "step", tick = tick.as_ref().map(|t| t.0),
@@ -330,6 +337,13 @@ fn step(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumberedMode {
+    Realtime,
+    Fixed,
+    FixedWithHint,
+}
+
 // The live ECS schedule and recovery of an interrupted numbered tick use
 // exactly the same support grid, rotation and published acknowledgement.
 fn move_numbered(
@@ -339,12 +353,12 @@ fn move_numbered(
     volatile: &mut Volatile,
     pose_id: u32,
     dt: f32,
-    fixed: bool,
+    mode: NumberedMode,
 ) {
     let from = transform.translation;
     let before = steps.applied;
     let mut heading = 0.;
-    if fixed {
+    if mode != NumberedMode::Realtime {
         if !steps.advance_one(walk, &mut transform.translation, &mut heading) {
             transform.translation = walk.step(from, &walk::Stride::default(), dt);
         }
@@ -353,7 +367,11 @@ fn move_numbered(
     }
     if before != steps.applied {
         transform.rotation = Quat::from_rotation_y(heading);
-        volatile.set(pose_id, &walk_steps::pose(steps.applied, transform.translation));
+        let mut pose = walk_steps::pose(steps.applied, transform.translation);
+        if mode == NumberedMode::FixedWithHint {
+            pose.admitted_through = Some(steps.admitted_through());
+        }
+        volatile.set(pose_id, &pose);
     }
 }
 

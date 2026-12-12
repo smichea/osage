@@ -37,7 +37,12 @@ impl Player {
         })
         .await
         .unwrap();
-        Self { actor, world, socket, pose: proto::WalkPose { applied: 0, x: pos.x, y: pos.y, z: pos.z } }
+        Self {
+            actor,
+            world,
+            socket,
+            pose: proto::WalkPose { applied: 0, x: pos.x, y: pos.y, z: pos.z, admitted_through: None },
+        }
     }
 
     async fn walk(&mut self, mut count: usize, right: f32, z: f32) {

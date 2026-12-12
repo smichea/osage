@@ -230,7 +230,15 @@ fn advance_remote(world: &mut World, cfg: &WalkerCoordinator, op: &Operation, ne
         for _ in 0..2 {
             let dt = crate::walk_steps::DT;
             let from = transform.translation;
-            crate::move_numbered(&mut state.steps, &grid, &mut transform, &mut volatile, pose, dt, true);
+            crate::move_numbered(
+                &mut state.steps,
+                &grid,
+                &mut transform,
+                &mut volatile,
+                pose,
+                dt,
+                crate::NumberedMode::Fixed,
+            );
             state.velocity = (transform.translation - from) / dt;
         }
         finish_owner(world, cfg, next, entity, true)?;

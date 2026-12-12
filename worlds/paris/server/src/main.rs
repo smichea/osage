@@ -40,19 +40,25 @@ use osage_world_paris::{
     handoff::WalkerCoordinator, tiles, walk::Walk,
 };
 
+#[derive(Clone, Copy)]
+enum VisitWalk {
+    Realtime,
+    Fixed { admission_hint: bool },
+}
+
 fn run_visit(
     world: impl WorldModule,
     config: Config,
     args: Vec<String>,
-    fixed: bool,
+    fixed: VisitWalk,
     handoff: Option<WalkerCoordinator>,
     contact: Option<ContactStore>,
 ) -> anyhow::Result<()> {
-    if fixed {
+    if let VisitWalk::Fixed { admission_hint } = fixed {
         for option in args.windows(2).filter(|pair| pair[0] == "--tick") {
             anyhow::ensure!(option[1].parse::<u32>()? == TICK_HZ, "--visit-fixed-walk requires a 30 Hz region");
         }
-        let fixed_world = ContactVisit::new(FixedParisWalk(world), contact);
+        let fixed_world = ContactVisit::new(FixedParisWalk(world).with_admission_hint(admission_hint), contact);
         if let Some(coordinator) = handoff {
             return osage_server::cli::run_with(coordinator.wrap(fixed_world), config, args);
         }
@@ -66,7 +72,7 @@ fn run_scoped_visit(
     world: impl WorldModule,
     config: Config,
     args: Vec<String>,
-    fixed: bool,
+    fixed: VisitWalk,
     spatial: bool,
     handoff: Option<WalkerCoordinator>,
     contact: Option<ContactStore>,
@@ -105,6 +111,7 @@ fn main() -> anyhow::Result<()> {
     let mut content_url = String::new();
     let mut spatial_interest = false;
     let mut fixed_walk = false;
+    let mut admission_hint = false;
     let mut road_vehicle = false;
     let mut bollard_store: Option<PathBuf> = None;
     let mut absolute_deadlines = false;
@@ -192,6 +199,7 @@ fn main() -> anyhow::Result<()> {
             "--light-listen" => light_listen = args.next().context("--light-listen needs an address")?,
             "--horizon" => horizon = args.next().and_then(|h| h.parse().ok()).context("--horizon needs seconds")?,
             "--visit-fixed-walk" => fixed_walk = true,
+            "--visit-walk-admission-hint" => admission_hint = true,
             "--visit-road-vehicle" => road_vehicle = true,
             "--visit-bollard-store" => {
                 anyhow::ensure!(bollard_store.is_none(), "duplicate --visit-bollard-store");
@@ -204,6 +212,17 @@ fn main() -> anyhow::Result<()> {
             _ => rest.push(arg),
         }
     }
+    anyhow::ensure!(
+        !admission_hint
+            || (fixed_walk
+                && visit_manifest.is_some()
+                && walker_store.is_none()
+                && walker_region.is_none()
+                && tag_history.is_none()
+                && !rest.iter().any(|arg| arg == "--region-at")),
+        "--visit-walk-admission-hint requires a local --visit-manifest and --visit-fixed-walk without walker handoff or regional tag mirrors"
+    );
+    let walk_mode = if fixed_walk { VisitWalk::Fixed { admission_hint } } else { VisitWalk::Realtime };
     anyhow::ensure!(!road_vehicle || fixed_walk, "--visit-road-vehicle requires --visit-fixed-walk");
     anyhow::ensure!(!absolute_deadlines || fixed_walk, "--visit-absolute-deadlines requires --visit-fixed-walk");
     anyhow::ensure!(
@@ -443,7 +462,7 @@ fn main() -> anyhow::Result<()> {
                 )?,
                 config,
                 rest,
-                fixed_walk,
+                walk_mode,
                 spatial_interest,
                 handoff,
                 contact,
@@ -456,7 +475,7 @@ fn main() -> anyhow::Result<()> {
             )?,
             config,
             rest,
-            fixed_walk,
+            walk_mode,
             spatial_interest,
             handoff,
             contact,

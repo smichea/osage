@@ -77,6 +77,9 @@ message WalkPose {
   float x = 2;
   float y = 3;
   float z = 4;
+  // Optional local fixed-walk FIFO high-water mark at this applied pose.
+  // Inclusive, session-local, volatile; retain inputs until "applied" acknowledges execution.
+  optional uint64 admitted_through = 5;
 }
 
 // A game action against the view published at view_tick. ActionRequest.target
