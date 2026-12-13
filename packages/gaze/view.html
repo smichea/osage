@@ -1,0 +1,130 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>osage — follow the eyes</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3; font: 15px/1.5 system-ui, sans-serif; }
+      main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+      h1 { font-size: 1.5rem; margin: 0 0 0.5rem; }
+      h2 { font-size: 1.1rem; margin: 2rem 0 0.5rem; }
+      p, li { color: #c9d1d9; }
+      a { color: #58a6ff; }
+      label { display: block; margin: 0.75rem 0 0.25rem; }
+      input[type="number"], select { background: #161b22; color: inherit; border: 1px solid #30363d; border-radius: 6px; padding: 0.4rem 0.6rem; font: inherit; }
+      button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 0.55rem 1.1rem; font: inherit; cursor: pointer; margin: 1rem 0.5rem 0 0; }
+      button.quiet { background: #21262d; border: 1px solid #30363d; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      .note { color: #8b949e; font-size: 0.9em; }
+      .error { color: #ff7b72; }
+      kbd { background: #21262d; border: 1px solid #30363d; border-radius: 4px; padding: 0 0.35em; font: 12.5px ui-monospace, monospace; }
+      #dots, #stage { position: fixed; inset: 0; background: #0d1117; cursor: none; }
+      #dots canvas { display: block; width: 100%; height: 100%; }
+      #stage { background: #000; overflow: hidden; }
+      /* The calibration's screen, light: the same ground as the text's page, for the same light on the face. */
+      #stage.light { background: #f6f3ea; }
+      /* While the whole page is the full screen, nothing of it scrolls beside the stage. */
+      html.staged, html.staged body { overflow: hidden; }
+      #stage .layer { position: absolute; inset: 0; overflow: hidden; }
+      #stage .text { box-sizing: border-box; height: 100%; padding: 3rem 4rem; background: #f6f3ea; color: #1b1b1b; font: 19px/1.55 Georgia, "Times New Roman", serif; column-width: 26rem; column-gap: 3.5rem; column-fill: auto; }
+      #stage .text p { color: inherit; margin: 0 0 0.9em; text-align: justify; }
+      #stage .text.words { font: 17px/1.6 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; text-align: left; column-width: 30rem; }
+      #stage .text.words p { text-align: left; }
+      #stage img.picture { width: 100%; height: 100%; object-fit: cover; display: block; }
+      #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+      #stage canvas#head { inset: auto auto 12px 12px; width: 170px; height: 170px; border: 1px solid #30363d; border-radius: 10px; background: #0d1117aa; }
+      #hud { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: #0d1117cc; border: 1px solid #30363d; border-radius: 10px; padding: 8px 14px; display: flex; gap: 14px; align-items: center; font-size: 13px; white-space: nowrap; cursor: default; }
+      #hud input[type="range"] { width: 9rem; }
+      #hud button { margin: 0; padding: 0.3rem 0.8rem; }
+      #stage.showing-cursor, #hud, #hud * { cursor: default; }
+    </style>
+  </head>
+  <body>
+    <main id="setup">
+      <h1>osage — follow the eyes</h1>
+      <p>
+        A calibration on one screen, then four experiments that follow your eyes: a text and a picture that are sharp only around the place you look at,
+        a scene in 3D whose balls have fewer faces away from it,
+        and a text that stays sharp everywhere but whose letters are swapped for others of a like shape away from it.
+        Two radii set how much is kept: everything within the first, a tenth at the second, a Gaussian between and beyond. The camera's pictures stay in this page; nothing is sent anywhere.
+      </p>
+
+      <h2>Calibration</h2>
+      <p id="calibrationText">…</p>
+      <label for="distance">Distance from your eyes to the screen, in centimetres (for a new calibration)</label>
+      <input id="distance" type="number" min="20" max="200" value="60" />
+      <div>
+        <button id="calibrate">Calibration — dots, then clicks on a cross</button>
+        <button id="calibrateOver" class="quiet">Start the calibration over</button>
+        <button id="loadLog" class="quiet">Use a saved calibration or session log…</button>
+        <button id="saveCalibration" class="quiet">Save the calibration and what the clicks taught</button>
+        <button id="saveSession" class="quiet" hidden>Save the session log</button>
+        <input id="logFile" type="file" accept="application/json,.json" hidden />
+      </div>
+      <p class="note">
+        One screen, full, from the first dot to the last click. With no calibration yet, a minute of dots to look at comes first; then the pointer is a cross: look at its centre and click, anywhere, as often as you like,
+        moving your head as you would while reading. Dots and clicks are lessons of one and the same fit, which follows your eyes in every experiment; the point and the two discs show where it thinks you look,
+        and the bar says by how much it missed lately. With a calibration already there, the screen opens on the cross. <kbd>N</kbd> starts over from the dots, <kbd>X</kbd> forgets the clicks and keeps the dots,
+        <kbd>B</kbd> changes the screen from light to dark: the screen is a lamp before your face, and the calibration is best made in the light of what you will look at — light for a text or a picture.
+        In the corner, your head as the camera reads it, over an outline of where it was when you began.
+      </p>
+      <p class="note">A new calibration takes the size of the screen from the last one; with none, 96 pixels to the inch are assumed — the <a href="./">bench</a> sizes the screen with a card.</p>
+
+      <h2>Following</h2>
+      <label for="estimator">Read the eyes with</label>
+      <select id="estimator"></select>
+      <label for="camera">Camera</label>
+      <select id="camera"></select>
+      <label for="size">Size of its picture — the larger, the more pixels on the iris; the camera gives the nearest it has</label>
+      <select id="size"></select>
+      <p class="note">A calibration belongs to the camera, its place and its picture's size: after changing any of them, calibrate again.</p>
+      <label><input id="keepEyes" type="checkbox" /> Keep small pictures of my eyes in the session log — two squares around the irises for each frame, for working on the fit of the iris. Off, the log holds coordinates only.</label>
+      <label for="delegate">Read the face on</label>
+      <select id="delegate">
+        <option value="CPU">the processor</option>
+        <option value="GPU">the graphics card — faster where it works</option>
+      </select>
+      <label for="pictureFile">A picture of yours for the picture experiment (optional; it stays in this page)</label>
+      <input id="pictureFile" type="file" accept="image/*" />
+      <p id="foveaText" class="note"></p>
+      <div>
+        <button data-start="text">Text</button>
+        <button data-start="image">Picture</button>
+        <button data-start="scene">Scene in 3D</button>
+        <button data-start="letters">Text with swapped letters</button>
+        <button id="saveClicks" class="quiet" hidden></button>
+      </div>
+      <p class="note">
+        The lessons are kept in this browser with the calibration, and in its file when you save it. On the calibration's screen each click also records where you were looking, against where the page thought you were;
+        the camera's frames (face coordinates, never pictures) are kept with them, so that the drift can be studied afterwards: <code>npm run drift -w @osage/gaze -- gaze-drift-….json</code>
+      </p>
+      <p class="note">
+        While following: <kbd>↑</kbd> <kbd>↓</kbd> or the wheel change the first radius, <kbd>←</kbd> <kbd>→</kbd> the second, <kbd>S</kbd> saves them, <kbd>D</kbd> saves the clicks, <kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd> <kbd>5</kbd> change the experiment and <kbd>3</kbd> shows the calibration's screen,
+        <kbd>C</kbd> is for when you have moved or the light has changed: look at the dot in the middle for two seconds, and every answer is moved by what was missed on it — nothing learnt is lost,
+        <kbd>O</kbd> outlines the discs, <kbd>W</kbd> draws the scene's faces as wire, <kbd>F</kbd> turns the following off and on to compare, <kbd>H</kbd> hides the bar, <kbd>Esc</kbd> leaves.
+      </p>
+      <p class="error" id="error"></p>
+    </main>
+    <div id="dots" hidden><canvas></canvas></div>
+    <div id="stage" hidden>
+      <div id="layers"></div>
+      <canvas id="scene" hidden></canvas>
+      <canvas id="overlay"></canvas>
+      <canvas id="head" hidden></canvas>
+      <div id="hud">
+        <span>whole</span>
+        <input id="inner" type="range" min="0" max="10" step="0.1" value="2" />
+        <span>a tenth</span>
+        <input id="outer" type="range" min="0" max="25" step="0.1" value="6" />
+        <span id="radiusText"></span>
+        <button id="saveRadius" class="quiet">Save</button>
+        <button id="saveClicksNow" class="quiet">Save clicks</button>
+        <span id="status" class="note"></span>
+      </div>
+    </div>
+    <script type="module" src="/src/view/main.ts"></script>
+  </body>
+</html>

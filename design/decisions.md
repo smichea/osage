@@ -1782,3 +1782,16 @@ Date: 2026-12-10 · **Milestone 2 (Gate 2, roof elevations).**
 - **Why:** the two residuals left under the stepped model read 55.99 m against 44.18 m and 59.24 m against 56.72 m. The median-of-corners rule reads 43.51 m (−0.67 m) and 55.99 m (−0.73 m). The window at (153, 105), whose mesh edge was incident to four triangles, reads 55.99 m (−0.16 m) under the same rule.
 - **Accepted cost:** one window moved the other way: (147, 111) went from +0.07 m to −3.55 m against a 63.96 m reference. The roof summary improves on every other axis: median absolute stays 0.06 m, mean absolute falls from 1.615 m to 0.49 m, maximum from 11.81 m to 3.55 m, and 8 of 11 centre heights stay within 0.50 m of their reference.
 - **Status:** the three residuals that kept Gate 2 open are resolved. Gate 2 is not closed here: the responsible person reads the evidence and closes the gate or declares it accepted-with-open-residuals.
+
+## D-257 — Gaze: a measurement bench before any model
+
+A world may want to know where its player looks. The survey of what a webcam can tell ([research/14](../research/14-gaze-tracking.md)) found a floor near 2° for validated trackers, no open tracker that publishes its accuracy, no gaze dataset whose terms let trained weights be shipped, and no product that locks a crosshair to raw gaze. Decided:
+
+- **Measure first.** The first thing built is the bench (`packages/gaze`): a dot-target task in the browser — calibration, a validation, six prompted movements of the head, a second validation — and a report of accuracy, precision with the filter off and on, unread frames and drift, with their definitions written down. What comes next is decided on its figures.
+- **Baselines without gaze weights.** Three ways to read a frame, none trained on gaze data: the head alone, the landmark model's eye-look blendshapes, and each iris in its own eye; the last two also with the head. The landmark model (MediaPipe's face landmarker, Apache-2.0, an asset of the manifest) is the only learnt part. No weights trained on a research-only dataset enter the repository, nor any model distilled from them.
+- **Calibration in closed form.** One person's map is a ridge regression solved in one step, its penalty chosen by leaving out one target at a time. No training framework runs on a client, and the same lines of arithmetic serve a native client later.
+- **Coordinates, not pictures.** The camera's pictures stay in the page. A session's log holds landmark coordinates and names nobody; it leaves the page only when the person saves it. The page fetches nothing from a third party: the model and the landmark code are served by the machine that serves the page.
+- **The bench is checked before a person sits before it.** A simulated person, whose gaze is known, runs the same task in the tests: the bench must find them, see their drift, count their blinks. Those figures check the bench; they measure no one.
+- **Engine code.** The package is under the engine's licence. What a world does with a gaze is the world's choice; the engine will hand a world derived events rather than a stream of gaze, when it hands it anything.
+
+Not decided here: the interaction a gaze serves, the native client, a learnt model. Measuring a person needs that person's say each time.

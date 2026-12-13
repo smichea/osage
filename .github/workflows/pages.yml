@@ -8,7 +8,7 @@ name: site
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "packages/gaze/**", "package.json", "package-lock.json", "assets/manifest.toml", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,35 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Fetch and verify the gaze model
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, tomllib, urllib.request
+          manifest = tomllib.loads(pathlib.Path("assets/manifest.toml").read_text())
+          asset = next(a for a in manifest["asset"] if a["path"] == "assets/mediapipe/face_landmarker.task")
+          path = pathlib.Path(asset["path"])
+          path.parent.mkdir(parents=True, exist_ok=True)
+          with urllib.request.urlopen(asset["url"], timeout=120) as response:
+              data = response.read()
+          if hashlib.sha256(data).hexdigest() != asset["sha256"]:
+              raise SystemExit("Gaze model hash mismatch")
+          path.write_bytes(data)
+          PY
+      - run: npm test -w @osage/gaze
+      - run: npm run build -w @osage/gaze
+      - name: Stage gaze experiments
+        run: |
+          mkdir -p site/experiments/gaze-tracking
+          cp -a packages/gaze/dist/. site/experiments/gaze-tracking/
+          test -s site/experiments/gaze-tracking/index.html
+          test -s site/experiments/gaze-tracking/view.html
+          test -s site/experiments/gaze-tracking/models/face_landmarker.task
+          test -d site/experiments/gaze-tracking/mediapipe
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

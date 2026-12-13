@@ -13,6 +13,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 ## Modules
 
+* [osage-gaze](modules/osage-gaze.md) - Where a player looks, or points their head, from an ordinary webcam — features read from face landmarks, a calibration in closed form, a filter with two states, and the bench that measures them.
+
 * [osage-objects](modules/osage-objects.md) - Visual, physical and acoustic geometry in a glTF object tree.
 * [osage-dynamics](modules/osage-dynamics.md) - Fixed-step rigid bodies, articulated actors and contact reports with Rapier and Jolt.
 
@@ -68,6 +70,10 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Holding a frame rate](techniques/frame-pacing.md) - Given the frame rate a person wants, the picture climbs down a ladder of cheaper pictures until frames come at that rate, and back up when there is room.
 
 ## Algorithms
+
+* [Filter with two states](algorithms/fixation-gated-filter.md) - Steadies a stream of gaze points by averaging while the eye rests and forgetting at once when it jumps.
+
+* [Closed-form gaze calibration](algorithms/closed-form-gaze-calibration.md) - Fits one person's map from what is read of their eyes to a point of the screen, as a ridge regression solved in one step from a few looks at known targets.
 
 * [Articulated bodies on streamed terrain](algorithms/paged-ragdolls.md) - Reserves terrain for limbs and preserves their solved contacts and poses across page changes.
 * [Loading impact sound geometry](algorithms/paged-impact-sound.md) - Predicts the landing and preserves the receiver clock when acoustic meshes arrive late.
@@ -140,6 +146,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Loudness mastering](algorithms/loudness-mastering.md) - A render made into a file without falsifying it: faded ends, one gain to a BS.1770 loudness capped by a true-peak ceiling, triangular dither, 16 bits.
 
 ## Oracles
+
+* [The gaze bench](oracles/gaze-bench.md) - Measures how well each gaze estimator finds where a person looks on a dot-target task, and checks itself against a simulated person whose gaze is known.
 
 * [The render bench](oracles/render-bench.md) - Proves that a fidelity tier holds its frame-time budget on a machine, and records what was drawn.
 * [Pedestrian impact](oracles/pedestrian-impact.md) - Measures contact time, penetration and rebound on a moving or stationary bonnet.
