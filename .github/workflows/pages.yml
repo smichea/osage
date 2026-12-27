@@ -8,7 +8,19 @@ name: site
 on:
   push:
     branches: [main]
-    paths: ["site/**", "packages/gaze/**", "package.json", "package-lock.json", "assets/manifest.toml", ".github/workflows/pages.yml"]
+    paths:
+      - "site/**"
+      - "packages/gaze/**"
+      - "tools/asset-studio/trees/**"
+      - "assets/procedural/trees/web/**"
+      - "crates/osage-procedural/web/arbor.mjs"
+      - "crates/osage-procedural/web/bark*.mjs"
+      - "crates/osage-procedural/web/stem-surface.mjs"
+      - "crates/osage-procedural/web/tree-export.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - "assets/manifest.toml"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -57,6 +69,14 @@ jobs:
           test -s site/experiments/gaze-tracking/view.html
           test -s site/experiments/gaze-tracking/models/face_landmarker.task
           test -d site/experiments/gaze-tracking/mediapipe
+      - name: Test and stage the tree workshop
+        run: |
+          node --test crates/osage-procedural/web/bark.test.mjs assets/procedural/trees/web/*.test.mjs tools/asset-studio/trees/glb.test.mjs
+          node tools/asset-studio/trees/build.mjs
+          mkdir -p site/experiments/trees
+          cp bench/out/asset-studio/arbres-osage.html site/experiments/trees/index.html
+          test -s site/experiments/trees/index.html
+          grep -Fq "/tree/$GITHUB_SHA/tools/asset-studio/trees" site/experiments/trees/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

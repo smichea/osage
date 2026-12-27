@@ -5,6 +5,11 @@ bench/out/
 /studies/
 assets/*
 !assets/manifest.toml
+!assets/procedural/
+assets/procedural/**/*
+!assets/procedural/**/
+!assets/procedural/trees/web/*.mjs
+/site/experiments/trees/index.html
 
 # Python bytecode
 __pycache__/

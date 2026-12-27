@@ -16223,3 +16223,12 @@ licence = "Apache-2.0"
 author = "Google (MediaPipe): V. Bazarevsky; G. Yan, I. Grishchenko; A. Zanfir, E. G. Bazavan"
 source = "https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker"
 used_by = "packages/gaze: the face landmarks of the gaze bench (D-257)"
+
+[[asset]]
+path = "site/img/tree-workshop.png"
+manual = "Render the workshop at 1280 by 890 CSS pixels, device scale 1, silver birch 1253, full detail, year 0."
+sha256 = "9bdcab67fc80fa9bc12d0b7f05525f40b3d9eed03ffc6aa49b280784c479e39c"
+licence = "CC-BY-SA-4.0"
+author = "The osage contributors"
+source = "https://github.com/smichea/osage/tree/main/tools/asset-studio/trees"
+used_by = "The project site and social preview, generated locally with Chromium and SwiftShader"

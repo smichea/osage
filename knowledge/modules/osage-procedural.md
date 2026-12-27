@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-procedural
 licence: MIT OR Apache-2.0
 status: draft
 tags: [procedural, geometry, batching]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T11:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-26T23:47:08Z" }
 ---
 
 # Purpose
@@ -26,6 +26,12 @@ Build static scenery from code at little cost, and scatter things the same way a
 The algorithm is [sculpted scenery](/algorithms/sculpted-scenery.md).
 
 # Interfaces
+
+For [tree assembly](../algorithms/tree-assembly.md), pass an addressed
+skeleton to the shared sweep and foliage builders. Project bark history
+with the surface chart and [export GLB](../algorithms/tree-export.md)
+separately. The species programs and leaf profiles live in source
+assets outside this library.
 
 `Shape::{new, lathe, gore, sweep, faces, block, extrude, extrude_rounded}`, `Paint::{plain, blend, shaded}`, `Batch::{add, add_within, append, merged, meshes}`, `box_uv`, `Dice::{roll, between, pick}`, `Sculpture::{new, cone, ellipsoid, cuboid, rounded, paint_cone, paint_box, folded, bone, distance, group_at, weights, shapes, skinned}`.
 

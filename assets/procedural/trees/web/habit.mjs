@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+import {Vector3} from 'three';
+import {axis, choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
+
+// Version 1, open-grown summer studies in metres. Limits describe these
+// particular specimens, not a population survey or a growth simulator.
+// bole = length of the main leader, excluding the crown above its end.
+export const habits = {
+  oak:    {bole: 6.7, radius: .46, spread: 5.2, lean: .58, forks: 15, leaves: 24, green: 0x739133},
+  fir:    {bole: 14,  radius: .29, spread: 3.5, lean: .09, forks: 21, leaves: 18, green: 0x366949},
+  beech:  {bole: 11,  radius: .38, spread: 4.1, lean: .24, forks: 22, leaves: 24, green: 0x779933},
+  birch:  {bole: 11,  radius: .18, spread: 2.5, lean: .46, forks: 19, leaves: 15, green: 0x91aa43},
+  willow: {bole: 4.3, radius: .53, spread: 4.1, lean: .46, forks: 13, leaves: 42, green: 0x9dab48},
+};
+
+const turn = 2 * Math.PI, golden = 2.39996323;
+const V = (x, y, z) => new Vector3(x, y, z);
+const radial = a => V(Math.sin(a), 0, Math.cos(a));
+
+// Pass through every insertion knot. The lateral wander disappears at
+// both ends. Pendulous shoots bend out before turning down under gravity.
+function limb(parent, knot, slot, angle, reach, rise, bow, radius, steps, wander, count = 0, hang = false) {
+  const seed = derive(parent.seed, slot), rand = choices(derive(seed, 93));
+  const root = parent.points[knot], out = radial(angle), side = radial(angle + Math.PI / 2);
+  const a = rand(0, turn), b = rand(0, turn);
+  const points = [root], radii = [radius * 1.17];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, pulse = Math.sin(Math.PI * t);
+    const wobble = wander * pulse;
+    const p = root.clone().addScaledVector(out, reach * (hang ? 1 - (1 - t) ** 4 : t))
+      .addScaledVector(side, wobble * (.75 * Math.sin(5.2 * t + a) + .25 * Math.sin(14 * t + b)));
+    p.y += rise * (hang ? t * (1.45 - .45 * t) : t) + bow * pulse +
+      wobble * (.48 * Math.sin(6.6 * t + b) + .23 * Math.sin(15 * t + a));
+    p.y = Math.max(.035, p.y);
+    points.push(p);
+    radii.push(radius * (1 - .93 * t) ** .76);
+  }
+  const child = axis(parent, knot, slot, seed, points, radii, count);
+  child.begin = hang ? .01 : .12;
+  return child;
+}
+
+function leader(seed, profile, height, radius) {
+  const rand = choices(derive(seed, 8001)), points = [], radii = [];
+  const lean = radial(rand(0, turn)), skew = radial(rand(0, turn)), phase = rand(0, turn);
+  const steps = 44;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, y = t * height;
+    const p = lean.clone().multiplyScalar(t * profile.lean * 1.5)
+      .addScaledVector(skew, profile.lean * (.6 * Math.sin(7 * t) + .12 * Math.sin(17 * t)) * Math.sqrt(t));
+    p.y = y;
+    const flare = .47 * Math.exp(-3.9 * y);
+    const taper = (1 - .988 * t) ** .69;
+    points.push(p);
+    radii.push(radius * (taper + flare) * (1 + .014 * Math.sin(i + phase)));
+  }
+  return axis(null, 0, 0, seed, points, radii);
+}
+
+function fir(axes, stem, profile, spread, phase) {
+  for (let tier = 0; tier < profile.forks; tier++) {
+    const knot = 3 + 2 * tier;
+    const t = tier / (profile.forks - 1);
+    const n = 5 + derive(stem.seed, tier) % 3;
+    const reach = spread * (1 - .96 * t) ** .86;
+    for (let i = 0; i < n; i++) {
+      const slot = tier * 8 + i, rand = choices(derive(stem.seed, slot));
+      const angle = phase + tier * golden + (i + rand(-.14, .14)) * turn / n;
+      const length = reach * rand(.79, 1.1);
+      const b = limb(stem, knot, slot, angle, length, length * rand(-.06, .16) + .24 * t,
+        -length * rand(.03, .14), stem.radii[knot] * .18, 12, length * .05);
+      axes.push(b);
+      // Flat, alternating combs of smaller sprays along each whorl.
+      const laterals = 8 + 2 * Math.round(5 * (1 - t));
+      for (let j = 0; j < laterals; j++) {
+        const f = j / (laterals - 1), side = j % 2 ? 1 : -1;
+        const at = 2 + Math.round(10 * f);
+        const dir = angle + side * rand(.6, 1.25);
+        const span = (.19 + .56 * (1 - f)) * Math.min(1, length) * rand(.8, 1.4);
+        const s = limb(b, at, j, dir, span, rand(-.14, .14), -.05, b.radii[at] * .47, 5, .04, 13);
+        axes.push(s);
+        for (let k = 0; k < 4; k++) {
+          const shoot = limb(s, k + 2, k, dir + (k % 2 ? .89 : -.89),
+            Math.min(.25, span) * rand(.65, 1.3), rand(-.09, .12), -.025,
+            .0038, 2, .02, profile.leaves);
+          axes.push(shoot);
+        }
+      }
+    }
+  }
+}
+
+function broad(axes, stem, species, profile, spread, phase) {
+  const oak = species === 'oak', droop = species === 'willow', light = species === 'birch';
+  const base = droop ? 16 : light ? 12 : oak ? 15 : 10;
+  for (let i = 0; i < profile.forks; i++) {
+    const rand = choices(derive(stem.seed, i));
+    const t = i / (profile.forks - 1);
+    const knot = base + Math.round((44 - base) * t);
+    const angle = phase + i * golden + rand(-.39, .39);
+    const factor = oak || droop ? 1 - .73 * t ** 2 : Math.max(.09, 1 - t ** 2.5) ** .66;
+    const reach = spread * factor * rand(.73, 1.16);
+    const rise = droop ? rand(3.2, 4.55) : oak ? rand(.5, 1.95) + t * 1.47
+      : light ? rand(1.35, 2.55) - t * t * 1.18 : rand(.45, 1.6) + Math.sin(t * Math.PI) * 1.1;
+    const radius = Math.max(profile.radius * .09, stem.radii[knot] * rand(.29, .49));
+    const branch = limb(stem, knot, i, angle, reach, rise, (droop ? .67 : -.28) * rand(.4, 1.2),
+      radius, 12, (oak ? .56 : .25) * rand(.7, 1.2));
+    axes.push(branch);
+    const laterals = oak ? 8 : 7;
+    for (let j = 0; j < laterals; j++) {
+      const at = 4 + Math.round(8 * j / (laterals - 1));
+      const yaw = angle + (j % 2 ? 1 : -1) * rand(.42, 1.53);
+      const len = rand(.78, 1.35) * (oak ? 1.52 : light ? .86 : 1.15) * (1 - .37 * t);
+      const up = droop ? rand(.46, 1.34) : light ? rand(.05, 1) : rand(.31, 1.45);
+      const lateral = limb(branch, at, j, yaw, len, up, light ? .26 : -.04,
+        Math.max(.012, branch.radii[at] * .53), 7, oak ? .29 : .13);
+      axes.push(lateral);
+      for (let k = 0; k < 6; k++) {
+        const bearing = yaw + (k % 2 ? -1 : 1) * rand(.54, 1.65);
+        const span = rand(.51, 1.13) * (light ? .68 : 1);
+        const lift = light ? rand(-.38, .44) : droop ? rand(-.27, .33) : rand(.02, .87);
+        const twig = limb(lateral, k + 2, k, bearing, span, lift, light || droop ? .15 : .03,
+          Math.max(.006, lateral.radii[k + 2] * .51), 6, .11);
+        axes.push(twig);
+        const shoots = droop || light ? 4 : 5;
+        for (let s = 0; s < shoots; s++) {
+          const index = 6 - s;
+          const az = bearing + s * golden + rand(-.6, .6);
+          const height = twig.points[index].y;
+          const fall = droop ? Math.min(height - rand(.17, 1.25), rand(2.4, 6.2)) : rand(.3, 1.35);
+          const offset = droop ? rand(.15, .55) : light ? rand(.12, .51) : rand(.23, .62);
+          const dy = droop || light ? -fall : rand(-.34, .58);
+          const count = droop ? Math.round(9.4 * fall) : profile.leaves;
+          axes.push(limb(twig, index, s, az, offset, dy, 0, droop ? .006 : .0048,
+            droop ? 9 : 3, droop ? .105 : .051, count, droop || light));
+        }
+      }
+    }
+  }
+}
+
+// The same skeleton drives wood and every foliage budget.
+export function skeleton(species, seed) {
+  if (typeof species !== 'string' || !Object.hasOwn(habits, species) ||
+      !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
+    throw new RangeError('Unknown species or seed');
+  }
+  const profile = habits[species], rand = choices(derive(seed, 9945));
+  const height = profile.bole * rand(.9, 1.11);
+  const radius = profile.radius * rand(.88, 1.14);
+  const spread = profile.spread * rand(.87, 1.16);
+  const stem = leader(seed, profile, height, radius);
+  const axes = [];
+  for (let n = 0; n < 8; n++) {
+    const root = limb(stem, 1, 1000 + n, n * golden, radius * rand(2.1, 3.7),
+      -stem.points[1].y, -.07, radius * rand(.25, .48), 5, .09);
+    root.root = true;
+    axes.push(root);
+  }
+  if (species === 'fir') fir(axes, stem, profile, spread, rand(0, turn));
+  else broad(axes, stem, species, profile, spread, rand(0, turn));
+  return {species, seed, stem, axes, height, spread, radius};
+}

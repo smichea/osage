@@ -1795,3 +1795,84 @@ A world may want to know where its player looks. The survey of what a webcam can
 - **Engine code.** The package is under the engine's licence. What a world does with a gaze is the world's choice; the engine will hand a world derived events rather than a stream of gaze, when it hands it anything.
 
 Not decided here: the interaction a gaze serves, the native client, a learnt model. Measuring a person needs that person's say each time.
+
+## D-1257 — Test five species as procedural source assets
+
+26 December 2026. R7. The maintainer wants recognisable oak, silver fir,
+beech, birch and weeping willow including the bark, with the circuit as
+a possible later consumer. Use a separate local oak study as a control.
+Its eight evenly spaced limbs, 240 twigs and 2,160 blades exercise the
+addresses. That one taper and branching pattern cannot express a whorled
+leader and descending curtains of shoots equally well.
+
+[Weber and Penn](https://courses.cs.duke.edu/fall01/cps124/resources/p119-weber.pdf)
+describe recursive axes and species parameters. The
+[space colonisation model](https://algorithmicbotany.org/papers/colonization.egwnp2007.html)
+can respond to surrounding space, at the cost of coupled growth.
+[EZ-Tree](https://github.com/dgreenheck/ez-tree) is a useful open
+baseline for browser generation, different levels of detail and
+enlarging surviving foliage to retain coverage. Compare with its
+billboard approach. Seek stable addresses for each parent, bud and
+blade, distinct structural silhouettes in bare wood and attached
+geometric foliage. Count geometry and compare bounds, attachment and
+direction statistics across seeds. Check seam continuity of bark,
+normal orientation, reproducibility and detail cost. No claim about
+faster generation or botanical accuracy follows from those checks.
+
+Use independent asset rules for a broad, stout
+[oak](https://www.woodlandtrust.org.uk/trees-woods-and-wildlife/british-trees/a-z-of-british-trees/english-oak),
+a pyramidal [silver fir](https://www.conifers.org/pi/Abies_alba.php)
+before its top flattens, a domed
+[beech](https://www.woodlandtrust.org.uk/trees-woods-and-wildlife/british-trees/a-z-of-british-trees/common-beech),
+a lightly draping
+[birch with a darkening base](https://www.woodlandtrust.org.uk/trees-woods-and-wildlife/british-trees/a-z-of-british-trees/silver-birch)
+and a [weeping willow](https://plants.ces.ncsu.edu/plants/salix-babylonica/)
+with long hanging shoots. Dimensions describe illustrative specimens.
+Keep woody sweeps, texture coordinates, foliage instancing and budgets
+in the reusable engine. Species programs and palettes belong to assets.
+The local viewer exercises these mechanisms. This version remains independent of any calibration or life simulation.
+
+For future circuit validation, pin each placement and shape seed
+before choosing local detail. Reuse the same woody axes, leaves
+and bark to prepare a distant representation. Compare crown coverage,
+transitions, contact and frame pacing with the current trees on the
+same path. Preserve the track and its interactions. The present
+native near and distant scatterers do not guarantee common identities
+across tiers. Defer replacing any current placements.
+
+## D-1258 — Place past injuries in the surface of an individual
+
+26 December 2026. A species recipe and a seed describe uninjured bark.
+The maintainer also requires personal history to affect the texture.
+A repeated texture would repeat a painted scar at every wrap. A
+[projected decal](https://threejs.org/docs/#DecalGeometry)
+can separate local marks but requires reprojection or binding as the
+surface changes. On a standing stem use a unique cylinder chart with
+a wrapped angular coordinate and height in metres. Bake a dated
+wound into colour, tangent normal and roughness locally. Keep a
+continuous seeded pattern on the remaining surface. Use
+[USU Extension's description of wound closure](https://extension.usu.edu/forestry/trees-cities-towns/tree-care/tree-injuries)
+as qualitative guidance for a rim of new tissue. The elapsed time
+response is illustrative. No biological recovery rate is claimed.
+
+Compare one stem before injury, at the injury and after six years.
+Require the same uninjured bytes outside the footprint, one scar
+even across the seam, no future information and the same location
+when re-evaluating at different resolutions. Check invalid dates and
+duplicate IDs. Bound storage and state its cost. Keep this visual
+projection separate from admitting events to a life. The first
+chart assumes a standing trunk of fixed dimensions.
+
+## D-1259 — Publish the tree workshop as a browser experiment
+
+27 December 2026. The maintainer requested a standalone experiment and
+exportable models. Serve the [tree workshop](../tools/asset-studio/trees/README.md)
+at /experiments/trees/ on the project site. Generate the same HTML
+from source for local use and Pages. Keep an accessible source link
+to the exact revision in deployments. The French controls exercise
+shared engine mechanisms. The example uses five summer forms, a
+fixed wound and a small set of elapsed times. Save the editable
+recipe and offer independent [GLB encodings](../research/trees-glb.md)
+for consumers with and without instancing. Preserve the existing
+gaze and Paris experiences. No submission of observations or model
+files to a server is needed.

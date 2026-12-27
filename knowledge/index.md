@@ -71,6 +71,14 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 ## Algorithms
 
+* [Periodic bark on generated branches](algorithms/bark.md) - Rebuild one square metre of seed-dependent colour, normal and roughness at three resolutions.
+
+* [Exporting procedural trees as GLB](algorithms/tree-export.md) - Freeze a generated tree with its bark and coloured foliage in an instanced or ordinary indexed mesh.
+
+* [Seeded geometry for five leaf shapes](algorithms/species-leaves.md) - Sample a leaf profile at three resolutions with real margins, a curved midrib and raised secondary veins for inspection.
+
+* [Reconstructing a tree and its dated bark](algorithms/tree-assembly.md) - Sweep a stable skeleton, place instanced foliage and project a surface history on one stem.
+
 * [Filter with two states](algorithms/fixation-gated-filter.md) - Steadies a stream of gaze points by averaging while the eye rests and forgetting at once when it jumps.
 
 * [Closed-form gaze calibration](algorithms/closed-form-gaze-calibration.md) - Fits one person's map from what is read of their eyes to a point of the screen, as a ridge regression solved in one step from a few looks at known targets.

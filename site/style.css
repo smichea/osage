@@ -152,6 +152,7 @@ code { font: 500 0.9em/1.4 var(--mono); color: var(--text); background: rgba(255
 .split-copy .actions { margin-top: 28px; }
 .split.top .split-copy { position: sticky; top: 96px; }
 .media { position: relative; }
+#trees .media img { height: auto; aspect-ratio: auto; }
 .media img { position: relative; z-index: 1; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 22px; border: 1px solid var(--line-2); }
 .media video { position: relative; z-index: 1; display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 22px; border: 1px solid var(--line-2); }
 .media-note { position: relative; z-index: 1; margin-top: 12px; color: var(--soft); font-size: 13px; }
@@ -261,6 +262,11 @@ code { font: 500 0.9em/1.4 var(--mono); color: var(--text); background: rgba(255
 }
 
 /* Narrower screens */
+@media (min-width: 981px) and (max-width: 1180px) {
+  .nav-links { margin-left: 14px; gap: 0; }
+  .nav-links a { padding-inline: 7px; }
+  .nav-actions .quiet { display: none; }
+}
 @media (max-width: 1100px) {
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .steps.four { grid-template-columns: repeat(2, 1fr); }
