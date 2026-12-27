@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: GNM static qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tools/gnm/**", ".github/workflows/gnm.yml"]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Synthetic oracle
+        run: python -m unittest discover -s tools/gnm -p 'test_*.py'
+      - name: Install pinned upstream reference
+        run: python -m pip install "git+https://github.com/google/GNM.git@69a73d4e70c0daacdb2af9e71cc8e52260868781"
+      - name: Fetch and verify only the approved GNM model
+        run: |
+          mkdir -p assets/gnm
+          curl --fail --location --retry 3 https://huggingface.co/google/gnm-v4/resolve/main/v4_0/gnm_body.npz -o assets/gnm/gnm_body.npz
+          echo "262c7a3ff1a3b28926b3b251324a58c465eace7a8d1950c9da28f41db3556353  assets/gnm/gnm_body.npz" | sha256sum -c -
+      - name: Evaluate neutral model and check geometry
+        run: |
+          python tools/gnm/gnm_static_glb.py assets/gnm/gnm_body.npz neutral.glb --sha256 262c7a3ff1a3b28926b3b251324a58c465eace7a8d1950c9da28f41db3556353 --source-up auto
+          python tools/gnm/qualify.py neutral.glb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gnm-neutral-qualification
+          path: |
+            neutral.glb
+            gnm-receipt.json

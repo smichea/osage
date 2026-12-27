@@ -16232,3 +16232,12 @@ licence = "CC-BY-SA-4.0"
 author = "The osage contributors"
 source = "https://github.com/smichea/osage/tree/main/tools/asset-studio/trees"
 used_by = "The project site and social preview, generated locally with Chromium and SwiftShader"
+
+[[asset]]
+path = "assets/gnm/gnm_body.npz"
+url = "https://huggingface.co/google/gnm-v4/resolve/main/v4_0/gnm_body.npz"
+sha256 = "262c7a3ff1a3b28926b3b251324a58c465eace7a8d1950c9da28f41db3556353"
+licence = "Apache-2.0"
+author = "Google LLC (GNM contributors)"
+source = "https://huggingface.co/google/gnm-v4/blob/main/v4_0/README.md"
+used_by = "tools/gnm: offline Body v4 reference qualification (GNM-1)"

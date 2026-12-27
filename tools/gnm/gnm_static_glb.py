@@ -67,8 +67,8 @@ def main():
     parser.add_argument("model", type=pathlib.Path, help="local GNM Body v4 NPZ")
     parser.add_argument("output", type=pathlib.Path)
     parser.add_argument("--sha256", required=True, help="approved model SHA-256")
-    parser.add_argument("--source-up", choices=("y", "z"), required=True,
-                        help="verified source up-axis; Z-up rotates to Y-up")
+    parser.add_argument("--source-up", choices=("y", "z", "auto"), required=True,
+                        help="verified source up-axis, or infer from the neutral standing template")
     args = parser.parse_args()
     digest = hashlib.file_digest(args.model.open("rb"), "sha256").hexdigest()
     if digest != args.sha256.lower():
@@ -86,6 +86,12 @@ def main():
     faces = np.asarray(model.triangles)
     if vertices.shape != (37105, 3) or faces.shape != (74000, 3):
         parser.error("unexpected Body v4 topology")
+    if args.source_up == "auto":
+        extent = np.ptp(vertices, axis=0)
+        axis = int(np.argmax(extent))
+        if axis not in (1, 2) or abs(float(extent[axis])-1.708) > 0.02 or abs(float(vertices[:, axis].min())) > 0.02:
+            parser.error("cannot establish upright ground-planted neutral template")
+        args.source_up = ("x", "y", "z")[axis]
     if args.source_up == "z":
         vertices = vertices[:, [0, 2, 1]] * np.array([1, 1, -1])
     args.output.write_bytes(glb(vertices, faces, {

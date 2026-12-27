@@ -25,3 +25,4 @@ GNM-1 and GNM-2 can proceed independently. GNM-3 consumes the validated import; 
 
 - GNM-1: started with a static GLB export slice; rig, UV, morphs and real-model qualification remain open.
 - GNM-2–7: planned.
+- 28 December: Body v4.0 reference and published digest added to manifest; dedicated CI qualification produces a neutral GLB and JSON receipt. Real-model result pending; no rig or renderer acceptance yet.
