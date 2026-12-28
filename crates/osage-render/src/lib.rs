@@ -17,6 +17,7 @@
 //! | [`resolution`] | R11 resolution and upscaling | all: a picture no taller than the tier allows, stretched to the window; T2 draws 85 % |
 //! | [`pace`] | R11 holding a frame rate | all, when the application names one: fewer pixels, then fewer effects, until frames come at that rate |
 //! | [`ground`] | R6 materials | all: a material for ground that varies in clumps and patches, for worlds to use |
+//! | [`indexed`] | R8 shared geometry | optional indexed draws for nested procedural surfaces |
 //! | [`osage_props::Leaf`] | R7 foliage | T1–T3, forward light through explicitly selected plant materials |
 //!
 //! Each tier's set is what its budget allows on the reference hardware,
@@ -26,7 +27,9 @@
 pub mod ambient_occlusion;
 #[cfg(feature = "raytracing")]
 pub mod denoise;
+pub mod detail;
 pub mod ground;
+pub mod indexed;
 pub mod pace;
 pub mod panorama;
 pub mod post;

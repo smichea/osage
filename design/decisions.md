@@ -22410,3 +22410,51 @@ for standalone meshes and indexed draws. Preserve every attribute bit
 and avoid assumptions about device features or a worker pool. Check
 the scalar equations and the frozen indexed corpus. Verify coarse and
 mixed requests separately. No renderer or simulation change is required.
+
+## D-1274 — Bind shared procedural buffers in a tracked render pass
+
+28 December 2026. R6, R8 and R13. The [D-1272 control](../research/21-blood.md#rust-integration-in-osage)
+prices compact arrays before device preparation. Bevy 0.20.1 pools
+[mesh allocations](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_render/src/mesh/allocator.rs).
+Its [standard draw](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_pbr/src/render/mesh.rs)
+addresses one mesh range. To share different subsets of one source
+and one local pattern between sources, upload the two arrays once.
+Keep CPU descriptors. Reuse Bevy's [tracked render pass](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_render/src/render_phase/draw_state.rs).
+Compare a signed base vertex with binding a vertex slice at base zero
+on adapters without [base vertex support](https://docs.rs/wgpu-types/30.0.1/wgpu_types/struct.DownlevelFlags.html#associatedconstant.BASE_VERTEX).
+Separate placement and material from geometry. Check device limits
+before allocating and charge buffer sizes separately from CPU metadata.
+
+Require equal nonempty pixels against independent uploads for mixed
+oak levels, repeated draws and disjoint source offsets. Compare device
+array sizes with standalone requests. On the [S6 crossing](../knowledge/algorithms/grenelle-bridge-trees.md)
+the fourteen trees already share one mesh. Compare repeated draws
+of this mesh against one instanced draw with the same transforms,
+camera sequence, shader, depth and triangles. Use independent copies
+only as a storage control. Check matching images and compare time
+through GPU completion at the two output resolutions. This targeted
+replay excludes the other objects and the browser's lighting and
+visibility policy. Keep whole-client response measurements separate.
+
+## D-1275 — Select resident geometry per placement under one view budget
+
+28 December 2026. R8 and R13. [D-1274](../research/22-indexed-draws.md)
+finds little speed difference between fourteen draws and one instanced
+draw of the same triangles. [D-1271](../knowledge/algorithms/detail-budget.md)
+selects one representation for all placements of a shared allocation.
+Once several index ranges are resident, two placements can use different
+levels at no additional upload cost. Keep the allocation and the local
+draw decision separate.
+
+Use a per-view triangle ceiling and projected error in drawing-buffer
+pixels. Admit the cheapest representation of every submitted placement
+before refining any of them. Report an insufficient ceiling without
+dropping a placement. Refine the largest outstanding errors first.
+Retain close choices only when the ceiling and the worst error allow it.
+The asset supplies deviations and the caller owns visibility, transforms,
+view history and revision. Preserve submitted order and simulation.
+Compare against an exhaustive allocation on small cases, the existing
+shared choice and the per-instance pixel rule. Check actual ordered
+draws at two buffer sizes on the same recorded inputs. The
+[study](../research/23-view-detail.md) separates planning, storage,
+image differences and elapsed render time.

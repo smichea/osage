@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+pub mod detail;
 mod generator;
 mod indexed;
 mod lineage;

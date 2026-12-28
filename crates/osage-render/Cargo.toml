@@ -19,5 +19,10 @@ raytracing = ["bevy/bevy_solari"]
 # "ui": the picture is shown as an interface element (resolution).
 bevy = { workspace = true, features = ["3d", "ui", "experimental_pbr_pcss"] }
 
+bytemuck.workspace = true
 half.workspace = true
+osage-procedural.workspace = true
 osage-props.workspace = true
+
+[dev-dependencies]
+osage-asset-oak = { path = "../../assets/procedural/oak", default-features = false, features = ["geometry"] }

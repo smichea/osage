@@ -16,7 +16,7 @@ sources:
   - id: indexed
     title: WebGPU indexed draw
     resource: https://www.w3.org/TR/webgpu/#dom-gpurendercommandsmixin-drawindexed
-generated: { by: "OpenAI/Codex", at: "2026-12-28T09:44:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T10:56:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -86,7 +86,8 @@ indices and a surviving blade after a winter cut and replay.
 Implement `NestedSurface` on any compatible recipe. Call `indexed_levels`
 with resolved surfaces, ordered slot and level pairs, bytes and triangles.
 Use `draw(i)` for local slices, or the shared arrays and `draws()` for a
-base-vertex consumer. Retain placement data and view membership separately.
+base-vertex consumer. The [Bevy upload path](indexed-upload.md)
+supports both base vertices and source slices. Retain placement data and view membership separately.
 
 [^pilot]: The comparison isolates storage sharing from the implementation language.
 [^contract]: D-1272 keeps topology in the asset and budgets in the engine.

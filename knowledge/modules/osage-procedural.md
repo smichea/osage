@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-procedural
 licence: MIT OR Apache-2.0
 status: draft
 tags: [procedural, geometry, batching, materials]
-generated: { by: "OpenAI/Codex", at: "2026-12-28T09:44:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T11:36:49Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -190,6 +190,9 @@ implement `NestedSurface` on a recipe with stable material frames.
 Pass the resolved surfaces and (slot, level) pairs to `indexed_levels`.
 Its immutable batch provides local slices or shared arrays and draw
 descriptors. Geometry bytes are shared, triangles count per draw.
+Compile the available ranges and their local deviations once with
+`detail::ResidentLevels`. Use a [view planner](../algorithms/resident-detail.md)
+to select a draw for each visible placement under one triangle ceiling.
 
 # Invariants
 

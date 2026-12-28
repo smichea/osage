@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-render
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [rendering, tiers, bevy]
-generated: { by: "OpenAI/Codex", at: "2026-12-26T20:22:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T11:36:49Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -39,7 +39,16 @@ directs a marked camera on the primary window to the scene picture.
 It updates the projection on target changes or a picture resize
 before Bevy computes the view. The interface keeps the full window.
 
+The optional [shared draw consumer](../algorithms/indexed-upload.md)
+uses the current device and a caller-owned tracked pass. It requires
+no global plugin or change to the default material pipeline.
+For [per-placement detail](../algorithms/resident-detail.md), project
+each local `DetailBox` with the actual clip matrix and viewport.
+Keep the visible instance records in order for `draw_choices`.
+
 # Interfaces
+
+- `indexed::GpuIndexedBatch` owns vertex and index buffers and the ordered CPU draw descriptors.
 
 - `OsageRenderPlugin`, `Tier`, `Technique`, `Look`, `OsageCamera`, `Sun`.
 - `pace::{FrameTarget, Pace, LADDER, Governor}`: the frame rate wanted, and where the picture is on the ladder. The [governor](../techniques/frame-pacing.md) reacts to a slow median and tests whether reducing quality helps recurring misses. Calling `Governor::suspend` discards the timing history and rolls back an unproven reduction.

@@ -6572,6 +6572,32 @@ a single shared mip per pair of materials. Actual allocation differs
 even at the same ceiling. This measures a loading choice and says
 nothing about streaming during motion or frame time on hardware.
 
+### Sharing geometry on the Iris Xe, D-1274
+
+28 December 2026. The [device comparison](../research/22-indexed-draws.md)
+found 23.80% smaller vertex and index buffers with one oak level per
+seed and 48.44% with all six. Independent uploads and both shared
+addressing modes rendered identical pixels. The Bevy consumer is opt-in.
+
+The Grenelle–Bir-Hakeim trees already share their geometry. Grouping
+their placements saved 295 calls over 58 views in the browser. Matching
+the original view and normal transforms preserved the images. Full-scene
+p95 stayed above 16.67 ms at both sizes on T2 hardware. Keep the
+original browser path and measure pass costs versus internal resolution
+next. T3 reference hardware, physical response and the full route remain
+open.
+
+### Drawing detail per placement, D-1275
+
+28 December 2026. R8 and R13. The [native comparison](../research/23-view-detail.md)
+used 58 S6 stations and 720p, 1080p and 1440p buffers on one Iris Xe.
+Box culling preserved all pixels and saved 59.24% of tree triangles.
+The 1080p pass median fell from 1.92 to 1.49 ms while p95 rose from
+3.04 to 4.21 ms. Independent levels reduced coverage disagreement by
+69% and 84% versus a shared level at the same two ceilings, using more
+of each ceiling. Extra index storage cost 78,000 bytes. Keep this
+optional in the renderer. Full-scene pacing and response remain open.
+
 ## Parametric human programme — December 2026
 
 The seven-phase [GNM human representation programme](gnm-human-programme.md) extends the existing human module and gaze experiments, with independent acceptance gates. It does not replace the mapped city delivery sequence.

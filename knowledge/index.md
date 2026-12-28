@@ -210,6 +210,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 ## Algorithms
 
+* [Shared indexed draws on the device](algorithms/indexed-upload.md) - Upload nested geometry once and address its local indices from a tracked render pass.
+* [Resident geometry per placement](algorithms/resident-detail.md) - Select ranges for a view under a triangle ceiling while sharing uploaded geometry.
 * [Indexed levels for nested procedural surfaces](algorithms/indexed-levels.md) - Share vertices per visible part and local indices per compatible pattern under byte and triangle limits.
 * [Shared indices across nested surface levels](algorithms/blood-batch.md) - Keep the finest requested vertices per identity and address them with reusable local index patterns.
 * [Projected detail across generators](algorithms/detail-budget.md) - Choose one representation per shared resource under local byte, triangle and texture dimension ceilings.
