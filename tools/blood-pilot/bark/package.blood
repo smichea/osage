@@ -1,0 +1,7 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+Package {
+    name: "bark"
+    caps: []
+    ffi: Ffi { symbols: ["osage_bark_cost", "osage_bark"] }
+}

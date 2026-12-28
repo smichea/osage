@@ -13,9 +13,18 @@
 //! step of angle away from it, as each frame of a film follows one a step
 //! of time away.
 
+mod footprint;
 pub mod stream;
+#[cfg(test)]
+mod window_tests;
 
-use std::f32::consts::PI;
+use std::{
+    f32::consts::PI,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 use bevy::{
     asset::embedded_asset,
@@ -624,8 +633,26 @@ pub(crate) struct LayerWrite {
     data: std::sync::Arc<Vec<u8>>,
     /// Frames it has waited for its array to reach the GPU.
     tries: u8,
-    /// Writes of a window being filled still to reach the GPU.
-    left: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    batch: Option<Arc<WriteBatch>>,
+}
+
+/// Shared only by the writes to a new set of arrays. Finishing the
+/// queue is insufficient if any layer was abandoned along the way.
+#[derive(Default)]
+struct WriteBatch {
+    pending: AtomicUsize,
+    failed: AtomicBool,
+}
+
+impl LayerWrite {
+    fn finish(&self, submitted: bool) {
+        if let Some(batch) = &self.batch {
+            if !submitted {
+                batch.failed.store(true, Ordering::Release);
+            }
+            batch.pending.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
 }
 
 /// The layer writes of the frame, taken from the main world.
@@ -645,22 +672,20 @@ fn write_layers(
     use bevy::render::render_resource::{
         Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
     };
-    // Done with, written or not: a window being filled is told.
-    let done = |write: &LayerWrite| {
-        if let Some(left) = &write.left {
-            left.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-        }
-        false
-    };
     pending.0.retain_mut(|write| {
         let Some(gpu) = gpu_images.get(write.array) else {
             write.tries += 1;
-            return write.tries < 8 || done(write);
+            if write.tries < 8 {
+                return true;
+            }
+            write.finish(false);
+            return false;
         };
         if write.layer >= gpu.texture.depth_or_array_layers()
             || (gpu.texture.width(), gpu.texture.height()) != (write.width, write.height)
         {
-            return done(write);
+            write.finish(false);
+            return false;
         }
         queue.write_texture(
             TexelCopyTextureInfo {
@@ -677,7 +702,8 @@ fn write_layers(
             },
             Extent3d { width: write.width, height: write.height, depth_or_array_layers: 1 },
         );
-        done(write)
+        write.finish(true);
+        false
     });
 }
 
@@ -755,56 +781,26 @@ fn slide(
     let eye = eye.translation();
     for (hologram, at, Drawn(material), mut sources) in &mut holograms {
         let Some((width, height)) = hologram.window else { continue };
-        // A new window still being filled: it is drawn first.
-        if sources.filling.is_some() {
-            continue;
+        let columns = hologram.grid.azimuths.len();
+        let (azimuth, elevation) = footprint::footprint(hologram, at, eye);
+        let (column, width) = azimuth.window(width, sources.size.0);
+        let (row, height) = elevation.window(height, sources.size.1);
+        let fits = |(x, y), (w, h)| azimuth.fits(x, w) && elevation.fits(y, h);
+        let inside = sources.at.is_some_and(|at| fits(at, sources.size));
+        if let Some(pending) = &sources.filling {
+            // The camera can move or turn back while arrays are filled.
+            // Keep the drawn arrays if the replacement no longer fits.
+            let returned = sources.size == (width, height) && pending.size != sources.size;
+            if fits(pending.at, pending.size) && !returned {
+                continue;
+            }
+            sources.filling = None;
+            sources.stale = true;
         }
-        let grid = &hologram.grid;
-        let (columns, rows) = (grid.azimuths.len(), grid.elevations.len());
-        let (width, height) = (width.min(columns).max(1), height.min(rows).max(1));
-        // The direction it is seen from, in its own frame, and where that
-        // falls in the grid.
-        let centre = at.transform_point(hologram.centre);
-        let local = at.affine().inverse().transform_vector3(eye - centre).normalize_or(Vec3::Z);
-        let (azimuth, elevation) = (local.x.atan2(local.z).to_degrees(), local.y.clamp(-1.0, 1.0).asin().to_degrees());
-        let place = |angle: f32, axis: &[f32], n: usize| {
-            let step = if axis.len() > 1 { axis[1] - axis[0] } else { 1.0 };
-            ((angle - axis[0]) / step).clamp(0.0, (n - 1) as f32)
-        };
-        let (fa, fe) = (place(azimuth, &grid.azimuths, columns), place(elevation, &grid.elevations, rows));
-        // Seen near, the hologram spans more directions than its window
-        // (a chunk of woods by the track): the window widens to the whole
-        // grid when the angle its sphere subtends needs more than its own.
-        let distance = (eye - centre).length().max(1e-3);
-        let scale = at.affine().matrix3.x_axis.length();
-        let half_span = |half: f32, axis: &[f32]| {
-            let step = if axis.len() > 1 { axis[1] - axis[0] } else { 1.0 };
-            (half * scale / distance).min(1.0).asin().to_degrees() / step
-        };
-        let (sa, se) = (
-            half_span(hologram.radius, &grid.azimuths),
-            half_span(hologram.radius * hologram.aspect, &grid.elevations),
-        );
-        // Two sizes only, the window's own and the whole grid's: a window
-        // resized is made again whole, so as the eye comes near it goes to
-        // the whole grid at once, and back only once well away.
-        let size = |half: f32, least: usize, now: usize, n: usize| {
-            let need = ((2.0 * half).ceil() as usize + 2).min(n);
-            let least = least.min(n);
-            if need > least || (now == n && need * 2 > least) { n } else { least }
-        };
-        let (width, height) = (size(sa, width, sources.size.0, columns), size(se, height, sources.size.1, rows));
-        let needed = |f: f32, half: f32, n: usize| {
-            ((f - half).floor().max(0.0) as usize, ((f + half).floor() as usize + 1).min(n - 1))
-        };
-        let ((c0, c1), (r0, r1)) = (needed(fa, sa, columns), needed(fe, se, rows));
-        let inside = sources.at.is_some_and(|(x, y)| c0 >= x && c1 < x + width && r0 >= y && r1 < y + height);
         let now = time.elapsed_secs_f64();
         if inside && sources.size == (width, height) && (!sources.stale || now - sources.made < RESTACK) {
             continue;
         }
-        let first =
-            |f: f32, size: usize, n: usize| ((f.floor() as i64 - (size as i64 - 2) / 2).max(0) as usize).min(n - size);
         // Views have come into a window still in place: only its layers
         // whose views changed are written, on the GPU, not the arrays made
         // again (hundreds of megabytes sent at once).
@@ -813,7 +809,7 @@ fn slide(
         let refresh = sources.size == (width, height) && sources.layers.len() == width * height;
         let (x, y) = match sources.at {
             Some(at) if inside && refresh => at,
-            _ => (first(fa, width, columns), first(fe, height, rows)),
+            _ => (column, row),
         };
         let pick = |set: &Vec<Option<Handle<Image>>>| window(set, columns, (x, y), (width, height));
         let (Some(views), Some(depths), Some(normals)) =
@@ -834,9 +830,21 @@ fn slide(
         // as often as needed without being copied again.
         let key = |i: usize| (views[i].id(), depths[i].id(), normals[i].id(), factor);
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(4);
-        let missing: Vec<usize> = (0..views.len()).filter(|&i| !sources.reduced.contains_key(&key(i))).collect();
-        let more = missing.len() > threads;
-        let missing = &missing[..missing.len().min(threads)];
+        // A streamed fallback can occupy many layers. Prepare its data
+        // once, keeping a separate destination for every layer below.
+        let mut missing = Vec::new();
+        let mut more = false;
+        for i in 0..views.len() {
+            let id = key(i);
+            if sources.reduced.contains_key(&id) || missing.iter().any(|&j| key(j) == id) {
+                continue;
+            }
+            if missing.len() == threads {
+                more = true;
+                break;
+            }
+            missing.push(i);
+        }
         let done: Vec<(usize, Option<Pictures>)> = std::thread::scope(|scope| {
             let parts: Vec<_> = missing
                 .iter()
@@ -860,6 +868,10 @@ fn slide(
         let pictures: Option<Vec<std::sync::Arc<Pictures>>> =
             (0..views.len()).map(|i| sources.reduced.get(&key(i)).cloned()).collect();
         let Some(pictures) = pictures else { continue };
+        let first = &pictures[0];
+        if pictures.iter().any(|p| !first.same_layout(p)) {
+            continue;
+        }
         let now_arrays = materials.get(material).and_then(|m| {
             Some([
                 m.extension.views.as_ref()?.id(),
@@ -867,7 +879,13 @@ fn slide(
                 m.extension.normals.as_ref()?.id(),
             ])
         });
-        if let (true, true, Some(arrays)) = (refresh, factor == sources.factor, now_arrays) {
+        // All layers of the drawn arrays have the layout of their first
+        // picture. A new source can have a different layout even at the
+        // same reduction factor. In that case replace the arrays as a set.
+        let compatible = sources.layers.first().is_some_and(|&[v, d, n]| {
+            sources.reduced.get(&(v, d, n, sources.factor)).is_some_and(|old| first.same_layout(old))
+        });
+        if let Some(arrays) = now_arrays.filter(|_| refresh && factor == sources.factor && compatible) {
             for (layer, (ids, picture)) in layers.iter().zip(&pictures).enumerate() {
                 if sources.layers[layer] != *ids {
                     writes.0.extend(picture.writes(arrays, layer as u32, None));
@@ -886,7 +904,6 @@ fn slide(
         }
         // A new window: its arrays made empty on the GPU and filled a few
         // layers a frame, the old ones drawn until they are full.
-        let first = &pictures[0];
         let mut empty = |k: usize| {
             images.add(Image::new_uninit(
                 bevy::render::render_resource::Extent3d {
@@ -907,7 +924,7 @@ fn slide(
             layers,
             pictures,
             next: 0,
-            left: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            batch: Arc::default(),
         });
         sources.stale = false;
         sources.made = now;
@@ -928,7 +945,7 @@ pub(crate) struct Filling {
     layers: Vec<[AssetId<Image>; 3]>,
     pictures: Vec<std::sync::Arc<Pictures>>,
     next: usize,
-    left: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    batch: Arc<WriteBatch>,
 }
 
 /// Sends a few more layers of each window being filled and, once all have
@@ -943,14 +960,18 @@ fn fill(
         let arrays = [filling.arrays[0].id(), filling.arrays[1].id(), filling.arrays[2].id()];
         let end = (filling.next + FILL_PER_FRAME).min(filling.pictures.len());
         for layer in filling.next..end {
-            filling.left.fetch_add(3, std::sync::atomic::Ordering::AcqRel);
-            writes.0.extend(filling.pictures[layer].writes(arrays, layer as u32, Some(filling.left.clone())));
+            filling.batch.pending.fetch_add(3, Ordering::AcqRel);
+            writes.0.extend(filling.pictures[layer].writes(arrays, layer as u32, Some(filling.batch.clone())));
         }
         filling.next = end;
-        if end < filling.pictures.len() || filling.left.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        if end < filling.pictures.len() || filling.batch.pending.load(Ordering::Acquire) > 0 {
             continue;
         }
         let Some(filling) = sources.filling.take() else { continue };
+        if filling.batch.failed.load(Ordering::Acquire) {
+            sources.stale = true;
+            continue;
+        }
         let Some(mut material) = materials.get_mut(material) else { continue };
         let [views, depths, normals] = filling.arrays;
         material.extension.views = Some(views);
@@ -976,6 +997,10 @@ pub(crate) struct Pictures {
 }
 
 impl Pictures {
+    fn same_layout(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.formats == other.formats
+    }
+
     fn of(factor: usize, view: &Image, depth: &Image, normal: &Image) -> Option<Self> {
         let formats = [view, depth, normal].map(|i| i.texture_descriptor.format);
         let ([v, d, n], width, height) = if factor == 1 {
@@ -997,7 +1022,7 @@ impl Pictures {
         &self,
         arrays: [AssetId<Image>; 3],
         layer: u32,
-        left: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+        batch: Option<Arc<WriteBatch>>,
     ) -> impl Iterator<Item = LayerWrite> + '_ {
         (0..3).map(move |k| LayerWrite {
             array: arrays[k],
@@ -1006,7 +1031,7 @@ impl Pictures {
             height: self.height,
             data: self.data[k].clone(),
             tries: 0,
-            left: left.clone(),
+            batch: batch.clone(),
         })
     }
 }
@@ -1073,11 +1098,10 @@ fn follow(
     for (hologram, at, Drawn(material)) in &holograms {
         let Some(mut material) = materials.get_mut(material) else { continue };
         let centre = at.transform_point(hologram.centre);
-        let forward = at.affine().transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
-        let yaw = forward.x.atan2(forward.z);
+        let (c, s) = footprint::turn(at);
         material.extension.frame = centre.extend(hologram.radius);
         let (near, far) = hologram.fade_in.unwrap_or((0.0, 0.0));
-        material.extension.turn = Vec4::new(yaw.cos(), yaw.sin(), near, far);
+        material.extension.turn = Vec4::new(c, s, near, far);
     }
 }
 

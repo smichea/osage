@@ -1,0 +1,8 @@
+SPDX-FileCopyrightText: Institut national de l'information géographique et forestière (IGN)
+SPDX-License-Identifier: etalab-2.0
+
+IGN BD TOPO. Original GeoPF WFS response for the Pont de Bir-Hakeim road
+feature TRONROUT0000002005284711, 7 December 2026. Retained from the Grenelle altimetry study.
+The response supplies digitisation order, traffic direction and vehicle access.
+Source: https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3%3Atroncon_de_route&SRSNAME=CRS%3A84&CQL_FILTER=cleabs%3D%27TRONROUT0000002005284711%27&COUNT=2&OUTPUTFORMAT=application%2Fjson
+Original response SHA-256: 12b2d3b71b236e6ec2ac7a2ddab7479c72eaf1eeccb97d0d5a4ead6c09f9fbaa

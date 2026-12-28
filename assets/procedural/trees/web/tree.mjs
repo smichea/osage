@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import {Color, Group, Mesh, Vector3} from 'three';
-import {derive, foliage, material, sweep} from '../../../../crates/osage-procedural/web/arbor.mjs';
-import {stemSurface} from '../../../../crates/osage-procedural/web/stem-surface.mjs';
-import {habits, skeleton} from './habit.mjs';
-import {leaf} from './leaves.mjs';
+import {arborLevel, arborLOD, arborTransition, derive, foliage, material, sweep} from '../../../../crates/osage-procedural/web/arbor.mjs';
+import {barkMip, stemSurface} from '../../../../crates/osage-procedural/web/stem-surface.mjs';
+import {barkDetail, barkView, budgetBark} from '../../../../crates/osage-procedural/web/bark-budget.mjs';
+import {habits, skeleton, stemBounds} from './habit.mjs';
+import {distantLeaf, leaf} from './leaves.mjs';
 import {bark} from './bark.mjs';
 
 const closure = {oak: .082, beech: .11, birch: .125, fir: .078, willow: .14};
+const lightSize = 256;
 
 function section({stem, height}, y) {
   const t = Math.min(1, y / height) * (stem.points.length - 1);
@@ -19,10 +21,10 @@ function section({stem, height}, y) {
   };
 }
 
-export function trunkMap(model, tile, history, year) {
+export function trunkMap(model, tile, history, year, textureMip = 0) {
   const {height, seed, species} = model;
   return stemSurface(tile, {
-    height, seed, history, year, closure: closure[species], foot: species === 'birch' ? .74 : 0,
+    height, seed, history, year, textureMip, closure: closure[species], foot: species === 'birch' ? .74 : 0,
     radiusAt: y => section(model, y).radius,
   });
 }
@@ -62,9 +64,67 @@ function placement({species, height, spread}) {
 
 export function tree(species, seed, detail = 1, history = [], year = 0) {
   if (detail !== 0 && detail !== 1) throw new RangeError('Bad tree detail');
+  return assemble(skeleton(species, seed), detail, history, year);
+}
+
+function checkMode(mode) {
+  if (mode !== 'original' && mode !== 'two-triangle') throw new RangeError('Unknown distant blade mode');
+}
+
+function treeDemand(entries, camera, {width, height}) {
+  if (!Array.isArray(entries)) throw new RangeError('Invalid tree cell');
+  const project = barkView(camera, width, height);
+  return entries.map(entry => {
+    const {id, species, seed, position} = entry ?? {};
+    const {height, circumference, reach} = stemBounds(species, seed);
+    return {id, height, circumference, pixelsPerMetre: project(position, height, reach)};
+  });
+}
+
+/** Describe the maps of upright treeLevel instances for a mixed plan.
+ * The selected key is the textureMip to apply to each tree by id. */
+export function treeDetails(entries, camera, view = {}) {
+  return treeDemand(entries, camera, view).map(entry => barkDetail(entry, lightSize));
+}
+
+/** Plan the bark of upright treeLevel instances at world positions
+ * [x,y,z] in metres. Call after updating the camera projection. Join
+ * levels back by id, never by seed or input order. */
+export function planTreeCell(entries, camera, {width, height, maxBytes, maxTextureSize} = {}) {
+  const demand = treeDemand(entries, camera, {width, height});
+  return budgetBark(demand, {maxBytes, maxTextureSize, size: lightSize});
+}
+
+/** Generate just the selected static level for a distant cell or export.
+ * The optional band.textureMip (0..3) reduces the six bark maps. */
+export function treeLevel(species, seed, band, history = [], year = 0, mode = 'two-triangle') {
+  checkMode(mode);
+  return assemble(skeleton(species, seed), 0, history, year, {band, mode});
+}
+
+/** A light tree and its more distant representations, all from one skeleton. */
+export function treeLOD(species, seed, bands, history = [], year = 0, mode = 'original') {
+  checkMode(mode);
   const model = skeleton(species, seed);
-  const tile = bark(species, seed, detail ? 512 : 256);
-  const chart = trunkMap(model, tile, history, year);
+  const base = assemble(model, 0, history, year);
+  const blade = mode === 'two-triangle' ? distantLeaf(base.getObjectByName('foliage').geometry) : undefined;
+  return arborLOD(model.axes, base, bands, blade);
+}
+
+/** Runtime view. Add group to the scene and call update(camera) before
+ * rendering. Use treeLevel for a static export of a reduced level. */
+export function treeTransition(species, seed, bands, history = [], year = 0, steps = 16) {
+  const model = skeleton(species, seed);
+  const base = assemble(model, 0, history, year);
+  const blade = distantLeaf(base.getObjectByName('foliage').geometry);
+  return arborTransition(model.axes, base, bands, blade, steps);
+}
+
+function assemble(model, detail, history, year, single) {
+  const {species, seed} = model;
+  const tile = bark(species, seed, detail ? 512 : lightSize);
+  const {textureMip = 0} = single?.band ?? {};
+  const chart = trunkMap(model, tile, history, year, textureMip);
   const group = new Group();
   group.name = species;
   group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
@@ -78,9 +138,19 @@ export function tree(species, seed, detail = 1, history = [], year = 0) {
   const trunk = new Mesh(sweep([model.stem], detail, tint, model.height), material(chart, 1.12));
   trunk.name = 'trunk';
   trunk.userData = section(model, 1.8);
-  const branches = new Mesh(sweep(model.axes, detail, tint), material(tile, .81));
+  // Three r187 sorts opaque draws by material id. Preserve the same
+  // wood-before-leaves ordering at coincident samples in both builders.
+  const woodMaterial = material(barkMip(tile, textureMip), .81);
+  const blade = leaf(species, seed, detail), pose = placement(model);
+  const level = single && arborLevel(model.axes, {
+    band: single.band, blade, detail, pose, tint,
+    distantBlade: single.mode === 'two-triangle' ? distantLeaf(blade) : undefined,
+  });
+  if (level) group.userData.reduction = level.reduction;
+  if (textureMip) group.userData.reduction.textureMip = textureMip;
+  const branches = new Mesh(level?.wood ?? sweep(model.axes, detail, tint), woodMaterial);
   branches.name = 'branches';
-  const crown = foliage(model.axes.filter(a => a.count), leaf(species, seed, detail), detail, placement(model));
+  const crown = level?.crown ?? foliage(model.axes, blade, detail, pose);
   for (const mesh of [trunk, branches, crown]) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);

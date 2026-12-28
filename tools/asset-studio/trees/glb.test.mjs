@@ -7,7 +7,7 @@ import {crc32, deflateSync} from 'node:zlib';
 import {DoubleSide, Matrix3, Matrix4, Scene, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {treeGLB} from '../../../crates/osage-procedural/web/tree-export.mjs';
-import {tree} from '../../../assets/procedural/trees/web/tree.mjs';
+import {tree, treeLevel, treeLOD, treeTransition} from '../../../assets/procedural/trees/web/tree.mjs';
 
 // Node's stand-in for an RGBA8 canvas. Like rgba_png in
 // tools/object-convert/fixtures/make_appearance.py it uses filter 0.
@@ -135,6 +135,8 @@ function verifyCrown(a, b, compact) {
     }
     for (let j = 0; j < n; j++) {
       const k = first + j;
+      assert.equal(gb.attributes.uv.getX(k), ga.attributes.uv.getX(j));
+      assert.equal(gb.attributes.uv.getY(k), ga.attributes.uv.getY(j));
       v.fromBufferAttribute(ga.attributes.position, j);
       w.fromBufferAttribute(gb.attributes.position, k);
       if (!compact) v.applyMatrix4(original);
@@ -154,9 +156,10 @@ function verifyCrown(a, b, compact) {
   return {spatialError, colourError};
 }
 
+const injury = [{id: 1, year: 1, kind: 'wound', height: 1.8, turn: .5, width: .16, length: .43}];
+
 test('round trip a hidden crown, six maps and the selected bark through both GLB modes', async t => {
-  const source = tree('birch', 1253, 0, [{id: 1, year: 1, kind: 'wound', height: 1.8,
-    turn: .5, width: .16, length: .43}], 1);
+  const source = tree('birch', 1253, 0, injury, 1);
   const scene = new Scene();
   scene.add(source);
   const crown = source.getObjectByName('foliage');
@@ -184,3 +187,68 @@ test('round trip a hidden crown, six maps and the selected bark through both GLB
   await assert.rejects(treeGLB(source, 'unknown'), RangeError);
   await assert.rejects(treeGLB(scene), TypeError);
 });
+
+test('a transition view cannot silently export a partial crown as a static tree', async () => {
+  const view = treeTransition('birch', 1253, [{distance: 20, share: .15, minRadius: .01}]);
+  for (const distance of [0, 19, 20]) {
+    view.setDistance(distance);
+    for (const mode of ['compact', 'portable']) await assert.rejects(treeGLB(view.group, mode), /static tree level/);
+  }
+});
+
+test('standalone geometry and smaller wounded bark maps each reduce birch GLB size', async t => {
+  const band = {distance: 50, share: .03, minRadius: .015};
+  const control = treeLOD('birch', 1253, [band], injury, 1, 'two-triangle').levels[1].object;
+  const source = treeLevel('birch', 1253, {...band, textureMip: 0}, injury, 1);
+  const reduced = treeLevel('birch', 1253, {...band, textureMip: 2}, injury, 1);
+  assert.deepEqual(source.userData.reduction, control.userData.reduction);
+  assert.deepEqual(reduced.userData.reduction, {...control.userData.reduction, textureMip: 2});
+  for (const name of ['trunk', 'branches']) {
+    const a = source.getObjectByName(name), b = reduced.getObjectByName(name);
+    assert.equal(a.geometry.index.count, control.getObjectByName(name).geometry.index.count);
+    assert.deepEqual(b.geometry.index.array, a.geometry.index.array);
+    for (const key of ['position', 'color', 'normal', 'uv'])
+      assert.deepEqual(b.geometry.attributes[key].array, a.geometry.attributes[key].array);
+    for (const key of ['map', 'normalMap', 'roughnessMap']) {
+      assert.equal(b.material[key].image.width, a.material[key].image.width / 4);
+      assert.equal(b.material[key].image.height, Math.floor(a.material[key].image.height / 4));
+    }
+  }
+  for (const key of ['instanceMatrix', 'instanceColor'])
+    assert.deepEqual(reduced.getObjectByName('foliage')[key].array, source.getObjectByName('foliage')[key].array);
+  for (const mode of ['compact', 'portable']) {
+    let previousBytes = (await treeGLB(control, mode)).byteLength;
+    for (const group of [source, reduced]) {
+      const bytes = await treeGLB(group, mode);
+      const textureMip = group.userData.reduction.textureMip ?? 0;
+      t.diagnostic(JSON.stringify({mode, textureMip, previousBytes, bytes: bytes.byteLength}));
+      assert(bytes.byteLength < previousBytes, mode + ' mip ' + textureMip);
+      previousBytes = bytes.byteLength;
+      verifyContainer(bytes, mode === 'compact');
+      const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+      assert.equal(scene.children[0].userData.year, 1);
+      assert.deepEqual(scene.children[0].userData.reduction, group.userData.reduction);
+      verifyWood(group, scene);
+      verifyCrown(control.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+    }
+  }
+});
+
+for (const [species, blades] of [['birch', 'original'], ['fir', 'two-triangle']]) {
+  test('export the reduced ' + species + ' with its own indices and attached blades', async () => {
+    const lod = treeLOD(species, 1253, [{distance: 50, share: .03, minRadius: .015}], [], 0, blades);
+    const source = lod.levels[1].object;
+    const full = lod.levels[0].object.getObjectByName('branches').geometry;
+    assert(source.getObjectByName('branches').geometry.index.count < full.index.count);
+    for (const mode of ['compact', 'portable']) {
+      const bytes = await treeGLB(source, mode);
+      verifyContainer(bytes, mode === 'compact');
+      const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+      assert.deepEqual(scene.children[0].userData.reduction, source.userData.reduction);
+      verifyWood(source, scene);
+      verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+      assert.equal(source.parent, lod);
+      assert.equal(source.visible, false);
+    }
+  });
+}

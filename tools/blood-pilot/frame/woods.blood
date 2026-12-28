@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace frame
+
+fn sky(s: View, mut depth: [f32], mut out: [u8]) {
+    for j in 0u64..s.height {
+        let y = (s.horizon - j.to_f32()) / s.lens
+        for i in 0u64..s.width {
+            let k = j*s.width + i
+            depth[k] = 0.0
+            let x = (i.to_f32() - 0.5f32*s.width.to_f32())/s.lens
+            let r = sq(x - 0.21f32) + sq(y - 0.117f32)
+            let base = mix(v(1.0,0.68,0.44),v(0.35,0.56,0.78),sat(y*3.9f32))
+            let light = 0.6f32 / (1.0f32 + 92.0f32*r)
+            let c = plus(base,scale(v(1.1,0.72,0.24),light))
+            if r < 0.00029 { c = v(1.0,1.0,0.88) }
+            if y < 0.065f32 + 0.018f32*(x*25.0f32).sin() + 0.008f32*(x*51.0f32).sin() {
+                c = mix(v(0.51,0.49,0.56),v(1.0,0.7,0.48),light*1.6f32)
+            }
+            if y < 0.027f32+0.013f32*(x*39.0f32).sin() { c = v(0.32,0.37,0.43) }
+            if y < 0.0 { c = v(0.13,0.20,0.19) }
+            put(mut out,k,c)
+        }
+    }
+}
+
+// Faceted crowns for the visibility test, separate from the oak trial.
+fn pine(s: View, mut depth: [f32], mut out: [u8], p: V, h: f32, seed: u64) {
+    if p.z <= 1.0 || p.x.abs() > 0.6f32*p.z + 5.0f32 { return }
+    let rng = seed
+    let trunk = haze(p,v(0.18,0.105,0.073))
+    let l = point(plus(p,v(-0.15,0.0,0.0)),trunk)
+    let r = point(plus(p,v(0.15,0.0,0.0)),scale(trunk,1.22))
+    let top = point(plus(p,v(0.0,h*1.0f32,0.0)),trunk)
+    tri(s,mut depth,mut out,l,r,top)
+    let ink = mix(v(0.04,0.125,0.15),v(0.23,0.34,0.20),random(mut rng))
+    let radius = h*(0.14f32 + random(mut rng)*0.07f32)
+    for layer in 0u64..9u64 {
+        let t = layer.to_f32()/9.0f32
+        let lift = (0.25f32+0.75f32*t)*h
+        let span = radius*(1.0f32-t)
+        let tip = plus(p,v(0.0,lift + h*0.12f32 + span*0.76f32,0.0))
+        let prev = p
+        let first = p
+        let angle = random(mut rng)
+        for k in 0u64..=22u64 {
+            let (sn,cs) = std.f32.sin_cos(angle + k.to_f32() * (std.f32.TAU/22.0f32))
+            let reach = span*(0.62f32+0.59f32*random(mut rng))
+            let q = plus(p,v(sn*reach,lift - reach*random(mut rng)*0.31f32,cs*reach))
+            if k == 0 { first = q }
+            if k == 22 { q = first }
+            if k != 0 {
+                let key = sat(0.7f32 * sn + 0.36f32 * cs + 0.35f32)
+                let light = scale(v(0.28,0.175,0.046),key*key*(0.3f32+t))
+                let c = plus(scale(ink,0.52f32+0.44f32*random(mut rng)),light)
+                let a = point(prev,haze(prev,c))
+                let b = point(q,haze(q,scale(c,0.92)))
+                let d = point(tip,haze(tip,scale(c,1.35)))
+                tri(s,mut depth,mut out,a,b,d)
+            }
+            prev = q
+        }
+    }
+}
+fn forest(s: View, mut depth: [f32], mut out: [u8], cam: Pose, track: [f32]) {
+    let rng = 1243u64
+    for i in 65u64..95u64 {
+        let a = relative(cam,station(track,i))
+        let b = relative(cam,station(track,i+1))
+        for j in 0u64..8u64 {
+            let k = if j % 2 == 0 { -1.0f32 } else { 1.0f32 }
+            let x = k*(11.7f32 + (j/2).to_f32()*4.1f32 + random(mut rng)*2.8f32)
+            let p = mix(verge(a,x,-0.3),verge(b,x,-0.3),random(mut rng))
+            let h = 6.0f32 + random(mut rng)*11.0f32
+            pine(s,mut depth,mut out,p,h,rng)
+        }
+    }
+}

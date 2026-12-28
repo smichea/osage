@@ -1,5 +1,410 @@
 # Knowledge Update Log
 
+## 2026-12-28
+
+* [Indexed levels](algorithms/indexed-levels.md) in
+  [osage-procedural](modules/osage-procedural.md) share CPU geometry
+  across draws. The [oak asset](modules/procedural-oak.md) supplies
+  a nested grid and preserves ordered material attributes.
+
+* The [standalone Blood generator](/modules/blood-batch.md) tests
+  [shared indices across nested levels](/algorithms/blood-batch.md)
+  against the same CPU representation in Rust.
+
+* [Blood procedural parity](/oracles/blood-pilot.md) separates exact
+  leaf, bark and transition results from independent branch arithmetic.
+  [CPU visibility](/algorithms/blood-raster.md) checks a fixed scene
+  sample without the native game client.
+
+* [Surface of revolution detail](/algorithms/lathe-detail.md) documents
+  the projected cost used by [shared budgets](/algorithms/detail-budget.md)
+  and the distinct question of material density along the profile.
+
+## 2026-12-27
+
+* [Static cell bark budgets](/algorithms/bark-budget.md) allocate
+  full texture chains to individual stems by projected demand
+  before [direct generation](/algorithms/tree-level.md).
+
+* [Bark filtering](/algorithms/bark-mip.md) reduces all six maps
+  for a distant tree after applying its dated surface events.
+
+* [Direct tree levels](/algorithms/tree-level.md) skip unneeded
+  branch geometry and blade transforms before allocation. The one
+  chosen level remains usable in both [GLB encodings](/algorithms/tree-export.md).
+
+* [Tree transitions](/algorithms/tree-transition.md) partition
+  [procedural crowns](/algorithms/tree-assembly.md) by supporting
+  shoots and optionally prepare their buffers on the loading frame.
+  [GLB export](/algorithms/tree-export.md) takes a static endpoint.
+
+## 2026-12-26
+
+* [Light through a leaf](/algorithms/leaf-light.md) adds two-sided
+  transmission to explicitly selected [scatters](/modules/osage-props.md).
+  The [renderer](/modules/osage-render.md) keeps T4 on standard materials.
+  The [frame budget](/techniques/frame-pacing.md) can remove and restore
+  the detail maps on a lit sheet.
+
+* [Solar contact on a visible ground surface](/algorithms/solar-contact.md)
+  bounds the short ray on enrolled forward materials. The
+  [sun](/techniques/sun-shadows.md) and [ground](/techniques/ground-variation.md)
+  cards describe the two switches and their interaction.
+
+* [Fine ground visibility](/algorithms/sky-ground.md) uses the same
+  directions as the [sky volume](/algorithms/sky-volume.md) with
+  denser samples around low geometry. [Sun shadows](/techniques/sun-shadows.md)
+  documents the native light switch and the distant false hits that
+  keep solar contacts opt-in.
+
+* [Sky volumes](/algorithms/sky-volume.md) share projections across
+  horizontal planes. A new stream introduces shade gradually at frame
+  boundaries while keeping the same program for all colour views.
+
+* [Directional sky visibility](/algorithms/sky-volume.md) now supports
+  diffuse receivers at different heights, including instanced meshes.
+
+* [Paint grain](/algorithms/paint-grain.md) and [sky gloss](/algorithms/sky-gloss.md)
+  share one face selection. The reflected sky can account for the two
+  openings under a long roof. [Meadow colour](/algorithms/meadow.md)
+  has a two-field option. [Radial haze](/algorithms/sky-fog.md) can
+  preserve the displayed contrast of a reference grey. Compare the
+  same views at all three [lighting budgets](/oracles/surface-budgets.md#daylight-materials).
+
+* [Meadow colour](/algorithms/meadow.md) and [painted reflections](/algorithms/sky-gloss.md)
+  can use a face mask on a shared draw. [Directional haze](/algorithms/sky-fog.md)
+  uses the sky gradient along the viewing ray. The [surface checks](/oracles/surface-budgets.md#daylight-materials)
+  exercise each option alone and together at two display sizes.
+
+* [Continuous projection of aggregate](/algorithms/aggregate-projection.md)
+  reduces short repeats in the two packed layouts. A detailed
+  view still fails the one-pixel movement tolerance.
+
+* [Seeded aggregate](/algorithms/surface-aggregate.md) keeps the
+  grain of a continuous finish across four resolutions. Its
+  [lighting copies](/algorithms/surface-stream.md#reuse) follow
+  the same streamed plane through promotion and eviction.
+
+## 2026-12-21
+
+* [Projected surface area](/algorithms/material-switch.md) controls when a material switches to a cheaper shader. The [surface checks](/oracles/surface-budgets.md) compare projected area with a mask of the distant wall in the reflection.
+
+* [Projected cell size](/algorithms/projected-cell.md) lets a static wall omit [stone colour variation](/algorithms/surface-masonry.md) on unresolved draws. The [surface checks](/oracles/surface-budgets.md) compare both choices across zoom, reflections and texture layouts.
+
+## 2026-12-20
+
+* A [moving observer](/algorithms/skin-crowd.md) can retain selected actors in full geometry while varying detail for the others. [Distant poses](/algorithms/skin-impostors.md) can reconstruct the captured depth along the view ray. The [walking crowd](/oracles/walking-crowd.md) checks occlusion, identity, pose continuity and 720p frame intervals during a mission.
+
+* [Instanced skin surfaces](/algorithms/skin-instances.md) and [distant animated impostors](/algorithms/skin-impostors.md) share the pose clock. The [walking crowd](/oracles/walking-crowd.md) measures the image differences and frame intervals while a participant makes a choice.
+
+* The [Rust reader](/modules/osage-scenario-client.md) and [browser reader](/modules/browser-participant.md) can reject a whole instant that exceeds their capacity. The host can [shrink private pages](/algorithms/role-delivery.md) from the last successful receipt, including after a [shared wake](/algorithms/role-watch.md).
+
+* [Place binding](/algorithms/place-binding.md) preserves the selected plan through an identity change. A [person deciding whether to wait](/algorithms/awaiting-an-answer.md) projects validity into the future with the evidence available now. [Personal comparisons](/modules/osage-minds.md) follow the same cutoff.
+
+* [Shared skin clips](/algorithms/skin-clip.md) let characters walk at different phases of a precalculated clip. The [walking crowd](/oracles/walking-crowd.md) checks both mannequin meshes against the mixer and times 512 independent poses during a private role decision.
+
+* A [browser participant](/modules/browser-participant.md) receives private observations and orders independently of the [scene worker](/algorithms/latest-frame.md). The paced control checks the terminal watch and the mission deadline at two detail levels. The [Chromium sampler](/techniques/paris-browser-memory.md) is shared with the city control.
+
+* A [waiting participant](/algorithms/role-watch.md) receives a cue at the same simulated instant as a frequent reader. The [scenario](/modules/osage-scenario.md) projects bounded prefixes for many listeners. The [host](/modules/scenario-host.md) and [Rust binding](/modules/osage-scenario-client.md) retain independent order and read progress.
+
+* A [Rust participant](/modules/osage-scenario-client.md) can read the [host's](/modules/scenario-host.md) private role view, choose a destination and pursue a personal commitment. [Addressed delivery](/algorithms/role-delivery.md) compares two polling schedules over WebSocket and checks retries and role replacement.
+
+* The [entity ID reservation tests](/algorithms/entity-id-reservations.md) isolate each worker's temporary source and check its contents through concurrent allocation and cleanup.
+
+* [Reading part of a crowded instant](/algorithms/perception-batches.md) limits player inputs per page and preserves the exact continuation within a tick.
+
+* [Retaining speculative states](/algorithms/search-state-retention.md) saves copies in both private searches during compulsory waits and at final alternatives.
+
+* [Delayed observations](/algorithms/delayed-observations.md) limit the information available at each decision. A [witness margin](/algorithms/strategy-margin.md) guides the search for the largest useful delay.
+
+* [Position evidence](/algorithms/position-audit.md) follows the journeys that enabled a sight, question, dispatch or handover. A private index serves several queries over one prefix.
+
+* [Participant strategy](/algorithms/participant-strategy.md) compares a fixed sequence with decisions based on the inputs received by a single player.
+
+* [A strategy across possible worlds](/algorithms/common-strategy.md) checks whether the same participant can succeed in every build using only allowed observations.
+
+* [Mission scope](/algorithms/mission-scope.md) includes the endpoints of both directed channels in an exchange.
+
+* [Waiting for a reply](/algorithms/awaiting-an-answer.md) can defer an errand only while the person expects it to remain feasible.
+
+* [Comparing role inputs](/algorithms/observer-comparison.md) separates private observations from changes in the journal and the mission verdict.
+
+* [Asking for an answer](/algorithms/asking.md) distinguishes a question, its delivery and a reply, each with its own evidence.
+
+* [Looking for an answer](/algorithms/deliberate-search.md) shares a single attention slot between candidate views and evaluates each common private question once per window.
+
+* [Changing an unstarted journey](/algorithms/replace-wait.md) preserves the committed past. A [reconsideration policy](/algorithms/reconsider-wait.md) acts on fresh evidence about the same goal.
+
+* [Contact windows](/algorithms/contact-windows.md) bound the distance between rounded trajectories. [Boarding](/algorithms/boarding.md) applies them before placing travellers.
+
+* [Scheduled links](/algorithms/scheduled-links.md) allow several openings on one passage. [Civil access](/algorithms/civil-access.md) constrains placement and travel on the selected day.
+
+* [Shared perception pages](/algorithms/shared-perception-pages.md) recover independently requested intervals for many sessions in one pass.
+
+* [Perceptions between role updates](/algorithms/role-perceptions.md) preserve short-lived messages, sights and unfamiliar speech for an active controller.
+
+* [Dated movement](/algorithms/dated-motion.md) selects one supported path before a sighting. The [private archive](/algorithms/scenario-archive.md) now uses adapter revision 3.
+
+* [Corrections in send order](/algorithms/report-revisions.md) distinguish a speaker updating an account from multiple statements of one fixed version.
+
+* [Dated drawings](/algorithms/place-binding.md) let one identity retain its name while its geometry changes. [Scheduling](/algorithms/scenario-schedule.md) includes the D-932 comparison with the full-copy baseline.
+
+* [Local hours](/algorithms/civil-day.md) distinguish missing and repeated readings. [Civil deadlines](/algorithms/civil-deadlines.md) carry the selected reading into author review and mission outcomes.
+
+* [Deliberate commitments](/algorithms/chosen-commitment.md) let a player choose a supported obligation and have a new report invalidate the order before movement.
+
+* A [role briefing](/algorithms/role-briefing.md) preserves active conflicting claims, personal comparisons and open obligations across a change of controller.
+
+* [Personal checks](/algorithms/personal-checks.md) let one listener compare forecasts with a later sighting and choose a response without resolving a factual dispute.
+
+* A [speaker can wait](/algorithms/relay-window.md) for a translation and a listener. The original signal still yields at most one report.
+
+* A [standing offer](/algorithms/standing-offers.md) defers completion until acceptance. [Simultaneous commitments](/algorithms/simultaneous-commitments.md) protect prerequisites from actor numbering and expire missed windows as soon as the last admissible tick is sealed.
+
+* [Dated barriers](/algorithms/dated-barriers.md) need evidence to disappear. [Review](/algorithms/dated-proposals.md) preserves local decisions and separates author labels from selected identities. [Reception](/algorithms/scenario-supports.md) distinguishes superseded testimony from admitted observations.
+
+* [Branch continuation](/algorithms/branch-continuation.md) respects the parent's observed cut. [Person sightings](/algorithms/named-sight.md) require actual occupancy, and [event producers](/algorithms/emission-windows.md) require attendance.
+
+* [Question cues](/algorithms/question-cues.md) recover source candidates without inheriting approvals. [Surveyed points](/algorithms/place-binding.md) require coordinate evidence. [Group members](/algorithms/shifted-cohorts.md) can have separate origin disclosures.
+
+* [Extract a draft](/algorithms/draft-extraction.md) to start a local library from any structured exercise and retain its unresolved readings.
+
+* [Groups on staggered shifts](/algorithms/shifted-cohorts.md) expand into separate minds. [Cast placement](/algorithms/cast-placement.md) assigns interchangeable posts without enumerating every pair.
+
+* [Dated proposals](/algorithms/dated-proposals.md) let authors [compare alternative builds](/algorithms/proposal-changes.md) and review deadlines, actors and initial knowledge. [Objective diagnosis](/algorithms/objective-diagnosis.md) explains late commitments.
+* [Dated places](/algorithms/place-binding.md) and [outdoor terrain](/algorithms/dated-terrain.md) constrain access and perception. A role can require [distinct stated origins](/algorithms/stated-origins.md) for a claim before acting.
+
+* [Private archives](/algorithms/scenario-archive.md) replay a saved mission against a separately approved model. [Decision memory](/algorithms/decision-memory.md) retains the support needed for later choices.
+
+* The [actor schedule](/algorithms/scenario-schedule.md) preserves private states and pending arrivals across changes of controller in the [region host](/modules/scenario-host.md).
+
+* An [experience library](/algorithms/experience-library.md) combines independently revised products. [Room plans](/algorithms/room-construction.md) generate barriers and passages, [language contact](/algorithms/language-contact.md) separates hearing from interpreting, and [source lineages](/algorithms/evidence-lineage.md) trace revisions.
+
+* The [experience compiler](/modules/osage-scenario.md) derives [required locations](/algorithms/mission-scope.md) and [earlier beliefs](/algorithms/private-prelude.md). A [finite trial](/algorithms/mission-feasibility.md) can return a successful sequence of inputs.
+
+* [Scenario authoring](/modules/osage-scenario.md) now joins [dated assertions](/modules/osage-history.md), [physical construction](/modules/osage-world-build.md), [private decisions](/modules/osage-minds.md) and [objectives](/modules/osage-mission.md). The [run journal](/modules/osage-run.md) supports alternative histories. The [region host](/modules/scenario-host.md) admits assigned player input.
+
+## 2026-12-16
+
+* [Native Paris walkers](/modules/paris-physical-walker.md) [apply physical poses](/algorithms/road-display-pose.md) below the ordinary moving actor.
+
+* [Paris physical walker replication](/modules/paris-impact-replica.md) [separates root motion and nearby limbs](/algorithms/road-skeleton-replica.md).
+
+* [Paris road impact sound](/modules/paris-impact-sound.md) [groups simultaneous reactions](/algorithms/road-impact-onset.md) into one timed source per contact episode.
+
+* The [patrol sweep](/algorithms/road-patrol-sweep.md) previews joint velocities and selects the earliest contact with a moving vehicle.
+
+* [Paris human motion](/modules/paris-human-motion.md) takes over a fixed patrol and returns its entity to the original route after a [grounded recovery](/oracles/pedestrian-impact.md#patrol-handoff).
+
+* [Paris human motion](/modules/paris-human-motion.md) [binds the walking skeleton](/algorithms/road-skeleton-binding.md) to the physical rig in both directions.
+
+* [Paris pedestrian recovery](/modules/paris-road-recovery.md) uses a [grounded rise](/algorithms/grounded-rise.md) after the [impact](/modules/paris-road-impact.md) reaches rest.
+
+* The [Paris impact scene](/modules/paris-road-impact.md) accepts [animated poses](/algorithms/animated-ragdoll.md) and [releases the posture motors](/algorithms/road-posture-release.md) on contact.
+
+* The [Paris impact scene](/modules/paris-road-impact.md) inserts the city human into the vehicle solver using the shared [Rapier actor](/modules/osage-dynamics.md) and checks the [vertical impulse balance](/algorithms/suspended-impact-balance.md).
+
+* [Paris patrols](/modules/paris-world.md) can [share a signal](/algorithms/road-patrol-crossing.md) with the [vehicle queue](/modules/paris-road-queue.md) at 60 Hz.
+
+* [Convoy promotion](/algorithms/road-convoy-promotion.md) carries moving vehicles into the [road queue](/modules/paris-road-queue.md) while preserving the approach clock and wheel mount velocities.
+
+* The [Paris road queue](/modules/paris-road-queue.md) tests [signal reservations](/algorithms/road-signal-queue.md) on a straight road.
+
+* [Junction evidence](/oracles/grenelle-junction-traffic.md) adds three links on the [approaches](/algorithms/junction-approaches.md) to the bridge control and measures [road projection](/algorithms/quay-deck-spans.md) along both chains.
+
+* [Quay delivery](/oracles/grenelle-quay-delivery.md) checks [projected deck intervals](/algorithms/quay-deck-spans.md) at pavement sections and between observations. Two additional lower port transects meet the bridge away from the centre.
+
+* [State packet replay](/oracles/state-packets.md) checks both recorded sender orders across twelve configurations and pairs 190 [loss phases](/algorithms/burst-phases.md) by capture and offset.
+
+* The [page trace](/oracles/walk-display-timeline.md) identifies the [timer](/algorithms/walk-projection-timer.md) task. [Notice replay](/oracles/walk-notice-draws.md) compares observed delays and [capacity](/algorithms/walk-projection-capacity.md) with and without that task.
+
+* The [page observer](/oracles/walk-display-timeline.md) can record [timer](/algorithms/walk-projection-timer.md) requests and outcomes for independent [replay](/oracles/walk-notice-draws.md) without drawing.
+
+* [Projection wake replay](/algorithms/walk-frame-gaps.md) delays the [scheduler](/algorithms/walk-projection-timer.md) before page occupancy. [Notice checks](/oracles/walk-notice-draws.md) compare every [event record](/oracles/walk-starts.md) and score interference after dispatch.
+
+* The [walking projection scheduler](/algorithms/walk-projection-timer.md) checks session continuity and charges timer delay against both refresh and send budgets.
+
+* The [projection timer](/algorithms/walk-projection-timer.md) consumes completed events. [Walking replay](/oracles/walk-starts.md) checks its decisions against [the gap calculation](/oracles/walk-notice-draws.md).
+
+* [Projection timers](/algorithms/walk-projection-capacity.md) make a single dispatch decision from observed work. The [notice report](/oracles/walk-notice-draws.md) separates interference from [replayed movement](/oracles/walk-starts.md).
+
+* [Projection schedules](/algorithms/walk-projection-capacity.md) now preserve distinct visible prefixes. The [movement oracle](/oracles/walk-notice-draws.md) compares them with the [unchanged walk](/oracles/walk-starts.md) at the same clock shift.
+
+* [Projection capacity](/algorithms/walk-projection-capacity.md) now checks which known targets are reachable. [Collision replay](/oracles/walk-starts.md) verifies the schedules behind the [movement thresholds](/oracles/walk-notice-draws.md).
+
+* The [opening replay](/algorithms/walk-local-opening.md) verifies windows that fill after the accepted closed pose. [Camera reports](/oracles/walk-notice-draws.md) cross-check the command counts and collision replay.
+
+* The [private opening probe](/algorithms/walk-opening-notice.md) separates reliable read, decode and listener times in [held preview checks](/oracles/walk-starts.md).
+
+* The [held preview audit](/oracles/walk-starts.md) bounds private receipt deadlines and [page task timing](/algorithms/walk-frame-gaps.md) without advancing on rejected poses.
+
+* The [return replay](/oracles/walk-starts.md) now checks [page and display time](/algorithms/walk-frame-gaps.md) for a collision-tested insertion after acknowledgement.
+
+* The [return queue](/oracles/walk-notice-draws.md) separates earlier pending swaps from the distance still required to rejoin the ordinary path.
+
+* [Opening path comparisons](/oracles/walk-notice-draws.md) can require post-join displays, shared replay sources and CPU samples around restart in both visits.
+
+* The [opening path](/algorithms/walk-catchup-view.md) can use [single-body updates](/algorithms/walk-kinematic-replay.md). [Paired replays](/oracles/walk-starts.md) check contacts and the [browser trace](/oracles/walk-notice-draws.md) counts each update.
+
+* The [opening camera](/algorithms/walk-catchup-view.md) can [post one path task](/algorithms/walk-idle-sweep.md) on a private notice. The [observer](/oracles/walk-display-timeline.md) records its delivery for the [first extension check](/oracles/walk-notice-draws.md).
+
+* The [opening path](/algorithms/walk-catchup-view.md) can advance one admitted input per pose. The [observer](/oracles/walk-display-timeline.md) records each extension for [verification](/oracles/walk-notice-draws.md) against [collision replay](/oracles/walk-starts.md).
+
+* [Projection capacity](/algorithms/walk-projection-capacity.md) bounds later camera targets. The [walking replay](/oracles/walk-starts.md) and [district check](/oracles/passer-hair.md) exercise [prefix preparation](/algorithms/walk-idle-sweep.md).
+
+* The [opening camera](/algorithms/walk-catchup-view.md) can [prepare one sweep](/algorithms/walk-idle-sweep.md) before the next [district draw](/oracles/passer-hair.md).
+* The [district browser check](/oracles/passer-hair.md) charges a verified [camera sweep](/algorithms/walk-catchup-view.md) to the trimmed hierarchy.
+* The [hair hierarchy check](/oracles/passer-hair.md) loads the Grenelle scene and links paired renders to [presentation feedback](/algorithms/walk-presented.md).
+* [Hair rebinding](/algorithms/rebound-hair.md) has a [software browser check](/oracles/passer-hair.md) with an independent visible-hair control.
+* [District walkers](/algorithms/pedestrian-encounters.md) detach [unused hair bones](/algorithms/rebound-hair.md) after successful binding. The [joint replay](/algorithms/shared-clip-interval.md) measures Euler conversion separately.
+* [Shared clip intervals](/algorithms/shared-clip-interval.md) drive direct joint writes and a paired comparison from recorded passer clocks.
+* [Projection capacity](/algorithms/walk-projection-capacity.md) bounds passer pose age and the saving needed to update every pose before release.
+* [Projection capacity](/algorithms/walk-projection-capacity.md) compares page and compositor limits with the [camera sweeps](/oracles/walk-starts.md) in the [notice draw report](/oracles/walk-notice-draws.md).
+* [Walking notice draws](/oracles/walk-notice-draws.md) separate numbered step travel from reconciliation and display decay, and measure available time between step batches.
+* [Walking notice draws](/oracles/walk-notice-draws.md) check opacity before recording and retain measured compositor service for the last four images.
+* [Walking notice draws](/oracles/walk-notice-draws.md) bound swap savings and check [display feedback](/algorithms/walk-presented.md) coverage across WebGL presentation modes.
+* [Walking notice draws](/oracles/walk-notice-draws.md) separate first post-drain input availability from the first marked reserve and measure queued predecessor overlap.
+* [Kinematic replay](/algorithms/walk-kinematic-replay.md) adds terrain comparisons and browser commit counts to the [walking replay](/oracles/walk-starts.md) and [notice draws](/oracles/walk-notice-draws.md).
+* [Walking notice draws](/oracles/walk-notice-draws.md) bind successor batches to [collision stage timings](/oracles/walk-starts.md) and check ordinary motion after a kinematic update.
+* [Walking notice draws](/oracles/walk-notice-draws.md) separate repeated replay sequences, matching endpoints and existing closed-door reuse.
+* [Walking notice draws](/oracles/walk-notice-draws.md) intersect callback gaps with completed predictor events and replay path work that fits one uninterrupted interval.
+* [Walking notice draws](/oracles/walk-notice-draws.md) compare alternating mixer and shared playback visits against the served assets, strict restart and host activity.
+* [Shared clip interval](/algorithms/shared-clip-interval.md) now drives optional [passer rigs](/algorithms/pedestrian-encounters.md). The [walking oracle](/oracles/walk-notice-draws.md) counts shared and mixer evaluations.
+* [Shared clip interval](/algorithms/shared-clip-interval.md) compares one interval search per pose against the individual Three.js interpolants.
+* [Walking notice draws](/oracles/walk-notice-draws.md) use the next recorded display when a successor cut moves the closing bracket inside the scoring window.
+* [Walking notice draws](/oracles/walk-notice-draws.md) count exact same-draw clip and phase matches, separating body variants and excluding players.
+* [Pedestrian encounters](/algorithms/pedestrian-encounters.md) share the injected motion clock across receipt and drawing and test expiry separately from a refreshed jog.
+* [Pedestrian encounters](/algorithms/pedestrian-encounters.md) retain common joint bindings through immediate clip changes and check rotation writes on both rigs.
+* [Walking display timeline](/oracles/walk-display-timeline.md) counts and times clip activations separately from active mixer updates.
+* [Walking notice draws](/oracles/walk-notice-draws.md) separate active animation mixer updates from other district work on draws grouped by their 50 ms deadline.
+* [Pedestrian encounters](/algorithms/pedestrian-encounters.md) advance the inactive mixer clock across clip changes without evaluating the previous pose.
+* [Pedestrian encounters](/algorithms/pedestrian-encounters.md) integrate a deferred interval and a speed change in one pose evaluation within the same clip.
+* [Walking display timeline](/oracles/walk-display-timeline.md) counts actual mixer evaluations per role in the scheduled walker animation experiment.
+* [Walking notice draws](/oracles/walk-notice-draws.md) measure setup across the entire restart interval and its two boundary images.
+* [Walking display timeline](/oracles/walk-display-timeline.md) records setup boundaries before the renderer call for motion-buffer captures.
+* [Walking notice draws](/oracles/walk-notice-draws.md) separate receipt and compositor drawing from predecessor and refresh constraints, then rescore all 48 samples.
+
+* [Walking notice draws](/oracles/walk-notice-draws.md) group misses by successor, compare preparation and renderer costs, and retain compositor receipt and drawing at frame entry.
+* [Door recovery](/oracles/door-recovery.md) compares gateway trace times with browser grant loss and server departure, including a suspended-source negative control.
+* [Single-region control](/oracles/threshold-control.md) compares browser input, door revisions and all 48 positions against a fresh courtyard region.
+* [Walker handoff](/algorithms/walker-handoff.md) and [door recovery](/oracles/door-recovery.md) compare 48 distinct browser headings with every pending suffix and the rotation at each completed tick.
+* [Walker handoff](/algorithms/walker-handoff.md) and [door recovery](/oracles/door-recovery.md) compare the blocked queue before and after the closed door changes hands and verify movement on reopening.
+* [Walker handoff](/algorithms/walker-handoff.md) and [door recovery](/oracles/door-recovery.md) match a durable door closure to transferred movement while 42 inputs remain.
+* [Walker handoff](/algorithms/walker-handoff.md) and [door recovery](/oracles/door-recovery.md) check an outstanding browser movement queue across four checkpoint images during a connection outage.
+* [Walker handoff](/algorithms/walker-handoff.md) and [door recovery](/oracles/door-recovery.md) compare regional checkpoints and numbered steps across a browser outage.
+* [Door recovery](/oracles/door-recovery.md) transfers door ownership during walker loss and checks both regional journals and rendered epochs.
+* [Door recovery](/oracles/door-recovery.md) matches WebTransport readiness and gateway events across failed attempts and Worker replacement.
+* [Grenelle quay delivery](/oracles/grenelle-quay-delivery.md) checks ordered approach profiles between a simulated tie and the first surveyed section.
+* [Grenelle quay access](/oracles/grenelle-quay-access.md) records reversible approaches to survey anchors using the client capsule and server grid.
+* [Grenelle quay delivery](/oracles/grenelle-quay-delivery.md) separates server grid coverage and road and quay heights at access anchors.
+* [Grenelle quay delivery](/oracles/grenelle-quay-delivery.md) checks section widths and signed grades between observations on the same pavement.
+* [Notice displays](/oracles/walk-notice-draws.md) compares measured submission delays with submission at callback end on all or selected draws.
+* [Notice displays](/oracles/walk-notice-draws.md) scores all 48 restart samples with serial swaps and an optional early private path extension.
+* [Notice displays](/oracles/walk-notice-draws.md) checks earlier submissions against previous displays and serial compositor costs.
+
+* [Notice displays](/oracles/walk-notice-draws.md) measures pending idle work and replays ordered post-restart presentation through submission.
+
+* [Walking corrections](/algorithms/walk-catchup-view.md) can build the admitted prefix during idle callbacks. [Notice displays](/oracles/walk-notice-draws.md) validates callback timing and admission.
+
+* [Notice displays](/oracles/walk-notice-draws.md) bounds uninterrupted work after admission. [Walking starts](/oracles/walk-starts.md) replays deferred path extensions in four-step chunks.
+
+* [Walking starts](/oracles/walk-starts.md) times matched full and prefix paths. [Notice displays](/oracles/walk-notice-draws.md) separates path construction from browser draw work.
+
+* [Walking starts](/oracles/walk-starts.md) and [notice displays](/oracles/walk-notice-draws.md) verify ordinary admission targets and the first draw budget across three visits.
+
+* [Walking notice displays](/oracles/walk-notice-draws.md) isolates the first projection and identifies later misses that it cannot affect.
+
+* [Walking notice displays](/oracles/walk-notice-draws.md) pairs displayed and completion errors with timestamped host activity.
+
+* [Walking notice displays](/oracles/walk-notice-draws.md) compares matched four-step visits over the first 800 ms of recovery.
+
+* [Walking notice displays](/oracles/walk-notice-draws.md) verifies served camera sources and compares live and archived four-step replays.
+
+* [Walking notice displays](/oracles/walk-notice-draws.md) separates open-window swap durations from post-join reserve before release.
+
+* [Recorded datagram ordering](/oracles/state-loopback.md) checks two- and three-packet exposure and replays changed schedules at the original draw boundaries.
+
+* [Datagram ordering](/algorithms/datagram-overlap.md) and [WebTransport loopback](/oracles/state-loopback.md) compare consecutive losses and recovery across changing transform groups.
+
+* [WebTransport loopback](/oracles/state-loopback.md) checks dense single-part loss, delayed delivery across shifting cuts and compression after ordinary splitting.
+
+* [WebTransport loopback](/oracles/state-loopback.md) checks unmodified protobuf, ordinary server cuts and two compact layouts at 1,200 bytes without simulated refusals.
+
+* [WebTransport loopback](/oracles/state-loopback.md) retains monotonic submission, first delivery and drain times and compares matched windows in both run orders.
+
+* [WebTransport loopback](/oracles/state-loopback.md) measures messages delivered before the last State starts, with and without cooperative yields.
+
+* [WebTransport loopback](/oracles/state-loopback.md) compares batched and interleaved writes at equal message counts in both run orders.
+
+* [WebTransport loopback](/oracles/state-loopback.md) checks cross-tick delivery, partial and multi-frame stream reads, and convergence with eight States in flight.
+
+* [WebTransport loopback](/oracles/state-loopback.md) checks actual local delivery and replays the observed read order against unsplit State.
+
+* [Reliable State fallback](/oracles/state-packets.md) checks accepted slots and stream bytes under partial refusal, full refusal and oversized values.
+* [Sender CPU](/oracles/state-sender-cpu.md) checks reused field bytes and direct slot updates across six policies with the Linux thread CPU clock.
+
+* [Sender CPU](/oracles/state-sender-cpu.md) checks five packetization policies and verifies cached byte lengths against the reference cuts.
+
+* [Datagram slots](/algorithms/state-packet-slots.md) compare sender-side cut choices across single omissions and returns with independent receiver decoding.
+
+* [State packet replay](/oracles/state-packets.md) checks suffix sizing, original emission order, reliable fallback and per-entity recovery against two 128-byte controls.
+
+* [State packet replay](/oracles/state-packets.md) tracks consecutive displaced frames per entity and separates incomplete observations from measured recovery times.
+
+* [Burst phase translation replay](/algorithms/burst-phases.md) checks tick and XYZ differences across all frame offsets with delayed updates and overlapping losses.
+
+* [State packet replay](/oracles/state-packets.md) compares three transform count limits against both byte-based splits across the same burst phases.
+
+* [Burst phases](/algorithms/burst-phases.md) count stale samples across every offset and check five schedules against SDK replicas.
+
+* [Packed prefix replay](/oracles/state-packets.md) compares stale transform ticks under callback and packet bursts before and after splitting.
+
+* [State packet replay](/oracles/state-packets.md) verifies production splits and framed fallback against SDK serialization.
+
+* [Chromium State replay](/oracles/state-browser.md) checks Rust packet expansion and SDK application against full State at each sampled frame.
+
+* [Independent State compression](/algorithms/state-transform-layouts.md) keeps transform ticks and values intact across packet loss and reordering.
+
+## 2026-12-15
+
+* [Shooter transform freshness](/oracles/shooter-draws.md) checks each captured pose against two SDK replays with identical arrival order.
+
+* [Display clearance](/algorithms/walk-display-sweep.md) checks the path between frames while a player resumes walking.
+
+* [Limiting visible prediction after a controller change](/algorithms/walk-handoff-display.md) compares two temporary display windows with the default sender.
+
+* [Matching receipts to distinct sends](/algorithms/distinct-receipts.md) checks repeated walk offers under loss.
+
+* The [walk offer replay](/algorithms/walk-offer-replay.md) separates sender eligibility, packet spacing and budget on fixed regional traces.
+
+## 2026-12-11
+
+* The [Paris virtual tag game](/algorithms/paris-tag-history.md) samples player and course poses together for its 200 ms historical visibility query.
+
+* [Spatial replication membership](/algorithms/spatial-membership.md) documents the opt-in region policy and its scoped Paris visit.
+
+* [Ville-Paris](/modules/ville-paris.md) now runs the same walking pedestrian and bridge geometry in the viewer and in its fixed-rate joint trace (D-256).
+
+* The [Paris client](/modules/paris-native.md) uses [stride steering](/algorithms/stride-heading.md) to turn the legs along the street while the chest retains its animated orientation (D-255).
+
+* The [Paris client](/modules/paris-native.md) plays a remote walker’s current gait backwards when its displayed body travels backwards. The human replay compares both clock directions on the same return path (D-254).
+
+* [Paris pedestrians](/algorithms/pedestrian-encounters.md) use individual collision radii for route choice, admission and encounters. Two bodies take different passages through the same street and return (D-253).
+
+* [Walk-grid routing](/algorithms/walk-grid-routing.md) reuses connected floor regions for large searches and repeated unreachable destinations. A region omits strips too narrow for the body (D-252).
+
+## 2026-12-08
+
+* **Creation**: Added the module [osage-gaze](/modules/osage-gaze.md), its algorithms [closed-form gaze calibration](/algorithms/closed-form-gaze-calibration.md) and [filter with two states](/algorithms/fixation-gated-filter.md), and its oracle [the gaze bench](/oracles/gaze-bench.md) (D-257).
+
+## 2026-11-29
+
+* [Incoming light on kart camera cells](/algorithms/kart-boundary-light.md) now supports multiple diffuse reflections and [independent two-pose spectator groups](/algorithms/kart-spectator-poses.md), including their mutual occlusion.
+
+* [Paging triangle geometry for a light-field bake](/algorithms/paged-light-geometry.md) checks over a billion distinct triangles with a bounded cache, groups triangles into BVH leaves on reload, and compares a 96-person stand and tiled Pinewood trees with independent static geometry.
+
+* [The kart boundary-light module](/modules/kart-boundary-light.md) can bake [incoming light on camera cells](/algorithms/kart-boundary-light.md) from its instanced tree geometry. The replay measures visible and indirect changes from a moving mesh.
+
 ## 2026-11-26
 
 * **Creation**: Added the algorithm [sound shared among threads](/algorithms/sound-threads.md). **Update**: [osage-sound](/modules/osage-sound.md) shares its emitters among threads, with the same samples whatever their number (issue #23, D-246).

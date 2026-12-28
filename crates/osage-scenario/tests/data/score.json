@@ -1,0 +1,151 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "score-control/1",
+  "brief": {
+    "intent": "Find the musician before the evening cue and deliver a score.",
+    "readings": [
+      {
+        "id": 1,
+        "label": "Lully's first arrival",
+        "place": "Versailles",
+        "period": "unresolved",
+        "questions": ["Which evidence dates a first visit?"]
+      },
+      {
+        "id": 2,
+        "label": "Fictional errand on the second festival evening",
+        "place": "Versailles",
+        "period": "8 May 1664",
+        "evidence": [1, 2, 10]
+      }
+    ],
+    "choice": {
+      "selected": 2,
+      "rationale": "Use a documented occasion. No individual itinerary or date of first arrival is implied."
+    }
+  },
+  "ticks_per_second": 1,
+  "duration": 130,
+  "history": {
+    "calendar": "gregorian",
+    "date": {"year": 1664, "month": 5, "day": 8},
+    "original_expression": "Second festival evening, 7–13 May 1664",
+    "revision": 4,
+    "assertions": [
+      {
+        "id": 1, "subject": 1, "property": "occasion", "value": "Second evening of the festival",
+        "valid_from": {"year": 1664, "month": 5, "day": 8},
+        "valid_until": {"year": 1664, "month": 5, "day": 9},
+        "known_from": 1, "status": "supported",
+        "source": {
+          "locator": "https://www.chateauversailles.fr/decouvrir/histoire/grandes-dates/fetes-plaisirs-ile-enchantee",
+          "revision": "reference consulted 2026-12-20 · second day",
+          "rights": "Reference and original factual summary only. No site content included.",
+          "approved": true
+        }
+      },
+      {
+        "id": 2, "subject": 4, "property": "gallery", "value": "Construction had yet to begin",
+        "valid_from": {"year": 1664, "month": 5, "day": 8},
+        "valid_until": {"year": 1664, "month": 5, "day": 9},
+        "known_from": 1, "status": "inferred",
+        "source": {
+          "locator": "https://www.chateauversailles.fr/decouvrir/domaine/chateau/galerie-glaces",
+          "revision": "reference consulted 2026-12-20 · building dates",
+          "rights": "Reference and original factual summary only. No site content included.",
+          "approved": true
+        },
+        "rationale": "The cited construction began in 1678, after the selected day."
+      },
+      {
+        "id": 3, "subject": 4, "property": "shortcut", "value": "Later synthetic link",
+        "valid_from": {"year": 1700, "month": 1, "day": 1},
+        "known_from": 1, "status": "invented", "approved": true,
+        "rationale": "Test a future route. Its opening date and travel time are arbitrary."
+      },
+      {
+        "id": 10, "subject": 1, "property": "control", "value": "Fictional errand and physical layout",
+        "valid_from": {"year": 1664, "month": 5, "day": 8},
+        "valid_until": {"year": 1664, "month": 5, "day": 9},
+        "known_from": 2, "status": "invented", "approved": true,
+        "rationale": "All people, memories, access, objects, distances, deadlines and decisions are synthetic test inputs."
+      },
+      {
+        "id": 11, "subject": 30, "property": "meeting", "value": "A",
+        "valid_from": {"year": 1664, "month": 5, "day": 8},
+        "known_from": 2, "status": "invented", "approved": true,
+        "rationale": "Alternative hypothesis in the control."
+      },
+      {
+        "id": 12, "subject": 30, "property": "meeting", "value": "B",
+        "valid_from": {"year": 1664, "month": 5, "day": 8},
+        "known_from": 3, "status": "invented", "approved": true,
+        "rationale": "Test a moved appointment and a witness to the change."
+      }
+    ],
+    "choices": [{"selected": 12, "rationale": "Test the revised meeting at B."}],
+    "required": [{"subject": 1, "property": "occasion"}, {"subject": 30, "property": "meeting"}]
+  },
+  "space": {
+    "frame": "synthetic-stage/1 · local east, north, up",
+    "anchors": [
+      {"id": 1, "position_cm": [0, 0, 0], "evidence": [10]},
+      {"id": 2, "position_cm": [0, 1500, 0], "evidence": [10]},
+      {"id": 3, "position_cm": [7000, 0, 0], "evidence": [10]},
+      {"id": 4, "position_cm": [3500, 0, 0], "evidence": [3]}
+    ],
+    "links": [
+      {"id": 1, "from": 1, "to": 3, "ticks": 70, "opens": 0, "closes": 130, "evidence": [10]},
+      {"id": 2, "from": 1, "to": 2, "ticks": 15, "opens": 0, "closes": 130, "evidence": [10]},
+      {"id": 3, "from": 2, "to": 3, "ticks": 75, "opens": 0, "closes": 130, "evidence": [10]},
+      {"id": 4, "from": 1, "to": 4, "ticks": 1, "opens": 0, "closes": 130, "evidence": [3]},
+      {"id": 5, "from": 4, "to": 3, "ticks": 1, "opens": 0, "closes": 130, "evidence": [3]}
+    ],
+    "people": [
+      {"id": 10, "at": 1, "enters": 0, "leaves": 130, "evidence": [10]},
+      {"id": 20, "at": 1, "enters": 0, "leaves": 130, "evidence": [10]},
+      {"id": 30, "at": 3, "enters": 0, "leaves": 130, "evidence": [10, 12]}
+    ],
+    "required": [{"actor": 10, "to": 3, "depart": 40, "before": 120}]
+  },
+  "cast": [
+    {
+      "role": "copyist", "policy": {"actor": 10, "trusted": [20], "topic": 50, "verb": 1},
+      "playable": true, "mobile": true, "offer": {"object": 77, "recipient": 30, "verb": 2}, "evidence": [10]
+    },
+    {
+      "role": "attendant", "policy": {"actor": 20, "trusted": [20], "topic": 50, "verb": 1},
+      "playable": false, "mobile": false, "evidence": [10]
+    },
+    {
+      "role": "musician", "policy": {"actor": 30, "trusted": [], "topic": 50, "verb": 1},
+      "playable": false, "mobile": false, "evidence": [10]
+    }
+  ],
+  "objects": [{"id": 77, "held_by": 10, "evidence": [10]}],
+  "memories": [
+    {
+      "observation": {"id": 1, "recipient": 10, "source": 20, "topic": 50, "value": 2, "revision": 1, "observed": 0, "delivered": 0},
+      "evidence": [10]
+    },
+    {
+      "observation": {"id": 2, "recipient": 20, "source": 20, "topic": 50, "value": 3, "revision": 2, "observed": 0, "delivered": 0},
+      "evidence": [10, 12]
+    }
+  ],
+  "signals": [
+    {
+      "id": 3, "source": 20, "recipient": 10, "topic": 50, "revision": 2,
+      "dispatch": 39, "delay": 1, "medium": {"kind": "together"},
+      "permitted": ["delay", "miss", "ignore"], "evidence": [10]
+    }
+  ],
+  "agreements": [{"recipient": 30, "from": 10, "object": 77, "start": 100, "end": 130, "verb": 3, "evidence": [10]}],
+  "objectives": [
+    {"id": 100, "start": 0, "end": 130, "verb": 1, "actor": 10, "place": 3},
+    {"id": 101, "start": 0, "end": 130, "after": [100], "verb": 2, "actor": 10, "recipient": 30, "object": 77, "place": 3},
+    {"id": 102, "start": 0, "end": 120, "after": [101], "verb": 3, "actor": 30, "recipient": 10, "object": 77, "place": 3}
+  ]
+}

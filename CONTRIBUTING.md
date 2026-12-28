@@ -51,6 +51,16 @@ osage is written from public knowledge and its contributors' own work ([research
 - AI agents follow the same rules and do not fetch such sources while writing code ([AGENTS.md](AGENTS.md)). Some projects refuse AI-written contributions: respect their policy when contributing upstream.
 - In doubt, ask a maintainer before writing.
 
+## Algorithm design and the state of the art
+
+Osage aims to improve on the best documented methods available for each problem. Start with what others have learned. Follow the [clean sources](#clean-sources) rules throughout.
+
+1. **Before coding**, review the relevant literature, public technical documentation and preferably reproducible open-source implementations. Compare their assumptions, strengths, costs and failure cases against Osage’s workload. Cite primary sources and identify the versions or dates reviewed. An existing review can be reused after checking its currency and scope.
+2. **Choose a baseline and a target.** Identify the strongest applicable method and explain the choice. Record what Osage will reuse, what it will change, which metric should improve and which constraints must still hold. Include the current Osage implementation when one exists. Put this short record in the relevant design note, research note or knowledge card before implementing or adapting the algorithm.
+3. **Test the claim.** Compare against the baseline using the same inputs, budgets and conditions. Preserve the reproduction commands and report results, variability where relevant, trade-offs and regressions. If a direct comparison is unavailable, state what is missing and distinguish a proxy test from a benchmark against the reference. Report parity and negative results plainly. Limit any claim of superiority to the conditions and metrics actually measured.
+
+See [D-272](design/decisions.md#d-272--build-on-the-state-of-the-art-and-measure-the-advance).
+
 ## Tasks and their proof
 
 Work is cut into tasks small enough for one person or agent, each with an **oracle**: the check a machine can run to say it is done — a test, a budget held on the bench, a reference image, a determinism hash ([design/03 §3](design/03-rendering.md#3-oracles-how-done-is-decided)). Say in the pull request which oracle you ran and what it printed.

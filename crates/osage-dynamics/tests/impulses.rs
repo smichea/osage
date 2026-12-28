@@ -9,11 +9,11 @@ use osage_dynamics::{
 use std::collections::BTreeSet;
 
 fn engines() -> Vec<Engine> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(not(feature = "jolt"), target_arch = "wasm32"))]
     {
         vec![Engine::Rapier]
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
     {
         vec![Engine::Jolt, Engine::Rapier]
     }

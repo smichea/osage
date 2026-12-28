@@ -17,7 +17,8 @@
 
 use bevy::{
     anti_alias::{fxaa::Fxaa, taa::TemporalAntiAliasing},
-    camera::{Exposure, Hdr},
+    camera::{CameraUpdateSystems, Exposure, Hdr, NormalizedRenderTarget, RenderTarget},
+    ecs::entity::EntityHashMap,
     post_process::{
         bloom::Bloom,
         effect_stack::{ChromaticAberration, Vignette},
@@ -25,6 +26,7 @@ use bevy::{
     },
     prelude::*,
     render::view::{ColorGrading, ColorGradingGlobal},
+    window::PrimaryWindow,
 };
 
 use crate::{Look, OsageCamera, Tier};
@@ -33,7 +35,51 @@ pub struct PostPlugin;
 
 impl Plugin for PostPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (camera, regrade.run_if(resource_changed::<Look>), steady_blur));
+        app.add_systems(Update, (camera, regrade.run_if(resource_changed::<Look>), steady_blur))
+            .add_systems(PostUpdate, temporal_history.after(CameraUpdateSystems))
+            .add_observer(initial_blur);
+    }
+}
+
+/// The pixel coordinates for which the previous temporal resolve was written.
+#[derive(PartialEq)]
+struct HistoryView {
+    target: NormalizedRenderTarget,
+    size: UVec2,
+    viewport: URect,
+}
+
+impl HistoryView {
+    fn active(camera: &Camera, target: &RenderTarget, primary: Option<Entity>) -> Option<Self> {
+        let size = camera.physical_target_size()?;
+        let viewport = camera.physical_viewport_rect()?;
+        if !camera.is_active || size.min_element() == 0 || viewport.is_empty() {
+            return None;
+        }
+        Some(Self { target: target.normalize(primary)?, size, viewport })
+    }
+}
+
+/// Bevy can reuse old history textures on a quick return to a previous size.
+/// Compare the resolved views after camera updates, so neither an effect-only
+/// pace change nor a delayed image event interrupts accumulation.
+fn temporal_history(
+    primary: Query<Entity, With<PrimaryWindow>>,
+    mut cameras: Query<(Entity, &Camera, &RenderTarget, &mut TemporalAntiAliasing), With<OsageCamera>>,
+    mut previous: Local<EntityHashMap<HistoryView>>,
+) {
+    previous.retain(|&id, _| cameras.contains(id));
+    let primary = primary.iter().next();
+    for (id, camera, target, mut taa) in &mut cameras {
+        let Some(view) = HistoryView::active(camera, target, primary) else {
+            previous.remove(&id);
+            continue;
+        };
+        if previous.get(&id) != Some(&view) {
+            previous.insert(id, view);
+            // Only Bevy clears the request. The world can signal a cut too.
+            taa.reset = true;
+        }
     }
 }
 
@@ -41,16 +87,34 @@ impl Plugin for PostPlugin {
 /// shutter at 60 frames a second.
 const EXPOSURE: f32 = 1.0 / 120.0;
 
+fn shutter_angle(time: &Time) -> Option<f32> {
+    let frame = time.delta_secs();
+    (frame > 0.0).then(|| (EXPOSURE / frame).clamp(0.0, 0.5))
+}
+
+/// A new camera or an effect restored in Last can miss this frame's Update.
+fn initial_blur(
+    insert: On<Insert<MotionBlur>>,
+    time: Option<Res<Time>>,
+    mut cameras: Query<&mut MotionBlur, With<OsageCamera>>,
+) {
+    if let Some(angle) = time.as_deref().and_then(shutter_angle)
+        && let Ok(mut blur) = cameras.get_mut(insert.entity)
+        && blur.shutter_angle != angle
+    {
+        blur.shutter_angle = angle;
+    }
+}
+
 /// Motion blur as a camera's: an exposure of the same length whatever the
 /// frame rate. A fixed shutter angle (half a frame) blurred eight times as
 /// much at 8 frames a second as at 60 (T3 on an integrated GPU, 2026-11-11).
 fn steady_blur(time: Res<Time>, mut blurs: Query<&mut MotionBlur>) {
-    let frame = time.delta_secs();
-    if frame <= 0.0 {
-        return;
-    }
+    let Some(angle) = shutter_angle(&time) else { return };
     for mut blur in &mut blurs {
-        blur.shutter_angle = (EXPOSURE / frame).clamp(0.0, 0.5);
+        if blur.shutter_angle != angle {
+            blur.shutter_angle = angle;
+        }
     }
 }
 

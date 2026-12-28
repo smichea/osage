@@ -4,6 +4,8 @@ An open-source engine for large open worlds, built in the open by people and AI 
 
 > **Status: implementation, pre-release (November 2026).** The engine's core — the world protocol, the server, native and browser clients, SDKs, accountable AI agents, a device bridge, rendering by fidelity tier — runs, and its first world, **osage kart**, is playable: [Windows builds](https://github.com/smichea/osage/releases), from integrated graphics to ray tracing. Interfaces may still change between releases. Corrections and counter-arguments are welcome — with sources.
 
+**Current engine priority.** [The same responsive, credible scene on modest and powerful PCs](design/11-roadmap-review.md#current-priority-on-21-december-2026). Compare actual input response, motion and image quality on one shared route while keeping the simulation identical.
+
 ## Goals
 
 1. **Top rendering** — on high-end hardware, the technical level of Rockstar's RAGE (GTA 6).
@@ -58,6 +60,31 @@ The camera hears physical impacts through the acoustic surfaces of the object or
 
 ## The engine's core
 
+The [situated mission guide](design/15-authoring-prototype.md) shows how
+to preview a dated world, give roles private knowledge and compare a
+decision with an alternative. The authoring checks run without a client.
+The [experience library](design/16-experience-library.md) combines
+versioned settings, populations and missions. [One question](design/16-experience-library.md#start-with-one-question)
+generates four dated proposals. The same people and relay work in a
+two-room plan and at an outdoor crossing. The [two guides](design/15-authoring-prototype.md#two-guides-and-one-traveller)
+show how one person's movement can change another person's choice
+without either having access to the other's private information.
+A [lookout](design/15-authoring-prototype.md#when-the-lookout-chooses-to-look)
+can seek a missing answer. A [reader](design/15-authoring-prototype.md#asking-for-another-account)
+can ask someone else and decide how long an errand can wait.
+A [messenger's walking speed](design/16-experience-library.md#change-one-persons-pace)
+can change which opening they catch and whether the same message
+reaches its destination in time.
+[Two possible appointments](design/15-authoring-prototype.md#can-one-participant-solve-both-versions)
+show how an author can check whether a player has enough information
+to choose a destination across several plausible builds.
+A [Rust SDK participant](design/15-authoring-prototype.md#participate-through-the-rust-sdk)
+receives the assigned character's observations and can make that choice
+through a live gateway. A [waiting reader](design/15-authoring-prototype.md#react-before-the-next-routine-read)
+can act on a message between routine updates.
+The [review of these modules](design/17-situated-mission-review.md)
+links each finding to a decision and a regression test.
+
 A world replicated by the osage protocol v0 to every kind of client — here the engine's own demo world, a server-driven cube:
 
 ```sh
@@ -102,7 +129,10 @@ To **open** a function to the world, the owner says so explicitly: `--open-led t
 | Path | What |
 |---|---|
 | `crates/osage-server`, `osage-region-link` | The replication gateway and the region server, and the contract between them |
+| `crates/osage-scenario-client` | [Private role observations and orders for a Rust SDK session](knowledge/modules/osage-scenario-client.md) |
+| `crates/osage-scenario`, `osage-history`, `osage-world-build`, `osage-minds`, `osage-mission`, `osage-run` | [Authoring, private decisions and alternative histories](design/15-authoring-prototype.md) |
 | `crates/osage-client`, `osage-sdk`, `packages/sdk-ts`, `packages/client-three` | Native client (Bevy), Rust and TypeScript SDKs, browser client (three.js) |
+| `packages/gaze` | Where a player looks, from an ordinary webcam: baselines with no gaze-trained weights, a closed-form calibration, and the bench that measures them ([research 14](research/14-gaze-tracking.md)) |
 | `crates/osage-world-module-api` | What a world's rules see of their region: worlds are modules, apart from the engine |
 | `crates/osage-credentials`, `osage-agent`, `osage-bridge` | Identities and delegations; AI agents through MCP; real devices mirrored into a world |
 | `crates/osage-render` | Rendering, one plugin per technique, configured per fidelity tier T1–T4 (sky, shadows, ambient occlusion, ray-traced light and its denoiser, post-processing, resolution, frame pacing) |
@@ -133,6 +163,8 @@ To **open** a function to the world, the owner says so explicitly: `--open-led t
 | [09 — Sound](design/09-sound.md) | Sound synthesised from the state of what makes it and placed in the object tree: what an object carries for sound, how a sound reaches the ears, what each quality costs and for which device, server and clients, far sound as a field | In part: the engine renders offline and plays live, natively and in a browser, hearing objects' meshes and the solver's contacts ([osage-sound](knowledge/modules/osage-sound.md)); the format's own fields for sound are to come |
 
 **Research.** The dated surveys (2026-11-09 to 11-10) that chose the direction, with their sources; claims that could not be verified are marked as such.
+
+Ongoing weekly technology and project-visibility tracking is recorded in the [research and visibility register](research/weekly-register.md), including weeks with no useful candidates and visibility ideas that have not been approved or sent.
 
 | Document | Question |
 |---|---|

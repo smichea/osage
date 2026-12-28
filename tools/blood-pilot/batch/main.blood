@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace batch
+
+// The executable is an offline driver. All generation, including the
+// choice of samples and lifetime of the buffers, stays inside Blood.
+fn corpus(name: str) -> Vec<Request> {
+    let todo = Vec.with_capacity<Request>(66)
+    for i in 0u64..66u64 {
+        let seed = if i == 64 { 1253u64 } else if i == 65 { 4294967295u64 } else { i }
+        let levels = if name == "one" { 1u32 << (i % 6).to_u32() }
+            else if name == "sparse" { 1u32 + (i % 63).to_u32() }
+            else { 63u32 }
+        todo.push(Request { seed, levels })
+    }
+    todo
+}
+
+// Serialisation is only for verification and is outside all timings.
+// Limit temporary storage to the largest single mesh.
+fn dump(bank: Bank, compact: bool, count: Counts) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = Vec.with_capacity<u8>(524592)
+    if compact {
+        for p in bank.pages {
+            bytes.push_u32_le((p.base/12).to_u32())
+            bytes.push_u32_le(p.source.vertices.to_u32())
+            bytes.push_u32_le(p.first_index.to_u32())
+            bytes.push_u32_le(p.grid.indices.to_u32())
+        }
+        std.sys.Stdio.write_out(bytes)?
+    }
+    for p in bank.pages {
+        if compact && p.source.vertices != p.grid.vertices { continue }
+        bytes.clear()
+        for i in 0u64..p.grid.vertices {
+            for j in 0u64..12u64 {
+                bytes.push_u32_le(bank.data[p.base + j*p.grid.vertices + i].to_bits())
+            }
+        }
+        if compact {
+            std.sys.Stdio.write_out(bytes)?
+            continue
+        }
+        for i in 0u64..p.grid.indices {
+            bytes.push_u32_le(bank.indices[p.first_index+i])
+        }
+        std.sys.Stdio.write_out(bytes)?
+    }
+    if compact {
+        bytes.clear()
+        for i in 0u64..count.indices {
+            bytes.push_u32_le(bank.indices[i])
+            if bytes.len() == 524592 {
+                std.sys.Stdio.write_out(bytes)?
+                bytes.clear()
+            }
+        }
+        std.sys.Stdio.write_out(bytes)?
+    }
+}
+
+fn run(todo: [Request], mut bank: Bank, layout: Layout, vector: bool) -> Counts fails { std.Malformed } {
+    let .Some(count) = generate(todo,mut bank,layout,vector) else { fail std.Malformed { at: 0 } }
+    if count.vertices == 0 || count.indices == 0 { fail std.Malformed { at: 0 } }
+    // Opaque indices keep the stores live, including both warm-up passes.
+    let a = 0u64.black_box() % (count.vertices*12)
+    let b = 0u64.black_box() % count.indices
+    let _x = bank.data[a].to_bits().black_box()
+    let _y = bank.indices[b].black_box()
+    count
+}
+
+// A standalone consumer can ask for arbitrary visible identities and
+// masks. Budget for the largest possible profile at each requested top
+// level. The index bank is bounded by the 63 possible topology keys.
+fn emit(args: [str]) needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    if args.len() < 3 || args.len() % 2 == 0 { fail std.Malformed { at: 1 } }
+    let todo = Vec.with_capacity<Request>(args.len()/2)
+    let capacity = 0u64
+    for i in 0u64..(args.len()/2) {
+        let seed = std.num.parse_u64(args[i*2+1])?
+        let mask = std.num.parse_u64(args[i*2+2])?
+        if mask == 0 || mask > 63 { fail std.Malformed { at: i*2+2 } }
+        capacity += dimensions(14,highest_level(mask.to_u32())).vertices
+        todo.push(Request { seed, levels: mask.to_u32() })
+    }
+    let bank = reserve(todo.len(),capacity,194940)
+    let .Some(count) = generate(todo,mut bank,.Indexed,true) else { fail std.Malformed { at: 0 } }
+    dump(bank,true,count)?
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "generate" {
+        emit(args)?
+        return
+    }
+    if args.len() != 3 || !(args[0] == "dump" || args[0] == "bench") ||
+       !(args[1] == "all" || args[1] == "one" || args[1] == "sparse") ||
+       !(args[2] == "direct" || args[2] == "reuse" || args[2] == "vector" || args[2] == "simd" || args[2] == "compact") {
+        std.sys.Stdio.eprintln("usage: blood-batch generate SEED MASK [SEED MASK ...]")
+        std.sys.Stdio.eprintln("   or: blood-batch dump|bench all|one|sparse direct|reuse|vector|simd|compact")
+        fail std.Malformed { at: 0 }
+    }
+    let todo = corpus(args[1])
+    let reuse = args[2] == "reuse" || args[2] == "simd"
+    let compact = args[2] == "compact"
+    let layout = if compact { Layout.Indexed } else if reuse { Layout.Gather } else { Layout.Independent }
+    let vector = args[2] == "vector" || args[2] == "simd" || compact
+    // 7,361 vertices per finest blade, 194,940 indices across all valid keys.
+    let bank = if compact { reserve(66,66*7361,194940) } else { reserve(66,660000,3900000) }
+    let first = run(todo,mut bank,layout,vector)?
+    if args[0] == "dump" {
+        dump(bank,compact,first)?
+        return
+    }
+    let second = run(todo,mut bank,layout,vector)?
+    let before = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let start = std.perf.now_ns()
+    let result = run(todo,mut bank,layout,vector)?
+    let ns = std.perf.now_ns() - start
+    let allocated = std.perf.heap_allocs() - before
+    let copied = std.perf.buffer_copies() - copies
+    for previous in [first,second] {
+        if previous.vertices != result.vertices || previous.indices != result.indices ||
+            previous.evaluations != result.evaluations { fail std.Malformed { at: 1 } }
+    }
+    std.sys.Stdio.write_out("$ns ${result.vertices} ${result.indices} ${result.evaluations} $allocated $copied\n")?
+}

@@ -39,10 +39,18 @@ const SAMPLES: usize = 48;
 
 pub struct SkyLightPlugin;
 
+/// A camera can need the constant substitute even before its first map.
+#[derive(Resource)]
+pub(crate) struct AutomaticSkyLight;
+
 impl Plugin for SkyLightPlugin {
     fn build(&self, app: &mut App) {
         if app.world().get_resource::<Tier>().is_some_and(|tier| *tier >= Tier::T3) {
-            app.insert_resource(GlobalAmbientLight::NONE).add_systems(Update, light);
+            // Skipping the system preserves its change detection until the
+            // first frame back, including a new panorama, ground or sun.
+            app.insert_resource(GlobalAmbientLight::NONE)
+                .insert_resource(AutomaticSkyLight)
+                .add_systems(Update, light.run_if(|pace: Option<Res<Pace>>| pace.is_none_or(|p| p.rung().sky_light)));
         }
     }
 }
@@ -54,7 +62,7 @@ pub fn constant_ambient() -> GlobalAmbientLight {
 
 /// Gives each new camera its sky light, and computes it again when the sun turns.
 #[allow(clippy::too_many_arguments)]
-fn light(
+pub(crate) fn light(
     mut commands: Commands,
     tier: Res<Tier>,
     look: Res<Look>,
@@ -63,12 +71,7 @@ fn light(
     panorama: Option<Res<Prepared>>,
     suns: Query<Ref<GlobalTransform>, With<Sun>>,
     cameras: Query<(Entity, Has<EnvironmentMapLight>, Has<AtmosphereEnvironmentMapLight>), With<OsageCamera>>,
-    pace: Option<Res<Pace>>,
 ) {
-    // Traded for a constant light by the frame-rate governor.
-    if pace.is_some_and(|pace| !pace.rung().sky_light) {
-        return;
-    }
     // The world's photograph of the sky, where it gave one.
     if let Some(panorama) = panorama {
         for (camera, lit, _) in &cameras {

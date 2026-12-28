@@ -20,7 +20,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-11"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T18:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-22T03:08:15Z" }
 ---
 
 # What it does
@@ -37,6 +37,13 @@ A world that gives a photograph of the sky (an equirectangular HDR image) gets a
 6. **The haze**: the mean colour of the horizon, exposed as the camera exposes, is the colour distant land fades into (visibility 1.6 km, D-107: nearer than a summer day's, as a circuit's landscape is compressed — its hills and woods 100 to 500 m off — and they must recede into the air as hills a few kilometres off do).
 
 The sun of the world is turned to the photograph's sun; a world turns the photograph about the vertical to put the sun where it wants it, and the sun's elevation, azimuth and colour are logged at load to choose that turn. A world may have several photographs, one per time of day, each with its turn and its exposure: calibrated by its sun, a low sun lights the ground by `sin elevation` of what a high one does, and a camera opens up as it sinks (the kart world: noon, the sun 48° up, +0.33 stop; late afternoon, 7° up and warm, +2 stops, turned to come from behind the start straight's camera)[^own].
+
+In Update, prepare a changed photograph before assigning
+[map lighting](sky-light.md). During a reduction the photograph
+continues to update the visible sky and the constant ambient
+substitute. T1 and T2 already use its constant light. On higher
+tiers the first restored maps use the current photograph, even
+if it changed several frames before recovery.
 
 # Settings per tier
 

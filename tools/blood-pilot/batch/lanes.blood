@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace batch
+
+@inline(always)
+priv fn splat8(x: f32) -> simd<f32, 8> {
+    std.simd.f32x8.splat(x)
+}
+
+// The caller selects eight columns sharing one half-width. Column
+// indices up to 32 are exact in f32. Preserve the scalar evaluation
+// order, in particular both divisions and the signs of zero normals.
+@inline(always)
+fn eight(leaf: Leaf, t: f32, half: f32, j: u64, edges: u64,
+    mut data: [f32], base: u64, stride: u64) {
+    let lanes = std.simd.f32x8.from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+    let one = splat8(1.0)
+    let across = splat8(2.0) * (splat8(j.to_f32()) + lanes) / splat8(edges.to_f32()) - one
+    let x = across * splat8(half)
+    let sweep = leaf.sweep * 4.0f32 * t * (1.0f32 - t)
+    let roll = splat8(leaf.twist * (t - 0.5f32))
+    let arch = 0.12f32 * t * (1.0f32 - t) + leaf.bend * t * t
+    let radius = splat8(leaf.radius)
+    let z = splat8(leaf.length * arch) + x * (roll + splat8(leaf.cup) * x / radius)
+    let dx = roll + splat8(2.0f32 * leaf.cup) * x / radius
+    let slope = 1.0f32 - 2.0f32 * t
+    let dy = splat8(0.12f32 * slope + 2.0f32 * leaf.bend * t) +
+        (splat8(leaf.twist) * x - dx * splat8(leaf.sweep) * splat8(4.0) * splat8(slope)) / splat8(leaf.length)
+    let norm = one / (dx * dx + dy * dy + one).sqrt()
+    let tangent = one / (one + dx * dx).sqrt()
+    let u = splat8(0.5) + splat8(0.5) * x / radius
+
+    (splat8(sweep) + x).store_slice(mut data, base)
+    splat8(leaf.length * t).store_slice(mut data, base + stride)
+    z.store_slice(mut data, base + 2 * stride)
+    (-dx * norm).store_slice(mut data, base + 3 * stride)
+    (-dy * norm).store_slice(mut data, base + 4 * stride)
+    norm.store_slice(mut data, base + 5 * stride)
+    u.store_slice(mut data, base + 6 * stride)
+    splat8(t).store_slice(mut data, base + 7 * stride)
+    tangent.store_slice(mut data, base + 8 * stride)
+    splat8(0.0).store_slice(mut data, base + 9 * stride)
+    (dx * tangent).store_slice(mut data, base + 10 * stride)
+    one.store_slice(mut data, base + 11 * stride)
+}

@@ -56,3 +56,10 @@ path = ["worlds/ville-paris/fixtures/bir-hakeim.glb", "worlds/ville-paris/fixtur
 precedence = "aggregate"
 SPDX-FileCopyrightText = "The osage contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# Scenario test data uses JSON without inline comments.
+[[annotations]]
+path = ["crates/osage-scenario/tests/data/*.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "The osage contributors"
+SPDX-License-Identifier = "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions"

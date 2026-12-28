@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-humans
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, gltf, skinning, animation, characters]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-15T01:20:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T13:29:09Z" }
 ---
 
 # Purpose
@@ -31,6 +31,17 @@ A Bevy plugin. At start it loads both bodies, the light skins' textures, the hai
 
 # Interfaces
 
+Use [VisualCadence](../algorithms/visual-animation-cadence.md) for
+display-only sampling. Advance animation clocks, foot contacts and
+simulation independently. The plugin does not reduce cadence by default.
+
+`SkinMeshCache::bind` accepts a source mesh, inverse bind poses and
+actor joint entities. It returns Bevy mesh and skin components ready
+to spawn. The human builder shares one cache across bodies and hair.
+Source assets must stay immutable during the cache lifetime.
+
+The PlantStance system set marks the final foot correction. A world can order a [physical pose override](paris-physical-walker.md) after this set and before transform propagation.
+
 `HumansPlugin`, `Human { body, tone, hair, hair_colour, outfit, act, pace, phase }`, `Body::{Man, Woman}`, `Tone::{Light, Dark}`, `Hair::{Buzzed, BuzzedShort, Parted, Long, Buns}`, `Outfit { top, bottom, shoes }`, `Move(name)` and its constants, `Skeleton { armature, bones }`, `installed(root)`.
 
 The standalone `FootPlantPlugin` accepts a `FootRig` bound to disjoint entity chains. A gait supplies `ContactHeight` and the actor opts in with `PlantFeet`. The human adapter identifies its two named legs and supplies the band for walking and jogging. Other models can bind contacts from the [object tree](/modules/osage-objects.md) and animate their own gait. Optional `SolePoints` on the ankle query ground under the authored foot area (D-226).
@@ -48,6 +59,10 @@ A world can attach `PlannedHumanSteps` to a human. The adapter takes both contac
 - Humans dressed alike share one mesh; humans of the same body and tone share one material.
 
 # Knowledge
+
+The [skin draw planner](../algorithms/skin-draw-palettes.md) exposes `skin_draws`, `SkinDraw` and `PaletteError` independently of the plugin.
+
+- Optional [stride steering](/algorithms/stride-heading.md) reorients a walk or jog on the built human skeleton and distributes the counter-rotation through its spine.
 
 - [Reversed loop crossfades](/algorithms/reversible-loop-crossfade.md) preserve the live clock of a fading walk, jog or idle when the world requests it again.
 

@@ -18,6 +18,14 @@ message Transform {
   osage.math.v1.Vec3 scale = 3;
 }
 
+// Wire layout of a reliable world component offered for Transform projection.
+// Translation and rotation are required to project. Omitted scale means unit.
+message TimedTransform {
+  uint64 tick = 1;
+  bool complete = 2;
+  Transform pose = 3;
+}
+
 enum ContentKind {
   CONTENT_KIND_UNSPECIFIED = 0;
   // Shapes every client draws itself: "osage:builtin/cube",

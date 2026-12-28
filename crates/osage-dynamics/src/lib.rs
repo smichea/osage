@@ -12,7 +12,7 @@ mod free_pair;
 mod impulses;
 pub use impulses::{ContactBodies, ContactImpulse, ImpulseAttribution, ImpulseMeasurement};
 use impulses::{Interval, Observation};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
 mod jolt;
 mod lift;
 pub mod lift_flight;
@@ -21,6 +21,7 @@ pub use lift::Lift;
 pub mod mesh_contacts;
 pub mod page_edges;
 mod rapier;
+pub use rapier::RapierActor;
 mod rig;
 mod static_instances;
 pub mod streamed;
@@ -203,8 +204,18 @@ pub struct Simulation {
 
 enum Solver {
     Rapier(Box<rapier::World>),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
     Jolt(Box<jolt::World>),
+}
+
+impl Solver {
+    fn as_rapier_mut(&mut self) -> Option<&mut rapier::World> {
+        match self {
+            Self::Rapier(world) => Some(world.as_mut()),
+            #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
+            Self::Jolt(_) => None,
+        }
+    }
 }
 
 impl Simulation {
@@ -262,31 +273,7 @@ impl Simulation {
             c.friction.is_finite() && c.friction >= 0.0 && origin.into_iter().chain(velocity).all(f32::is_finite),
             "invalid capsule or spawn"
         );
-        ensure!(!parts.is_empty(), "empty rig");
-        for (i, p) in parts.iter().enumerate() {
-            ensure!(
-                (i == 0 && p.parent.is_none() || p.parent.is_some_and(|j| j < i))
-                    && p.center.is_finite()
-                    && p.rotation.is_finite()
-                    && p.rotation.is_normalized()
-                    && p.anchor.is_finite()
-                    && p.joint_rotation.is_normalized()
-                    && p.inertia.is_none_or(|i| i.is_finite() && i.min_element() > 0.)
-                    && p.material.is_none_or(|m| m.valid())
-                    && [p.radius, p.mass].iter().all(|v| v.is_finite() && *v > 0.)
-                    && p.half_segment.is_finite()
-                    && p.half_segment >= 0.
-                    && p.swing_envelope.accepts(p.limits_deg)
-                    && p.limits_deg.iter().all(|[a, b]| a.is_finite()
-                        && b.is_finite()
-                        && *a <= 0.
-                        && *b >= 0.
-                        && *a >= -180.
-                        && *b <= 180.),
-                "invalid physical part {}",
-                p.name
-            );
-        }
+        validate_parts(parts)?;
         for mesh in meshes {
             ensure!(
                 mesh.material.is_none_or(|m| m.valid())
@@ -313,16 +300,16 @@ impl Simulation {
             Engine::Rapier => {
                 Solver::Rapier(Box::new(rapier::World::new(meshes, boxes, settings, origin, velocity, parts)?))
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
             Engine::Jolt => Solver::Jolt(Box::new(jolt::World::new(meshes, boxes, settings, origin, velocity, parts)?)),
-            #[cfg(target_arch = "wasm32")]
-            Engine::Jolt => bail!("the Jolt adapter requires a native target"),
+            #[cfg(any(not(feature = "jolt"), target_arch = "wasm32"))]
+            Engine::Jolt => bail!("the Jolt adapter requires a native target and the jolt feature"),
         };
         let part_poses: Vec<_> = if let Some(animation) = start.animation {
             let poses = animation.initial_poses(parts, origin.into(), velocity.into())?;
             match &mut solver {
                 Solver::Rapier(world) => world.starting_poses(&poses),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
                 Solver::Jolt(world) => world.starting_poses(&poses)?,
             }
             poses
@@ -368,7 +355,7 @@ impl Simulation {
         let pose = lift.pose_at(self.substep_time(0));
         match &mut self.solver {
             Solver::Rapier(world) => world.add_lift(lift, pose),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
             Solver::Jolt(world) => world.add_lift(lift, pose)?,
         }
         self.box_poses.push(pose);
@@ -454,7 +441,7 @@ impl Simulation {
                     world.move_lift(target);
                     world.first_box_surface()
                 }
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
                 Solver::Jolt(world) => {
                     world.move_lift(target, dt)?;
                     world.first_box_surface()
@@ -526,7 +513,7 @@ impl Simulation {
                     &mut self.box_poses,
                 );
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
             Solver::Jolt(world) => {
                 world.suppress_free_pair(separated)?;
                 world.prepare_static(self.settings, dt)?;
@@ -571,26 +558,26 @@ impl Simulation {
             let target = lift.center_at(self.substep_time(substep));
             match &mut self.solver {
                 Solver::Rapier(world) => world.move_lift(target),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
                 Solver::Jolt(world) => world.move_lift(target, dt)?,
             }
         }
-        if let Solver::Rapier(world) = &mut self.solver
+        if let Some(world) = self.solver.as_rapier_mut()
             && let Some(at) = world.supported_impact_time(self.settings, dt)
         {
             self.advance(at, substep, false, &mut offset, output)?;
             // Both partners and the joint constraints are now in the impact island.
             // Use the same iteration budget to relax its post-impact velocities.
-            let Solver::Rapier(world) = &mut self.solver else { unreachable!() };
+            let world = self.solver.as_rapier_mut().expect("Rapier supported impact");
             let parameters = &mut world.sim.integration_parameters;
             let ordinary = parameters.num_internal_stabilization_iterations;
             parameters.num_internal_stabilization_iterations = ordinary.max(parameters.num_solver_iterations);
             let result = self.advance(dt - at, substep, false, &mut offset, output);
-            let Solver::Rapier(world) = &mut self.solver else { unreachable!() };
+            let world = self.solver.as_rapier_mut().expect("Rapier supported impact");
             world.sim.integration_parameters.num_internal_stabilization_iterations = ordinary;
             return result;
         }
-        if let Solver::Rapier(world) = &mut self.solver {
+        if let Some(world) = self.solver.as_rapier_mut() {
             let slices = world.compression_substeps(dt);
             if slices > 1 {
                 for _ in 0..slices {
@@ -733,6 +720,35 @@ fn contact_intervals(dt: f32, target: f32) -> [f32; 3] {
     let remaining = dt - free;
     let contact = if remaining - MANIFOLD_S < MIN_S { remaining } else { MANIFOLD_S };
     [free, contact, remaining - contact]
+}
+
+fn validate_parts(parts: &[Part]) -> Result<()> {
+    ensure!(!parts.is_empty(), "empty rig");
+    for (i, p) in parts.iter().enumerate() {
+        ensure!(
+            (i == 0 && p.parent.is_none() || p.parent.is_some_and(|j| j < i))
+                && p.center.is_finite()
+                && p.rotation.is_finite()
+                && p.rotation.is_normalized()
+                && p.anchor.is_finite()
+                && p.joint_rotation.is_normalized()
+                && p.inertia.is_none_or(|i| i.is_finite() && i.min_element() > 0.)
+                && p.material.is_none_or(|m| m.valid())
+                && [p.radius, p.mass].iter().all(|v| v.is_finite() && *v > 0.)
+                && p.half_segment.is_finite()
+                && p.half_segment >= 0.
+                && p.swing_envelope.accepts(p.limits_deg)
+                && p.limits_deg.iter().all(|[a, b]| a.is_finite()
+                    && b.is_finite()
+                    && *a <= 0.
+                    && *b >= 0.
+                    && *a >= -180.
+                    && *b <= 180.),
+            "invalid physical part {}",
+            p.name
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

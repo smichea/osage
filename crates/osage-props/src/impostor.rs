@@ -44,6 +44,10 @@ pub struct Woods {
     pub places: Vec<Transform>,
 }
 
+/// Original placement indices when a caller splits a wood across draw groups.
+#[derive(Component)]
+pub struct WoodsVariants(pub Vec<usize>);
+
 /// Woods whose cards are made.
 #[derive(Component)]
 pub(crate) struct Planted;
@@ -51,18 +55,33 @@ pub(crate) struct Planted;
 /// A triangle of the model, in the model's space, with what colours it.
 struct Triangle {
     corners: [Vec3; 3],
-    uvs: [Vec2; 3],
+    indices: [usize; 3],
     material: usize,
 }
 
-/// What colours a triangle: a factor, and a texture if the processor can read it.
-struct Colouring {
+/// Borrow the original attributes for all views instead of expanding
+/// another three RGBA values per triangle in the bake.
+struct Colouring<'a> {
     factor: Vec4,
     texture: Option<(Vec<u8>, usize, usize)>,
     cutoff: f32,
+    uvs: Option<&'a [[f32; 2]]>,
+    colours: Option<&'a [[f32; 4]]>,
 }
 
-impl Colouring {
+impl<'a> Colouring<'a> {
+    fn from_mesh(mesh: &'a Mesh) -> Self {
+        let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uvs)) => Some(uvs.as_slice()),
+            _ => None,
+        };
+        let colours = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colours)) => Some(colours.as_slice()),
+            _ => None,
+        };
+        Self { factor: Vec4::ONE, texture: None, cutoff: 0.0, uvs, colours }
+    }
+
     /// The colour at `uv`, linear, with its alpha.
     fn at(&self, uv: Vec2) -> Vec4 {
         let Some((data, width, height)) = &self.texture else { return self.factor };
@@ -124,6 +143,8 @@ fn draw(triangles: &[Triangle], colourings: &[Colouring], k: usize) -> View {
         let x1 = (a.x.max(b.x).max(c.x).ceil() as usize).min(fine);
         let y0 = a.y.min(b.y).min(c.y).floor().max(0.0) as usize;
         let y1 = (a.y.max(b.y).max(c.y).ceil() as usize).min(fine);
+        let uvs = triangle.indices.map(|i| colouring.uvs.map_or(Vec2::ZERO, |uvs| Vec2::from(uvs[i])));
+        let colours = colouring.colours.map(|values| triangle.indices.map(|i| Vec4::from(values[i])));
         for y in y0..y1 {
             for x in x0..x1 {
                 let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
@@ -138,8 +159,12 @@ fn draw(triangles: &[Triangle], colourings: &[Colouring], k: usize) -> View {
                 if z <= depth[slot] {
                     continue;
                 }
-                let uv = triangle.uvs[0] * w0 + triangle.uvs[1] * w1 + triangle.uvs[2] * w2;
-                let texel = colouring.at(uv);
+                let uv = uvs[0] * w0 + uvs[1] * w1 + uvs[2] * w2;
+                let mut texel = colouring.at(uv);
+                // glTF COLOR_0 multiplies linear base RGBA before the mask test.
+                if let Some([a, b, c]) = colours {
+                    texel *= a * w0 + b * w1 + c * w2;
+                }
                 if texel.w < colouring.cutoff {
                     continue;
                 }
@@ -260,11 +285,11 @@ fn atlas(views: &[Vec<View>], cutoff: f32) -> Image {
 /// `variant_of(place)`: per view, a card through the trunk facing the
 /// view's direction, both sides, its normals leaning up and out so that it
 /// is lit like a crown rather than a sheet.
-fn cards(places: &[Transform], views: &[Vec<View>]) -> Mesh {
+fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVariants>) -> Mesh {
     let (mut positions, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let rows = views.len() as f32;
     for (i, place) in places.iter().enumerate() {
-        let row = i % views.len();
+        let row = variants.and_then(|v| v.0.get(i).copied()).unwrap_or(i) % views.len();
         for (k, view) in views[row].iter().enumerate() {
             let (from, right) = axes(k);
             let half = view.size / 2.0;
@@ -300,13 +325,9 @@ fn cards(places: &[Transform], views: &[Vec<View>]) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// The triangles of a mesh, placed, with their texture coordinates.
+/// The triangles of a mesh, placed, with indices into its original attributes.
 fn triangles_of(mesh: &Mesh, place: Transform, material: usize, out: &mut Vec<Triangle>) {
     let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
-    let uvs: Vec<Vec2> = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
-        Some(VertexAttributeValues::Float32x2(uvs)) => uvs.iter().map(|uv| Vec2::from(*uv)).collect(),
-        _ => vec![Vec2::ZERO; positions.len()],
-    };
     let indices: Vec<usize> = match mesh.indices() {
         Some(indices) => indices.iter().collect(),
         None => (0..positions.len()).collect(),
@@ -314,7 +335,7 @@ fn triangles_of(mesh: &Mesh, place: Transform, material: usize, out: &mut Vec<Tr
     for t in indices.as_chunks::<3>().0 {
         out.push(Triangle {
             corners: t.map(|i| place.transform_point(Vec3::from(positions[i]))),
-            uvs: t.map(|i| uvs[i]),
+            indices: *t,
             material,
         });
     }
@@ -323,7 +344,7 @@ fn triangles_of(mesh: &Mesh, place: Transform, material: usize, out: &mut Vec<Tr
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plant(
     mut commands: Commands,
-    woods: Query<(Entity, &Woods), Without<Planted>>,
+    woods: Query<(Entity, &Woods, Option<&WoodsVariants>), Without<Planted>>,
     server: Res<AssetServer>,
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
@@ -334,7 +355,7 @@ pub(crate) fn plant(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut waiting: ResMut<crate::Waiting>,
 ) {
-    for (entity, wood) in &woods {
+    for (entity, wood, place_variants) in &woods {
         if server.load_state(&wood.model).is_failed() {
             warn!("a model did not load: {:?}", server.get_path(&wood.model));
             commands.entity(entity).insert(Planted);
@@ -348,12 +369,13 @@ pub(crate) fn plant(
         else {
             continue;
         };
-        let mut colourings = Vec::new();
         let views: Vec<Vec<View>> = variants
             .iter()
             .map(|variant| {
+                let mut colourings = Vec::new();
                 let mut triangles = Vec::new();
                 for piece in variant {
+                    let Some(mesh) = meshes.get(&piece.mesh) else { continue };
                     let source =
                         piece.material.as_ref().and_then(|m| gltf_materials.get(m)).cloned().unwrap_or_default();
                     let standard = standard_material_from_gltf_material(&source);
@@ -366,7 +388,7 @@ pub(crate) fn plant(
                         let data = image.data.as_ref().filter(|d| readable && d.len() >= w * h * 4)?;
                         Some((data[..w * h * 4].to_vec(), w, h))
                     });
-                    // An opaque material ignores its texture's alpha.
+                    // An opaque material ignores both texture and vertex alpha.
                     let cut = match standard.alpha_mode {
                         AlphaMode::Mask(cut) => cut,
                         AlphaMode::Opaque => 0.0,
@@ -376,10 +398,9 @@ pub(crate) fn plant(
                         factor: Vec4::from(standard.base_color.to_linear().to_f32_array()),
                         texture,
                         cutoff: cut,
+                        ..Colouring::from_mesh(mesh)
                     });
-                    if let Some(mesh) = meshes.get(&piece.mesh) {
-                        triangles_of(mesh, piece.place, colourings.len() - 1, &mut triangles);
-                    }
+                    triangles_of(mesh, piece.place, colourings.len() - 1, &mut triangles);
                 }
                 (0..VIEWS).map(|k| draw(&triangles, &colourings, k)).collect()
             })
@@ -393,7 +414,7 @@ pub(crate) fn plant(
             ..default()
         });
         debug!("woods of {:?}: {} trees as cards", server.get_path(&wood.model), wood.places.len());
-        let mesh = meshes.add(cards(&wood.places, &views));
+        let mesh = meshes.add(cards(&wood.places, &views, place_variants));
         commands.entity(entity).insert((
             Planted,
             Mesh3d(mesh),
@@ -418,20 +439,83 @@ mod tests {
             let radius = 1.5 * (1.0 - t);
             let at = Vec3::new(angle.cos() * radius, height, angle.sin() * radius);
             let (a, b, c, d) = (at, at + Vec3::X * 0.3, at + Vec3::new(0.3, 0.3, 0.0), at + Vec3::Y * 0.3);
-            triangles.push(Triangle { corners: [a, b, c], uvs: [Vec2::ZERO; 3], material: 0 });
-            triangles.push(Triangle { corners: [a, c, d], uvs: [Vec2::ZERO; 3], material: 0 });
+            triangles.push(Triangle { corners: [a, b, c], indices: [0, 1, 2], material: 0 });
+            triangles.push(Triangle { corners: [a, c, d], indices: [0, 2, 3], material: 0 });
         }
         // The trunk.
         triangles.push(Triangle {
             corners: [Vec3::new(-0.1, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.0, 1.2, 0.0)],
-            uvs: [Vec2::ZERO; 3],
+            indices: [0, 1, 2],
             material: 0,
         });
         triangles
     }
 
-    fn green() -> Vec<Colouring> {
-        vec![Colouring { factor: Vec4::new(0.1, 0.3, 0.05, 1.0), texture: None, cutoff: 0.5 }]
+    fn green() -> Vec<Colouring<'static>> {
+        vec![Colouring { factor: Vec4::new(0.1, 0.3, 0.05, 1.0), texture: None, cutoff: 0.5, uvs: None, colours: None }]
+    }
+
+    fn patch() -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[1., 1., 0.], [0., 0., 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.75, 0.25]; 3])
+            .with_inserted_indices(Indices::U16(vec![2, 0, 1]))
+    }
+
+    #[test]
+    fn a_card_interpolates_indexed_vertex_tint_in_linear_light() {
+        let mesh = patch()
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0., 1., 0., 1.], [0., 0., 1., 1.], [1., 0., 0., 1.]]);
+        let mut triangles = Vec::new();
+        triangles_of(&mesh, Transform::IDENTITY, 0, &mut triangles);
+        let layer = Colouring {
+            factor: Vec4::new(0.25, 1.0, 0.5, 1.0),
+            texture: Some((vec![0, 0, 0, 255, 255, 128, 255, 255], 2, 1)),
+            ..Colouring::from_mesh(&mesh)
+        };
+        let view = draw(&triangles, &[layer], 0);
+        // The four samples of an interior pixel average to its centre.
+        let (x, y) = (63, 31);
+        let u = (x as f32 + 0.5) / SIDE as f32;
+        let v = (y as f32 + 0.5) / SIDE as f32;
+        let green = Color::srgb_u8(0, 128, 0).to_linear().green;
+        let expected = Vec4::new(0.25 * (1.0 - u - v), green * u, 0.5 * v, 1.0);
+        assert!(view.pixels[y * SIDE + x].abs_diff_eq(expected, 1e-6));
+    }
+
+    #[test]
+    fn vertex_alpha_joins_the_mask_before_writing_depth() {
+        let back = patch();
+        let front = patch()
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0., 1., 0., 1.], [0., 1., 0., 0.], [0., 1., 0., 0.]]);
+        let mut triangles = Vec::new();
+        triangles_of(&front, Transform::from_translation(Vec3::Z), 0, &mut triangles);
+        triangles_of(&back, Transform::IDENTITY, 1, &mut triangles);
+        let layers = [
+            Colouring {
+                factor: Vec4::new(1.0, 1.0, 1.0, 0.5),
+                texture: Some((vec![255, 255, 255, 128], 1, 1)),
+                cutoff: 0.2,
+                ..Colouring::from_mesh(&front)
+            },
+            Colouring { factor: Vec4::new(1.0, 0.0, 0.0, 1.0), ..Colouring::from_mesh(&back) },
+        ];
+        let view = draw(&triangles, &layers, 0);
+        // At x = 0.65 the product fails even though each pair would pass.
+        assert!(view.pixels[166].abs_diff_eq(Vec4::new(0.55, 0., 0., 1.), 1e-6));
+        assert_eq!(view.pixels[224], Vec4::new(0., 1., 0., 1.));
+        let opaque = draw(&triangles[..1], &[Colouring::from_mesh(&front)], 0);
+        assert_eq!(opaque.pixels[0], Vec4::new(0., 1., 0., 1.));
+    }
+
+    #[test]
+    fn absent_and_white_vertex_tints_match() {
+        let plain = patch();
+        let white = patch().with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0; 4]; 3]);
+        let mut triangles = Vec::new();
+        triangles_of(&plain, Transform::IDENTITY, 0, &mut triangles);
+        let view = |mesh: &Mesh| draw(&triangles, &[Colouring::from_mesh(mesh)], 0);
+        assert_eq!(view(&plain).pixels, view(&white).pixels);
     }
 
     #[test]
@@ -468,7 +552,7 @@ mod tests {
         let views: Vec<Vec<View>> = vec![(0..VIEWS).map(|k| draw(&tree(100), &green(), k)).collect()];
         let places =
             [Transform::from_xyz(10.0, 2.0, -5.0), Transform::from_xyz(-3.0, 0.0, 7.0).with_scale(Vec3::splat(2.0))];
-        let mesh = cards(&places, &views);
+        let mesh = cards(&places, &views, None);
         let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
         assert_eq!(p.len(), places.len() * VIEWS * 2 * 4, "two sides of a card per view");
         assert_eq!(mesh.indices().unwrap().len(), places.len() * VIEWS * 2 * 6);

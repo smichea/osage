@@ -1,0 +1,88 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace bark
+
+// Oak specialization of assets/procedural/trees/web/bark.mjs. The same
+// lattice samples must produce the same features at every tile size.
+struct Fields {
+    primary: Grid, secondary: Grid,
+    bend: Grid, drift: Grid, gash: Grid, patch: Grid, grain: Grid, split: Grid,
+    chip: Grid, pores: Grid, fleck: Grid, channel: Grid, tear: Grid,
+    end: u64
+}
+
+fn layout() -> Fields {
+    let cursor = 0u64
+    let primary = reserve(mut cursor, 20, 6, true)
+    let secondary = reserve(mut cursor, 40, 18, true)
+    let bend = reserve(mut cursor, 4, 4, false)
+    let drift = reserve(mut cursor, 8, 16, false)
+    let gash = reserve(mut cursor, 32, 32, false)
+    let patch = reserve(mut cursor, 16, 8, false)
+    let grain = reserve(mut cursor, 128, 32, false)
+    let split = reserve(mut cursor, 256, 64, false)
+    let chip = reserve(mut cursor, 128, 128, false)
+    let pores = reserve(mut cursor, 256, 256, false)
+    let fleck = reserve(mut cursor, 512, 512, false)
+    let channel = reserve(mut cursor, 32, 4, false)
+    let tear = reserve(mut cursor, 64, 16, false)
+    Fields { primary, secondary, bend, drift, gash, patch, grain, split, chip,
+        pores, fleck, channel, tear, end: cursor }
+}
+
+fn prepare(seed: u64, f: Fields, mut data: [f32]) {
+    let state = start(seed)
+    sites(mut state, mut data, f.primary)
+    sites(mut state, mut data, f.secondary)
+    for i in f.bend.base..f.end {
+        data[i] = (2.0f64 * random(mut state) - 1.0f64).to_f32()
+    }
+}
+
+fn unit(x: f64) -> f64 {
+    std.num.clamp(x, 0.0f64, 1.0f64)
+}
+
+@derive(Copy)
+struct Sample {
+    red: f64, green: f64, blue: f64, height: f64, roughness: f64
+}
+
+fn furrows(data: [f32], f: Fields, u: f64, v: f64, fine: f64) -> Sample {
+    let flow = noise(data, f.bend, u, v)
+    let twist = noise(data, f.drift, u, v)
+    let rough = noise(data, f.gash, u, v)
+    let grainy = noise(data, f.chip, u, v)
+    let dust = noise(data, f.pores, u, v) + fine * noise(data, f.fleck, u, v)
+    let x = u + 0.94f64 * (0.029f64 * flow + 0.009f64 * twist + 0.004f64 * rough +
+        0.002f64 * grainy + 0.0008f64 * dust)
+    let y = v + 0.028f64 * twist + 0.014f64 * rough + 0.004f64 * grainy
+    let patina = noise(data, f.patch, x, y)
+    let fibre = noise(data, f.grain, x, v)
+    let cut = noise(data, f.split, x, v)
+    let main = gap(data, f.primary, x, y)
+    let small = gap(data, f.secondary, x + 0.004f64 * twist, y)
+    let fissure = noise(data, f.channel, x, v)
+    let rip = noise(data, f.tear, x, v)
+    let exposed = unit(0.56 + 0.75 * fissure + 0.48 * rip + 0.27 * fibre)
+    let ridge = unit(1.2 - 4.6 * (fissure + 0.15 * rip).abs() + 0.21 * cut)
+    let furrow = std.num.max(0.83f64 * ridge,
+        exposed * unit(1.18 - 4.65 * main + 0.17 * patina + 0.19 * fibre + 0.13 * dust))
+    let notch = unit(1.02 - 6.7 * small + 0.22 * fibre - 0.24 * grainy)
+    let scale = notch * unit(0.66 + 0.55 * patina + 0.36 * rough + 0.22 * dust)
+    let crack = exposed * unit(1.65 - 14.0 * main + 0.23 * cut)
+    let wear = unit(1.8 * (grainy + 0.66 * patina + 0.48 * dust - 0.5))
+    let shade = 14.0 * patina + 11.0 * flow + 10.0 * rough + 10.0 * grainy +
+        15.0 * fibre + 12.0 * cut + 10.0 * dust + 24.0 * wear - 14.0 * crack + 13.0 * rip
+    let amount = unit(0.84 * furrow + 0.62 * scale + 0.2 * crack)
+    let tint = shade * (1.0 - 0.46 * amount)
+    Sample {
+        red: mix(133.0, 55.0, amount) + tint
+        green: mix(115.0, 40.0, amount) + tint + 3.0 * patina
+        blue: mix(93.0, 31.0, amount) + tint - 7.0 * rough
+        height: 7.7 * (0.45 * patina + 0.14 * rough + 0.11 * fibre + 0.07 * cut +
+            0.06 * grainy + 0.047 * dust + 0.09 * wear - 0.75 * furrow -
+            0.27 * scale - 0.18 * crack + 0.18 * rip)
+        roughness: 0.79 + 0.05 * fibre + 0.065 * dust + 0.1 * amount + 0.045 * wear
+    }
+}

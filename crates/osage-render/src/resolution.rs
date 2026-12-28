@@ -17,8 +17,11 @@
 //!   workstream's next milestones.
 
 use bevy::{
-    camera::RenderTarget, prelude::*, render::render_resource::TextureFormat, ui::IsDefaultUiCamera,
-    window::PrimaryWindow,
+    camera::{CameraUpdateSystems, RenderTarget},
+    prelude::*,
+    render::render_resource::TextureFormat,
+    ui::IsDefaultUiCamera,
+    window::{PrimaryWindow, WindowRef},
 };
 
 use crate::{LeftOut, OsageCamera, Technique, Tier, pace::Pace};
@@ -40,7 +43,12 @@ pub struct ResolutionPlugin;
 
 impl Plugin for ResolutionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Output>().add_systems(Startup, setup).add_systems(First, (resize, aim).chain());
+        app.init_resource::<Output>()
+            .add_systems(Startup, setup)
+            .add_observer(aim_new)
+            .add_systems(PostStartup, (resize, aim_existing).chain().before(CameraUpdateSystems))
+            .add_systems(First, resize)
+            .add_systems(PostUpdate, refresh.before(CameraUpdateSystems));
     }
 }
 
@@ -111,9 +119,48 @@ fn resize(
     }
 }
 
-/// Points the scene's camera at the picture.
-fn aim(mut commands: Commands, picture: Res<Picture>, cameras: Query<Entity, Added<OsageCamera>>) {
-    for camera in &cameras {
-        commands.entity(camera).insert(RenderTarget::Image(picture.image.clone().into()));
+/// The primary window is Bevy's default. Leave explicit off-screen targets alone.
+fn aim(picture: &Picture, mut target: Mut<RenderTarget>) {
+    if matches!(&*target, RenderTarget::Window(WindowRef::Primary)) {
+        *target = RenderTarget::Image(picture.image.clone().into());
     }
 }
+
+/// The marker can arrive before or after the camera and its required target.
+fn aim_new(
+    added: On<Add<(OsageCamera, RenderTarget)>>,
+    picture: Option<Res<Picture>>,
+    mut targets: Query<&mut RenderTarget, With<OsageCamera>>,
+) {
+    if let Some(picture) = picture
+        && let Ok(target) = targets.get_mut(added.entity)
+    {
+        aim(&picture, target);
+    }
+}
+
+/// Cameras created before setup had no picture to aim at.
+fn aim_existing(picture: Res<Picture>, mut targets: Query<&mut RenderTarget, With<OsageCamera>>) {
+    for target in &mut targets {
+        aim(&picture, target);
+    }
+}
+
+/// Bevy 0.20 ignores a target change alone and sees an image resize one frame late.
+fn refresh(
+    images: Res<Assets<Image>>,
+    mut cameras: Query<(&Camera, Ref<RenderTarget>, &mut Projection), With<OsageCamera>>,
+) {
+    for (camera, target, mut projection) in &mut cameras {
+        let resized = target
+            .as_image()
+            .and_then(|handle| images.get(handle))
+            .is_some_and(|image| Some(image.size()) != camera.physical_target_size());
+        if target.is_changed() || resized {
+            projection.set_changed();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

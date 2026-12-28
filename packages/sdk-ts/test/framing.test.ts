@@ -13,11 +13,18 @@ describe("framing", () => {
     for (let cut = 0; cut <= bytes.length; cut++) {
       const reader = new FrameReader();
       const decoded: Uint8Array[] = [];
+      const ends: number[] = [];
+      let received = 0;
       for (const chunk of [bytes.slice(0, cut), bytes.slice(cut)]) {
+        received += chunk.length;
         reader.push(chunk);
-        for (let payload = reader.next(); payload; payload = reader.next()) decoded.push(payload);
+        for (let payload = reader.next(); payload; payload = reader.next()) {
+          decoded.push(payload);
+          ends.push(received - reader.bufferedBytes);
+        }
       }
       expect(decoded).toEqual([first, second]);
+      expect(ends).toEqual([4, 306]);
     }
   });
 

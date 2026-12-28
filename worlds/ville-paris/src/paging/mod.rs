@@ -26,6 +26,7 @@ use crate::{
     view,
 };
 use anyhow::{Context, Result, bail, ensure};
+use bevy::math::Vec3;
 use reader::{Change, Kind, Lane};
 use serde_json::{Value, json};
 use solver::World;
@@ -36,7 +37,7 @@ use std::{
 };
 use tiles::Index;
 
-const HELP: &str = "ville-paris --paging --pages DIR_OR_HTTP_URL [--index-pin SHA256:BYTES_OR_UPDATE_REFERENCE] [--wall-clock] [--no-visuals] [--trace-body] [--support-footprint MAX_GAP_M] [--actor capsule|human | --actor-rig FILE.glb] [--content-cache DIR] [--image-decode worker|inline] [--model-decode worker|inline] [--model-fingerprints] --out RECEIPT.json [--route rail|road|roof] [--replay FILE.json] [--physics-radius M] [--physics-plan trajectory|radius] [--physics-observers FILE] [--visual-radius M] [--delay-ms MS] [--mbps-per-kind RATE] [--seed N --jitter-ms MS] [--outage START_TICK,RESUME_TICK] [--late-collision proxy|unprotected] [--all-resident] [--watch X,Z] [--hold visual|physics --hold-ticks N] [--acoustic-ray X,Y,Z X,Y,Z]... [--collision-ray X,Y,Z X,Y,Z]... [--collision-ray-actor] [--impact-wav FILE.wav --listening speakers|headphones --direct-only --acoustic-plan forecast|contact --acoustic-delay-ms MS] [--lod-publication changed|scan] [--gpu-trace FILE.json --gpu-stride N --gpu-indices compact|u32 --gpu-groups auto|off|on --gpu-scene-index incremental|full --gpu-bindings stable|rebuild --gpu-owner SOURCE_NODE --gpu-withhold-owner SOURCE_NODE] [--tick N --shot FILE.png]";
+const HELP: &str = "ville-paris --paging --pages DIR_OR_HTTP_URL [--index-pin SHA256:BYTES_OR_UPDATE_REFERENCE] [--wall-clock] [--no-visuals] [--trace-body] [--support-footprint MAX_GAP_M] [--actor capsule|human | --actor-rig FILE.glb] [--content-cache DIR] [--image-decode worker|inline] [--model-decode worker|inline] [--model-fingerprints] --out RECEIPT.json [--route rail|road|roof] [--replay FILE.json] [--physics-radius M] [--physics-plan trajectory|radius] [--physics-observers FILE] [--visual-radius M] [--delay-ms MS] [--mbps-per-kind RATE] [--seed N --jitter-ms MS] [--outage START_TICK,RESUME_TICK] [--late-collision proxy|unprotected] [--all-resident] [--watch X,Z] [--hold visual|physics --hold-ticks N] [--acoustic-ray X,Y,Z X,Y,Z]... [--collision-ray X,Y,Z X,Y,Z]... [--collision-ray-actor] [--impact-wav FILE.wav --listening speakers|headphones --direct-only --acoustic-plan forecast|contact --acoustic-delay-ms MS] [--lod-publication changed|scan] [--second-camera ROUTE --second-shot FILE.png] [--gpu-trace FILE.json --gpu-stride N --gpu-indices compact|u32 --gpu-groups auto|off|on --gpu-scene-index incremental|full --gpu-bindings stable|rebuild --gpu-owner SOURCE_NODE --gpu-withhold-owner SOURCE_NODE] [--tick N --shot FILE.png]";
 #[derive(Default, serde::Serialize)]
 struct PassTime {
     ticks: u32,
@@ -106,6 +107,8 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut decode = source::WorkerDecode::default();
     let mut route = "rail".to_string();
     let mut gpu_trace = None;
+    let mut second_camera = None;
+    let mut second_shot = None;
     let mut acoustic_rays = Vec::new();
     let mut collision_rays = Vec::new();
     let mut collision_ray_actor = false;
@@ -207,6 +210,8 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
                     _ => anyhow::bail!("GPU indices must be compact or u32"),
                 }
             }
+            "--second-camera" => second_camera = Some(val()?),
+            "--second-shot" => second_shot = Some(PathBuf::from(val()?)),
             "--gpu-trace" => gpu_trace = Some(PathBuf::from(val()?)),
             "--gpu-stride" => gpu_stride = val()?.parse()?,
             "--pages" => dir = Some(val()?),
@@ -330,6 +335,17 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
     let r = &replay.routes[route_at];
     let moving = r.moving_surface().is_some();
     let final_tick = tick.unwrap_or(r.ticks);
+    let second_route = second_camera
+        .as_ref()
+        .map(|id| replay.routes.iter().find(|r| &r.id == id).context("unknown second camera route"))
+        .transpose()?;
+    ensure!(second_route.is_none_or(|r| r.ticks >= final_tick), "second camera ends before the requested tick");
+    ensure!(second_shot.is_none() || second_route.is_some(), "second screenshot requires a camera route");
+    ensure!(
+        second_shot.is_none() || (second_shot != shot && second_shot.as_ref() != Some(&out)),
+        "both camera images and the receipt need separate paths"
+    );
+    ensure!(second_route.is_none() || visuals, "second camera requires visual paging");
     ensure!(final_tick <= r.ticks, "tick outside route");
     let target =
         watch.map(|pos| idx.tiles.iter().position(|t| [t.x, t.z] == pos).context("unknown watch tile")).transpose()?;
@@ -343,7 +359,8 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
     let index_bytes = idx.encoded_bytes as u64;
     ensure!(gpu_stride > 0, "GPU frame stride must be positive");
     let record_frames = gpu_trace.is_some() || !idx.basisu_resources.is_empty();
-    let needs_device = gpu_trace.is_some()
+    let needs_device = second_route.is_some()
+        || gpu_trace.is_some()
         || shot.is_some()
             && (record_frames
                 || !matches!(model, Model::Capsule)
@@ -352,13 +369,13 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
                 || group_withhold.is_some());
     let mut live = if needs_device {
         Some(live::Live::new(
-            replay.viewport,
-            replay.vertical_fov_deg,
+            &replay,
             compact_indices,
             reuse_bindings,
             &idx,
             visibility::Settings { mode: group_culling, full_index, watch: group_watch, withhold: group_withhold },
             &model,
+            second_route.is_some(),
         )?)
     } else {
         None
@@ -436,18 +453,27 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         let begin_tick = std::time::Instant::now();
         let (eye, aim) = r.camera_at(n);
+        let second_pose = second_route.map(|route| route.camera_at(n));
         let actor = world.foot().into();
         if !choices.is_empty() {
-            let view = osage_objects::DetailView::new(
-                eye.as_dvec3(),
-                (aim - eye).as_dvec3(),
-                f64::from(replay.vertical_fov_deg).to_radians(),
-                replay.viewport[1],
-                0.1,
-            )
-            .context("invalid district view")?;
+            let view = |(eye, aim): (Vec3, Vec3)| {
+                osage_objects::DetailView::new(
+                    eye.as_dvec3(),
+                    (aim - eye).as_dvec3(),
+                    f64::from(replay.vertical_fov_deg).to_radians(),
+                    replay.viewport[1],
+                    0.1,
+                )
+                .context("invalid district view")
+            };
+            let views = [Some(view((eye, aim))?), second_pose.map(view).transpose()?];
             let timing = gpu_trace.is_some().then(std::time::Instant::now);
-            choices.request(&idx, &mut lanes[1], detail::Frame { tick: n, actor, view, viewport: replay.viewport }, &o);
+            choices.request(
+                &idx,
+                &mut lanes[1],
+                detail::Frame { tick: n, actor, views, viewport: replay.viewport },
+                &o,
+            );
             selection.finish(timing);
         }
         world.part_bounds(&mut next_bounds);
@@ -491,7 +517,8 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         changed_visual_resources.clear();
         for lane in lanes.iter_mut().filter(|lane| visuals || lane.kind == Kind::Physics) {
-            let mut changes = lane.update(n, replay.tick_hz, [actor, eye], &idx, &o, |i| {
+            let focus = reader::Foci { actor, camera: eye, second_camera: second_pose.map(|p| p.0) };
+            let mut changes = lane.update(n, replay.tick_hz, focus, &idx, &o, |i| {
                 support.prepare_address(n, replay.tick_hz, i, &idx, dir)
             })?;
             if lane.kind == Kind::Physics {
@@ -810,7 +837,7 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
         {
             renderer.publish(&idx, parent.as_ref().context("missing visual parent")?, &fine, &library)?;
             let (eye, aim) = r.camera_at(n);
-            renderer.frame(n, eye, aim, world.part_poses(), world.box_poses().first())?;
+            renderer.frame(n, eye, aim, second_pose, world.part_poses(), world.box_poses().first())?;
         }
         if dir.paced() {
             tick_work_us.push(begin_tick.elapsed().as_micros() as u64);
@@ -925,12 +952,14 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<()> {
         result["transport"] = json!({"kind":kind,"wall_clock":true,"tick_work_us":{"p50":quantile(50),"p95":quantile(95),"p99":quantile(99),"max":tick_work_us.last()},"additional_link_profile":o.shape_link,"io":stats,"rejected_visual_pages":rejected_visual});
     }
     if let Some(mut live) = live {
-        if let Some(path) = &shot {
-            live.capture(path)?;
-        }
+        live.capture(shot.as_deref(), second_shot.as_deref())?;
         let mut report = live.report();
         report["source_sha256"] = json!(idx.source_sha256);
         report["route"] = json!(route);
+        if let Some(id) = &second_camera {
+            report["second_camera_route"] = json!(id);
+            result["second_camera_route"] = json!(id);
+        }
         report["replay_sha256"] = json!(sha(&replay_bytes));
         report["clock_hz"] = json!(replay.tick_hz);
         report["viewport"] = json!(replay.viewport);

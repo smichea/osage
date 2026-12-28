@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-hologram
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, rendering, research, light-field]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-17T03:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-26T14:53:12Z" }
 ---
 
 # Purpose
@@ -26,15 +26,176 @@ Test the idea of texturing objects with how they look from every viewing angle �
 
 `stream::StreamPlugin` draws holograms whose views come from a server ([osage-hologram-stream](/modules/osage-hologram-stream.md), D-134): an entity with `Streamed` (a server, the hologram's folder there, a window, and the stand-in to draw it on if not a box over its whole sphere: a camera inside the stand-in sees nothing of the hologram) gets its `stream.json`, then a few times a second tells the server where the viewer is, in the hologram's frame, and how fast it goes; the blocks the server answers are fetched and decoded by threads of their own, and their views fill the hologram's window as they come — where one has not come yet, the nearest that has stands in for it. `hologram-stream-view SERVER PATH OUT` films a streamed hologram turning round it and prints what came over the network.
 
+[Native view windows](../algorithms/hologram-window.md) follow
+the angular extent of the rectangle or box in the shader's coordinate
+frame. In D-1113 and D-1115 each axis can widen and shrink again.
+Changing array layouts keeps the drawn set until the replacement
+still covers the eye and all its writes have been submitted. The
+CPU cache retains prepared views across these changes. D-1119
+prepares a shared fallback triplet once per batch even if many
+layers need it.
+
 # Interfaces
 
+[Directional foliage](../algorithms/foliage-views.md) exposes
+`prepareFoliage` for cancellable indexed projections and
+`foliageViews` for one camera-facing surface per upright placement.
+It can keep an opaque prefix in the same draw. The optional
+`footprintTarget` predicate selects single-sample targets such as
+a mirror for a size-dependent alpha threshold. It leaves the
+canvas and multisampled passes unchanged. A batch created with
+`sortedReflection: true` offers `drawReflection(scene, target, render)`
+for a synchronous mirror pass with one grove. It reuses the
+atlas, separates the opaque prefix and sorts the transparent
+cards by centre depth. Share a
+[foliage budget](../algorithms/foliage-budget.md) across calls to
+`prepareFoliageBatch` to account for worker arrays, retained
+images and complete mip chains. The optional
+[shadow replacement](../algorithms/shadow-replacement.md) keeps
+the original caster while independently switching colour meshes
+under one fixed light.
+
+The [indexed replacement helper](../algorithms/indexed-replacement.md)
+packs a static triangle prefix with another indexed mesh. It returns
+independently owned geometry. The caller chooses its material,
+activation range and which passes retain the source. When the
+generated suffix already follows first use, `indexedPrefix` lets
+the generator reserve and fill a prefix in the final buffers.
+
+The [web placement helper](../algorithms/instance-detail.md) selects
+geometry in the current camera and viewport, including the mirror.
+Its fixed shadow selection stays independent of the colour passes.
+The optional `holdOnResize` and `refreshOnGrowth` settings delay
+new omissions for one reduced draw and narrow the retention
+band on a return to higher projected density, respectively.
+For a gradual reduction in the entry threshold's reference
+density, use `densityStep` in place of the one-draw hold.
+For independent choices on changing grids, `poseRetention`
+uses one [retained distance](../algorithms/pose-retention.md)
+per placement, without the hold or growth refresh. An optional
+`densityStep` spreads simplifications over successive draws
+while tracking that distance. A rise ends the delay immediately.
+Use `presentationDensity` instead of a local step to share
+one reading across tiled or repeated colour draws.
+
+The [surface clearance check](../algorithms/surface-clearance.md)
+compares overlapping static surfaces before rendering a study.
+It shares triangle extraction with the web sky layer and convex
+clipping with the reflection window.
+
+The [web sky layer](../algorithms/sky-visibility.md) bakes one
+component of incident light on static surfaces. The same field
+applies to the main and reflected cameras and changes with the
+current hemisphere colour. It can be used without view capture.
+
+The [static box layer](../algorithms/box-visibility.md) handles
+vertical and stacked receivers. It prepares diffuse and directional
+visibility on a worker and applies both to live materials through
+one texture. Objects must stay fixed while using it.
+Optional [shared tiles](../algorithms/box-pages.md) retain the
+same dense samples with one extra table read. The combined
+surface pool reserves their actual uploaded size.
+For [late arrival](../algorithms/box-entry.md), start
+`streamBoxLight` alongside the material requests. It keeps
+the original boxes visible, binds the admitted map at zero
+strength and updates a shared vector over presentation time.
+The [retained chart option](../algorithms/box-charts.md)
+adds a single vertex attribute to a source box for lighting.
+The layer releases its claim on restoration. The attribute's
+buffer stays with the original geometry.
+For a single WebGL view, the optional [material batches](../algorithms/box-batches.md)
+draw repeated, translated boxes through `layer.render` or `stream.render`.
+Each eligible material gets a separate indexed geometry and shares
+the current texture and light bindings with the ordinary draw.
+
+The [reflection helper](../algorithms/reflection-detail.md) offers
+a lower-cost indexed mesh inside a single planar mirror draw.
+It keeps world geometry available for the direct view, shading and
+shadow updates. [Raster bounds](../algorithms/reflection-window.md)
+can independently restrict the mirror to a finite horizontal
+receiver and its maximum lookup displacement. An optional
+[visibility test](../algorithms/receiver-visibility.md) can reject
+the receiver before its material requests a mirror draw.
+Both paths widen the clip planes to allow for Float32 error.
+The raster bounds also account for the separately uploaded
+mirror lookup matrix.
+A [sample filter](../algorithms/sample-filter.md) can separately
+omit triangles between pixel centres on single-sample targets.
+It reuses the vertex buffers. By default, a change in projection
+requires fresh indices. A [bound on projected movement](../algorithms/sample-motion.md)
+can extend the life of each list without freezing the image.
+
+An optional [spatial reconstruction](../algorithms/spatial-resolve.md)
+draws a complete moving view in a smaller viewport on a fixed
+WebGL canvas. The pass reads the resolved colours once and
+enlarges the scene before the client draws its interface.
+Use its `getSourceSize` query after the motion decision for
+detail selection that precedes the colour pass. It uses the
+same physical grid as the actual copy. The pass restores both
+the logical and physical viewport of the caller, including
+after a nested render at a fractional pixel ratio.
+The optional [motion resolution controller](../algorithms/motion-resolution.md)
+selects the scale from completed GPU queries. Keep a single
+timer owner and choose the scale before asking for the source
+size. Wrap the entire colour pass, including the display
+filter, in one measurement.
+Two [limited Hermite options](../algorithms/limited-hermite.md)
+reduce brightness variation on moving lines. The adaptive
+option also uses a shared RGB decision on oblique contours.
+The [turn filter](../algorithms/turn-resolve.md) can supplement
+it with one preceding raw colour grid when the camera rotates
+at a fixed eye. Discard history on a direct draw or cut.
+The [display comparison](../algorithms/resolution-errors.md)
+replays smaller inputs on a common grid. It measures selected
+detail separately from changes in source size and checks the
+experimental shortcut for uniform neighbourhoods.
+
+An optional [early depth pass](../algorithms/early-depth.md)
+can submit a cheap opaque surface in both cameras before the
+other solids, retaining the original order of colour draws.
+A recursive copy has ordinary picking and needs its own pass.
+
+The [web depth views](../algorithms/depth-views.md) add a local
+single-view alternative for static opaque objects in a WebGL2 scene.
+The renderer supplies the original geometry and lighting. This path
+needs no baked files and does not exercise AV1 or the streaming server.
+For a rigid perspective camera with square pixels, `reuseOnResize`
+can keep a valid smaller view visible during a resolution increase
+if its projected texels fit within one pixel on the capture plane.
+This optional path trades temporary colour accuracy for fewer
+triangles while waiting for an upgrade.
+Bind the destination before selecting visibility. Alternate
+targets and a lost context leave the original meshes visible.
+On restoration the pass reads the canvas coverage again.
+
 `HologramPlugin`, `Hologram { folder, grid, centre, radius, stand, flat, lit, fade_in }`, `stream::{StreamPlugin, Streamed, Stream}`, `DepthMaterial`, `NormalMaterial`, `decode_depth`, `HologramMaterial`, `Views`; `Grid { azimuths, elevations }`, `Grid::new`, `Grid::facade`, `Grid::direction(azimuth, elevation)`, `Grid::path`, `Grid::name(row, column)`; the `hologram-bake` program.
+
+Two optional WebGL hooks use the existing shading passes.
+[Sky and ground gloss](/algorithms/sky-gloss.md) supplies a
+rough reflection to standard materials without an environment
+map. Its optional mask selects painted regions within a batch.
+A roof with a straight horizontal axis can clip the reflection
+by its two edges at the local clearance. The full path integrates
+arcs. The light path approximates them for rough paint.
+[Directional haze](/algorithms/sky-fog.md) applies a live linear
+sky gradient to perspective objects under exponential fog.
+An optional common reference grey adjusts the weight curve to
+recover contrast lost when switching from encoded interpolation.
+Install on a source before cloning, forward callbacks with
+their receiver and detach in reverse order. See the [daylight
+checks](/oracles/surface-budgets.md#daylight-materials).
 
 # Invariants
 
 - The facade grid has 15 × 9 views; the path visits each once, each a step from the last; directions are unit and azimuth 0, elevation 0 looks at the front. Tested.
 
 # Knowledge
+
+The [browser rendering checks](../oracles/render-modules.md) cover
+depth and lighting, foliage coverage and changing viewport resolution.
+
+The [surface oracle](../oracles/surface-budgets.md) compares
+visibility against individual rays and cached directional shadows.
 
 - Research: `research/09-holographic-textures.md` (first results: ×5–10 smaller than independent images at good quality when views are 2.5° apart).
 

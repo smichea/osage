@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace batch
+
+test "refusal leaves both outputs untouched even when a later request fails" {
+    let todo = [Request { seed: 1253, levels: 1 }, Request { seed: 42, levels: 64 }]
+    let g = grid(profile(1253),0)
+    let bank = reserve(2,g.vertices,g.indices)
+    bank.data[0] = 2.0
+    bank.indices[0] = 17
+    assert generate(todo,mut bank,.Indexed,true) is .None
+    assert bank.pages.len() == 0 && bank.profiles.len() == 0
+    todo[1].levels = 1
+    assert generate(todo,mut bank,.Independent,true) is .None
+    assert bank.pages.len() == 0 && bank.profiles.len() == 0
+    assert bank.data[0] == 2.0 && bank.indices[0] == 17
+    let zero = [Request { seed: 9, levels: 0 }]
+    assert generate(zero,mut bank,.Gather,false) is .None
+    let one = [Request { seed: 1253, levels: 1 }]
+    let small = reserve(1,g.vertices,g.indices-1)
+    assert generate(one,mut small,.Indexed,true) is .None
+    assert generate(todo,mut small,.Indexed,true) is .None
+    assert generate(one,mut bank,.Indexed,true) is .Some(_)
+    assert bank.pages.len() == 1
+}
+
+test "index templates share topology and keep separate base vertices" {
+    let req = Request { seed: 123, levels: 3 }
+    let todo = [req,req]
+    let low = grid(profile(123),0)
+    let high = grid(profile(123),1)
+    let bank = reserve(2,2*high.vertices,low.indices+high.indices)
+    let result = generate(todo,mut bank,.Indexed,true)
+    assert result is .Some(_)
+    assert bank.pages.len() == 4
+    assert bank.pages[0].base == bank.pages[1].base
+    assert bank.pages[2].base == 12*high.vertices
+    assert bank.pages[0].first_index == bank.pages[2].first_index
+    assert bank.pages[1].first_index == bank.pages[3].first_index
+    assert bank.pages[0].write_indices && !bank.pages[2].write_indices
+    // The second row at level zero corresponds to row three of level one.
+    assert bank.indices[8] == 1 + 2*(high.edges+1)
+    // Reusing the bank clears the prior mapping and keeps level zero alone.
+    let low_only = [Request { seed: 123, levels: 1 }]
+    assert generate(low_only,mut bank,.Indexed,false) is .Some(_)
+    assert bank.pages.len() == 1
+    assert bank.pages[0].source.vertices == low.vertices
+    assert bank.indices[8] == 1 + low.edges+1
+}
+
+test "a sparse request never allocates the intervening levels" {
+    let leaf = profile(1253)
+    let coarse = grid(leaf,0)
+    let fine = grid(leaf,3)
+    let todo = [Request { seed: 1253, levels: 9 }]
+    let bank = reserve(1,fine.vertices,coarse.indices+fine.indices)
+    assert generate(todo,mut bank,.Indexed,true) is .Some(_)
+    assert bank.pages.len() == 2
+    assert bank.pages[1].level == 3
+    assert bank.pages[0].source.vertices == fine.vertices
+    for i in 0u64..coarse.indices {
+        assert bank.indices[i].to_u64() < fine.vertices
+    }
+    assert generate(todo,mut bank,.Independent,false) is .None
+}

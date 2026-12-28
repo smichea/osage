@@ -489,14 +489,22 @@ pub fn park(
     }
 }
 
+/// A repeatable animation phase for a kart with a stable grid slot.
+#[derive(Component)]
+pub(crate) struct RigSeed(pub u32);
+
+fn rig_phase(kart: Entity, seed: Option<&RigSeed>) -> f32 {
+    (seed.map_or_else(|| kart.index_u32(), |seed| seed.0) % 97) as f32 * 0.61
+}
+
 /// Gives every new kart its model.
 pub fn dress(
     mut commands: Commands,
     mut kit: ResMut<Kit>,
     mut meshes: ResMut<Assets<Mesh>>,
-    karts: Query<(Entity, &Pose), Added<Pose>>,
+    karts: Query<(Entity, &Pose, Option<&RigSeed>), Added<Pose>>,
 ) {
-    for (kart, pose) in &karts {
+    for (kart, pose, seed) in &karts {
         let colour = pose.color as usize % PAINTS.len();
         model_of(&mut kit, &mut meshes, colour);
         let (body, head, wheels, bones, rockets, carried) = assemble(&mut commands, &kit, colour, kart, pose.ghost);
@@ -539,7 +547,7 @@ pub fn dress(
                 was_spinning: 0.0,
                 was_going: 0.0,
                 time: 0.0,
-                seed: (kart.index_u32() % 97) as f32 * 0.61,
+                seed: rig_phase(kart, seed),
                 attitude: 0.0,
                 bank: 0.0,
                 tumble: Tumble::default(),
@@ -886,6 +894,21 @@ pub fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_phase_is_independent_of_entity_allocation() {
+        let mut world = World::new();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        assert_ne!(rig_phase(first, None), rig_phase(second, None));
+        let mut phases = std::collections::HashSet::new();
+        for slot in 0..6 {
+            let seed = RigSeed(slot);
+            let phase = rig_phase(first, Some(&seed));
+            assert_eq!(phase, rig_phase(second, Some(&seed)));
+            assert!(phases.insert(phase.to_bits()));
+        }
+    }
 
     /// The lowest point of the body's outline over the road, m.
     fn lowest(tumble: &Tumble, above: f32) -> f32 {

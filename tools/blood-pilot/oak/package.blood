@@ -1,0 +1,7 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+Package {
+    name: "oak"
+    caps: []
+    ffi: Ffi { symbols: ["osage_child", "osage_cost", "osage_leaf", "osage_bevy"] }
+}

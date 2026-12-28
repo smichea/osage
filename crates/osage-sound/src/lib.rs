@@ -31,6 +31,7 @@
 
 pub mod bench;
 pub mod clips;
+pub mod contacts;
 pub mod decay;
 pub mod ears;
 pub mod engine;

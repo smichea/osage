@@ -1,0 +1,78 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "directions-control/1",
+  "brief": {
+    "intent": "Will the courier reach the meeting at gate 3 after hearing contradictory directions?",
+    "readings": [{"id":1, "label":"Two gates", "place":"Fictional courtyard", "period":"Invented year", "evidence":[10,11]}],
+    "choice": {"selected":1, "rationale":"Test a private decision under disagreement."}
+  },
+  "ticks_per_second": 1,
+  "duration": 130,
+  "history": {
+    "calendar": "gregorian",
+    "date": {"year":1900},
+    "revision": 1,
+    "assertions": [
+      {
+        "id":10, "subject":1, "property":"control", "value":"Synthetic paths, people, advice and task",
+        "valid_from":{"year":1900,"month":1,"day":1}, "known_from":1, "status":"invented", "approved":true,
+        "rationale":"Two guides predict the gate of a traveller at tick 13 and give directions for a different meeting."
+      },
+      {
+        "id":11, "subject":10, "property":"comparison", "value":"Use the earlier gate prediction to choose whose directions to follow",
+        "valid_from":{"year":1900,"month":1,"day":1}, "known_from":1, "status":"invented", "approved":true,
+        "rationale":"Test a stated decision policy. Topic 40 predicts the traveller, topic 50 concerns the meeting."
+      }
+    ]
+  },
+  "space": {
+    "frame":"two-gates/1 · local east, north, up",
+    "anchors":[
+      {"id":1, "position_cm":[0,0,0], "evidence":[10]},
+      {"id":2, "position_cm":[-800,0,0], "evidence":[10]},
+      {"id":3, "position_cm":[1200,0,0], "evidence":[10]}
+    ],
+    "links":[
+      {"id":1, "from":1, "to":3, "ticks":12, "opens":0, "closes":130, "evidence":[10]},
+      {"id":2, "from":1, "to":2, "ticks":8, "opens":0, "closes":130, "evidence":[10]}
+    ],
+    "people":[
+      {"id":10, "at":1, "enters":0, "leaves":130, "evidence":[10]},
+      {"id":20, "at":1, "enters":0, "leaves":130, "evidence":[10]},
+      {"id":30, "at":1, "enters":0, "leaves":130, "evidence":[10]},
+      {"id":40, "at":1, "enters":0, "leaves":130, "evidence":[10]}
+    ]
+  },
+  "cast":[
+    {
+      "role":"courier", "policy":{"actor":10, "trusted":[10,20,30], "topic":50, "verb":1},
+      "playable":false, "mobile":true, "evidence":[10],
+      "goals":[{"id":7, "topic":50, "priority":1, "opens":1, "before":100, "estimated_ticks":15, "evidence":[10]}]
+    },
+    {"role":"first guide", "policy":{"actor":20, "trusted":[20], "topic":50, "verb":1}, "playable":false, "mobile":false, "evidence":[10]},
+    {"role":"second guide", "policy":{"actor":30, "trusted":[30], "topic":50, "verb":1}, "playable":false, "mobile":false, "evidence":[10]},
+    {"role":"traveller", "policy":{"actor":40, "trusted":[], "topic":50, "verb":1}, "playable":true, "mobile":true, "evidence":[10]}
+  ],
+  "memories":[
+    {"observation":{"id":120, "recipient":20, "source":20, "topic":40, "value":2, "revision":1, "observed":0, "delivered":0}, "evidence":[10]},
+    {"observation":{"id":121, "recipient":20, "source":20, "topic":50, "value":3, "revision":1, "observed":0, "delivered":0}, "evidence":[10]},
+    {"observation":{"id":130, "recipient":30, "source":30, "topic":40, "value":3, "revision":1, "observed":0, "delivered":0}, "evidence":[10]},
+    {"observation":{"id":131, "recipient":30, "source":30, "topic":50, "value":2, "revision":1, "observed":0, "delivered":0}, "evidence":[10]}
+  ],
+  "signals":[
+    {"id":20, "source":20, "recipient":10, "topic":40, "revision":1, "dispatch":0, "delay":1, "medium":{"kind":"together"},
+     "check":{"goal":7,"sights":[41,42],"evidence":[11]}, "permitted":["delay","miss","ignore"], "evidence":[10]},
+    {"id":21, "source":20, "recipient":10, "topic":50, "revision":1, "dispatch":0, "delay":1, "medium":{"kind":"together"}, "evidence":[10]},
+    {"id":30, "source":30, "recipient":10, "topic":40, "revision":1, "dispatch":0, "delay":1, "medium":{"kind":"together"},
+     "check":{"goal":7,"sights":[41,42],"evidence":[11]}, "evidence":[10]},
+    {"id":31, "source":30, "recipient":10, "topic":50, "revision":1, "dispatch":0, "delay":1, "medium":{"kind":"together"}, "evidence":[10]},
+    {"id":60, "source":10, "recipient":20, "topic":50, "revision":1, "dispatch":13, "delay":1, "medium":{"kind":"together"}, "evidence":[10]}
+  ],
+  "looks":[
+    {"id":41, "actor":10, "subject":40, "target":2, "tick":13, "topic":40, "revision":1, "radius_cm":1500, "evidence":[10]},
+    {"id":42, "actor":10, "subject":40, "target":3, "tick":13, "topic":40, "revision":1, "radius_cm":1500, "evidence":[10]}
+  ],
+  "objectives":[{"id":100, "start":0, "end":100, "actor":10, "verb":1, "place":3}]
+}

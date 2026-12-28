@@ -1,0 +1,361 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "settings": [
+    {
+      "key": {"name": "two rooms", "revision": 1},
+      "contract": {"namespace": "room-study/1", "ticks_per_second": 1, "duration": 24},
+      "data": {
+        "history": {
+          "calendar": "gregorian", "date": {"year": 1901}, "revision": 1,
+          "assertions": [
+            {
+              "id": 1, "subject": 1, "property": "plan", "value": "Two adjacent rooms in the local test drawing",
+              "valid_from": {"year": 1900, "month": 1, "day": 1}, "known_from": 1, "status": "supported",
+              "source": {"locator": "library.json · two rooms · layout.rooms", "revision": "1",
+                         "rights": "Original Osage test data under this file's licence", "approved": true}
+            },
+            {
+              "id": 10, "subject": 1, "property": "study", "value": "Fictional dates, cast, vocabulary and task",
+              "valid_from": {"year": 1900, "month": 1, "day": 1}, "known_from": 1, "status": "invented",
+              "approved": true, "rationale": "Exercise model transfer only. No historical building, language or person is represented."
+            },
+            {
+              "id": 12, "subject": 1, "property": "opening", "value": "Opening in the shared wall",
+              "valid_from": {"year": 1901, "month": 1, "day": 1}, "known_from": 1, "status": "invented",
+              "approved": true, "rationale": "An invented change to the original drawing tests both travel and sight."
+            }
+          ]
+        },
+        "lineage": [{"assertion": 1, "origin": 80}, {"assertion": 12, "requires": [1]}],
+        "frame": "local cm, positive Z up",
+        "layout": {
+          "floor_cm": 0, "ceiling_cm": 300,
+          "rooms": [
+            {"id": 1, "min_cm": [0,0], "max_cm": [300,400], "position_cm": [100,200,160], "walls": [1,2,3,4], "evidence": [1]},
+            {"id": 2, "min_cm": [300,0], "max_cm": [600,400], "position_cm": [500,200,160], "walls": [2,5,6,7], "evidence": [1]}
+          ],
+          "doors": [
+            {"wall": 2, "span_cm": [150,250], "top_cm": 210, "fragments": [8,9], "links": [11,12],
+             "ticks": 4, "opens": 0, "closes": 24, "pass": 9, "evidence": [12]}
+          ]
+        }
+      }
+    },
+    {
+      "key": {
+        "name": "channel",
+        "revision": 1
+      },
+      "contract": {
+        "namespace": "room-study/1",
+        "ticks_per_second": 1,
+        "duration": 24
+      },
+      "data": {
+        "history": {
+          "calendar": "gregorian",
+          "date": {
+            "year": 1902
+          },
+          "revision": 1,
+          "assertions": [
+            {
+              "id": 1,
+              "subject": 202,
+              "property": "place",
+              "value": "Fictional crossing",
+              "valid_from": {"year": 1900, "month": 1, "day": 1},
+              "known_from": 1,
+              "status": "invented",
+              "approved": true,
+              "rationale": "A small drawing used to compare movement and visibility. No geographical claim."
+            },
+            {
+              "id": 10,
+              "subject": 202,
+              "property": "control",
+              "value": "Fictional endpoints, roles, language and task",
+              "valid_from": {"year": 1900, "month": 1, "day": 1},
+              "known_from": 1,
+              "status": "invented",
+              "approved": true,
+              "rationale": "Reuse the two-room population and relay unchanged. All coordinates and link costs are illustrative."
+            },
+            {
+              "id": 15, "subject": 202, "property": "roster", "value": "Synthetic posted staff and arrival times",
+              "valid_from": {"year": 1900, "month": 1, "day": 1}, "known_from": 1, "status": "invented",
+              "approved": true, "rationale": "Test generated shifts, distinct posts and the effect of attendance on testimony. Neither headcount nor trust models a historical population."
+            },
+            {
+              "id": 11,
+              "subject": 202,
+              "property": "crossing",
+              "value": "Open water",
+              "valid_from": {"year": 1900, "month": 1, "day": 1},
+              "valid_until": {"year": 1901, "month": 1, "day": 1},
+              "known_from": 1,
+              "status": "invented",
+              "approved": true,
+              "rationale": "Change the middle cell to test the response of the same relay to the ground."
+            },
+            {
+              "id": 12,
+              "subject": 202,
+              "property": "crossing",
+              "value": "Rough passage",
+              "valid_from": {"year": 1901, "month": 1, "day": 1},
+              "valid_until": {"year": 1902, "month": 1, "day": 1},
+              "known_from": 1,
+              "status": "invented",
+              "approved": true,
+              "rationale": "Change the middle cell to test the response of the same relay to the ground."
+            },
+            {
+              "id": 13,
+              "subject": 202,
+              "property": "crossing",
+              "value": "Road",
+              "valid_from": {"year": 1902, "month": 1, "day": 1},
+              "valid_until": {"year": 1903, "month": 1, "day": 1},
+              "known_from": 1,
+              "status": "invented",
+              "approved": true,
+              "rationale": "Change the middle cell to test the response of the same relay to the ground."
+            },
+            {
+              "id": 14,
+              "subject": 202,
+              "property": "crossing",
+              "value": "Ridge",
+              "valid_from": {"year": 1903, "month": 1, "day": 1},
+              "valid_until": {"year": 1904, "month": 1, "day": 1},
+              "known_from": 1,
+              "status": "invented",
+              "approved": true,
+              "rationale": "Change the middle cell to test the response of the same relay to the ground."
+            }
+          ]
+        },
+        "sites": [
+          {
+            "id": 1,
+            "place": 202,
+            "identity": 1,
+            "frame": {
+              "id": "channel-control/1",
+              "origin": "Southwest corner of the three-cell drawing",
+              "datum": "Local synthetic drawing v1",
+              "axes": "east_north_up",
+              "unit": "centimetre"
+            },
+            "points": [
+              {
+                "id": 1,
+                "position_cm": [-50,50,160],
+                "uncertainty_cm": 0,
+                "kind": "synthetic",
+                "locator": "channel/1/bank-1",
+                "evidence": [10]
+              },
+              {
+                "id": 2,
+                "position_cm": [350,50,160],
+                "uncertainty_cm": 0,
+                "kind": "synthetic",
+                "locator": "channel/1/bank-2",
+                "evidence": [10]
+              }
+            ]
+          }
+        ],
+        "frame": "channel-control/1",
+        "slots": [
+          {"id": 51, "at": 1, "opens": 0, "closes": 24, "tags": ["bank"], "evidence": [15]},
+          {"id": 52, "at": 1, "opens": 0, "closes": 24, "tags": ["bank"], "evidence": [15]},
+          {"id": 53, "at": 1, "opens": 0, "closes": 24, "tags": ["bank"], "evidence": [15]}
+        ],
+        "terrain": {
+          "frame": "channel-control/1",
+          "origin_cm": [0,0],
+          "size": [3,1],
+          "cell_cm": 100,
+          "eye_cm": 160,
+          "max_step_cm": 20,
+          "anchor_base": 100,
+          "link_base": 200,
+          "barrier_base": 300,
+          "evidence": [1,10],
+          "cells": [
+            {
+              "at": [0,0],
+              "height_cm": 0,
+              "surface": {
+                "kind": "land",
+                "ticks": 1
+              },
+              "evidence": [10]
+            },
+            {
+              "at": [1,0],
+              "height_cm": 0,
+              "surface": {
+                "kind": "water"
+              },
+              "evidence": [11]
+            },
+            {
+              "at": [1,0],
+              "height_cm": 10,
+              "surface": {
+                "kind": "land",
+                "ticks": 4
+              },
+              "evidence": [12]
+            },
+            {
+              "at": [1,0],
+              "height_cm": 10,
+              "surface": {
+                "kind": "road",
+                "ticks": 1
+              },
+              "evidence": [13]
+            },
+            {
+              "at": [1,0],
+              "height_cm": 160,
+              "surface": {
+                "kind": "rock"
+              },
+              "evidence": [14]
+            },
+            {
+              "at": [2,0],
+              "height_cm": 0,
+              "surface": {
+                "kind": "land",
+                "ticks": 1
+              },
+              "evidence": [10]
+            }
+          ]
+        },
+        "links": [
+          {
+            "id": 1,
+            "from": 1,
+            "to": 100,
+            "ticks": 1,
+            "opens": 0,
+            "closes": 24,
+            "evidence": [10]
+          },
+          {
+            "id": 2,
+            "from": 102,
+            "to": 2,
+            "ticks": 1,
+            "opens": 0,
+            "closes": 24,
+            "evidence": [10]
+          }
+        ]
+      }
+    }
+  ],
+  "populations": [
+    {
+      "key": {"name": "interpreted conversation", "revision": 1},
+      "contract": {"namespace": "room-study/1", "ticks_per_second": 1, "duration": 24},
+      "data": {
+        "people": [
+          {"id": 10, "at": 1, "enters": 0, "leaves": 24, "evidence": [10]},
+          {"id": 20, "at": 1, "enters": 0, "leaves": 24, "evidence": [10]},
+          {"id": 30, "at": 1, "enters": 0, "leaves": 24, "passes": [9], "evidence": [10]}
+        ],
+        "cast": [
+          {"role": "observer", "policy": {"actor": 10, "trusted": [10], "topic": 50, "verb": 7},
+           "playable": false, "mobile": false, "evidence": [10]},
+          {"role": "interpreter", "policy": {"actor": 20, "trusted": [10], "topic": 50, "verb": 7},
+           "playable": false, "mobile": false, "evidence": [10]},
+          {"role": "runner", "policy": {"actor": 30, "trusted": [20], "topic": 50, "verb": 7},
+           "playable": true, "mobile": true, "evidence": [10]}
+        ],
+        "vocabulary": [
+          {"actor": 10, "language": 1, "topic": 50, "value": 2, "form": 100, "speak": true, "understand": false, "evidence": [10]},
+          {"actor": 20, "language": 1, "topic": 50, "value": 2, "form": 100, "speak": false, "understand": true, "evidence": [10]},
+          {"actor": 20, "language": 2, "topic": 50, "value": 2, "form": 200, "speak": true, "understand": false, "evidence": [10]},
+          {"actor": 30, "language": 2, "topic": 50, "value": 2, "form": 200, "speak": false, "understand": true, "evidence": [10]},
+          {"actor": 20, "language": 2, "topic": 50, "value": 1, "form": 201, "speak": true, "understand": false, "evidence": [10]},
+          {"actor": 30, "language": 2, "topic": 50, "value": 1, "form": 201, "speak": false, "understand": true, "evidence": [10]}
+        ]
+      }
+    },
+    {
+      "key": {"name": "bank shifts", "revision": 1},
+      "contract": {"namespace": "room-study/1", "ticks_per_second": 1, "duration": 24},
+      "data": {
+        "people": [{"id": 10, "at": 1, "enters": 0, "leaves": 24, "evidence": [10]}],
+        "cast": [
+          {"role": "observer", "policy": {"actor": 10, "trusted": [10], "topic": 50, "verb": 7},
+           "playable": false, "mobile": false, "evidence": [10]}
+        ],
+        "cohorts": [
+          {
+            "count": 3, "stagger": 2, "evidence": [15],
+            "position": {"id": 40, "enters": 0, "leaves": 14, "needs": ["bank"], "evidence": [10]},
+            "member": {
+              "role": "runner", "policy": {"actor": 40, "trusted": [10,40], "topic": 50, "verb": 7},
+              "playable": true, "mobile": true, "evidence": [10],
+              "goals": [{"id": 5, "topic": 50, "priority": 1, "opens": 0, "before": 13, "estimated_ticks": 4, "evidence": [10]}]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "missions": [
+    {
+      "key": {"name": "relay", "revision": 1},
+      "contract": {"namespace": "room-study/1", "ticks_per_second": 1, "duration": 24},
+      "data": {
+        "looks": [{"id": 1, "actor": 10, "target": 2, "tick": 1, "topic": 50, "revision": 1, "radius_cm": 500, "evidence": [10]}],
+        "signals": [
+          {"id": 2, "source": 10, "recipient": 20, "topic": 50, "revision": 1, "dispatch": 2, "delay": 1,
+           "medium": {"kind": "together"}, "language": 1, "permitted": ["delay", "miss"], "evidence": [10]},
+          {"id": 3, "source": 20, "recipient": 30, "topic": 50, "revision": 1, "dispatch": 3, "delay": 1,
+           "medium": {"kind": "together"}, "language": 2, "evidence": [10]}
+        ],
+        "objectives": [{"id": 5, "start": 0, "end": 9, "verb": 7, "actor": 30, "place": 2}]
+      }
+    },
+    {
+      "key": {"name": "notify the posts", "revision": 1},
+      "contract": {"namespace": "room-study/1", "ticks_per_second": 1, "duration": 24},
+      "data": {
+        "looks": [{"id": 1, "actor": 10, "target": 2, "tick": 1, "topic": 50, "revision": 1, "radius_cm": 500, "evidence": [10]}],
+        "signals": [
+          {"id": 2, "source": 10, "recipient": 40, "topic": 50, "revision": 1, "dispatch": 2, "delay": 1,
+           "medium": {"kind": "together"}, "evidence": [15]},
+          {"id": 3, "source": 10, "recipient": 41, "topic": 50, "revision": 1, "dispatch": 2, "delay": 1,
+           "medium": {"kind": "together"}, "permitted": ["miss"], "evidence": [15]},
+          {"id": 4, "source": 10, "recipient": 42, "topic": 50, "revision": 1, "dispatch": 2, "delay": 1,
+           "medium": {"kind": "together"}, "evidence": [15]}
+        ],
+        "objectives": [
+          {"id": 5, "start": 0, "end": 9, "verb": 7, "actor": 40, "place": 2},
+          {"id": 6, "start": 0, "end": 9, "verb": 7, "actor": 41, "place": 2}
+        ]
+      }
+    },
+    {
+      "key": {"name": "observe", "revision": 1},
+      "contract": {"namespace": "room-study/1", "ticks_per_second": 1, "duration": 24},
+      "data": {
+        "looks": [{"id": 1, "actor": 10, "target": 2, "tick": 1, "topic": 50, "revision": 1, "radius_cm": 500, "evidence": [10]}]
+      }
+    }
+  ]
+}

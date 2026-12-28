@@ -1,0 +1,11 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "staggered shifts/1",
+  "intent": "Which of three runners can receive a report and reach the far bank?",
+  "place_id": 202, "calendar": "gregorian", "dates": [{"year": 1902}],
+  "setting": {"name": "channel", "revision": 1},
+  "population": {"name": "bank shifts", "revision": 1},
+  "mission": {"name": "notify the posts", "revision": 1}
+}

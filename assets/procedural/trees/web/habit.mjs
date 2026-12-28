@@ -141,8 +141,7 @@ function broad(axes, stem, species, profile, spread, phase) {
   }
 }
 
-// The same skeleton drives wood and every foliage budget.
-export function skeleton(species, seed) {
+function dimensions(species, seed) {
   if (typeof species !== 'string' || !Object.hasOwn(habits, species) ||
       !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
     throw new RangeError('Unknown species or seed');
@@ -151,6 +150,22 @@ export function skeleton(species, seed) {
   const height = profile.bole * rand(.9, 1.11);
   const radius = profile.radius * rand(.88, 1.14);
   const spread = profile.spread * rand(.87, 1.16);
+  return {profile, rand, height, radius, spread};
+}
+
+// Bound leader() before growing a single axis. The widest nominal ring
+// includes the foot flare. For visibility also allow the lateral swing
+// and the maximum radial relief of sweep() at the foot.
+export function stemBounds(species, seed) {
+  const {profile, height, radius} = dimensions(species, seed);
+  const foot = radius * 1.47 * 1.014;
+  const reach = profile.lean * (1.5 + .6 + .12) + foot * (1 + (.025 + .17) * 1.36);
+  return {height, circumference: turn * foot, reach};
+}
+
+// The same skeleton drives wood and every foliage budget.
+export function skeleton(species, seed) {
+  const {profile, rand, height, radius, spread} = dimensions(species, seed);
   const stem = leader(seed, profile, height, radius);
   const axes = [];
   for (let n = 0; n < 8; n++) {

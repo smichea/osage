@@ -6,13 +6,18 @@
 
     python3 tools/attest-bench.py bench/out/<run>/report.json [--tier T2] [--allow-dirty]
 
-Reads the receipt a bench run wrote and answers pass or fail: the receipt
+    python3 tools/attest-bench.py --compare-frames BEFORE/report.json AFTER/report.json
+
+The paired mode checks exact repeatability only. The default mode
+reads the receipt a bench run wrote and answers pass or fail: the receipt
 must come from the sanctioned bench, for the claimed tier, with nothing left
 out, from a committed state of the code, and its mean frame time must be
 within the tier's budget. Deterministic; standard library only.
 """
 
 import json
+from pathlib import Path
+import re
 import sys
 
 SANCTIONED = "kart-lap/3"
@@ -43,8 +48,54 @@ def attest(report: dict, tier: str | None, allow_dirty: bool) -> tuple[bool, lis
     return not reasons, reasons
 
 
+def compare_frames(before: Path, after: Path) -> list[str]:
+    """Compare two standard four-shot runs independently of their timing budgets."""
+    a, b = (json.loads(path.read_bytes()) for path in (before, after))
+    reasons = []
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return ["expected two report objects"]
+    if a.get("bench") != SANCTIONED or b.get("bench") != SANCTIONED:
+        reasons.append(f"expected {SANCTIONED} runs")
+    for field in ("tier", "camera", "track", "sky", "without", "resolution", "rendered", "assets", "grid_steps"):
+        if a.get(field) is None or a.get(field) != b.get(field):
+            reasons.append(f"missing or different {field}")
+    for field in ("race", "camera_path"):
+        value = a.get(field)
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{16}", value) or value != b.get(field):
+            reasons.append(f"missing or different {field}")
+    frames = [r.get("frames") for r in (a, b)]
+    if not all(isinstance(f, dict) and type(f.get("total")) is int and f["total"] >= 8 for f in frames):
+        return reasons + ["invalid frame counts"]
+    total = frames[0]["total"]
+    if total != frames[1]["total"]:
+        return reasons + ["different frame counts"]
+    # Derive safe names from the benchmark schedule, never follow receipt paths.
+    shots = [f"shot-{total * i // 8:05}.png" for i in (1, 3, 5, 7)]
+    if any(r.get("screenshots") != shots for r in (a, b)):
+        return reasons + ["expected four scheduled screenshots"]
+    for shot in shots:
+        left, right = before.parent / shot, after.parent / shot
+        if any(p.is_symlink() or not p.is_file() for p in (left, right)):
+            reasons.append(f"missing or linked {shot}")
+            continue
+        data = left.read_bytes()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or data != right.read_bytes():
+            reasons.append(f"invalid PNG signature or different bytes in {shot}")
+    return reasons
+
+
 def main() -> int:
     args = sys.argv[1:]
+    if "--compare-frames" in args:
+        if len(args) != 3 or args[0] != "--compare-frames":
+            print(__doc__)
+            return 2
+        try:
+            reasons = compare_frames(Path(args[1]), Path(args[2]))
+        except (OSError, ValueError) as error:
+            reasons = [str(error)]
+        print(json.dumps({"frames_match": not reasons, "reasons": reasons}, indent=2))
+        return 1 if reasons else 0
     allow_dirty = "--allow-dirty" in args
     tier = args[args.index("--tier") + 1] if "--tier" in args else None
     paths = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] != "--tier")]

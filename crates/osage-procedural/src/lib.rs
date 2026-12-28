@@ -16,6 +16,13 @@
 
 use std::collections::BTreeMap;
 
+mod generator;
+mod indexed;
+mod lineage;
+pub use generator::{Generated, Generator, generate_within};
+pub use indexed::{IndexedBatch, IndexedDraw, NestedSurface, indexed_levels};
+pub use lineage::Lineage;
+
 pub mod sculpt;
 pub use sculpt::Sculpture;
 
@@ -44,6 +51,31 @@ impl Shape {
     fn from_parts(positions: Vec<Vec3>, normals: Vec<Vec3>, indices: Vec<u32>) -> Self {
         let (foot, top) = positions.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p.y), high.max(p.y)));
         Self { positions, normals, indices, foot, top }
+    }
+
+    /// Map all vertices of this shape in place, keeping its triangles and
+    /// recomputing the height interval used by paints. The callback supplies
+    /// new positions and unit normals in the same space.
+    pub fn deform(mut self, mut edit: impl FnMut(usize, Vec3, Vec3) -> (Vec3, Vec3)) -> Self {
+        for (i, (p, n)) in self.positions.iter_mut().zip(&mut self.normals).enumerate() {
+            (*p, *n) = edit(i, *p, *n);
+        }
+        Self::from_parts(self.positions, self.normals, self.indices)
+    }
+
+    /// Positions in local metres before placement.
+    pub fn positions(&self) -> &[Vec3] {
+        &self.positions
+    }
+
+    /// One local normal for each position.
+    pub fn normals(&self) -> &[Vec3] {
+        &self.normals
+    }
+
+    /// Counter-clockwise triangle triples.
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
     }
 
     /// A Bevy mesh as a shape: a primitive, or anything with positions and normals.

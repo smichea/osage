@@ -15,13 +15,28 @@ repository.workspace = true
 name = "paris-server"
 path = "src/main.rs"
 
+[features]
+region-heap-probe = ["osage-server/region-heap-probe"]
+road-animation = ["osage-world-paris/road-animation", "dep:osage-dynamics"]
+tag-admission-trial = ["osage-world-paris/tag-admission-trial"]
+
 [dependencies]
+osage-dynamics = { path = "../../../crates/osage-dynamics", optional = true, default-features = false }
+gltf = { version = "1.4.1", default-features = false, features = ["extras", "utils", "names"] }
 osage-server.workspace = true
 osage-world-paris.workspace = true
 osage-hologram-stream.workspace = true
-osage-content.workspace = true
+osage-content = { path = "../../../crates/osage-content", default-features = false }
 anyhow.workspace = true
+prost.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+sha2.workspace = true
+url = "2"
+tokio.workspace = true
 
 [dev-dependencies]
+osage-sound-voices.workspace = true
+osage-credentials.workspace = true
 osage-sdk.workspace = true
+tempfile = "3"

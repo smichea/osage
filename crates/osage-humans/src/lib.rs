@@ -22,12 +22,20 @@
 //!
 //! The model faces +Z, its feet at the origin, 1.8 m tall.
 
+mod visual_cadence;
+pub use visual_cadence::VisualCadence;
+mod skin_mesh;
+pub use skin_mesh::SkinMeshCache;
+mod palette;
+pub use palette::{PaletteError, SkinDraw, skin_draws};
 mod loop_transition;
 pub use loop_transition::crossfade_loop;
+mod stride_heading;
+pub use stride_heading::StrideHeading;
 mod stance;
 pub use stance::{
     ContactHeight, FootChain, FootCycle, FootCyclePhase, FootGround, FootPlantPlugin, FootRig, PlannedHumanSteps,
-    PlantFeet, SolePoints, SoleSkin, solve_two_bone, triangle_support_lift,
+    PlantFeet, PlantStance, SolePoints, SoleSkin, Stance as FootStance, solve_two_bone, triangle_support_lift,
 };
 
 use std::{collections::HashMap, path::Path, time::Duration};
@@ -37,7 +45,10 @@ use bevy::{
     asset::{RenderAssetUsages, UntypedAssetId},
     gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode, GltfSkin},
     image::Image,
-    mesh::{VertexAttributeValues, skinning::SkinnedMesh},
+    mesh::{
+        VertexAttributeValues,
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+    },
     pbr::gltf::standard_material_from_gltf_material,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
@@ -180,6 +191,7 @@ pub struct HumansPlugin;
 impl Plugin for HumansPlugin {
     fn build(&self, app: &mut App) {
         stance::install(app);
+        stride_heading::install(app);
         app.add_systems(Startup, load)
             .add_systems(Update, (prepare, build).chain())
             .add_systems(PostUpdate, act.before(bevy::app::AnimationSystems));
@@ -654,6 +666,23 @@ fn outfit_mesh(body: &Mesh, zones: &[Zone], outfit: &Outfit) -> Mesh {
     mesh
 }
 
+fn attach_skin(
+    commands: &mut Commands,
+    parent: Entity,
+    material: Handle<StandardMaterial>,
+    parts: Result<Vec<(Mesh3d, SkinnedMesh)>, PaletteError>,
+) {
+    match parts {
+        Ok(parts) => {
+            for (mesh, binding) in parts {
+                let part = commands.spawn((mesh, MeshMaterial3d(material.clone()), binding, Transform::IDENTITY)).id();
+                commands.entity(parent).add_child(part);
+            }
+        }
+        Err(error) => warn!(?parent, ?error, "osage-humans: unable to bind character mesh"),
+    }
+}
+
 /// Builds the humans whose models are ready: their skeleton, body, hair.
 #[allow(clippy::too_many_arguments)]
 fn build(
@@ -666,6 +695,8 @@ fn build(
     skins: Res<Assets<GltfSkin>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut inverse_poses: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut palettes: Local<SkinMeshCache>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     if humans.is_empty() {
@@ -769,15 +800,9 @@ fn build(
                     let material = materials.add(source.map(standard_material_from_gltf_material).unwrap_or_default());
                     (primitive.mesh.clone(), material)
                 };
-                let part = commands
-                    .spawn((
-                        Mesh3d(mesh_handle),
-                        MeshMaterial3d(material),
-                        SkinnedMesh { inverse_bindposes: skin.inverse_bind_matrices.clone(), joints: joints.clone() },
-                        Transform::IDENTITY,
-                    ))
-                    .id();
-                commands.entity(entity).add_child(part);
+                let parts =
+                    palettes.bind(&mesh_handle, &skin.inverse_bind_matrices, &joints, &mut meshes, &mut inverse_poses);
+                attach_skin(&mut commands, entity, material, parts);
             }
         }
         // The hair: rigged to the same skeleton, its bones found by name.
@@ -810,18 +835,14 @@ fn build(
                         .entry((style, hair_key))
                         .or_insert_with(|| tinted(source, human.hair_colour, &mut materials))
                         .clone();
-                    let part = commands
-                        .spawn((
-                            Mesh3d(primitive.mesh.clone()),
-                            MeshMaterial3d(material),
-                            SkinnedMesh {
-                                inverse_bindposes: skin.inverse_bind_matrices.clone(),
-                                joints: joints.clone(),
-                            },
-                            Transform::IDENTITY,
-                        ))
-                        .id();
-                    commands.entity(entity).add_child(part);
+                    let parts = palettes.bind(
+                        &primitive.mesh,
+                        &skin.inverse_bind_matrices,
+                        &joints,
+                        &mut meshes,
+                        &mut inverse_poses,
+                    );
+                    attach_skin(&mut commands, entity, material, parts);
                 }
             }
         }

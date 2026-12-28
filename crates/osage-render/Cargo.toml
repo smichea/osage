@@ -20,3 +20,4 @@ raytracing = ["bevy/bevy_solari"]
 bevy = { workspace = true, features = ["3d", "ui", "experimental_pbr_pcss"] }
 
 half.workspace = true
+osage-props.workspace = true

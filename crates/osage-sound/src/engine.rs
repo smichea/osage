@@ -701,7 +701,7 @@ impl Tail {
     }
 
     /// `input`: what each line is fed, line by line.
-    fn run(&mut self, input: &[[f32; BLOCK]; 8], left: &mut [f32], right: &mut [f32]) {
+    fn run(&mut self, input: &[[f32; BLOCK]; 8], left: &mut [f32], right: &mut [f32], mix: [f32; 2]) {
         const LEFT: [f32; 8] = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0];
         const RIGHT: [f32; 8] = [1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0];
         for n in 0..left.len() {
@@ -723,8 +723,9 @@ impl Tail {
                 self.lines[i][self.at[i]] = input[i][n] + fed - sum * 0.25;
                 self.at[i] = (self.at[i] + 1) % Self::LENGTHS[i];
             }
-            left[n] += l * 0.35;
-            right[n] += r * 0.35;
+            let wet = mix[0] + (mix[1] - mix[0]) * ((n + 1) as f32 / BLOCK as f32);
+            left[n] += l * 0.35 * wet;
+            right[n] += r * 0.35 * wet;
         }
         for state in self.low.iter_mut().chain(&mut self.mid) {
             if state.abs() < TINY {
@@ -910,6 +911,7 @@ pub struct Engine {
     parts: [f32; 3],
     block: u64,
     tail: Tail,
+    previous_wet: Option<f32>,
     /// With a decay found from the faces: the rays that find it, and the
     /// decay the tail was last given.
     decay: Option<Decay>,
@@ -1330,6 +1332,7 @@ impl Engine {
             parts: PARTS.map(|frequency| (1.0 - (-std::f64::consts::TAU * frequency * DT).exp()) as f32),
             clear: clear_pass(options.quality.clear_db),
             tail: Tail::new(scene.reverb.seconds),
+            previous_wet: None,
             decay: (scene.reverb.from_faces && options.quality.reverb).then(|| {
                 let air = CENTRES.map(|hz| air_loss(hz, scene.air.celsius, scene.air.humidity));
                 Decay::new(air, scene.seed)
@@ -2137,7 +2140,10 @@ impl Engine {
 
         let clock = Clock::now();
         if quality.reverb {
-            self.tail.run(&self.send, left, right);
+            // The room continues ringing while the listener is outdoors.
+            let wet = self.scene.reverb.room.map_or(1., |room| room.weight(head.at));
+            let previous = self.previous_wet.replace(wet).unwrap_or(wet);
+            self.tail.run(&self.send, left, right, [previous, wet]);
             if encoding {
                 // The space's own answer comes from all round: into the field's W.
                 for (n, w) in self.field[0].iter_mut().enumerate() {
@@ -3048,6 +3054,39 @@ mod tests {
     use super::*;
     use osage_sound_voices::dsp::Biquad;
 
+    #[test]
+    fn listener_mix_preserves_the_direct_signal_and_the_running_tail() {
+        let mut reference = Tail::new([0.6; 3]);
+        let mut room = Tail::new([0.6; 3]);
+        let mut input = [[0.; BLOCK]; 8];
+        input[0].fill(1.);
+        for k in 0..24 {
+            let gain = match k {
+                0..=4 => [0., 0.],
+                5 => [0., 1.],
+                6..=12 => [1., 1.],
+                13 => [1., 0.],
+                14..=18 => [0., 0.],
+                19 => [0., 1.],
+                _ => [1., 1.],
+            };
+            let (mut l, mut r) = ([0.; BLOCK], [0.; BLOCK]);
+            let (mut left, mut right) = ([0.125; BLOCK], [-0.125; BLOCK]);
+            reference.run(&input, &mut l, &mut r, [1.; 2]);
+            room.run(&input, &mut left, &mut right, gain);
+            for n in 0..BLOCK {
+                let t = (n + 1) as f32 / BLOCK as f32;
+                let weight = gain[0] * (1. - t) + gain[1] * t;
+                assert_eq!(left[n], 0.125 + l[n] * weight);
+                assert_eq!(right[n], -0.125 + r[n] * weight);
+            }
+            if k == 5 || k == 20 {
+                assert!(l.iter().any(|v| v.abs() > 0.001));
+            }
+            input[0].fill(0.);
+        }
+    }
+
     /// How long the tail takes to fall by 60 dB round `hz`, s: what it answers to one sample, through a
     /// band a third of an octave wide; the energy left after each instant (Schroeder's curve), from 5 dB
     /// down to 25 dB down, three times over.
@@ -3060,7 +3099,7 @@ mod tests {
         }
         let (mut left, mut right) = (vec![0.0f32; frames], vec![0.0f32; frames]);
         for (k, (l, r)) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).enumerate() {
-            tail.run(if k == 0 { &first } else { &silent }, l, r);
+            tail.run(if k == 0 { &first } else { &silent }, l, r, [1.; 2]);
         }
         let (mut band, mut again) = (Biquad::default(), Biquad::default());
         band.band_pass(hz, 4.3);

@@ -21,6 +21,8 @@ pub mod osage {
 }
 
 pub mod framing;
+pub mod projection;
+pub mod suffix;
 
 pub use osage::{components::v1 as components, math::v1 as math, v0};
 

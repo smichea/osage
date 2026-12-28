@@ -1,0 +1,64 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "topics": [
+    {
+      "revision": "sighting-control/2",
+      "cues": [
+        {"name": "voyage", "aliases": ["Magellan", "Magalhães", "Magallanes"]},
+        {"name": "island", "aliases": ["Samar", "Zamal", "Homonhon"]}
+      ],
+      "qualifiers": [
+        {"name": "shipboard view", "aliases": ["au large de Samar", "off Samar", "depuis le navire", "from the ship"], "target": {"place": 101}},
+        {"name": "Homonhon shore", "aliases": ["Homonhon"], "target": {"place": 102}},
+        {"name": "first sight", "aliases": ["terre en vue", "première vue", "premiere vue", "sighting"], "target": {"evidence": 1}},
+        {"name": "landing", "aliases": ["débarquement", "debarquement", "débarquer", "landing", "à terre", "ashore"], "target": {"evidence": 2}},
+        {"name": "meeting ashore", "aliases": ["rencontre à terre", "rencontre a terre", "meeting ashore", "à terre", "ashore"], "target": {"evidence": 3}}
+      ]
+    },
+    {
+      "revision": "score-control/1",
+      "cues": [
+        {"name": "musician", "aliases": ["Lully", "Jean-Baptiste Lully"]},
+        {"name": "place", "aliases": ["Versailles", "Versaille"]}
+      ],
+      "qualifiers": [
+        {"name": "first visit", "aliases": ["première visite", "premiere visite", "première arrivée", "premiere arrivee", "first visit", "first arrival"], "target": {"reading": 1}},
+        {"name": "second evening", "aliases": ["deuxième soir", "deuxieme soir", "second soir", "second evening"], "target": {"evidence": 1}},
+        {"name": "score delivery", "aliases": ["livrer la partition", "deliver the score"], "target": {"reading": 2}}
+      ]
+    },
+    {
+      "revision": "verse-exercise/1",
+      "cues": [
+        {"name": "poet", "aliases": ["François Villon", "Francois Villon"]}
+      ],
+      "qualifiers": [
+        {"name": "exercise workshop", "aliases": ["atelier imaginaire", "imaginary workshop"], "target": {"evidence": 10}}
+      ]
+    },
+    {
+      "revision": "witness-exercise/1",
+      "cues": [
+        {"name": "event", "aliases": ["crucifixion", "crucifiction"]},
+        {"name": "figure", "aliases": ["Christ", "Jésus", "Jesus"]}
+      ],
+      "qualifiers": [
+        {"name": "distant witness", "aliases": ["selon Marc", "according to Mark", "témoin éloigné", "temoin eloigne", "distant witness"], "target": {"evidence": 1}},
+        {"name": "nearby witness", "aliases": ["selon Jean", "according to John", "témoin proche", "temoin proche", "nearby witness"], "target": {"evidence": 2}}
+      ]
+    },
+    {
+      "revision": "messenger-control/2",
+      "cues": [
+        {"name": "first commander", "aliases": ["Alexandre", "Alexandre le Grand", "Alexander", "Alexander the Great"]},
+        {"name": "second commander", "aliases": ["Darius", "Darius III"]}
+      ],
+      "qualifiers": [
+        {"name": "Issus", "aliases": ["Issos", "Issus", "Issós"], "target": {"place": 101}},
+        {"name": "Gaugamela", "aliases": ["Gaugamèles", "Gaugameles", "Gaugamela"], "target": {"place": 102}}
+      ]
+    }
+  ]
+}

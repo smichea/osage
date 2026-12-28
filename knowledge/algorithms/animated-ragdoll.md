@@ -10,7 +10,7 @@ sources:
   - id: activation-test
     title: Osage animated joint transition fixture
     resource: https://github.com/smichea/osage/blob/main/crates/osage-dynamics/tests/contacts.rs
-generated: { by: "OpenAI/Codex", at: "2026-11-23T17:58:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T12:38:08Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -52,6 +52,8 @@ A two-body hinge starts at a nonzero angle. Its child rotates about the anchor a
 
 # Reuse
 
-Supply an animation handoff in `RigStart` to `Simulation::from_rig`. The optional replay field `ragdoll_activation` accepts the same data on the city's articulated actor path. [Dynamics module](/modules/osage-dynamics.md)
+AnimationHandoff::preview validates the rig and returns the initial body states without allocating a simulation. The [patrol sweep](road-patrol-sweep.md) uses them before activation.
+
+For a caller-owned Rapier scene, use RapierActor::from_rig to seed the same motion before [releasing posture motors](road-posture-release.md). Supply an animation handoff in `RigStart` to `Simulation::from_rig`. The optional replay field `ragdoll_activation` accepts the same data on the city's articulated actor path. [Dynamics module](/modules/osage-dynamics.md)
 
 [^activation-test]: [Animated rigid-body contact fixtures](https://github.com/smichea/osage/blob/main/crates/osage-dynamics/tests/contacts.rs).

@@ -5,7 +5,10 @@
 //! harness that runs a world module in a region, for its tests.
 
 use bevy::prelude::*;
-use osage_proto::{components, v0::Role};
+use osage_proto::{
+    components,
+    v0::{EntityComponent, Role, StateDatagram},
+};
 pub use osage_world_module_api::*;
 
 /// Runs a world in a region without network or real time — every update is
@@ -23,10 +26,17 @@ impl Harness {
     pub fn new(world: impl WorldModule, tick_hz: u32) -> Self {
         let (link, region) = osage_region_link::in_process();
         let schema = Schema::new(&world);
-        let mut app = crate::region::app(region, tick_hz, schema.clone(), world);
+        let mut app = crate::region::app(region, tick_hz, schema.clone(), world, false, EntityIds::default());
         let tick = std::time::Duration::from_secs_f64(1.0 / f64::from(tick_hz.max(1)));
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(tick));
         Self { app, link, router: osage_region_link::Router::default(), schema, sessions: 0 }
+    }
+
+    /// Run the gateway's WebTransport state encoder without opening a connection.
+    /// The limit must accommodate an empty state envelope. The second result
+    /// contains the indivisible values the gateway would send on the stream.
+    pub fn split_state(state: &StateDatagram, max: usize) -> (Vec<Vec<u8>>, Vec<EntityComponent>) {
+        crate::webtransport::split_state(state, max)
     }
 
     pub fn schema(&self) -> &Schema {
@@ -46,6 +56,17 @@ impl Harness {
         role: Role,
         per_world_id: &str,
     ) -> (u64, tokio::sync::mpsc::UnboundedReceiver<osage_proto::v0::ServerMessage>) {
+        self.join_with_identity(kind, role, per_world_id, false)
+    }
+
+    /// Join with the same persistent identity flag that the gateway derives from the credential.
+    pub fn join_with_identity(
+        &mut self,
+        kind: SessionKind,
+        role: Role,
+        per_world_id: &str,
+        persistent_identity: bool,
+    ) -> (u64, tokio::sync::mpsc::UnboundedReceiver<osage_proto::v0::ServerMessage>) {
         self.sessions += 1;
         let (out, messages) = tokio::sync::mpsc::unbounded_channel();
         let (controller_kind, kind) = match kind {
@@ -55,7 +76,17 @@ impl Harness {
         };
         let controller =
             components::Controller { kind: controller_kind.into(), per_world_id: per_world_id.to_owned(), ..default() };
-        let member = osage_region_link::Member { kind, role, controller, owner: String::new() };
+        let member = osage_region_link::Member {
+            kind,
+            role,
+            persistent_identity,
+            snapshot_tick_floor: false,
+            state_identity_defaults: false,
+            tick_group_component: None,
+            projected_transform_source: 0,
+            controller,
+            owner: String::new(),
+        };
         self.router.open(self.sessions, out);
         let _ = self.link.to_region.send(osage_region_link::ToRegion::Join { session: self.sessions, member });
         (self.sessions, messages)

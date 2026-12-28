@@ -413,6 +413,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     model = args.model or example(out)
     replay = out / "camera.json"
+    # The original approach used by check-lod-evaluation now spans both
+    # levels. Move closer for the full-detail image control at tick 128.
+    cameras = {**CAMERAS, "near": ([-21, 21, 9], [-20, 0, -1])}
     write(
         replay,
         {
@@ -430,7 +433,7 @@ def main():
                     "velocity_m_s": [0, 0, 0],
                     "expected_support": "none",
                     "camera": [
-                        {"tick": t, "eye": CAMERAS[name][0], "aim": CAMERAS[name][1]}
+                        {"tick": t, "eye": cameras[name][0], "aim": cameras[name][1]}
                         for t, name in ITINERARY
                     ],
                 }

@@ -102,6 +102,8 @@ function expandedCrown(crown) {
 export async function treeGLB(root, mode = 'compact') {
   if (mode !== 'compact' && mode !== 'portable') throw new RangeError('Unknown tree encoding');
   if (!root?.isGroup) throw new TypeError('Expected a tree group');
+  if (root.children.filter(child => child.name === 'foliage').length > 1)
+    throw new TypeError('Export a static tree level instead of a transition view');
   const snapshot = root.clone(false);
   for (const name of ['trunk', 'branches', 'foliage']) {
     const part = root.children.find(child => child.name === name);

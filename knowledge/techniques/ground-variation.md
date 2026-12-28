@@ -20,8 +20,10 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-11 and 2026-11-12"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-12T16:30:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-26T19:08:00Z" }
 ---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
 # What it does
 
@@ -55,6 +57,12 @@ The mean and the contrast stay the grain's; no period is left anywhere ([oracle]
 
 # Settings per tier
 
+When [frame pacing](frame-pacing.md) reaches rung 8, the
+standard base loses its normal, metallic-roughness, occlusion
+and depth maps until recovery. The extension keeps its colour
+grain, rock grain and procedural settings. D-1137 changes the
+material inputs. The shader and world coordinates stay the same.
+
 The variation is the same at every tier: a few noise lookups a pixel on the ground. Whether a grain is sampled untiled is the world's choice per material; the kart circuit untiles its road from T2 and its grass and gravel, which fill most of the picture, from T3; the road's history is drawn at every tier.
 
 # Cost
@@ -69,11 +77,21 @@ Untiled, the colour no longer repeats, but the normal and roughness maps do, clo
 
 # Oracle
 
+Run `cargo test -p osage-render pace::tests::materials` to check
+the map handles, colour inputs and variation settings through
+cuts and recoveries. Inspecting the material does not measure
+the visual cost of losing a normal map.
+
 [The render bench](/oracles/render-bench.md) screenshots: the wide view over the meadows, the race view. The crate's tests (`ground.rs`) run the shader's tiling step by step on the CPU (`hex_tiles`, kept the same as `ground.wesl`'s `untiled`): the weights add to one; a strip 64 repeats long of a grain with a feature every repeat correlates with itself above 0.99 at every multiple of the repeat when tiled, under 0.35 untiled, and under 0.5 at any lag; the mean is kept and the contrast within 20 %.
 
 # Reuse
 
 Any renderer with a programmable fragment stage, on any tiled ground: grass, sand, earth, snow.
+
+For a single raster sun, `Ground::with_solar_contacts()` enables
+an experimental [directional contact test](../algorithms/solar-contact.md).
+It uses the forward camera's contact budget and the depth prepass.
+It preserves the grain, tints, clouds and deferred material output.
 
 [^quilez]: Quilez, Texture repetition
 [^heitz]: Heitz and Neyret, by-example noise

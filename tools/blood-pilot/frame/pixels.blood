@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace frame
+
+// Camera space is right, up, forward. Colours in this small control
+// are display values, with room for highlights until the final store.
+@derive(Copy)
+struct V { x: f32, y: f32, z: f32 }
+fn v(x: f32, y: f32, z: f32) -> V { V { x, y, z } }
+fn plus(a: V, b: V) -> V { v(a.x + b.x, a.y + b.y, a.z + b.z) }
+fn sub(a: V, b: V) -> V { v(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn scale(a: V, r: f32) -> V { v(a.x * r, a.y * r, a.z * r) }
+fn mix(a: V, b: V, t: f32) -> V { plus(a, scale(sub(b, a), t)) }
+fn dot(a: V, b: V) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn unit(a: V) -> V { scale(a, 1.0f32 / dot(a, a).sqrt()) }
+fn sat(x: f32) -> f32 { if x < 0.0 { 0.0f32 } else if x > 1.0 { 1.0f32 } else { x } }
+fn sq(x: f32) -> f32 { x * x }
+fn low(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+fn high(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+@derive(Copy)
+struct View { width: u64, height: u64, lens: f32, horizon: f32 }
+@derive(Copy)
+struct Point { p: V, rgb: V }
+fn point(p: V, rgb: V) -> Point { Point { p, rgb } }
+
+fn project(s: View, a: Point) -> Point {
+    let iz = 1.0f32 / a.p.z
+    point(v(s.width.to_f32() * 0.5f32 + s.lens * a.p.x * iz, s.horizon - s.lens * a.p.y * iz, iz),
+          scale(a.rgb, iz))
+}
+
+fn channel(x: f32) -> u8 { (255.0f32 * sat(x) + 0.5f32).to_u8() }
+fn put(mut out: [u8], i: u64, c: V) {
+    out[3 * i] = channel(c.x)
+    out[3 * i + 1] = channel(c.y)
+    out[3 * i + 2] = channel(c.z)
+}
+
+fn edge(a: V, b: V, x: f32, y: f32) -> f32 { (x - a.x) * (b.y - a.y) - (y - a.y) * (b.x - a.x) }
+fn start(a: f32, b: f32, c: f32) -> u64 { high(0.0, low(a, low(b, c))).to_u64() }
+fn stop(a: f32, b: f32, c: f32, n: u64) -> u64 {
+    low(n.to_f32(), high(0.0, high(a, high(b, c)) + 1.0f32)).to_u64()
+}
+
+// Perspective-correct interpolants, double-sided. The nearer sample
+// wins. Exact ties keep the first fragment, including shared edges.
+fn fill(s: View, mut depth: [f32], mut out: [u8], a: Point, b: Point, c: Point) {
+    let x0 = start(a.p.x, b.p.x, c.p.x)
+    let x1 = stop(a.p.x, b.p.x, c.p.x, s.width)
+    let y0 = start(a.p.y, b.p.y, c.p.y)
+    let y1 = stop(a.p.y, b.p.y, c.p.y, s.height)
+    let area = edge(a.p, b.p, c.p.x, c.p.y)
+    if x0 >= x1 || y0 >= y1 || area.abs() < 0.00001 { return }
+    let inv = 1.0f32 / area
+    for j in y0..y1 {
+        let y = j.to_f32() + 0.5f32
+        for i in x0..x1 {
+            let x = i.to_f32() + 0.5f32
+            let u = edge(b.p, c.p, x, y) * inv
+            let w = edge(a.p, b.p, x, y) * inv
+            let t = 1.0f32 - u - w
+            if u < 0.0 || w < 0.0 || t < 0.0 { continue }
+            let k = j * s.width + i
+            let iz = a.p.z * u + b.p.z * t + c.p.z * w
+            if iz <= depth[k] { continue }
+            depth[k] = iz
+            let rgb = plus(plus(scale(a.rgb, u), scale(b.rgb, t)), scale(c.rgb, w))
+            put(mut out, k, scale(rgb, 1.0f32 / iz))
+        }
+    }
+}
+
+fn clipped(a: Point, b: Point) -> Point {
+    let t = (0.25f32 - a.p.z) / (b.p.z - a.p.z)
+    point(mix(a.p, b.p, t), mix(a.rgb, b.rgb, t))
+}
+
+fn tri(s: View, mut depth: [f32], mut out: [u8], a: Point, b: Point, c: Point) {
+    if a.p.z >= 0.25 && b.p.z >= 0.25 && c.p.z >= 0.25 {
+        fill(s, mut depth, mut out, project(s,a), project(s,b), project(s,c))
+        return
+    }
+    let src = [a,b,c,a]
+    let dst = [a; 4]
+    let n = 0u64
+    for i in 0u64..3u64 {
+        let x = src[i]
+        let y = src[i + 1]
+        if x.p.z >= 0.25 {
+            dst[n] = project(s,x)
+            n += 1
+        }
+        if (x.p.z >= 0.25) != (y.p.z >= 0.25) {
+            dst[n] = project(s,clipped(x,y))
+            n += 1
+        }
+    }
+    if n >= 3 { fill(s, mut depth, mut out, dst[0], dst[1], dst[2]) }
+    if n == 4 { fill(s, mut depth, mut out, dst[0], dst[2], dst[3]) }
+}
+
+test "opaque depth wins in both orders" {
+    let s = View { width: 4, height: 4, lens: 2.0, horizon: 2.0 }
+    for i in 0u64..2u64 {
+        let depth = [0.0f32; 16]
+        let out = [0u8; 48]
+        for j in 0u64..2u64 {
+            let z = if i == j { 1.0f32 } else { 2.0f32 }
+            let rgb = v(z - 1.0f32, 2.0f32 - z, 0.0)
+            tri(s, mut depth, mut out, point(v(-2.0,-2.0,z),rgb), point(v(2.0,-2.0,z),rgb), point(v(0.0,2.0,z),rgb))
+        }
+        assert out[30] == 0 && out[31] == 255 && depth[10] == 1.0
+    }
+}
+
+test "near plane clips a straddling face and rejects a hidden one" {
+    let s = View { width: 4, height: 4, lens: 2.0, horizon: 2.0 }
+    let depth = [0.0f32; 16]
+    let out = [0u8; 48]
+    let white = v(1.0,1.0,1.0)
+    let hidden = point(v(0.0,1.0,-0.5),white)
+    tri(s,mut depth,mut out,hidden,hidden,hidden)
+    assert depth[10] == 0.0
+    let a = point(v(-1.0,-1.0,1.0),white)
+    let b = point(v(1.0,-1.0,1.0),white)
+    tri(s,mut depth,mut out,a,b,hidden)
+    assert depth[10] > 0.0 && depth[10] <= 4.0
+    assert out[30] == 255
+}

@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace oak
+
+// The high word counts vertices. The low word counts index elements.
+// Zero signals an unsupported detail without charging the host.
+@export("osage_cost")
+pub fn cost(seed: u64, level: u32) -> u64 {
+    if level > 5 { return 0 }
+    let g = grid(profile(seed), level)
+    (g.vertices << 32) | g.indices
+}
+
+// Caller owns and reuses both disjoint buffers. Reject undersized spans
+// before the first write. Lengths count elements, not bytes.
+@export("osage_leaf")
+pub fn generate(seed: u64, level: u32, mut verts: [f32], mut indices: [u32]) -> u32 {
+    let n = [0.0f32; 1]
+    let uv = [0.0f32; 1]
+    let tangent = [0.0f32; 1]
+    build(seed, level, false, mut verts, mut n, mut uv, mut tangent, mut indices)
+}
+
+// Separate f32 arrays can be handed to the native Mesh without repacking.
+@export("osage_bevy")
+pub fn bevy(seed: u64, level: u32, mut p: [f32], mut n: [f32],
+    mut uv: [f32], mut tangent: [f32], mut indices: [u32]) -> u32 {
+    build(seed, level, true, mut p, mut n, mut uv, mut tangent, mut indices)
+}
+
+@inline(always)
+fn build(seed: u64, level: u32, planar: bool, mut verts: [f32], mut n: [f32],
+    mut uv: [f32], mut tangent: [f32], mut indices: [u32]) -> u32 {
+    if level > 5 { return 0 }
+    let leaf = profile(seed)
+    let g = grid(leaf, level)
+    if indices.len() < g.indices { return 0 }
+    if planar {
+        if verts.len() < 3 * g.vertices || n.len() < 3 * g.vertices ||
+            uv.len() < 2 * g.vertices || tangent.len() < 4 * g.vertices { return 0 }
+    } else if verts.len() < 12 * g.vertices { return 0 }
+    vertex(leaf, 0.0, 0.0, mut verts, 0, planar, mut n, mut uv, mut tangent)
+    let previous = 0u64
+    let next = 1u64
+    let cursor = 0u64
+    for i in 1u64..g.span {
+        if level == 0 && i % 2 == 0 { continue }
+        let t = i.to_f32() / g.span.to_f32()
+        let row = next
+        vertex(leaf, t, -1.0, mut verts, row, planar, mut n, mut uv, mut tangent)
+        next += 1
+        for j in 0u64..g.edges {
+            let across = 2.0f32 * (j + 1).to_f32() / g.edges.to_f32() - 1.0f32
+            vertex(leaf, t, across, mut verts, next, planar, mut n, mut uv, mut tangent)
+            if previous == 0 {
+                triangle(mut indices, mut cursor, 0, next, next - 1)
+            } else {
+                let a = previous + j
+                triangle(mut indices, mut cursor, a, a + 1, next - 1)
+                triangle(mut indices, mut cursor, next - 1, a + 1, next)
+            }
+            next += 1
+        }
+        previous = row
+    }
+    vertex(leaf, 1.0, 0.0, mut verts, next, planar, mut n, mut uv, mut tangent)
+    for j in 0u64..g.edges {
+        triangle(mut indices, mut cursor, previous + j, previous + j + 1, next)
+    }
+    1
+}
+
+test "nested detail and unsupported requests" {
+    assert cost(1253, 5) > cost(1253, 0)
+    assert cost(1253, 6) == 0
+    let v = [1.0f32; 12]
+    let i = [42u32; 3]
+    assert generate(1253, 0, mut v, mut i) == 0
+    assert v[0] == 1.0 && i[0] == 42
+}

@@ -12,6 +12,29 @@ It plays 2400 frames (40 s of race) as fast as the machine can, and writes `repo
 - Shaders are compiled before the first frame is drawn; the report gives that stall apart, as the worst warm-up frame.
 - A change to rendering is proposed with the summary printed at the end, **before and after**, on the same machine.
 
+## Repeatability
+
+The timedemo holds the scene clock during loading and draws three
+fixed steps on the grid. The report includes the variable
+`loading_frames`, the fixed `grid_steps`, the final kart fingerprint
+`race` and the rolling camera fingerprint `camera_path`.
+
+For two standard runs on the same renderer, check the camera and
+all four PNG files with
+
+```sh
+python3 tools/attest-bench.py --compare-frames BEFORE/report.json AFTER/report.json
+```
+
+This checks exact repeatability separately from the timing budget.
+It requires new reports with camera history.
+
+## Paris
+
+The [S6 city attester](../knowledge/oracles/paris-s6-evidence.md)
+rechecks the two Grenelle visits offline. Its subset result and
+release qualification are separate fields in the JSON receipt.
+
 ## Budgets
 
 | Tier | Resolution | Budget |

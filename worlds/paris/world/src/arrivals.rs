@@ -3,9 +3,9 @@
 
 use super::{
     Grid, Ids, Striding, core,
-    passers::Patrol,
+    passers::{BodyGrid, Patrol},
     proto,
-    walk::{DIAMETER_SQ, EYES, Walk},
+    walk::{EYES, RADIUS, Walk},
 };
 use bevy::prelude::*;
 use osage_world_module_api::{Discrete, EntityIds, Joined, Left, Owner, SessionKind, builtin, osage_proto::v0::Role};
@@ -19,9 +19,12 @@ pub(super) struct Entrance {
 }
 
 impl Entrance {
-    fn place(&mut self, walk: &Walk, session: u64, occupied: &[Vec3]) -> Option<Vec3> {
+    fn place(&mut self, walk: &Walk, session: u64, occupied: &[(Vec3, f32)]) -> Option<Vec3> {
         let free = |at: Vec3| {
-            occupied.iter().all(|p| (p.y - at.y).abs() >= EYES || p.xz().distance_squared(at.xz()) >= DIAMETER_SQ)
+            walk.clear_of_door(at)
+                && occupied.iter().all(|(p, r)| {
+                    (p.y - at.y).abs() >= EYES || p.xz().distance_squared(at.xz()) >= (RADIUS + r).powi(2)
+                })
         };
         let supported = |xz: Vec2| {
             if !walk.holds(xz) {
@@ -55,19 +58,23 @@ pub(super) fn admit(
     mut commands: Commands,
     mut entity_ids: ResMut<EntityIds>,
     ids: Res<Ids>,
-    grid: Res<Grid>,
+    (grid, door, sporting): (Res<Grid>, Option<Res<crate::door::DoorStore>>, Option<Res<crate::tag::TagStore>>),
     (mut joined, mut left): (MessageReader<Joined>, MessageReader<Left>),
-    people: Query<&Transform, People>,
+    people: Query<(&Transform, Option<&BodyGrid>), People>,
     mut entrance: Local<Entrance>,
 ) {
-    entrance.waiting.extend(joined.read().filter(|j| j.role == Role::Player || j.kind == SessionKind::Agent).cloned());
+    let standalone = door.is_none() && sporting.is_none();
+    entrance.waiting.extend(
+        joined.read().filter(|j| j.role == Role::Player || (j.kind == SessionKind::Agent && standalone)).cloned(),
+    );
     for departure in left.read() {
         entrance.waiting.retain(|j| j.session != departure.session);
     }
     if entrance.waiting.is_empty() {
         return;
     }
-    let mut occupied: Vec<_> = people.iter().map(|t| t.translation).collect();
+    let mut occupied: Vec<_> =
+        people.iter().map(|(t, body)| (t.translation, body.map_or(RADIUS, |b| b.0.radius))).collect();
     while let Some(j) = entrance.waiting.front() {
         let session = j.session;
         let Some(at) = entrance.place(&grid.0, session, &occupied) else { break };
@@ -75,7 +82,7 @@ pub(super) fn admit(
         let discrete = Discrete::default()
             .with(ids.content_ref, &builtin(core::BUILTIN_AVATAR))
             .with(ids.controller, &joined.controller)
-            .with(ids.walker, &proto::Walker { look: session, passer_by: false });
+            .with(ids.walker, &proto::Walker { look: session, passer_by: false, collision_radius_m: None });
         commands.spawn((
             entity_ids.next_id(),
             Transform::from_translation(at),
@@ -83,6 +90,40 @@ pub(super) fn admit(
             Owner(session),
             Striding::default(),
         ));
-        occupied.push(at);
+        occupied.push((at, RADIUS));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::walk::{DoorPanel, PanelPose};
+
+    #[test]
+    fn arrival_rechecks_the_current_leaf_even_for_cached_ground() {
+        let grid = Walk::new(0.5, 28, 28, Vec2::splat(-7.), vec![0.; 28 * 28], Vec3::ZERO);
+        let mut entrance = Entrance::default();
+        let first = entrance.place(&grid, 3, &[]).unwrap();
+        let hinge = first - Vec3::X;
+        let panel = DoorPanel::new(hinge.to_array(), [2., 2.7, 0.045], 0., -90.).unwrap();
+        let walk = grid.with_door(panel);
+        let swung = hinge + Vec3::Z;
+        assert_ne!(entrance.place(&walk, 3, &[]), Some(first));
+        assert!(walk.clear_of_door(swung));
+        walk.set_door_open(true);
+        assert_eq!(entrance.place(&walk, 3, &[]), Some(first));
+        assert!(!walk.clear_of_door(swung));
+        walk.set_panel_pose(PanelPose::Uncertain);
+        assert!(!walk.clear_of_door(first) && !walk.clear_of_door(swung));
+
+        // Only the fallback cell is supported. A later opening frees it
+        // without rebuilding the static candidate list.
+        let single = Walk::new(1., 1, 1, Vec2::splat(-0.5), vec![0.], Vec3::new(2.8, 0., 0.))
+            .with_door(DoorPanel::new([-1., 0., 0.], [2., 2.7, 0.045], 0., -90.).unwrap());
+        let mut waiting = Entrance::default();
+        assert_eq!(waiting.place(&single, 1, &[]), None);
+        assert_eq!(waiting.ground.as_deref(), Some([Vec3::ZERO].as_slice()));
+        single.set_door_open(true);
+        assert_eq!(waiting.place(&single, 1, &[]), Some(Vec3::ZERO));
     }
 }

@@ -122,7 +122,7 @@ impl TerrainSimulation {
     fn rapier(&self) -> &crate::rapier::World {
         match &self.simulation.solver {
             Solver::Rapier(world) => world,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
             Solver::Jolt(_) => unreachable!("terrain requires Rapier"),
         }
     }
@@ -134,7 +134,7 @@ impl TerrainSimulation {
                 world.invalidate_resting_contacts();
                 world
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
             Solver::Jolt(_) => unreachable!("terrain requires Rapier"),
         }
     }

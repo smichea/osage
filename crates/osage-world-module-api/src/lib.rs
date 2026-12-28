@@ -15,11 +15,14 @@
 //! [`Owner`] receives that session's intents and leaves with it. World
 //! systems go in [`RegionSet::World`].
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU16,
+};
 
 pub mod schema;
 
-use std::time::SystemTime;
+use std::{io, ops::RangeInclusive, time::SystemTime};
 
 pub use bevy;
 use bevy::prelude::*;
@@ -43,6 +46,16 @@ pub fn server_time_us() -> u64 {
 
 /// A world's rules: a Bevy plugin plus the component types it adds.
 pub trait WorldModule: Plugin {
+    /// Opt into per-session spatial replication. Existing worlds share the full region.
+    fn spatial_interest(&self) -> Option<SpatialInterest> {
+        None
+    }
+
+    /// Reliable actions handled by this world. Unknown names are rejected by the region.
+    fn actions(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Component types the world adds to the core ones; their ids follow the
     /// core ids, in this order.
     fn component_types(&self) -> Vec<TypeSpec> {
@@ -82,14 +95,123 @@ pub enum RegionSet {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Replicated(pub u64);
 
-/// Hands out entity ids.
-#[derive(Resource, Default)]
-pub struct EntityIds(u64);
+/// Offer this entity's unchanged Transform for replication every N
+/// regional ticks, staggered by public ID. Changes and ordinary keyframes
+/// are still eligible immediately. Audience, bandwidth and transport
+/// constraints still apply. Does not refresh other volatile components.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct TransformRefresh(pub std::num::NonZeroU32);
+
+/// The world's selected reliable source for a presentation-only mirror's Transform.
+/// Publication verifies its current tick and exact pose; local controlled bodies are excluded.
+#[derive(Component)]
+pub struct MirrorTransformSource(pub u32);
+
+/// Issues positive world entity IDs. By default a single region starts at one.
+#[derive(Resource)]
+pub struct EntityIds {
+    recovery: Option<([u8; 16], u64)>,
+    shared: Option<SharedValidation>,
+    issued: u64,
+    through: u64,
+    reserve: Option<Box<dyn FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync>>,
+}
+
+struct SharedValidation {
+    owned: Vec<RangeInclusive<u64>>,
+    validate: Box<dyn Fn(u64, u64) -> io::Result<()> + Send + Sync>,
+}
+
+impl Default for EntityIds {
+    fn default() -> Self {
+        Self { recovery: None, shared: None, issued: 0, through: u64::MAX, reserve: None }
+    }
+}
 
 impl EntityIds {
+    /// Reserve an initial block now, then another only when the previous one is spent.
+    /// The provider must commit disjoint, increasing ranges before returning them.
+    pub fn with_reservations(
+        reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let mut ids = Self { recovery: None, shared: None, issued: 0, through: 0, reserve: Some(Box::new(reserve)) };
+        ids.refill()?;
+        Ok(ids)
+    }
+
+    /// A durable provider also supplies its permanent identity, so a world can
+    /// validate a persisted ID against the range preceding the initial block.
+    pub fn with_durable_reservations(
+        namespace: [u8; 16],
+        reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let mut ids = Self::with_reservations(reserve)?;
+        ids.recovery = Some((namespace, ids.issued));
+        Ok(ids)
+    }
+
+    /// A shared ledger can also check IDs reserved by other live allocators.
+    /// The validator receives the remote ID and the inclusive end of the latest local reservation.
+    pub fn with_shared_reservations(
+        namespace: [u8; 16],
+        reserve: impl FnMut() -> io::Result<RangeInclusive<u64>> + Send + Sync + 'static,
+        validate: impl Fn(u64, u64) -> io::Result<()> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let mut ids = Self::with_durable_reservations(namespace, reserve)?;
+        let first_reservation = ids.issued + 1..=ids.through;
+        ids.shared = Some(SharedValidation { owned: vec![first_reservation], validate: Box::new(validate) });
+        Ok(ids)
+    }
+
+    /// Check the reserved ID of an object that another allocator created.
+    /// The object's journal supplies the proof of its identity within that reservation.
+    pub fn validate_shared_id(&self, namespace: [u8; 16], entity: u64) -> io::Result<()> {
+        let shared = self.shared.as_ref().ok_or_else(|| io::Error::other("shared entity ID validation unavailable"))?;
+        if self.recovery_namespace().map(|(id, _)| id) != Some(namespace) || entity == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid shared entity ID or namespace"));
+        }
+        let slot = shared.owned.partition_point(|block| *block.end() < entity);
+        if shared.owned.get(slot).is_some_and(|block| block.contains(&entity)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "shared entity ID belongs to the local allocator"));
+        }
+        (shared.validate)(entity, self.through)
+    }
+
+    /// Durable ledger identity and inclusive limit for restoring IDs from earlier runs.
+    pub fn recovery_namespace(&self) -> Option<([u8; 16], u64)> {
+        self.recovery
+    }
+
+    fn refill(&mut self) -> io::Result<()> {
+        let reserve = self.reserve.as_mut().ok_or_else(|| io::Error::other("world entity ID space exhausted"))?;
+        let range = reserve()?;
+        if range.is_empty() || *range.start() <= self.through {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid or overlapping entity ID reservation"));
+        }
+        self.issued = range.start() - 1;
+        self.through = *range.end();
+        if let Some(shared) = &mut self.shared {
+            if let Some(last) = shared.owned.last_mut().filter(|last| *last.end() == self.issued) {
+                *last = *last.start()..=self.through;
+            } else {
+                shared.owned.push(range);
+            }
+        }
+        Ok(())
+    }
+
+    /// An exhausted or unavailable reservation never falls back to local numbering.
+    pub fn try_next_id(&mut self) -> io::Result<Replicated> {
+        if self.issued == self.through {
+            self.refill()?;
+        }
+        self.issued += 1;
+        Ok(Replicated(self.issued))
+    }
+
+    /// Existing spawning systems treat failure to obtain a unique ID as fatal.
     pub fn next_id(&mut self) -> Replicated {
-        self.0 += 1;
-        Replicated(self.0)
+        self.try_next_id().expect("cannot allocate a world entity ID")
     }
 }
 
@@ -128,6 +250,70 @@ encoded_map!(Volatile);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Owner(pub u64);
 
+/// Spatial replication in the region's local X/Z plane. The square around an
+/// anchor includes cells within `radius_cells` on either axis.
+#[derive(Clone, Copy, Debug)]
+pub struct SpatialInterest {
+    pub cell_metres: NonZeroU16,
+    pub radius_cells: u8,
+}
+
+/// Optional per-session budget for volatile protobuf payloads in a spatial world, in bytes per
+/// simulation second. Lifecycle snapshots and discrete events remain on the reliable path.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct VolatileBandwidth(pub std::num::NonZeroU32);
+
+/// Optional volatile component type whose pending changes age at half speed
+/// away from the session's interest anchor. Requires spatial bandwidth pacing.
+/// This changes scheduling only. Visibility and reliable snapshots are unchanged.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct BackgroundVolatile(pub u32);
+
+/// Optional presentation projection for one paced volatile type outside the
+/// reader's anchor. Called on a private copy at selection, before byte accounting.
+/// A deferred value may be evaluated repeatedly. Keep this function pure.
+#[derive(Resource)]
+pub struct RemoteVolatileProjection {
+    pub kind: u32,
+    pub project: fn(&mut Vec<u8>, Vec3),
+}
+
+/// World-selected audience of a replicated entity. In a spatial world an
+/// entity without this component is hidden, including from its owner.
+#[derive(Component, Clone, Debug)]
+pub struct ReplicatedVisibility {
+    pub reach: Reach,
+    pub audience: Audience,
+}
+
+/// Which selectors can include an authorized entity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Global,
+    Nearby,
+    NearbyOrSubscribed,
+}
+
+#[derive(Clone, Debug)]
+pub enum Audience {
+    Everyone,
+    Sessions(BTreeSet<u64>),
+}
+
+impl Audience {
+    pub fn permits(&self, session: u64) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::Sessions(sessions) => sessions.contains(&session),
+        }
+    }
+}
+
+/// World-selected anchor entity ID per session. The region resolves its
+/// authoritative transform and checks its audience before using its cells.
+#[derive(Resource, Default)]
+pub struct InterestAnchors(pub BTreeMap<u64, u64>);
+
 /// The current region tick, as stamped on state datagrams.
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct Tick(pub u64);
@@ -140,6 +326,40 @@ pub struct Joined {
     pub role: Role,
     /// Its `osage.controller/1`: kind and per-world identifier.
     pub controller: components::Controller,
+}
+
+/// A registered world action from a session authenticated by the gateway.
+#[derive(Message)]
+pub struct WorldAction {
+    pub session: u64,
+    pub kind: SessionKind,
+    pub role: Role,
+    pub principal: String,
+    pub persistent_identity: bool,
+    pub request: osage_proto::v0::ActionRequest,
+}
+
+/// A bounded, nonblocking submission to a world worker whose authority is independent
+/// of simulation time. Install this resource during startup to accept the named action
+/// from admitted sessions while the region tick is waiting. The worker must check the
+/// live authority at commit and return the result to the original session.
+#[derive(Resource)]
+pub struct IndependentAction {
+    pub name: &'static str,
+    pub submit: Box<ActionSubmission>,
+}
+
+/// Accept an authenticated request without waiting for the action to complete.
+pub type ActionSubmission = dyn Fn(WorldAction, &ActionReplySink) + Send + Sync;
+
+/// A nonblocking route back to the ingress gateway. Retain only for an in-flight action.
+pub type ActionReplySink = std::sync::Arc<dyn Fn(WorldActionReply) + Send + Sync>;
+
+/// A world's reply, routed to the originating session.
+#[derive(Message)]
+pub struct WorldActionReply {
+    pub session: u64,
+    pub result: osage_proto::v0::ActionResult,
 }
 
 /// A session left; the entities it owned are gone.

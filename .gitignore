@@ -8,7 +8,9 @@ assets/*
 !assets/procedural/
 assets/procedural/**/*
 !assets/procedural/**/
-!assets/procedural/trees/web/*.mjs
+!assets/procedural/**/Cargo.toml
+!assets/procedural/**/*.rs
+!assets/procedural/**/*.mjs
 /site/experiments/trees/index.html
 
 # Python bytecode

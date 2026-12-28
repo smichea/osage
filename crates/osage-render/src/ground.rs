@@ -24,10 +24,14 @@
 
 use bevy::{
     asset::embedded_asset,
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MeshPipelineKey},
     prelude::*,
-    render::render_resource::AsBindGroup,
-    shader::ShaderRef,
+    render::{
+        RenderApp,
+        render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
+    },
+    shader::{ShaderRef, load_shader_library},
 };
 
 /// The standard material with [`Ground`] variation.
@@ -35,6 +39,7 @@ pub type GroundMaterial = ExtendedMaterial<StandardMaterial, Ground>;
 
 /// How a ground varies.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(GroundKey)]
 pub struct Ground {
     /// Strength of the clumps and of the patches (0 to 1), the size of a
     /// clump and of a patch in metres.
@@ -84,6 +89,9 @@ pub struct Ground {
     /// clock, so that the material itself changes only with the weather.
     #[uniform(111)]
     pub clouds: Vec4,
+    /// Request the short directional shadow test on this receiver.
+    /// See [`Ground::with_solar_contacts`] for the view requirements.
+    pub solar_contacts: bool,
 }
 
 impl Ground {
@@ -121,7 +129,17 @@ impl Ground {
             rock_grain: None,
             mowing: Vec4::new(0.0, 4.0, 0.0, 1.0),
             clouds: Vec4::new(0.0, 180.0, 0.0, 0.0),
+            solar_contacts: false,
         }
+    }
+
+    /// Enable experimental contact shadows from one shadow-mapped sun on
+    /// forward ground. Uses the camera's `ContactShadows` budget (set
+    /// by Osage on T3/T4 raster views) and yields to native contacts on
+    /// the light. A custom view with that component also opts in. The
+    /// camera can miss off-screen or hidden objects. See D-1247.
+    pub fn with_solar_contacts(self) -> Self {
+        Self { solar_contacts: true, ..self }
     }
 
     /// Takes the grain `colour`, repeated every `tile` metres, sampled
@@ -163,6 +181,29 @@ pub fn untextured(material: StandardMaterial) -> (StandardMaterial, Option<Handl
     (StandardMaterial { base_color_texture: None, ..material }, colour)
 }
 
+/// Ground features that change the fragment pipeline.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GroundKey {
+    solar_contacts: bool,
+}
+
+impl From<&Ground> for GroundKey {
+    fn from(ground: &Ground) -> Self {
+        Self { solar_contacts: ground.solar_contacts }
+    }
+}
+
+impl GroundKey {
+    fn march(self, view: MeshPipelineKey) -> bool {
+        self.solar_contacts
+            && view.contains(MeshPipelineKey::CONTACT_SHADOWS | MeshPipelineKey::DEPTH_PREPASS)
+            && view.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS)
+                == MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE
+            && !view.contains(MeshPipelineKey::DEFERRED_PREPASS)
+            && view.msaa_samples() == 1
+    }
+}
+
 impl MaterialExtension for Ground {
     fn fragment_shader() -> ShaderRef {
         "embedded://osage_render/ground.wesl".into()
@@ -172,6 +213,20 @@ impl MaterialExtension for Ground {
     fn deferred_fragment_shader() -> ShaderRef {
         "embedded://osage_render/ground.wesl".into()
     }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.march(key.mesh_key)
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader_defs.push("OSAGE_SOLAR_CONTACTS".into());
+        }
+        Ok(())
+    }
 }
 
 /// Registers [`GroundMaterial`].
@@ -179,6 +234,9 @@ pub struct GroundPlugin;
 
 impl Plugin for GroundPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_sub_app(RenderApp).is_some() {
+            load_shader_library!(app, "solar_contact.wesl");
+        }
         embedded_asset!(app, "ground.wesl");
         app.add_plugins(MaterialPlugin::<GroundMaterial>::default());
     }
@@ -238,6 +296,34 @@ fn cell(corner: Vec2, turn: f32) -> (f32, Vec2) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registering_ground_without_a_renderer_needs_no_shader_assets() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), GroundPlugin));
+        assert!(app.world().contains_resource::<Assets<GroundMaterial>>());
+        assert!(!app.world().contains_resource::<Assets<Shader>>());
+    }
+
+    #[test]
+    fn solar_contacts_require_a_receiver_and_a_forward_contact_view() {
+        let view = MeshPipelineKey::CONTACT_SHADOWS
+            | MeshPipelineKey::DEPTH_PREPASS
+            | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
+        for material in [Ground::none(), Ground::asphalt(), Ground::meadow()] {
+            assert!(!GroundKey::from(&material).march(view));
+            let key = GroundKey::from(&material.with_solar_contacts());
+            assert!(key.march(view));
+            assert!(key.march(view | MeshPipelineKey::TEMPORAL_JITTER | MeshPipelineKey::SCREEN_SPACE_REFLECTIONS));
+            assert!(!key.march(view - MeshPipelineKey::CONTACT_SHADOWS));
+            assert!(!key.march(view - MeshPipelineKey::DEPTH_PREPASS));
+            assert!(!key.march(view | MeshPipelineKey::DEFERRED_PREPASS));
+            assert!(!key.march(view | MeshPipelineKey::from_msaa_samples(4)));
+            let other = view - MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
+            assert!(!key.march(other));
+            assert!(!key.march(other | MeshPipelineKey::VIEW_PROJECTION_ORTHOGRAPHIC));
+        }
+    }
 
     /// A grain with a feature every repeat: what tiling shows.
     fn grain(uv: Vec2) -> f32 {

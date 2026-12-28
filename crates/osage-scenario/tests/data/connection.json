@@ -1,0 +1,50 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "connection/1",
+  "brief": {
+    "intent": "Board the correct service before its doors close.",
+    "readings": [
+      {"id": 1, "label": "Last available seat", "place": "Fictional station", "period": "08:00 UTC", "evidence": [1]}
+    ],
+    "choice": {"selected": 1, "rationale": "Isolate the effect of occupying a shared resource."}
+  },
+  "ticks_per_second": 30,
+  "duration": 9000,
+  "history": {
+    "calendar": "gregorian",
+    "date": {"year": 2025, "month": 1, "day": 1},
+    "revision": 1,
+    "assertions": [
+      {
+        "id": 1, "subject": 1, "property": "control", "value": "Synthetic station, people and timetable",
+        "valid_from": {"year": 2025, "month": 1, "day": 1},
+        "known_from": 1, "status": "invented", "approved": true,
+        "rationale": "All data are invented for the independent world control in research/18-mission-replay.md."
+      }
+    ]
+  },
+  "space": {
+    "frame": "synthetic-station/1 · east, north, up",
+    "anchors": [
+      {"id": 1, "position_cm": [0, 0, 500], "evidence": [1]},
+      {"id": 2, "position_cm": [0, 0, 0], "evidence": [1]},
+      {"id": 3, "position_cm": [1000, 1000, 500], "evidence": [1]},
+      {"id": 5, "position_cm": [10000, 0, 0], "evidence": [1]}
+    ],
+    "links": [
+      {"id": 1, "from": 1, "to": 2, "ticks": 900, "opens": 0, "closes": 9000, "evidence": [1]},
+      {"id": 2, "from": 1, "to": 5, "ticks": 4000, "opens": 0, "closes": 9000, "evidence": [1]},
+      {"id": 3, "from": 3, "to": 5, "ticks": 4300, "opens": 0, "closes": 9000, "evidence": [1]}
+    ],
+    "people": [
+      {"id": 10, "at": 1, "enters": 0, "leaves": 9000, "evidence": [1]},
+      {"id": 20, "at": 3, "enters": 0, "leaves": 9000, "evidence": [1]}
+    ]
+  },
+  "objectives": [
+    {"id": 1, "verb": 7, "actor": 10, "place": 5, "start": 0, "end": 8100},
+    {"id": 2, "verb": 7, "actor": 20, "place": 5, "start": 0, "end": 8100}
+  ]
+}

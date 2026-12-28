@@ -11,12 +11,13 @@
 //! | [`sky`] | R1 sky and sun | T1 flat sky and fog; T2+ physical atmosphere; or the world's photograph of the sky ([`panorama`]) |
 //! | [`panorama`] | R1 a photographed sky | all: the sky seen and the haze, the sun found in it; T3+ it lights the scene |
 //! | [`sky_light`] | R1 light from the sky | T1–T2 a constant ambient light; T3+ the atmosphere, every frame (a clear day computed once, without an atmosphere) |
-//! | [`shadows`] | R2 shadows | all: cascades per tier; contact shadows T3+ |
+//! | [`shadows`] | R2 shadows | all tiers use cascades in raster mode, optional contact shadows from T3 |
 //! | [`ambient_occlusion`] | R3 ambient occlusion | T3+ |
 //! | [`post`] | R10 post-processing and anti-aliasing | all: HDR, tonemapping, exposure; FXAA T1–T2, bloom T2+; TAA and motion blur T3+ |
 //! | [`resolution`] | R11 resolution and upscaling | all: a picture no taller than the tier allows, stretched to the window; T2 draws 85 % |
 //! | [`pace`] | R11 holding a frame rate | all, when the application names one: fewer pixels, then fewer effects, until frames come at that rate |
 //! | [`ground`] | R6 materials | all: a material for ground that varies in clumps and patches, for worlds to use |
+//! | [`osage_props::Leaf`] | R7 foliage | T1–T3, forward light through explicitly selected plant materials |
 //!
 //! Each tier's set is what its budget allows on the reference hardware,
 //! measured with the bench (`bench/README.md`); each module says what it
@@ -228,6 +229,7 @@ impl Plugin for OsageRenderPlugin {
             .init_resource::<TracedLight>()
             .insert_resource(sky_light::constant_ambient())
             .add_plugins((resolution::ResolutionPlugin, pace::PacePlugin, ground::GroundPlugin));
+        register_foliage(app, self.tier);
         for technique in Technique::ALL.into_iter().filter(|t| !self.without.contains(t)) {
             match technique {
                 Technique::Sky => app.add_plugins(sky::SkyPlugin),
@@ -242,6 +244,44 @@ impl Plugin for OsageRenderPlugin {
                 #[cfg(not(feature = "raytracing"))]
                 Technique::RayTracing => app,
             };
+        }
+    }
+}
+
+// Solari can select deferred shading before we know whether the device
+// supports tracing. Keep the standard material on both T4 paths.
+fn register_foliage(app: &mut App, tier: Tier) {
+    if tier == Tier::T4 || app.world().resource::<TracedLight>().0 {
+        app.insert_resource(osage_props::LeafLighting::Standard);
+    } else if !app.is_plugin_added::<osage_props::LeafPlugin>() {
+        app.add_plugins(osage_props::LeafPlugin);
+    }
+}
+
+#[cfg(test)]
+mod foliage_tests {
+    use super::*;
+    use osage_props::{LeafLighting, LeafMaterial, LeafPlugin};
+
+    #[test]
+    fn foliage_is_available_only_on_the_forward_tiers() {
+        for tier in [Tier::T1, Tier::T2, Tier::T3, Tier::T4] {
+            for traced in [false, true] {
+                let forward = tier < Tier::T4 && !traced;
+                for manual_first in [false, true] {
+                    let mut app = App::new();
+                    app.add_plugins((MinimalPlugins, AssetPlugin::default())).insert_resource(TracedLight(traced));
+                    if manual_first {
+                        app.add_plugins(LeafPlugin);
+                    }
+                    register_foliage(&mut app, tier);
+                    assert_eq!(app.world().contains_resource::<Assets<LeafMaterial>>(), manual_first || forward);
+                    if !manual_first {
+                        app.add_plugins(LeafPlugin);
+                    }
+                    assert_eq!(*app.world().resource::<LeafLighting>() == LeafLighting::Forward, forward);
+                }
+            }
         }
     }
 }

@@ -5,6 +5,9 @@
     "packages/*",
     "worlds/kart/client"
   ],
+  "dependencies": {
+    "meshoptimizer": "1.1.1"
+  },
   "scripts": {
     "build": "npm run build -w @osage/sdk && npm run build -w @osage/client-three && npm run build -w @osage/gaze && npm run build -w @osage/kart-client",
     "test": "npm test -w @osage/sdk && npm test -w @osage/gaze && npm test -w @osage/kart-client"

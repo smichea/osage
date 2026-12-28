@@ -1,0 +1,9 @@
+SPDX-FileCopyrightText: Institut national de l'information géographique et forestière (IGN)
+SPDX-FileCopyrightText: The osage contributors
+SPDX-License-Identifier: etalab-2.0
+
+Offline search windows derived from IGN BD TOPO (Licence Ouverte 2.0),
+the existing mapped walking line and its cooked quay collision footprint.
+The feature collection records the input manifest, contact and road extract SHA-256.
+The source, date, licence and removed attributes of the extract are in block.geojson.license.
+These polygons are search extents for acquisition, not surveyed pedestrian surfaces.

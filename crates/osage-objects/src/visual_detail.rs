@@ -19,6 +19,51 @@ pub struct VisualLevel {
     pub error_m: f64,
 }
 
+/// Projected surface deviation in physical pixels, relative to the primary
+/// mesh. Keep independent history for each placement, camera and policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DetailPolicy {
+    /// Give successive simplifications room even when their bounds are close.
+    #[default]
+    Balanced,
+    /// The original one-pixel switch and two-pixel return for inspection.
+    Precise,
+}
+
+impl DetailPolicy {
+    /// Maximum error when switching to this mesh and when retaining it.
+    fn limits(self, level: VisualLod) -> (f64, f64) {
+        match (self, level) {
+            (_, VisualLod::High) => (0., 0.),
+            (Self::Precise, _) => (1., 2.),
+            (Self::Balanced, VisualLod::Medium) => (3., 4.),
+            (Self::Balanced, VisualLod::Low) => (2., 2.5),
+            (Self::Balanced, VisualLod::VeryLow) => (1.5, 2.25),
+        }
+    }
+
+    /// Combine independent visible choices into a single geometry binding.
+    /// Prefer the tighter geometric bound. If it would exceed the allowed
+    /// pixel error in the other view, that view has the larger projection
+    /// scale, so its own choice is safe in both views.
+    pub fn shared(self, model: &VisualDetail, choices: [Option<(usize, DetailView)>; 2]) -> Option<usize> {
+        let [Some(a), Some(b)] = choices else {
+            return choices.into_iter().flatten().next().map(|(i, _)| i);
+        };
+        if a.0 == b.0 {
+            return Some(a.0);
+        }
+        let before = |i: usize, j: usize| {
+            let (x, y) = (&model.levels[i], &model.levels[j]);
+            x.error_m.total_cmp(&y.error_m).then(x.triangles.cmp(&y.triangles)).then(i.cmp(&j)).is_lt()
+        };
+        let ((preferred, _), (other, view)) = if before(a.0, b.0) { (a, b) } else { (b, a) };
+        let level = &model.levels[preferred];
+        let fits = level.error_m == 0. || level.error_m * model.pixels_per_metre(view) <= self.limits(level.level).1;
+        Some(if fits { preferred } else { other })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct DetailView {
     pub eye: DVec3,
@@ -84,15 +129,27 @@ impl VisualDetail {
         view.pixels_per_metre(self.center, self.half_extents)
     }
 
-    /// Draw the cheapest eligible resident mesh. Retain an existing coarse
-    /// choice up to 2 px, and require at most 1 px to switch to a cheaper one.
+    /// Select from bounded visual meshes with the default camera policy.
     pub fn choose(&self, current: usize, view: DetailView) -> usize {
+        self.choose_with(current, view, DetailPolicy::default())
+    }
+
+    /// Retain the previous mesh inside its hysteresis band. When it exceeds
+    /// that band, choose the cheapest replacement within its own return limit.
+    /// Level order in the file need not match triangle count or deviation.
+    pub fn choose_with(&self, current: usize, view: DetailView, policy: DetailPolicy) -> usize {
         let scale = self.pixels_per_metre(view);
         let error = |l: &VisualLevel| if l.error_m == 0. { 0. } else { l.error_m * scale };
-        let limit = if error(&self.levels[current]) <= 2. { 1. } else { 2. };
-        let mut best = if error(&self.levels[current]) <= 2. { current } else { 0 };
+        let previous = &self.levels[current];
+        let retain = error(previous) <= policy.limits(previous.level).1;
+        let mut best = if retain { current } else { 0 };
         for (i, l) in self.levels.iter().enumerate() {
-            if l.triangles < self.levels[best].triangles && error(l) <= limit {
+            if l.triangles >= self.levels[best].triangles {
+                continue;
+            }
+            let (enter, hold) = policy.limits(l.level);
+            let limit = if retain { enter } else { hold };
+            if error(l) <= limit {
                 best = i;
             }
         }
@@ -117,15 +174,67 @@ mod tests {
         DetailView::new(DVec3::Z * distance, -DVec3::Z, std::f64::consts::FRAC_PI_2, height, 0.1).unwrap()
     }
     #[test]
+    fn near_equal_errors_keep_each_band_and_ignore_file_order() {
+        let mut model = object();
+        model.levels.push(VisualLevel { level: VisualLod::Medium, mesh: 2, triangles: 24, error_m: 0.098 });
+        model.levels.push(VisualLevel { level: VisualLod::VeryLow, mesh: 3, triangles: 4, error_m: 0.102 });
+        for reverse in [false, true] {
+            if reverse {
+                model.levels[1..].reverse();
+            }
+            let mut active = 0;
+            use VisualLod::{High, Low, Medium, VeryLow};
+            for (metres, wanted) in [
+                (10., High),
+                (18., Medium),
+                (26., Low),
+                (36., VeryLow),
+                (24., VeryLow),
+                (21., Low),
+                (18., Medium),
+                (11., High),
+            ] {
+                let view = camera(metres, 1000);
+                active = model.choose(active, view);
+                assert_eq!(model.levels[active].level, wanted);
+                assert_eq!(model.choose(active, view), active);
+            }
+        }
+    }
+
+    #[test]
+    fn different_view_limits_can_overrule_a_tighter_world_error() {
+        let mut model = object();
+        model.levels[1].error_m = 0.09;
+        model.levels.push(VisualLevel { level: VisualLod::Medium, mesh: 2, triangles: 24, error_m: 0.1 });
+        let [near, far] = [17., 30.].map(|d| {
+            let view = camera(d, 1000);
+            Some((model.choose(0, view), view))
+        });
+        assert_eq!(near.unwrap().0, 2);
+        assert_eq!(far.unwrap().0, 1);
+        for demands in [[near, far], [far, near]] {
+            assert_eq!(DetailPolicy::Balanced.shared(&model, demands), Some(2));
+        }
+    }
+
+    #[test]
     fn cut_depends_on_pixels_history_and_near_plane() {
         let mut model = object();
-        assert_eq!(model.choose(0, camera(40., 1000)), 0);
-        assert_eq!(model.choose(1, camera(40., 1000)), 1);
-        assert_eq!(model.choose(0, camera(60., 1000)), 1);
-        assert_eq!(model.choose(1, camera(20., 1000)), 0);
-        assert_eq!(model.choose(0, camera(60., 2000)), 0);
+        assert_eq!(model.choose_with(0, camera(40., 1000), DetailPolicy::Precise), 0);
+        assert_eq!(model.choose_with(1, camera(40., 1000), DetailPolicy::Precise), 1);
+        assert_eq!(model.choose_with(0, camera(60., 1000), DetailPolicy::Precise), 1);
+        assert_eq!(model.choose_with(1, camera(20., 1000), DetailPolicy::Precise), 0);
+        assert_eq!(model.choose_with(0, camera(60., 2000), DetailPolicy::Precise), 0);
+        assert_eq!(model.choose(0, camera(22., 1000)), 0);
+        assert_eq!(model.choose(1, camera(22., 1000)), 1);
+        assert_eq!(model.choose(0, camera(30., 1000)), 1);
+        assert_eq!(model.choose(1, camera(19., 1000)), 0);
+        assert_eq!(model.choose(0, camera(30., 2000)), 0);
         model.half_extents = DVec3::splat(2.);
         assert_eq!(model.choose(1, camera(2., 1000)), 0);
+        model.levels[1].error_m = 0.;
+        assert_eq!(model.choose(0, camera(2., 1000)), 1);
     }
     #[test]
     fn projected_offset_on_a_sheared_piece_stays_inside_the_bound() {

@@ -1,0 +1,105 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "messenger-control/2",
+  "brief": {
+    "intent": "Test a report between fictional roles during an encounter between Alexander and Darius III.",
+    "readings": [
+      {"id": 1, "label": "Issus (Issos)", "place": "Present-day Turkey", "period": "333 BCE", "when": {"year": -332}, "evidence": [1, 3], "place_id": 101},
+      {"id": 2, "label": "Gaugamela", "place": "East of Mosul", "period": "331 BCE", "when": {"year": -330}, "evidence": [2, 3], "place_id": 102}
+    ],
+    "choice": {
+      "selected": 2,
+      "rationale": "Study 18 uses Gaugamela to explore disputed communication. No historical delivery, decision or battle outcome is assumed."
+    }
+  },
+  "ticks_per_second": 1, "duration": 9,
+  "history": {
+    "calendar": "julian", "date": {"year": -330},
+    "original_expression": "Year only, expressed in astronomical numbering. No month or day assigned.",
+    "revision": 1,
+    "assertions": [
+      {
+        "id": 1, "subject": 101, "property": "place", "value": "Issus, 333 BCE",
+        "valid_from": {"year": -332, "month": 1, "day": 1},
+        "valid_until": {"year": -331, "month": 1, "day": 1},
+        "known_from": 1, "status": "supported",
+        "source": {
+          "locator": "https://www.iranicaonline.org/articles/chronology-of-iranian-history-part-1/",
+          "revision": "Reference in research/18-mission-replay.md",
+          "rights": "Citation and factual identification only. No external reuse rights asserted.", "approved": true
+        }
+      },
+      {
+        "id": 2, "subject": 102, "property": "place", "value": "Gaugamela, 331 BCE",
+        "valid_from": {"year": -330, "month": 1, "day": 1},
+        "valid_until": {"year": -329, "month": 1, "day": 1},
+        "known_from": 1, "status": "supported",
+        "source": {
+          "locator": "https://www.iranicaonline.org/articles/gaugamela/",
+          "revision": "Reference in research/18-mission-replay.md",
+          "rights": "Citation and factual identification only. No external reuse rights asserted.", "approved": true
+        }
+      },
+      {
+        "id": 3, "subject": 1, "property": "control", "value": "Synthetic relay and independent patrol",
+        "valid_from": {"year": -332, "month": 1, "day": 1},
+        "valid_until": {"year": -329, "month": 1, "day": 1},
+        "known_from": 1, "status": "invented", "approved": true,
+        "rationale": "Use different synthetic drawings with the same fictional roles, relative distances and path costs. The offset only tests edition selection. Neither drawing locates a battlefield. Invented report and travel times put two arrivals on opposite sides of a deadline. An isolated patrol checks for unintended changes."
+      }
+    ]
+  },
+  "sites": [
+    {
+      "id": 1, "place": 101, "identity": 1,
+      "frame": {"id": "fictional relay, local metres represented in cm", "origin": "Lower left corner of the paired relay drawing", "datum": "Fictional local drawing v1", "axes": "east_north_up", "unit": "centimetre"},
+      "points": [
+        {"id": 1, "position_cm": [1000, 0, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "issus-drawing/1/point-1", "evidence": [3]},
+        {"id": 2, "position_cm": [1300, 0, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "issus-drawing/1/point-2", "evidence": [3]},
+        {"id": 3, "position_cm": [1000, 900, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "issus-drawing/1/point-3", "evidence": [3]},
+        {"id": 4, "position_cm": [1400, 900, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "issus-drawing/1/point-4", "evidence": [3]}
+      ]
+    },
+    {
+      "id": 2, "place": 102, "identity": 2,
+      "frame": {"id": "fictional relay, local metres represented in cm", "origin": "Lower left corner of the paired relay drawing", "datum": "Fictional local drawing v1", "axes": "east_north_up", "unit": "centimetre"},
+      "points": [
+        {"id": 1, "position_cm": [0, 0, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "gaugamela-drawing/1/point-1", "evidence": [3]},
+        {"id": 2, "position_cm": [300, 0, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "gaugamela-drawing/1/point-2", "evidence": [3]},
+        {"id": 3, "position_cm": [0, 900, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "gaugamela-drawing/1/point-3", "evidence": [3]},
+        {"id": 4, "position_cm": [400, 900, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "gaugamela-drawing/1/point-4", "evidence": [3]}
+      ]
+    }
+  ],
+  "space": {
+    "frame": "fictional relay, local metres represented in cm",
+    "anchors": [],
+    "links": [
+      {"id": 1, "from": 1, "to": 2, "ticks": 3, "opens": 0, "closes": 9, "evidence": [3]},
+      {"id": 2, "from": 3, "to": 4, "ticks": 4, "opens": 0, "closes": 9, "evidence": [3]}
+    ],
+    "people": [
+      {"id": 10, "at": 1, "enters": 0, "leaves": 9, "evidence": [3]},
+      {"id": 20, "at": 1, "enters": 0, "leaves": 9, "evidence": [3]},
+      {"id": 30, "at": 3, "enters": 0, "leaves": 9, "evidence": [3]}
+    ],
+    "required": []
+  },
+  "cast": [
+    {"role": "messenger", "policy": {"actor": 10, "trusted": [10], "topic": 5, "verb": 1}, "mobile": false, "playable": false, "evidence": [3]},
+    {"role": "runner", "policy": {"actor": 20, "trusted": [10], "topic": 5, "verb": 1}, "mobile": true, "playable": false, "evidence": [3]},
+    {"role": "patrol", "policy": {"actor": 30, "trusted": [], "topic": 5, "verb": 1}, "mobile": true, "playable": true, "evidence": [3]}
+  ],
+  "memories": [
+    {"observation": {"id": 1, "recipient": 10, "source": 10, "topic": 5, "value": 2, "revision": 1, "observed": 0, "delivered": 0}, "evidence": [3]}
+  ],
+  "signals": [
+    {"id": 2, "source": 10, "recipient": 20, "topic": 5, "revision": 1, "dispatch": 1, "delay": 1,
+     "medium": {"kind": "together"}, "permitted": ["delay"], "evidence": [3]}
+  ],
+  "objectives": [
+    {"id": 1, "start": 0, "end": 6, "verb": 1, "actor": 20, "place": 2}
+  ]
+}

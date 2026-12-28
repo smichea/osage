@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace oak
+
+// The continuous OakLeaf v1 profile fits on the stack with up to 14
+// intervals. Each interval has a width at either side of the midrib.
+struct Leaf {
+    length: f32, radius: f32, sweep: f32, bend: f32,
+    twist: f32, cup: f32, skew: f32,
+    intervals: u64, widths: [f32; 30]
+}
+
+fn profile(seed: u64) -> Leaf {
+    let rng = seed
+    let length = between(mut rng, 0.095, 0.145)
+    let radius = length * between(mut rng, 0.22, 0.31)
+    let sweep = length * between(mut rng, -0.036, 0.036)
+    let bend = between(mut rng, -0.22, 0.04)
+    let twist = between(mut rng, -0.65, 0.65)
+    let cup = between(mut rng, 0.08, 0.22)
+    let skew = between(mut rng, -0.09, 0.09)
+    let pairs = 4u64 + (roll(mut rng) * 3.0f32).to_u64()
+    let intervals = 2u64 * (pairs + 1)
+    let widths = [0.0f32; 30]
+    for i in 1u64..intervals {
+        let t = i.to_f32() / intervals.to_f32()
+        let delta = t - 0.54f32
+        let envelope = 1.0f32 - 2.2f32 * (delta * delta)
+        for side in 0u64..2u64 {
+            let fraction = if i % 2 == 0 { between(mut rng, 0.42, 0.68) }
+                else { between(mut rng, 0.83, 1.0) }
+            widths[2 * i + side] = radius * envelope * fraction
+        }
+    }
+    Leaf { length, radius, sweep, bend, twist, cup, skew, intervals, widths }
+}
+
+fn half_width(leaf: Leaf, t: f32, right: bool) -> f32 {
+    let shift = leaf.skew * t * (1.0f32 - t)
+    let s = (if right { t + shift } else { t - shift }) * leaf.intervals.to_f32()
+    let i = std.num.min(s.to_u64(), leaf.intervals - 1)
+    let f = s - i.to_f32()
+    let offset = 2 * i + (if right { 1u64 } else { 0u64 })
+    let a = leaf.widths[offset]
+    let b = leaf.widths[offset + 2]
+    if i == 0 { return b * (f * (2.0f32 - f)).sqrt() }
+    if i + 1 == leaf.intervals { return a * (1.0f32 - f * f).sqrt() }
+    let u = f * f * (3.0f32 - 2.0f32 * f)
+    let bias = 0.6f32 * u * (1.0f32 - u)
+    a + (b - a) * (if a < b { u + bias } else { u - bias })
+}
+
+@derive(Copy)
+struct Grid { span: u64, edges: u64, vertices: u64, indices: u64 }
+
+fn grid(leaf: Leaf, level: u32) -> Grid { dimensions(leaf.intervals,level) }
+
+fn dimensions(intervals: u64, level: u32) -> Grid {
+    let scale = if level == 0 { 1u64 } else { 1u64 << (level - 1).to_u64() }
+    let span = intervals * scale
+    let edges = 2 * scale
+    let rows = if level == 0 { span / 2 } else { span - 1 }
+    Grid { span, edges, vertices: 2 + rows * (edges + 1), indices: 6 * rows * edges }
+}
+
+fn triangle(mut indices: [u32], mut cursor: u64, a: u64, b: u64, c: u64) {
+    indices[cursor] = a.to_u32()
+    indices[cursor + 1] = b.to_u32()
+    indices[cursor + 2] = c.to_u32()
+    cursor += 3
+}

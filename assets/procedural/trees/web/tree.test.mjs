@@ -127,19 +127,21 @@ function footprint(before, after, height) {
   return changed;
 }
 
-test('one birch wound changes three local maps through time at both resolutions', () => {
+test('one birch wound changes three local maps at source and reduced resolutions', () => {
   const model = skeleton('birch', 1253);
   for (const size of [256, 512]) {
     const tile = bark(model.species, model.seed, size);
-    const before = trunkMap(model, tile, [], 0);
-    const at = year => trunkMap(model, tile, [injury], year);
-    assert.deepEqual(at(0), before);
-    const fresh = at(1), older = at(7);
-    const initial = footprint(before, fresh, model.height);
-    const remaining = footprint(before, older, model.height);
-    assert(remaining.every((count, i) => count < initial[i]));
-    assert.deepEqual(at(1), fresh);
-    assert.deepEqual(trunkMap(model, tile, [], 7), before);
+    for (const mip of size === 256 ? [0, 1, 2, 3] : [0]) {
+      const before = trunkMap(model, tile, [], 0, mip);
+      const at = year => trunkMap(model, tile, [injury], year, mip);
+      assert.deepEqual(at(0), before);
+      const fresh = at(1), older = at(7);
+      const initial = footprint(before, fresh, model.height);
+      const remaining = footprint(before, older, model.height);
+      assert(remaining.every((count, i) => count < initial[i]));
+      assert.deepEqual(at(1), fresh);
+      assert.deepEqual(trunkMap(model, tile, [], 7, mip), before);
+    }
   }
 });
 

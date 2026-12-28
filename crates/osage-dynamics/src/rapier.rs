@@ -139,86 +139,8 @@ impl World {
             );
             boxes.push(handle);
         }
-        // One tested actor in this world. Its parts hit the scene, while its own limbs are joined.
-        let groups = InteractionGroups::new(Group::GROUP_2, !Group::GROUP_2, InteractionTestMode::And);
-        let mut parts: Vec<(RigidBodyHandle, ColliderHandle)> = Vec::with_capacity(rig.len());
-        let origin = Vector::from_array(origin);
-        let mut envelopes = Vec::new();
-        let mut joints = Vec::with_capacity(rig.len() - 1);
-        for p in rig {
-            let frame = Isometry::from_parts(origin + p.center, p.rotation);
-            let collider = if p.half_segment == 0. {
-                ColliderBuilder::ball(p.radius)
-            } else {
-                ColliderBuilder::capsule_y(p.half_segment, p.radius)
-            };
-            let material = p
-                .material
-                .unwrap_or(osage_objects::CollisionMaterial { friction: cfg.capsule.friction, restitution: 0. });
-            let collider = match p.inertia {
-                Some(inertia) => collider.mass_properties(MassProperties::new(Vector::ZERO, p.mass, inertia)),
-                None => collider.mass(p.mass),
-            };
-            let mut builder = RigidBodyBuilder::dynamic().pose(frame).linvel(velocity.into()).ccd_enabled(true);
-            // A moderate descent can move by less than one radius per step,
-            // below the hard CCD trigger. Let a lone capsule anticipate those contacts.
-            if rig.len() == 1 && p.half_segment > 0. {
-                builder = builder.soft_ccd_prediction(p.radius);
-            }
-            let (body, collider) = sim.insert(
-                builder,
-                collider
-                    .friction(material.friction.sqrt())
-                    .friction_combine_rule(CoefficientCombineRule::Multiply)
-                    .restitution(material.restitution)
-                    .restitution_combine_rule(CoefficientCombineRule::Max)
-                    .collision_groups(groups),
-            );
-            if let Some(parent) = p.parent {
-                let anchor = Isometry::from_parts(origin + p.anchor, p.joint_rotation);
-                let parent_body = parts[parent].0;
-                let parent_frame = sim.bodies[parent_body].position();
-                let mut locked = JointAxesMask::LOCKED_SPHERICAL_AXES;
-                let axes = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
-                for (axis, range) in axes.into_iter().zip(p.limits_deg) {
-                    if range == [0., 0.] {
-                        locked |= JointAxesMask::from(axis);
-                    }
-                }
-                let mut joint = GenericJointBuilder::new(locked)
-                    .local_frame1(parent_frame.inverse() * anchor)
-                    .local_frame2(frame.inverse() * anchor)
-                    .contacts_enabled(false);
-                for (axis, [lo, hi]) in axes.into_iter().zip(p.limits_deg) {
-                    if lo != hi && (p.swing_envelope.is_independent() || axis == JointAxis::AngX) {
-                        joint = joint.limits(axis, [lo.to_radians(), hi.to_radians()]);
-                    }
-                }
-                let joint = sim.insert_impulse_joint(parent_body, body, joint);
-                joints.push(joint);
-                if !p.swing_envelope.is_independent() {
-                    let widths = [p.limits_deg[1][1], p.limits_deg[2][1]];
-                    // The circumscribed cone is valid in every azimuth. Rapier
-                    // updates this bound inside its own solver iterations.
-                    let cone = GenericJointBuilder::new(JointAxesMask::empty())
-                        .local_frame1(sim.bodies[parent_body].position().inverse() * anchor)
-                        .local_frame2(frame.inverse() * anchor)
-                        .contacts_enabled(false)
-                        .coupled_axes(JointAxesMask::ANG_Y | JointAxesMask::ANG_Z)
-                        .limits(JointAxis::AngY, [-std::f32::consts::PI, widths[0].max(widths[1]).to_radians()]);
-                    sim.insert_impulse_joint(parent_body, body, cone);
-                    envelopes.push(swing::JointEnvelope::new(
-                        &mut sim,
-                        [parent_body, body],
-                        p.joint_rotation,
-                        joint,
-                        p.limits_deg,
-                    ));
-                }
-            }
-            parts.push((body, collider));
-        }
-        let hanging = HangingBranches::new(&mut sim, &parts, rig, joints);
+        let RapierActor { parts, hanging, envelopes, .. } =
+            RapierActor::insert_validated(&mut sim, rig, origin, velocity, cfg.capsule.friction);
         let deferred = match deferred {
             Some(d) => d,
             None => insert_terrain(&mut sim, meshes, cfg.capsule.friction, None)?,
@@ -317,15 +239,7 @@ impl World {
     }
     pub(super) fn starting_poses(&mut self, poses: &[Pose]) {
         self.contact_projections = false;
-        for (&(id, _), pose) in self.parts.iter().zip(poses) {
-            let body = &mut self.sim.bodies[id];
-            body.set_position(
-                Isometry::from_parts(pose.center.into(), glam::Quat::from_array(pose.rotation_xyzw)),
-                true,
-            );
-            body.set_linvel(pose.linear_velocity.into(), true);
-            body.set_angvel(pose.angular_velocity.into(), true);
-        }
+        install_poses(&mut self.sim, &self.parts, poses);
     }
 
     pub(super) fn box_collider(&self, index: usize) -> ColliderHandle {
@@ -524,20 +438,14 @@ impl World {
             }
         }
         self.refresh_lift_edges(dt);
-        self.hanging.update(&mut self.sim, &self.parts, dt);
-        // The previous native step has written back actual normal impulses.
-        // A speculative witness alone does not load the articulation.
-        let loaded = !self.envelopes.is_empty()
-            && self.parts.iter().any(|&(_, collider)| {
-                self.sim.contact_pairs_with(collider).any(|pair| pair.total_impulse_magnitude() > 0.)
-            });
-        // Keep the same conservative projection directions while a moving rig
-        // leaves a support. Choose them afresh when the actor has come to rest.
-        self.contact_projections = (loaded || self.contact_projections)
-            && self.parts.iter().any(|&(body, _)| !self.sim.bodies[body].is_sleeping());
-        for envelope in &self.envelopes {
-            envelope.update(&mut self.sim, loaded, self.contact_projections);
-        }
+        prepare_actor(
+            &mut self.sim,
+            &self.parts,
+            &mut self.hanging,
+            &self.envelopes,
+            &mut self.contact_projections,
+            dt,
+        );
         let observe = observation.output.is_some();
         let asleep = self.articulated_scene_is_asleep();
         if !asleep || observe != self.force_events {
@@ -663,5 +571,184 @@ impl EventHandler for ForceEvents<'_> {
                 }
             }
         }
+    }
+}
+
+fn install_poses(sim: &mut PhysicsWorld, parts: &[(RigidBodyHandle, ColliderHandle)], poses: &[Pose]) {
+    for (&(id, _), pose) in parts.iter().zip(poses) {
+        let body = &mut sim.bodies[id];
+        body.set_position(Isometry::from_parts(pose.center.into(), glam::Quat::from_array(pose.rotation_xyzw)), true);
+        body.set_linvel(pose.linear_velocity.into(), true);
+        body.set_angvel(pose.angular_velocity.into(), true);
+    }
+}
+
+/// A single articulated actor in a caller-owned Rapier scene. Keep the
+/// handles with their original scene for the actor's entire lifetime.
+pub struct RapierActor {
+    parts: Vec<(RigidBodyHandle, ColliderHandle)>,
+    hanging: HangingBranches,
+    envelopes: Vec<swing::JointEnvelope>,
+    contact_projections: bool,
+}
+
+impl RapierActor {
+    /// Insert one bind-pose rig. Group 2 excludes contacts within the rig.
+    /// The caller owns gravity, solver tuning and time integration.
+    pub fn insert(
+        sim: &mut PhysicsWorld,
+        rig: &[Part],
+        origin: [f32; 3],
+        velocity: [f32; 3],
+        friction: f32,
+    ) -> Result<Self> {
+        Self::from_rig(
+            sim,
+            rig,
+            super::RigStart { origin_m: origin, velocity_m_s: velocity, animation: None },
+            friction,
+        )
+    }
+
+    /// Validate the samples before changing the host. Construct constraints
+    /// in the bind pose, then transfer animation poses and anchor velocities.
+    pub fn from_rig(sim: &mut PhysicsWorld, rig: &[Part], start: super::RigStart<'_>, friction: f32) -> Result<Self> {
+        let origin = start.origin_m;
+        let velocity = start.velocity_m_s;
+        super::validate_parts(rig)?;
+        anyhow::ensure!(
+            friction.is_finite() && friction >= 0. && origin.into_iter().chain(velocity).all(f32::is_finite),
+            "invalid actor material or spawn"
+        );
+        let poses = start.animation.map(|a| a.initial_poses(rig, origin.into(), velocity.into())).transpose()?;
+        let actor = Self::insert_validated(sim, rig, origin, velocity, friction);
+        if let Some(poses) = poses {
+            install_poses(sim, &actor.parts, &poses);
+        }
+        Ok(actor)
+    }
+
+    fn insert_validated(
+        sim: &mut PhysicsWorld,
+        rig: &[Part],
+        origin: [f32; 3],
+        velocity: [f32; 3],
+        friction: f32,
+    ) -> Self {
+        // One tested actor in this world. Its parts hit the scene, while its own limbs are joined.
+        let groups = InteractionGroups::new(Group::GROUP_2, !Group::GROUP_2, InteractionTestMode::And);
+        let mut parts: Vec<(RigidBodyHandle, ColliderHandle)> = Vec::with_capacity(rig.len());
+        let origin = Vector::from_array(origin);
+        let mut envelopes = Vec::new();
+        let mut joints = Vec::with_capacity(rig.len() - 1);
+        for p in rig {
+            let frame = Isometry::from_parts(origin + p.center, p.rotation);
+            let collider = if p.half_segment == 0. {
+                ColliderBuilder::ball(p.radius)
+            } else {
+                ColliderBuilder::capsule_y(p.half_segment, p.radius)
+            };
+            let material = p.material.unwrap_or(osage_objects::CollisionMaterial { friction, restitution: 0. });
+            let collider = match p.inertia {
+                Some(inertia) => collider.mass_properties(MassProperties::new(Vector::ZERO, p.mass, inertia)),
+                None => collider.mass(p.mass),
+            };
+            let mut builder = RigidBodyBuilder::dynamic().pose(frame).linvel(velocity.into()).ccd_enabled(true);
+            // A moderate descent can move by less than one radius per step,
+            // below the hard CCD trigger. Let a lone capsule anticipate those contacts.
+            if rig.len() == 1 && p.half_segment > 0. {
+                builder = builder.soft_ccd_prediction(p.radius);
+            }
+            let (body, collider) = sim.insert(
+                builder,
+                collider
+                    .friction(material.friction.sqrt())
+                    .friction_combine_rule(CoefficientCombineRule::Multiply)
+                    .restitution(material.restitution)
+                    .restitution_combine_rule(CoefficientCombineRule::Max)
+                    .collision_groups(groups),
+            );
+            if let Some(parent) = p.parent {
+                let anchor = Isometry::from_parts(origin + p.anchor, p.joint_rotation);
+                let parent_body = parts[parent].0;
+                let parent_frame = sim.bodies[parent_body].position();
+                let mut locked = JointAxesMask::LOCKED_SPHERICAL_AXES;
+                let axes = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
+                for (axis, range) in axes.into_iter().zip(p.limits_deg) {
+                    if range == [0., 0.] {
+                        locked |= JointAxesMask::from(axis);
+                    }
+                }
+                let mut joint = GenericJointBuilder::new(locked)
+                    .local_frame1(parent_frame.inverse() * anchor)
+                    .local_frame2(frame.inverse() * anchor)
+                    .contacts_enabled(false);
+                for (axis, [lo, hi]) in axes.into_iter().zip(p.limits_deg) {
+                    if lo != hi && (p.swing_envelope.is_independent() || axis == JointAxis::AngX) {
+                        joint = joint.limits(axis, [lo.to_radians(), hi.to_radians()]);
+                    }
+                }
+                let joint = sim.insert_impulse_joint(parent_body, body, joint);
+                joints.push(joint);
+                if !p.swing_envelope.is_independent() {
+                    let widths = [p.limits_deg[1][1], p.limits_deg[2][1]];
+                    // The circumscribed cone is valid in every azimuth. Rapier
+                    // updates this bound inside its own solver iterations.
+                    let cone = GenericJointBuilder::new(JointAxesMask::empty())
+                        .local_frame1(sim.bodies[parent_body].position().inverse() * anchor)
+                        .local_frame2(frame.inverse() * anchor)
+                        .contacts_enabled(false)
+                        .coupled_axes(JointAxesMask::ANG_Y | JointAxesMask::ANG_Z)
+                        .limits(JointAxis::AngY, [-std::f32::consts::PI, widths[0].max(widths[1]).to_radians()]);
+                    sim.insert_impulse_joint(parent_body, body, cone);
+                    envelopes.push(swing::JointEnvelope::new(
+                        sim,
+                        [parent_body, body],
+                        p.joint_rotation,
+                        joint,
+                        p.limits_deg,
+                    ));
+                }
+            }
+            parts.push((body, collider));
+        }
+        let hanging = HangingBranches::new(sim, &parts, rig, joints);
+
+        Self { parts, hanging, envelopes, contact_projections: false }
+    }
+
+    /// Body and collider handles in parent-first rig order.
+    pub fn parts(&self) -> &[(RigidBodyHandle, ColliderHandle)] {
+        &self.parts
+    }
+
+    /// Refresh passive joint constraints once before each host solver step.
+    pub fn prepare_step(&mut self, sim: &mut PhysicsWorld) {
+        let dt = sim.integration_parameters.dt;
+        prepare_actor(sim, &self.parts, &mut self.hanging, &self.envelopes, &mut self.contact_projections, dt);
+    }
+}
+
+fn prepare_actor(
+    sim: &mut PhysicsWorld,
+    parts: &[(RigidBodyHandle, ColliderHandle)],
+    hanging: &mut HangingBranches,
+    envelopes: &[swing::JointEnvelope],
+    contact_projections: &mut bool,
+    dt: f32,
+) {
+    hanging.update(sim, parts, dt);
+    // The previous native step has written back actual normal impulses.
+    // A speculative witness alone does not load the articulation.
+    let loaded = !envelopes.is_empty()
+        && parts
+            .iter()
+            .any(|&(_, collider)| sim.contact_pairs_with(collider).any(|pair| pair.total_impulse_magnitude() > 0.));
+    // Keep the same conservative projection directions while a moving rig
+    // leaves a support. Choose them afresh when the actor has come to rest.
+    *contact_projections =
+        (loaded || *contact_projections) && parts.iter().any(|&(body, _)| !sim.bodies[body].is_sleeping());
+    for envelope in envelopes {
+        envelope.update(sim, loaded, *contact_projections);
     }
 }

@@ -13,7 +13,7 @@ sources:
   - id: recipes
     title: Five tree recipes
     resource: https://github.com/smichea/osage/blob/main/assets/procedural/trees/web/bark.mjs
-generated: { by: "OpenAI/Codex", at: "2026-12-26T23:49:22Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-27T05:28:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -67,9 +67,11 @@ metre and changes shading only. Seeds can collide.
 
 # Alternatives
 
-A world-space bark material projects world grain without UVs.
-Nested material pyramids preserve parent bytes exactly.
+[Cygnes bark](cygnes-bark.md) projects world grain without UVs.
+[Material pyramids](surface-pyramid.md) preserve parent bytes exactly.
 Here each recipe can build one requested size directly.
+For reduced maps derived from an existing tile, [filter the chart](bark-mip.md)
+after projecting the history at its original resolution.
 
 # Oracle
 

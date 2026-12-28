@@ -1,0 +1,107 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace frame
+
+// The offline samples follow the game's +Z forward, +X left convention.
+@derive(Copy)
+struct Pose { p: V, front: V, right: V }
+fn sample(track: [f32], i: u64) -> V { v(track[i*4], track[i*4+1], track[i*4+2]) }
+fn station(track: [f32], i: u64) -> Pose {
+    let a = sub(sample(track,i+1), sample(track,i-1))
+    let f = unit(v(a.x,0.0,a.z))
+    Pose { p: sample(track,i), front: f, right: v(-f.z,0.0,f.x) }
+}
+fn along(track: [f32], t: f32, offset: f32) -> Pose {
+    let i = t.floor().to_u64()
+    let a = station(track,i)
+    let b = station(track,i+1)
+    let r = t - i.to_f32()
+    let f = unit(mix(a.front,b.front,r))
+    let side = v(-f.z,0.0,f.x)
+    Pose { p: plus(mix(a.p,b.p,r),scale(side,offset)), front: f, right: side }
+}
+fn turn(cam: Pose, p: V) -> V { v(dot(p,cam.right),p.y,dot(p,cam.front)) }
+fn relative(cam: Pose, a: Pose) -> Pose {
+    Pose { p: turn(cam,sub(a.p,cam.p)), front: turn(cam,a.front), right: turn(cam,a.right) }
+}
+fn verge(a: Pose, x: f32, y: f32) -> V { plus(plus(a.p,scale(a.right,x)),v(0.0,y,0.0)) }
+
+fn haze(p: V, c: V) -> V {
+    let mist = sat((p.z - 5.0f32) * 0.012f32)
+    let light = sat(0.6f32 + p.x / high(1.0, p.z))
+    mix(c,mix(v(0.50,0.55,0.64), v(1.0,0.77,0.53),light),mist * 0.81f32)
+}
+fn band(s: View, mut depth: [f32], mut out: [u8], a: Pose, b: Pose,
+        x: f32, y: f32, w: f32, h: f32, c: V, d: V) {
+    let p = verge(a,x,y)
+    let q = verge(a,w,h)
+    let r = verge(b,w,h)
+    let t = verge(b,x,y)
+    let u = point(p,haze(p,c))
+    let l = point(q,haze(q,d))
+    let m = point(r,haze(r,d))
+    let n = point(t,haze(t,c))
+    tri(s,mut depth,mut out,u,l,m)
+    tri(s,mut depth,mut out,u,m,n)
+}
+
+fn road(s: View, mut depth: [f32], mut out: [u8], cam: Pose, track: [f32]) {
+    let red = v(0.85,0.14,0.085)
+    let white = v(0.93,0.88,0.76)
+    for i in 60u64..96u64 {
+        let a = relative(cam, station(track,i))
+        let b = relative(cam, station(track,i+1))
+        let edge_x = track[i*4+3]
+        let paint = if i % 2 == 0 { red } else { white }
+        let wall = if (i/2) % 2 == 0 { red } else { white }
+        let sides = [-1.0f32, 1.0f32]
+        for j in 0u64..2u64 {
+            let k = sides[j]
+            let side = k * edge_x
+            let e = side + k * 3.9f32
+            let mid = v(0.31,0.32,0.36)
+            let asphalt = v(0.24,0.26,0.29)
+            band(s,mut depth,mut out,a,b,0.0,0.0,side,0.0,mid,asphalt)
+            band(s,mut depth,mut out,a,b,side - k*0.32f32,0.009,side - k*0.14f32,0.009,white,white)
+            band(s,mut depth,mut out,a,b,side,0.0,side+k,0.09,paint,scale(paint,0.8))
+            band(s,mut depth,mut out,a,b,side+k,0.09,side+k,0.0,scale(paint,0.7),scale(paint,0.42))
+            band(s,mut depth,mut out,a,b,side+k,0.0,e,0.0,v(0.52,0.53,0.20),v(0.22,0.29,0.14))
+            band(s,mut depth,mut out,a,b,e,0.0,e,0.85,scale(wall,0.4),scale(wall,0.86))
+            band(s,mut depth,mut out,a,b,e,0.85,e+k*0.7f32,0.85,white,white)
+        }
+    }
+}
+
+// A deterministic surface treatment for this fixed shot. Reconstruct
+// camera-local metres from the inverse depth written by the road pass.
+@overflow(wrap)
+fn random(mut seed: u64) -> f32 {
+    seed = seed * 6364136223846793005u64 + 1442695040888963407u64
+    (seed >> 40).to_f32() / 16777216.0f32
+}
+fn contact(x: f32, z: f32, car: V) -> f32 {
+    1.0f32 - 0.72f32 * sat(1.7f32 - sq((x-car.x)/0.88f32) - sq((z-car.z)/1.22f32))
+}
+fn finish_road(s: View, depth: [f32], mut out: [u8], car: V, second: V, third: V, cam: Pose) {
+    for j in 0u64..s.height {
+        let y = j.to_f32() + 0.5f32
+        if y < s.horizon { continue }
+        for i in 0u64..s.width {
+            let k = j*s.width + i
+            if depth[k] <= 0.0 { continue }
+            let z = 1.0f32 / depth[k]
+            let x = (i.to_f32()+0.5f32 - 0.5f32*s.width.to_f32())*z/s.lens
+            let wx = cam.p.x + cam.front.x*z + cam.right.x*x
+            let wz = cam.p.z + cam.front.z*z + cam.right.z*x
+            let sun = sat(0.5f32 + 0.48f32*(wz*0.87f32 + wx*0.38f32).sin() + 0.24f32*(wz*1.63f32 + wx*0.86f32).sin())
+            let dark = contact(x,z,car) * contact(x,z,second) * contact(x,z,third)
+            let sheen = 0.17f32 / (1.0f32 + sq(9.0f32*(x / z - 0.21f32)))
+            let seed = k * (k + 7477)
+            let grain = (random(mut seed) - 0.5f32)*0.105f32*sat(12.0f32 / z)
+            let base = scale(v(out[3*k].to_f32(),out[3*k+1].to_f32(),out[3*k+2].to_f32()),1.0f32 / 255.0f32)
+            let tint = scale(v(1.0,0.68,0.33), sheen * (0.25f32 + sun))
+            let ink = plus(scale(base,0.76f32+sun*0.36f32), plus(tint,v(grain,grain,grain)))
+            put(mut out,k,scale(ink,dark))
+        }
+    }
+}

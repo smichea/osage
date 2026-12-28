@@ -14,8 +14,10 @@ sources:
   - id: bevy
     resource: https://docs.rs/bevy/0.20.1/bevy/
     title: Bevy 0.20 documentation
-generated: { by: "claude-code/claude-fable-5-2", at: "2026-11-10T06:45:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-26T22:31:51Z" }
 ---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
 # What it does
 
@@ -23,12 +25,15 @@ Separates the number of pixels the scene costs from the number of pixels of the 
 
 # How
 
-An arrangement of osage's own[^own], made of two ordinary Bevy features, a camera that renders to an image and an interface node that shows one[^bevy]:
+Osage[^own] combines a Bevy camera drawing to an image with an
+interface node showing the image[^bevy].
 
-1. The scene's camera does not draw into the window but into an off-screen picture.
-2. The picture's size is `output × fit`, where `output` is the window's size in physical pixels (or a fixed size, for a benchmark) and `fit = min(1, tier_max_height / output_height) × tier_render_scale`.
-3. A second camera draws only the interface. The picture is shown as the bottom-most element of that interface, stretched to the whole window with bilinear filtering; text and gauges are drawn at the window's full resolution on top.
-4. When the window changes size, the picture is recreated at the new size.
+1. Use the fixed output size when supplied, otherwise the physical size of the primary window. Keep the last size if either dimension is zero or the window is unavailable.
+2. Multiply both dimensions by `min(1, tier_max_height / output_height) × tier_render_scale × pace_scale`. Round each result to the nearest pixel with a minimum of eight. Omitting upscaling sets the tier scale to one. The height cap and the [pacing scale](frame-pacing.md) still apply.
+3. Resize at startup and in First. Replace the image contents under the same handle. When a marker or target is added, direct a marked camera on the primary window to the picture. Check cameras that predate the picture in PostStartup. Keep explicit image and secondary window targets.
+4. Before Bevy computes the view in PostUpdate, signal a projection change on target edits and for cameras using a resized picture. Bevy 0.20.1 does not refresh its target information for a target component change alone. The resize event reaches the camera system one frame later.
+   Compare the loaded image extent with the camera's physical target size even for explicit image targets. After the camera update the [temporal pass](post-processing.md) sees the resolved size and viewport on this frame.
+5. A second camera draws the interface. Its bottom node stretches the picture to fill the window using bilinear filtering. Text and gauges retain the full window resolution.
 
 # Settings per tier
 
@@ -41,19 +46,34 @@ An arrangement of osage's own[^own], made of two ordinary Bevy features, a camer
 
 # Cost
 
-It saves rather than costs. On the Intel Iris Xe (Raptor Lake-P, Mesa 26.2), 1920×1080, 2026-11-10, under load, a 1080p output took 23.2 ms drawn at full size and 18.0 ms drawn at 1632×918, measured back to back with `--without upscaling`. On a high-density laptop screen (2880×1620), not capping the height would more than double the pixels of a 1080p picture.
+On the Intel Iris Xe (Raptor Lake-P, Mesa 26.2), 1920×1080, 2026-11-10, under load, a 1080p output took 23.2 ms drawn at full size and 18.0 ms drawn at 1632×918, measured back to back with `--without upscaling`. On a high-density laptop screen (2880×1620), omitting the height cap would more than double the pixels of a 1080p picture.
+
+The target check visits each marked camera once per update. A resize
+may cause another projection calculation when the asset event arrives.
+The check leaves the projection untouched on a quiet frame.
 
 # Limits
 
 Bilinear stretching softens the picture. No sharpening, no temporal upscaling yet.
+The application chooses split viewport rectangles. Changes after the
+camera pass can wait until the next update. At admission an explicit
+primary window is indistinguishable from the default. The application
+can switch back to that window later. Writing the same target each
+frame also forces a new projection calculation.
 
 # Oracle
 
-[The render bench](/oracles/render-bench.md): the report gives both the output size and the size drawn.
+Run `cargo test -p osage-render resolution::tests` for the
+[camera checks](https://github.com/smichea/osage/blob/main/design/11-roadmap-review.md#native-camera-target-at-admission)
+with the Bevy camera system and a window entity. They cover the first
+update, resizing a shared or explicit image, lens aspect, two views, separate targets, history resets and the
+full-resolution interface. [The render bench](../oracles/render-bench.md)
+reports both the output size and the size drawn.
 
 # Reuse
 
-Draw the world small and the interface sharp: it needs two cameras and one texture in any engine, and it is the first thing to do for integrated GPUs and high-density screens.
+Two cameras and a shared texture let the application vary the cost
+of drawing the world while keeping text sharp.
 
 [^own]: osage design
 [^bevy]: Bevy 0.20 documentation

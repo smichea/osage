@@ -2,13 +2,35 @@
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Marcher du pont au quai · Osage</title>
+<title>Rejoindre la cour de Grenelle · Osage</title>
 <link rel="stylesheet" href="/visit.css">
-<style>canvas{width:100%;height:min(70vh,780px);display:block;touch-action:none;outline-offset:2px}#surface{font-weight:650}#status{min-height:1.5em}.actions{display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin:.6em 0}</style>
-<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head>
+<style>canvas{width:100%;height:min(70vh,780px);display:block;touch-action:none;outline-offset:2px}#surface{font-weight:650}#status{min-height:1.5em}.actions{display:flex;gap:1em;align-items:center;flex-wrap:wrap;margin:.6em 0}.game-viewport{position:relative}#frame-stats{position:absolute;left:.5rem;bottom:.5rem;padding:.3rem .45rem;background:#111c;color:white;border-radius:.2rem;font:12px/1.35 system-ui;pointer-events:none}#tag-aim{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:8px;height:8px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #222;pointer-events:none}
+#sound-cue{position:absolute;top:.8rem;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;box-sizing:border-box;text-align:center;padding:.45rem .8rem;border-radius:.3rem;background:#182027f5;color:white;font-weight:650;pointer-events:none}
+#sound-cue:empty{display:none}
+#door-cue{position:absolute;bottom:.8rem;left:.8rem;max-width:min(32rem,calc(100% - 1.6rem));box-sizing:border-box;background:#182027ed;color:#fff;padding:.55rem .8rem;border-radius:.3rem;pointer-events:none}
+#door-cue button{display:block;margin-top:.4rem;pointer-events:auto}
+/* Element Timing reports text in its own layout box. */
+#door-action > span{display:inline-block}
+#join-help{margin:.3rem 0}
+#photo-trip{position:absolute;bottom:.8rem;left:.8rem;max-width:calc(100% - 2.6rem);padding:.5rem;background:#10241feb;border-radius:.4rem;color:white}
+#photo-trip button{margin-left:.5rem}
+#album:not([hidden]){display:flex;gap:.6rem;flex-wrap:wrap}
+#album figure{flex:1 1 12rem;margin:0;max-width:640px}
+#album canvas{width:100%;height:auto;touch-action:auto}
+</style>
+<script type="importmap">{"imports":{"@dimforge/rapier3d-compat":"/rapier/rapier.es.js","three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/","@osage/sdk":"/osage-sdk/index.js","@bufbuild/protobuf":"/protobuf/index.js","@bufbuild/protobuf/codegenv2":"/protobuf/codegenv2/index.js","@bufbuild/protobuf/wkt":"/protobuf/wkt/index.js"}}</script></head>
 <body><header><strong>Osage</strong><span>Ville-Paris</span></header><main>
-<h1>Du pont de Bir-Hakeim au quai de Grenelle</h1>
-<canvas id="walk" tabindex="0" aria-label="Vue du piéton, déplacer avec les flèches ou ZQSD et glisser pour regarder"></canvas>
-<div class="actions"><button id="start" disabled>Revenir au départ</button><span id="surface" role="status"></span><output id="distance">0 m parcouru</output></div>
-<p>Avancez avec les flèches ou ZQSD. Glissez dans l’image pour tourner la tête. À la sortie du pont, prenez le passage vers le quai et la façade vitrée.</p>
+<h1>Rejoindre la cour de Grenelle</h1>
+<p id="descent-link" hidden><a>Rejouer la descente sur le pont et le toit</a></p>
+<form id="join-visit" hidden><label>Passerelle <output id="world-address"></output></label>
+<label>Justificatif de joueur (facultatif) <input type="password" id="credential" autocomplete="off" aria-describedby="join-help"></label>
+<p id="join-help">Laissez ce champ vide pour visiter en observateur. Un jeton joueur est requis pour ouvrir la porte ou détacher la borne.</p>
+<button aria-describedby="join-help">Rejoindre la visite</button></form>
+<div id="shared-door" hidden><button id="door-action" disabled>Ouvrir la porte</button> <output id="door-status" role="status"></output> <button id="join-player" type="button" hidden>Rejoindre en joueur</button> <button id="reload-visit" hidden>Recharger la visite</button></div>
+<section id="bollard" hidden aria-label="Borne en fonte"><button id="detach-bollard" disabled>Détacher la borne</button> <output id="bollard-status" role="status"></output></section>
+<section id="tag-game" hidden aria-label="Jeu de tag"><button id="tag-action" disabled>Marquer (espace)</button> <output id="tag-score"></output> <output id="tag-status" role="status"></output></section>
+<div class="game-viewport"><canvas id="walk" tabindex="0" aria-label="Vue du piéton, déplacer avec les flèches ou ZQSD, maintenir Maj pour courir et glisser pour regarder"></canvas><aside id="photo-trip" aria-label="Parcours photo" hidden><span role="status"></span><strong></strong><button type="button" aria-keyshortcuts="P">Photographier (P)</button><button id="photo-follow" type="button" hidden>Suivre le guide</button><button type="button" hidden>Annuler le parcours photo</button></aside><span id="sound-cue" role="status" aria-atomic="true"></span><aside id="door-cue" hidden aria-label="Porte de la cour"><span id="door-cue-text" role="status"></span></aside><span id="tag-aim" hidden aria-hidden="true"></span></div>
+<div class="actions"><label>Conditions visuelles <select id="visit-condition" disabled><option value="day">Jour</option><option value="sun">Soleil haut</option><option value="sunset">Soleil bas</option><option value="rain">Pluie</option><option value="night">Nuit</option><option value="night-rain">Nuit sous la pluie</option><option value="late">Fin de nuit · boutiques fermées</option><option value="late-rain">Fin de nuit sous la pluie · boutiques fermées</option></select></label><button id="watch-recovery" type="button" aria-pressed="false" aria-keyshortcuts="R" hidden>Suivre un relevé (R)</button><label id="vehicle-control" hidden>Point de vue <select id="vehicle-camera"><option value="walk">À pied</option><option value="aboard">À bord</option><option value="chase">Suivre le véhicule</option></select></label><label hidden><input id="bridge-crowd" type="checkbox"> Passants du pont</label><label><input id="walk-follow" type="checkbox"> Caméra en retrait</label><label><input id="fine-detail" type="checkbox"> Détails fins (coûteux)</label><label id="motion-quality-control"><input id="motion-quality" type="checkbox"> Alléger le rendu en mouvement</label><label hidden id="sound-cues-control"><input type="checkbox" checked id="sound-cues"> <span id="sound-cues-label">Indiquer les pas proches</span></label><button id="footstep-audio" type="button" aria-pressed="false" disabled title="Pas locaux et pas du joueur proche, si un joueur marche dans un rayon de 12 m.">Son des pas proches</button><button id="courtyard-audio" type="button" aria-pressed="false" hidden disabled>Écouter les pas dans le passage</button><a id="island-start" hidden></a><a id="passy-start" hidden></a><button id="start" disabled>Revenir au départ</button><span id="surface" role="status"></span><span id="courtyard-guidance" hidden></span><button id="face-waypoint" type="button" aria-keyshortcuts="C" hidden>Regarder vers l’étape (C)</button><output id="distance">0 m parcouru</output></div>
+<section id="album" aria-label="Album de la promenade" hidden></section>
+<p id="walk-instructions">Avancez avec les flèches ou ZQSD. Maintenez Maj pour courir. Glissez dans l’image pour regarder. Suivez la direction jusqu’à la porte partagée, ouvrez-la au seuil puis traversez-la pour rejoindre la cour. La prochaine étape vous ramènera vers le pont.</p>
 <p id="status" role="status">Chargement des appuis…</p></main><script type="module" src="/route/client.js"></script></body></html>

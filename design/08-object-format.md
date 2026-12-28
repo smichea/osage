@@ -88,7 +88,7 @@ The expected distances are 1.75 m for the visible slab, 2.00 m for its collision
 
 A node can give an alternate visible mesh a finite, nonnegative `maxDeviationM`. It is a conservative bound in local metres on the distance from either triangle surface to the other. A measurement of vertices alone can miss a hole inside a triangle. The visible primary mesh is the reference surface. With a fixed level the existing selection still applies. With automatic detail a node can only switch to an alternate carrying a bound. Collision and acoustic bindings retain their owners and their own selected levels. [Object reader](../crates/osage-objects/src/profile.rs) · [Projection and selection](../crates/osage-objects/src/visual_detail.rs)
 
-The ordinary object viewer uses the physical viewport height, vertical field of view and local-to-world transform to project the error in pixels. It can switch to a cheaper mesh at one pixel of estimated geometric deviation and keeps it until two pixels. These two thresholds are an Osage design choice. A surface bound says nothing about changes to colour, normals, transparency or lighting. All offered meshes are resident in this path. [Worked method and controls](../knowledge/algorithms/projected-mesh-error.md)
+The ordinary object viewer uses the physical viewport height, vertical field of view and local-to-world transform to project the error in pixels. The [graduated thresholds](#closer-detail-transitions-d-1028) favour earlier switches. The original one-pixel switch and two-pixel retention remain available in the shared selector with `DetailPolicy::Precise`. A surface bound says nothing about changes to colour, normals, transparency or lighting. All offered meshes are resident in this path. [Worked method and controls](../knowledge/algorithms/projected-mesh-error.md)
 
 ### Original triangles across physical page boundaries
 
@@ -128,3 +128,80 @@ The optional `solePoints` map inside `osageFootRig` uses the contact IDs as keys
 For a deforming foot, the four nodes of the contact chain can address ordinary glTF skin geometry. A reader uses POSITION, JOINTS_0, WEIGHTS_0 and the inverse bind matrices, then retains the source faces that lie within the selected foot region. D-227 uses this representation for terrain clearance. [Binding and surface query](../knowledge/algorithms/skinned-sole-clearance.md)
 
 A runtime can sample the existing clip at each model-defined contact to build a per-gait horizontal placement table. The nominal root travel belongs to that gait. The mapped ankle consumes its own table at playback. D-228 derives this data from the existing animation, model tree and the world's motion calibration. [Cyclic foot contact](../knowledge/algorithms/cyclic-foot-contact.md)
+
+## Closer detail transitions (D-1028)
+
+21 December 2026. The default [visual selector](../knowledge/algorithms/projected-mesh-error.md)
+switches to medium at 3 pixels of estimated geometric deviation, low at
+2 and very low at 1.5. When approaching, retain those levels through
+4, 2.5 and 2.25 pixels respectively. The primary mesh remains the
+reference for every deviation. The same choice runs on a resident model
+and each visible owner in a paged district. One ambiguous camera pair
+can ask for different levels with nearly equal metre errors. The shared
+mesh must fit both views' retention limits for that level.
+
+The [native sign test](../tools/object-convert/test_detail_distance.py)
+builds a front-facing disc of radius 4 m. The 96, 24, 12 and 6 triangles
+have the same centre. Each edge midpoint of the coarser shapes faces a
+primary vertex. The maximum radial gap in metres for an alternative with
+n edges is 4 × (1 − cos(π/n)). Add one micrometre to the input bound
+for float packing. Project the gap separately from the conservative
+box calculation. This measures a static geometric silhouette at each
+pose. It cannot predict exposure, shading or alpha changes.
+
+Compare one sample per metre from 5 to 800 m and back, 1,591 in all.
+The previous binary and new binary both matched the independent
+projection at every sample. The uniform 3/4 comparison uses only the
+independent model. Distances below are the first sampled metre at the
+new level, in traversal order. The triangle column sums selected
+triangles, without rasterization.
+
+| Height and vertical lens | Thresholds | Outward m | Inward m | Triangles | Largest gap in pixels |
+|---|---|---|---|---:|---:|
+| 720, 60° | Previous 1/2 | 23, 86, 335 | 167, 42, 11 | 15,732 | 1.99 |
+| 720, 60° | Uniform 3/4 | 9, 29, 112 | 83, 21, 6 | 11,586 | 3.98 |
+| 720, 60° | Graduated | 9, 43, 223 | 148, 34, 6 | 12,966 | 3.05 |
+| 1440, 60° | Previous 1/2 | 44, 171, 669 | 334, 85, 22 | 22,578 | 1.99 |
+| 1440, 60° | Uniform 3/4 | 16, 57, 223 | 167, 42, 11 | 14,208 | 3.98 |
+| 1440, 60° | Graduated | 16, 86, 446 | 297, 68, 11 | 16,986 | 3.56 |
+| 720, 35° | Previous 1/2 | 40, 156, 612 | 305, 78, 20 | 21,366 | 2.00 |
+| 720, 35° | Uniform 3/4 | 15, 53, 205 | 153, 39, 10 | 13,788 | 3.97 |
+| 720, 35° | Graduated | 15, 79, 408 | 272, 62, 10 | 16,308 | 3.55 |
+
+The graduated choice retained more silhouette detail than the uniform
+relaxation while saving 17.6% to 24.8% of selected triangles versus the
+old default. The former one-pixel entry remains available with
+`DetailPolicy::Precise`. Six repetitions of ±2% motion at each new
+outward sample caused no additional switches. The
+[paged control](../worlds/ville-paris/check-paged-lods.py) requested
+medium at tick 41 in the former waiting band. The two histories in
+the new band differed as expected. The delayed round trip published
+high, medium and high at ticks 15, 55 and 131, keeping the previous
+geometry while a replacement was unavailable. The fixed high and low
+controls and the collision and acoustic owners were unchanged.
+
+### Repeated placements
+
+Replay the unchanged `field` route from
+[the publication test](../worlds/ville-paris/check-lod-evaluation.py)
+against the 20 × 24 public panel example, at 320 × 180 and 60°,
+with an 80 ms delay, a visual radius of 500 m and 8 Mbit/s per kind.
+Use the native reader without capture. Reconstruct the latest requested
+level per owner at each tick from 0 through 332. All 123,096 active
+owner samples are accounted for in both runs. Two triangles per High
+and one per Medium give 172,923 requested triangles before and 140,083
+after, down 19.0%. The number of request changes fell from 2,432 to
+1,984. The changed-cell and complete-scan paths produced identical
+requests and publication events under the new policy. Streaming delays
+can separate requests from actual draws.
+
+At tick 128 the original eye sees 133 High and 130 Medium placements
+where all 263 previously requested High. Keep this mixed view in the
+publication test. The [binding test](../worlds/ville-paris/check-dense-lods.py)
+also needs a close control where every visible placement retains High.
+Move its near eye from (−21, 30, 12) to (−21, 21, 9), retaining aim
+(−20, 0, −1). The reader published all 156 placements at High at tick
+128 under both resident and delayed loading, 202 High and 192 Medium
+at 196, all 480 at Medium at 284 and none at 332. The binding test
+still requires the close capture to match forced High exactly on a
+GPU. Only the reader was measured for this comparison.

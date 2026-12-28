@@ -14,7 +14,7 @@ sources:
   - id: bevy
     resource: https://docs.rs/bevy/0.20.1/bevy/
     title: Bevy 0.20 documentation
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-10T09:30:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-22T03:08:15Z" }
 ---
 
 # What it does
@@ -26,6 +26,19 @@ Draws the sky, the sun's disk and the haze over distant objects. How the sky lig
 The atmosphere is Hillaire's model[^hillaire] as Bevy implements it[^bevy]: small lookup tables for transmittance, multiple scattering, the sky seen from the camera and the haze by distance, recomputed each frame and sampled when shading.
 
 One choice matters more than the tables: **the sun has its physical brightness at every tier** (about 100 000 lux on the ground), and the camera is exposed for a sunny day. Materials then look the same whatever the tier.
+
+During a [temporary reduction](frame-pacing.md), keep the
+scene's fog or give the view 3 km haze if it had none.
+In-place weather changes to this temporary haze leave it
+temporary. Replacing it gives the scene control of the new fog.
+Save a new atmosphere setting supplied during the cut.
+
+While at least one view has traded its atmosphere, cap marked
+suns at 100,000 lux. Retain the latest higher illuminance on
+each dimmed light. Release the cap on recovery or removal of
+the sun marker, preserving a new lower setting. A replacement
+sun receives the same treatment. The `pace::tests::lighting`
+checks include a camera handoff and a change of sun.
 
 # Settings per tier
 

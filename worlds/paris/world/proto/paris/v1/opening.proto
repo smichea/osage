@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+syntax = "proto3";
+package paris.notice.v1;
+
+// Optional presentation evidence. Applied WalkPose remains the acknowledgement.
+message Opening {
+  uint64 session = 1;
+  uint64 door = 2;
+  uint64 owner_epoch = 3;
+  uint64 open_revision = 4;
+  uint64 restart = 5;
+  uint64 tail = 6;
+  uint64 admitted_us = 7;
+}
+
+// Published on a separate entity visible only to the walker's controller.
+message PrivateOpening {
+  uint64 actor = 1;
+  Opening notice = 2;
+}

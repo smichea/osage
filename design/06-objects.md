@@ -30,6 +30,15 @@ The tree is then the levels of detail, on both sides:
 
 A node's own geometry stands for all that is under it. Drawing or colliding takes a cut through the tree — for each branch, the node where one stops — and the cut may differ for the eye and for the physics, and from one player to another.
 
+### Generated parts
+
+A [developmental program](18-living-history.md) can generate a part by
+its path within an individual. The generator chooses a mesh under a
+local triangle budget. Stable attachment slots let the caller reproduce
+a neighbouring part after a cut. The [oak study](../knowledge/modules/procedural-oak.md)
+tests this separately from the city object format. Loading a finer
+mesh has no effect on the authoritative history or collision geometry.
+
 ### Identity in the implementation
 
 A node is a placed part. Its parent, children and local transform define its place in the model. Two nodes can use the same mesh. At run time each drawn instance, physical surface and sound binding points back to the owning node. A ray or first contact can therefore return the exact path as a sequence of IDs, including IDs which themselves contain a slash. A visible detail switch preserves the identities of the other channels. A tile or a spatial search tree may split the geometry for fast queries. Each fragment still belongs to its source node. A parent which has no geometry remains in the model and in the city's Bevy entity hierarchy. A parent with an explicitly authored `subtreeProxy` can substitute for its entire branch at a chosen level independently for the eye, contact and sound. [Decision D-149](decisions.md#d-149--keep-the-model-tree-through-runtime-queries) · [File format](08-object-format.md)

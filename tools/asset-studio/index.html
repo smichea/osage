@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions -->
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
+<title>Osage · Atelier de formes</title>
+<style>
+*{box-sizing:border-box} :root{font:15px/1.48 system-ui,sans-serif;color:#213932;background:#f4f3ed;--edge:#d7ddd4;--dim:#516860;--ink:#12392f;--accent:#a04926;--soft:#e1eadf}body{margin:0}button,select,input{font:inherit;color:inherit;min-width:0}button,select,.button{border:1px solid #becdc3;border-radius:6px;cursor:pointer;background:#fff;padding:.6em .84em;text-align:center;transition:background .12s}button:hover,.button:hover{background:#e8f0ea}button:disabled{opacity:.42;cursor:default}input[type=range]{width:100%;margin:12px 0;accent-color:#196453}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #cf753e}header{background:#12392f;color:#f5f7ea;padding:17px max(3%,calc(50% - 765px));display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}header b{font: bold 23px Georgia,serif;letter-spacing:2px}header span{font-size:14px;opacity:.86}header button,header .button{color:#f3f5ef;background:transparent;border-color:#78998d}header button:hover,header .button:hover{background:#285b4c}.group{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.wide{width:100%}.spread{display:flex;align-items:center;justify-content:space-between;gap:7px}.muted,small{font-size:13px;color:var(--dim)}.tag{font-size:11px;letter-spacing:.13em;text-transform:uppercase;font-weight:650;color:var(--dim)}main{width:94%;max-width:1530px;margin:26px auto}h1,h2,p{margin:0}h1{font:normal clamp(27px,2.4vw,36px) Georgia,serif;letter-spacing:-.02em;color:var(--ink)}h2{font-size:17px;font-weight:620}.intro{margin-bottom:20px;gap:12px;flex-wrap:wrap}.intro p{margin-top:5px;color:var(--dim)}nav{display:flex;gap:4px;padding:4px;background:#dfe6dc;border-radius:9px}nav button{font-weight:550;border:0;background:transparent}nav button.active{background:#fff;box-shadow:0 2px 6px #19372917}.layout{display:grid;grid-template-columns:clamp(235px,21vw,296px) minmax(320px,1fr) clamp(260px,23vw,333px);gap:16px;align-items:stretch}.card{border:1px solid var(--edge);background:#fff;border-radius:12px;padding:20px;min-width:0}.stack{display:flex;flex-direction:column;gap:16px}.box{padding-top:14px;border-top:1px solid var(--edge)}.flat{border:none;background:none;padding:0;color:#265f51;font-size:13px;text-decoration:underline;text-underline-offset:3px}label{display:block;font-weight:500;font-size:14px}label select{margin-top:6px;font-weight:400}.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.thumb{padding:5px;max-width:100%;display:flex;flex-direction:column;text-align:left;background:#f7f8f4;border:1px solid var(--edge)}.thumb.on{outline:2px solid #287260;outline-offset:-1px}.thumb span{width:100%;padding:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.thumb canvas{display:block;width:100%;max-height:105px;object-fit:contain;aspect-ratio:1}.import{padding:14px 8px;border:1px dashed #88a196;font-weight:600;background:#f5f8f5}#scene{display:block;width:100%;min-height:320px;flex:1;cursor:grab;touch-action:none}#scene:active{cursor:grabbing}.board{display:flex;background-color:#fdfcf8;background-image:radial-gradient(#9fb3a638 .85px,transparent 1px);background-size:18px 18px;flex-direction:column;padding:17px 20px;min-height:540px;gap:9px}.board .tag{background:#fdfcf8;padding:4px}.board h2{font:normal 23px Georgia,serif}.pill{font:12px ui-monospace,monospace;background:var(--soft);border-radius:20px;padding:6px 12px}.cta{color:white;background:#165744;border-color:#165744;font-weight:600}.cta:hover{background:#0b4335}#score{font:normal 33px Georgia,serif;font-variant-numeric:tabular-nums}output{color:var(--accent);font-variant-numeric:tabular-nums}#scores{display:grid;gap:5px;max-height:172px;overflow:auto}#scores button{text-align:left;font-size:13px;line-height:1.45;padding:8px}#scores .on{background:var(--soft);border-color:#729e8f}#scores b{float:right}#heading{font-weight:600}.rotate{display:grid;grid-template-columns:auto minmax(70px,1fr) 44px;gap:14px;align-items:center}.rotate output{text-align:right}#msg{min-height:26px;font-size:14px;color:#245c4e;margin:.9rem 0}#msg.err{color:#933522}#maskMode{accent-color:#225949}#progress{width:100%;height:8px;accent-color:#247665}#chartNote{max-width:820px}footer{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-top:1px solid var(--edge);padding-top:13px}#demos button{font-size:13px}.tip{font-size:13px;color:var(--dim);padding:12px;background:#f2f5ee;border-radius:6px}.pad{margin-top:auto}summary{cursor:pointer}details p{margin-top:6px}#metric{background:#f5f6ef;border-radius:7px;padding:12px;gap:15px}#metric canvas{width:76px;height:76px}#metric small{display:block}button span{pointer-events:none}[hidden]{display:none!important}@media(max-width:980px){.layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.board{grid-area:1/1/2/-1;min-height:430px}.board #scene{height:360px}.intro{align-items:flex-start}}@media(max-width:580px){.layout{grid-template-columns:1fr}.card{padding:14px}main{margin-top:18px}nav button{font-size:13px}header span{display:none}.board{min-height:390px}.rotate{font-size:13px}.gallery{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style></head>
+<body><header><div class="group"><b>OSAGE</b> <span> / Atelier de formes</span></div>
+<div class="group"><button id="openDNA">Charger un ADN</button><button id="save">Exporter en JSON ↓</button><input id="readDNA" type="file" accept=".json" hidden></div></header>
+<main>
+<div class="spread intro"><div><h1 id="title">Construire l’ADN d’une espèce</h1><p id="subtitle">Cherchez les règles communes à plusieurs spécimens.</p></div>
+<nav><button class="active" id="species">01 · Espèce</button><button id="individual" disabled>02 · Individu</button></nav></div>
+<div class="layout">
+<aside class="card stack">
+<div class="spread"><h2>Observations</h2><span class="pill" id="count"></span></div>
+<div class="gallery" id="refs"></div>
+<div class="spread"><button class="flat" id="remove">Retirer</button><button class="flat" id="clear">Tout retirer</button></div>
+<button class="import wide" id="import">＋ Importer une référence</button><input type="file" id="files" accept=".obj,.jpg,.jpeg,.png,.webp" multiple hidden>
+<p class="muted" id="inputNote">Photo détourée ou sur fond uni, modèle OBJ avec faces. 8 Mio par fichier. Axe Y vers le haut.</p>
+<div id="sourceOptions" hidden><label id="thresholdBox">Seuil du fond <output id="thresholdOut"></output><input type="range" min="0" max="442" value="48" id="threshold"></label>
+<label>Orientation supposée <output id="bearingOut"></output><input id="bearing" type="range" min="-180" max="180" value="0" step="5"></label><button id="apply" class="wide">Recalculer le masque</button></div>
+<div class="box pad"><div class="tag">Exemples synthétiques</div>
+<div class="group" id="demos" style="margin-top:10px"><button id="tree">Chêne</button><button id="spiral">Coquille</button></div></div>
+</aside>
+<section class="card board">
+<div class="spread"><h2 id="caption"></h2><span class="pill" id="seed"></span></div>
+<div class="spread"><span class="tag" id="kind"></span><button class="flat" id="home">Revenir de face</button></div>
+<canvas id="scene" width="1000" height="840" aria-label="Projection du modèle généré, faire glisser pour tourner"></canvas>
+<div class="rotate"><span>Rotation 3D</span><input id="yaw" type="range" min="-180" max="180" step="1" value="0"><output id="degrees">0°</output></div>
+<div class="spread muted"><span>Projection orthographique</span><span id="sourceKind"></span></div>
+</section>
+<aside class="card stack">
+<div id="settings" class="stack">
+<label>Programme<select class="wide" id="family"></select></label>
+<div id="params"></div>
+<label class="group"><input type="checkbox" checked id="both">Comparer les deux programmes</label>
+</div>
+<div id="lock" hidden class="tip"></div>
+<div id="instanceControls" hidden class="stack">
+<label>Graine<select id="chooseSeed" class="wide"></select></label>
+<label>État supposé<select id="event" class="wide"></select></label>
+</div>
+<button class="cta wide" id="fit">Ajuster l’ADN</button>
+<progress id="progress" value="0" max="1" hidden></progress>
+<div class="spread" id="metric"><div><small>Accord des silhouettes</small><span id="score">—</span><small id="scoreLabel">Vue observée</small></div><canvas id="diff" width="96" height="96" aria-label="Comparaison des silhouettes"></canvas></div>
+<p class="muted">Vert foncé · commun<br>Ocre · observé seulement<br>Bleu · généré seulement</p>
+<div id="picks" hidden><div class="spread"><h2 id="heading">Hypothèses</h2><small id="ties"></small></div><div id="scores"></div></div>
+<button class="wide pad" id="freeze">Figer l’ADN et passer à l’individu →</button>
+</aside></div>
+<p id="msg" role="status"></p>
+<footer class="muted"><details id="chartNote"><summary>Comment lire le résultat</summary>
+<p>Le score mesure l’intersection divisée par l’union des silhouettes. Le cadrage automatique élimine la taille absolue. Chaque spécimen a le même poids. Un OBJ fournit deux vues. Le score reste celui des références, quelle que soit la rotation de l’aperçu.</p>
+<p>La première étape choisit des paramètres dans une bibliothèque limitée. La seconde compare les graines et les altérations proposées par le programme. Une même forme peut correspondre à plusieurs histoires. Les dates, les causes et les parties cachées restent à documenter.</p>
+</details><span>Prototype local · Aucun envoi de fichier</span></footer>
+</main><script id="catalogue" type="application/json">CATALOGUE_HERE</script><script>APP_HERE</script></body></html>

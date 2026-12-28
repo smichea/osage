@@ -17,8 +17,9 @@ pub use osage_proto::{
     components, math, types, v0,
 };
 pub use session::{
-    Refused, Session, SessionReceiver, SessionSender, Transport, WebTransportEndpoint, connect, connect_websocket,
-    connect_webtransport, device_command_result, device_set, device_state, discover, hello, intent, request_delegation,
-    with_bridge, with_delegation, with_identity,
+    DatagramTiming, Refused, Session, SessionReceiver, SessionSender, StreamTiming, StreamWriteTiming, Transport,
+    WebTransportEndpoint, connect, connect_websocket, connect_webtransport, connect_webtransport_timed,
+    device_command_result, device_set, device_state, discover, hello, intent, request_delegation, with_bridge,
+    with_delegation, with_identity,
 };
 pub use world::{TypeTable, World, WorldEvent};

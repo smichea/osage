@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-sound
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [sound, spatial-audio, acoustics, object-tree]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-24T12:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T18:15:32Z" }
 ---
 
 # Purpose
@@ -22,6 +22,8 @@ Hear a scene as the object tree has it: what each node sounds like, what sound m
 - **Way:** one route from an emitter to the head: its length, the point it arrives from, and what is left of the pressure in four bands (250 Hz, 1, 4 and 9 kHz).
 - **Quality:** what a device can afford — how a line is read, whether reflections are followed, whether the outer ear and the reverberation are made, how many ways at once, how often the scene is looked at.
 - **Listening:** headphones (two ears modelled) or loudspeakers (level panned between two channels).
+
+The optional reverb.room object in the scene sound settings has minM and maxM as three world coordinates and fadeM as a positive inner fade distance, at most half the smallest span. The [late return](../algorithms/feedback-delay-reverb.md) fades to zero at the boundary. Omission retains a global late field. Scene authors can use this for one fixed enclosure, as in the [Paris tunnel drive](../oracles/paris-tunnel-drive.md).
 
 # Architecture
 
@@ -91,6 +93,8 @@ Each is a test of `crates/osage-sound/tests/` or of the module, or a check of [s
 - Oracle: [soundscape verify](/oracles/soundscape-verify.md), and the crate's tests, which measure their claims with [osage-sound-analysis](/modules/osage-sound-analysis.md).
 - Voices: [osage-sound-voices](/modules/osage-sound-voices.md). The scooter is [osage-kart-sound](/modules/kart-sound.md)'s two-stroke.
 - Design: [design/09](https://github.com/smichea/osage/blob/main/design/09-sound.md) (what an object carries for sound, qualities by device, server and clients, far sound as a field; decision D-185) and the prototype's [DESIGN.md](https://github.com/smichea/osage/blob/main/tools/paris-soundscape/DESIGN.md) (its measurements and its limits).
+
+The [stereo contact bank](osage-contact-bank.md) renders independent short material strikes in listener coordinates.
 
 # Reuse
 

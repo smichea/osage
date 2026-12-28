@@ -22,11 +22,11 @@ fn sheet(name: &str, left_y: f32, right_y: f32, edge_z: f32) -> StaticMesh {
 }
 
 fn engines() -> Vec<Engine> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
     {
         vec![Engine::Rapier, Engine::Jolt]
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(not(feature = "jolt"), target_arch = "wasm32"))]
     {
         vec![Engine::Rapier]
     }
@@ -674,6 +674,12 @@ fn ragdoll_activation_preserves_rotating_joint_velocity_and_angular_limits() {
     let velocity = [1.2, -0.1, 0.];
     let turn = Vec3::Z * speed;
     let expected = Vec3::from_array(velocity) + turn.cross(current.center_m.into());
+    let preview = animation.preview(&rig, origin, velocity).unwrap();
+    assert_eq!(preview.len(), rig.len());
+    assert!(animation.preview(&rig, origin, [f32::NAN; 3]).is_err());
+    let mut invalid = rig.clone();
+    invalid[1].parent = Some(1);
+    assert!(animation.preview(&invalid, origin, velocity).is_err());
     for engine in engines() {
         let mut sim = Simulation::from_rig(
             engine,
@@ -684,6 +690,13 @@ fn ragdoll_activation_preserves_rotating_joint_velocity_and_angular_limits() {
             RigStart { origin_m: origin, velocity_m_s: velocity, animation: Some(&animation) },
         )
         .unwrap();
+        for (predicted, actual) in preview.iter().zip(&sim.part_poses) {
+            assert!(Vec3::from(predicted.center).distance(actual.center.into()) < 1e-6);
+            assert!(Vec3::from(predicted.linear_velocity).distance(actual.linear_velocity.into()) < 5e-6);
+            assert!(Vec3::from(predicted.angular_velocity).distance(actual.angular_velocity.into()) < 5e-6);
+            let rotation = Quat::from_array(predicted.rotation_xyzw);
+            assert!(rotation.dot(Quat::from_array(actual.rotation_xyzw)).abs() > 0.99999);
+        }
         let before = sim.part_poses[1];
         assert!(Vec3::from(before.linear_velocity).distance(expected) < 5e-6);
         assert!(Vec3::from(before.angular_velocity).distance(turn) < 5e-6);
@@ -734,4 +747,20 @@ fn removing_the_page_under_a_supported_box_releases_it_before_the_next_contact()
     }
     let unsupported = world.state().box_poses[0];
     assert!(unsupported.center[1] < supported_y - 0.15 && unsupported.linear_velocity[1] < -1.);
+}
+
+#[test]
+fn rejected_samples_leave_the_host_scene_unchanged() {
+    use osage_dynamics::{AnimationHandoff, RapierActor, RigStart};
+    use rapier3d::prelude::*;
+    let mut scene = PhysicsWorld::new();
+    let (body, collider) = scene.insert(RigidBodyBuilder::dynamic(), ColliderBuilder::ball(1.));
+    let rig = [settings().capsule.part()];
+    let incomplete = AnimationHandoff { sample_interval_s: 1. / 60., parts: Vec::new() };
+    let start = RigStart { origin_m: [2., 3., 4.], velocity_m_s: [0.; 3], animation: Some(&incomplete) };
+    assert!(RapierActor::from_rig(&mut scene, &rig, start, 0.6).is_err());
+    assert_eq!(scene.bodies.len(), 1);
+    assert_eq!(scene.colliders.len(), 1);
+    assert!(scene.impulse_joints.is_empty());
+    assert_eq!(scene.bodies[body].colliders(), &[collider]);
 }

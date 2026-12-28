@@ -1,0 +1,144 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "verse-exercise/1",
+  "brief": {
+    "intent": "Investigate an attribution to François Villon or return a borrowed copy.",
+    "readings": [{"id": 1, "label": "Fictional dispute", "place": "Imaginary Paris workshop", "period": "Invented exercise date", "evidence": [10]}],
+    "choice": {"selected": 1, "rationale": "Exercise a private obligation."}
+  },
+  "ticks_per_second": 1,
+  "duration": 8,
+  "history": {
+    "calendar": "julian",
+    "date": {"year": 1461},
+    "original_expression": "The year is an exercise assumption. The day is unspecified. No historical reconstruction.",
+    "revision": 1,
+    "assertions": [
+      {
+        "id": 10,
+        "subject": 1,
+        "property": "control",
+        "value": "Fictional workshop, verse, people and errands",
+        "valid_from": {"year": 1461, "month": 1, "day": 1},
+        "known_from": 1,
+        "status": "invented",
+        "approved": true,
+        "rationale": "See research/17-human-decisions.md and https://catalogue.bnf.fr/ark%3A/12148/cb119284140.public for context only. Topic 50 concerns a proposed author (701 Villon, 702 another poet). The listener has a separate plan to consult desk 2 or desk 3. Neither attribution is established. Topic 51 names the lender’s desk (4) for copy 77."
+      }
+    ]
+  },
+  "space": {
+    "frame": "invented-stage/1, speaker at origin, east north up",
+    "anchors": [
+      {"id": 1, "position_cm": [0, 0, 0], "evidence": [10]},
+      {"id": 2, "position_cm": [200, 0, 0], "evidence": [10]},
+      {"id": 3, "position_cm": [0, 200, 0], "evidence": [10]},
+      {"id": 4, "position_cm": [-200, 0, 0], "evidence": [10]}
+    ],
+    "links": [
+      {"id": 2, "from": 1, "to": 2, "ticks": 2, "opens": 0, "closes": 8, "evidence": [10]},
+      {"id": 3, "from": 1, "to": 3, "ticks": 2, "opens": 0, "closes": 8, "evidence": [10]},
+      {"id": 4, "from": 1, "to": 4, "ticks": 2, "opens": 0, "closes": 8, "evidence": [10]}
+    ],
+    "people": [
+      {"id": 10, "at": 1, "enters": 0, "leaves": 8, "evidence": [10]},
+      {"id": 20, "at": 1, "enters": 0, "leaves": 8, "evidence": [10]},
+      {"id": 30, "at": 1, "enters": 0, "leaves": 8, "evidence": [10]},
+      {"id": 40, "at": 1, "enters": 3, "leaves": 8, "evidence": [10]},
+      {"id": 50, "at": 4, "enters": 0, "leaves": 8, "evidence": [10]}
+    ]
+  },
+  "cast": [
+    {
+      "role": "listener",
+      "policy": {"actor": 10, "trusted": [10, 20, 30], "topic": 50, "verb": 1},
+      "playable": false,
+      "mobile": true,
+      "evidence": [10],
+      "goals": [
+        {"id": 1, "topic": 50, "priority": 8, "opens": 3, "before": 7, "estimated_ticks": 2, "evidence": [10],
+         "targets": [{"value": 701, "target": 2}, {"value": 702, "target": 3}]},
+        {"id": 2, "topic": 51, "priority": 5, "opens": 3, "before": 7, "estimated_ticks": 2, "evidence": [10]}
+      ],
+      "offer": {"goal": 2, "object": 77, "recipient": 50, "verb": 2}
+    },
+    {
+      "role": "first reader",
+      "policy": {"actor": 20, "trusted": [20], "topic": 50, "verb": 1},
+      "playable": false,
+      "mobile": false,
+      "evidence": [10]
+    },
+    {
+      "role": "second reader",
+      "policy": {"actor": 30, "trusted": [30], "topic": 50, "verb": 1},
+      "playable": false,
+      "mobile": false,
+      "evidence": [10]
+    },
+    {
+      "role": "latecomer",
+      "policy": {"actor": 40, "trusted": [20], "topic": 50, "verb": 1},
+      "playable": false,
+      "mobile": false,
+      "evidence": [10]
+    },
+    {"role": "lender", "policy": {"actor": 50, "trusted": [50], "topic": 50, "verb": 1}, "playable": false, "mobile": false, "evidence": [10]}
+  ],
+  "objects": [{"id": 77, "held_by": 10, "evidence": [10]}],
+  "agreements": [{"recipient": 50, "from": 10, "object": 77, "start": 0, "end": 7, "verb": 3, "evidence": [10]}],
+  "memories": [
+    {
+      "observation": {"id": 1, "recipient": 20, "source": 20, "topic": 50, "value": 701, "revision": 1, "observed": 0, "delivered": 0},
+      "evidence": [10]
+    },
+    {
+      "observation": {"id": 2, "recipient": 30, "source": 30, "topic": 50, "value": 702, "revision": 1, "observed": 0, "delivered": 0},
+      "evidence": [10]
+    },
+    {
+      "observation": {"id": 3, "recipient": 10, "source": 10, "topic": 51, "value": 4, "revision": 1, "observed": 0, "delivered": 0},
+      "evidence": [10]
+    }
+  ],
+  "signals": [
+    {
+      "id": 4,
+      "source": 20,
+      "recipient": 10,
+      "topic": 50,
+      "revision": 1,
+      "dispatch": 1,
+      "delay": 1,
+      "medium": {"kind": "together"},
+      "permitted": [],
+      "evidence": [10]
+    },
+    {
+      "id": 5,
+      "source": 30,
+      "recipient": 10,
+      "topic": 50,
+      "revision": 1,
+      "dispatch": 1,
+      "delay": 1,
+      "medium": {"kind": "together"},
+      "permitted": ["miss"],
+      "evidence": [10]
+    },
+    {
+      "id": 6,
+      "source": 20,
+      "recipient": 40,
+      "topic": 50,
+      "revision": 1,
+      "dispatch": 1,
+      "delay": 1,
+      "medium": {"kind": "together"},
+      "permitted": [],
+      "evidence": [10]
+    }
+  ]
+}

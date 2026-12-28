@@ -363,7 +363,7 @@ impl Selection {
         true
     }
 }
-#[derive(Resource, Default)]
+#[derive(Component, Default)]
 pub(super) struct Stats {
     pub last: Value,
     previous: Option<CameraState>,
@@ -373,11 +373,22 @@ pub(super) struct Stats {
 pub(super) fn cull(
     scene: Res<Scene>,
     cfg: Res<Settings>,
-    mut stats: ResMut<Stats>,
-    mut camera: Single<(&GlobalTransform, &Camera, &mut VisibleEntities), With<OsageCamera>>,
+    mut cameras: Query<(&GlobalTransform, &Camera, &mut VisibleEntities, &mut Stats), With<OsageCamera>>,
+) {
+    for (transform, lens, mut visible, mut stats) in &mut cameras {
+        select_camera(&scene, &cfg, &mut stats, transform, lens, &mut visible);
+    }
+}
+
+fn select_camera(
+    scene: &Scene,
+    cfg: &Settings,
+    stats: &mut Stats,
+    transform: &GlobalTransform,
+    lens: &Camera,
+    visible: &mut VisibleEntities,
 ) {
     let start = Instant::now();
-    let (transform, lens, visible) = &mut *camera;
     let eye = transform.translation();
     let forward = *transform.forward();
     let list = visible.get_mut(TypeId::of::<Mesh3d>());

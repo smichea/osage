@@ -6,7 +6,8 @@
 //! block's faces, drawn with the light coming in, hide all beyond them.
 //! Lit by the sky Cycles lit the light with, at the same strength.
 
-use std::collections::HashMap;
+use osage_world_paris::walk::camera::{Hit, RADIUS, Surface};
+use std::{collections::HashMap, sync::OnceLock};
 
 use bevy::{
     gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode},
@@ -20,8 +21,7 @@ use osage_world_paris::tiles::Block;
 
 use crate::{NITS, clip, walker::Me};
 
-/// The street's model and its sky, under the asset manifest's content.
-const MODEL: &str = "orca/bistro/out/bistro.gltf";
+/// The street's lighting reference under the asset manifest's content.
 const SKY: &str = "orca/bistro/src/Bistro_v5_2/san_giuseppe_bridge_4k.hdr";
 /// The sky's strength, as the scene's Falcor file and the bake set it.
 const SKY_STRENGTH: f32 = 10.0;
@@ -33,7 +33,8 @@ impl Plugin for StreetPlugin {
         // The block's meshes are shown in the frame its faces move, not the
         // one after: a frame with the new block's faces and the old one's
         // meshes has a black hole where the new cubes' meshes are not yet.
-        app.add_systems(Startup, load).add_systems(Update, (place, show.after(crate::light::BlockTold), sky));
+        app.add_systems(Startup, load)
+            .add_systems(Update, (place.before(crate::walker::Walking), show.after(crate::light::BlockTold), sky));
     }
 }
 
@@ -52,6 +53,36 @@ pub struct Piece {
     min: Vec3,
     max: Vec3,
     mesh: Handle<Mesh>,
+    collision: OnceLock<Option<Surface>>,
+}
+
+impl Piece {
+    // Use the uncut street geometry. The lighting block and the traced mesh
+    // change with the view and cannot define collision for that same view.
+    pub fn camera_hit(&self, transform: &Transform, meshes: &Assets<Mesh>, from: Vec3, to: Vec3) -> Option<Hit> {
+        if (from.min(to) - RADIUS).cmpgt(self.max).any() || (from.max(to) + RADIUS).cmplt(self.min).any() {
+            return None;
+        }
+        let surface = self.collision.get_or_init(|| {
+            let mesh = meshes.get(&self.mesh)?;
+            if mesh.primitive_topology() != bevy::mesh::PrimitiveTopology::TriangleList {
+                return None;
+            }
+            let Some(VertexAttributeValues::Float32x3(vertices)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                return None;
+            };
+            let affine = transform.compute_affine();
+            let positions = vertices.iter().map(|&v| affine.transform_point3(Vec3::from_array(v))).collect();
+            let indices: Vec<u32> = match mesh.indices() {
+                Some(ix) => ix.iter().map(|i| i as u32).collect(),
+                None => (0..vertices.len() as u32).collect(),
+            };
+            Surface::new(positions, indices.as_chunks::<3>().0.to_vec())
+                .map_err(|error| warn!("paris camera: {error}"))
+                .ok()
+        });
+        surface.as_ref()?.cast(from, to)
+    }
 }
 
 /// A trial (`--ring`): a mesh of the street drawn round the block with the
@@ -64,11 +95,41 @@ struct Around {
 
 /// Whether the street is placed, for whoever waits on it.
 #[derive(Resource, Default)]
-pub struct Placed(pub bool);
+pub struct Placed {
+    pub ready: bool,
+    pub name: String,
+    pub credit: String,
+}
 
-fn load(mut commands: Commands, server: Res<AssetServer>, mut ambient: ResMut<GlobalAmbientLight>) {
-    commands.insert_resource(Model { gltf: server.load(MODEL), sky: server.load(SKY), placed: false, lit: false });
-    commands.init_resource::<Placed>();
+fn load(
+    mut commands: Commands,
+    options: Res<crate::Options>,
+    server: Res<AssetServer>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+) {
+    let mapped = options.street.join("route.glb").is_file();
+    let file = if mapped { "route.glb" } else { "bistro.gltf" };
+    info!("paris: loading street geometry {}", options.street.join(file).display());
+    commands.insert_resource(Model {
+        gltf: server
+            .load_builder()
+            .with_settings(move |settings: &mut bevy::gltf::GltfLoaderSettings| {
+                settings.include_source = mapped;
+            })
+            .load(format!("street://{file}")),
+        sky: server.load(SKY),
+        placed: false,
+        lit: false,
+    });
+    commands.insert_resource(Placed {
+        ready: false,
+        name: if mapped { "Paris" } else { "Paris, Bistro" }.into(),
+        credit: if mapped {
+            String::new()
+        } else {
+            "Bistro: Amazon Lumberyard, Open Research Content Archive (ORCA), NVIDIA, 2017, CC BY 4.0.".into()
+        },
+    });
     // The sky lights the street (below); no light from nowhere.
     ambient.brightness = 0.0;
 }
@@ -96,7 +157,7 @@ fn place(
         return;
     }
     if server.load_state(&model.gltf).is_failed() {
-        error!("the street did not load: {MODEL} (tools/bistro/export.py)");
+        error!("the street did not load from {}", options.street.display());
         model.placed = true;
         return;
     }
@@ -161,7 +222,7 @@ fn place(
                 MeshMaterial3d(material.clone()),
                 place,
                 Visibility::Hidden,
-                Piece { min, max, mesh: primitive.mesh.clone() },
+                Piece { min, max, mesh: primitive.mesh.clone(), collision: OnceLock::new() },
             ));
             if options.ring {
                 // The same surface with the probes' light: its own base
@@ -218,7 +279,18 @@ fn place(
         info!(triangles = simplified.0, drawn = simplified.1, cell = options.ring_cell, "paris: the ring's meshes");
     }
     model.placed = true;
-    placed.0 = true;
+    if let Some(scene) = gltf.source.as_ref().and_then(|g| g.default_scene()) {
+        if let Some(name) = scene.name() {
+            placed.name = name.to_owned();
+        }
+        if let Some(extras) = scene.extras().as_ref()
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(extras.get())
+            && let Some(source) = value["source"].as_str()
+        {
+            placed.credit = source.to_owned();
+        }
+    }
+    placed.ready = true;
 }
 
 fn bounds(mesh: &Mesh) -> Option<(Vec3, Vec3)> {

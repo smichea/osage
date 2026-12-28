@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use osage_credentials::{Level, TestIssuer};
+use anyhow::{Context, Result, bail, ensure};
+use osage_credentials::{Level, MAX_IDENTITY_LIFETIME, TestIssuer};
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -21,6 +21,8 @@ fn main() -> Result<()> {
     };
     let world = args.next().unwrap_or_else(|| "osage-demo".to_owned());
     let minutes: u64 = args.next().map_or(Ok(30), |m| m.parse()).context("minutes")?;
+    let maximum = MAX_IDENTITY_LIFETIME.as_secs() / 60;
+    ensure!(minutes <= maximum, "credential lifetime exceeds the gateway maximum of {maximum} minutes");
     println!("{}", TestIssuer::insecure_dev().issue(&world, &subject, level, Duration::from_secs(minutes * 60))?);
     Ok(())
 }

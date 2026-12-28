@@ -30,6 +30,7 @@ pub mod recorded;
 pub mod reference;
 pub mod river;
 pub mod road;
+pub mod transmission;
 
 pub use dsp::{NOMINAL_RMS, RATE};
 

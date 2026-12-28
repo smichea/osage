@@ -219,3 +219,59 @@ export function leaf(species, seed, detail = 1) {
   geometry.computeVertexNormals();
   return geometry;
 }
+
+/** Fit a two-triangle blade in the light asset's XY plane. Keep its
+ * insertion, tip centre, area, longitudinal centroid and mean linear tint.
+ * A blunt blade has its insertion at the midpoint of the bottom edge. */
+export function distantLeaf(source) {
+  const {position: p, color: c} = source.attributes;
+  const index = source.index;
+  const rgb = [0, 0, 0], sum = [0, 0, 0];
+  let area = 0;
+  for (let k = 0; k < index.count; k += 3) {
+    const a = index.getX(k), b = index.getX(k + 1), d = index.getX(k + 2);
+    const weight = Math.abs((p.getX(b) - p.getX(a)) * (p.getY(d) - p.getY(a))
+      - (p.getY(b) - p.getY(a)) * (p.getX(d) - p.getX(a))) / 2;
+    area += weight;
+    for (const i of [a, b, d]) {
+      for (let j = 0; j < 3; j++) {
+        sum[j] += weight * p.getComponent(i, j);
+        rgb[j] += weight * c.getComponent(i, j);
+      }
+    }
+  }
+  const last = p.count - 1, length = p.getY(last);
+  if (!(area > 0 && length > 0)) throw new RangeError('Degenerate light blade');
+  let first = last;
+  while (first > 0 && p.getY(first - 1) === length) first--;
+  const tipX = (p.getX(first) + p.getX(last)) * .5;
+  const tipZ = (p.getZ(first) + p.getZ(last)) * .5;
+  const width = area / length;
+  const y = sum[1] / area - length;
+  if (!(y > 0 && y < length)) throw new RangeError('Invalid blade profile');
+  const tint = rgb.map(v => v / (3 * area));
+  const geometry = new BufferGeometry();
+  if (first < last) {
+    // A needle has a row at its tip. For a trapezoid with half-widths
+    // b and t, area = (b+t)L and centroid Y = L(1+t/(b+t))/3.
+    const tip = width * y / length, base = width - tip;
+    geometry.setAttribute('position', new Float32BufferAttribute([
+      -base, 0, 0, base, 0, 0, tipX + tip, length, tipZ, tipX - tip, length, tipZ,
+    ], 3));
+    geometry.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  } else {
+    // Both triangles share the midrib. Their centroid along Y is
+    // (length + shoulder) / 3 regardless of the two widths.
+    const centre = tipX * y / length;
+    const x = (centre + sum[0] / area - tipX) * .5, z = sum[2] / area - tipZ;
+    if (!(Math.abs(x - centre) < width)) throw new RangeError('Invalid blade profile');
+    geometry.setAttribute('position', new Float32BufferAttribute([
+      0, 0, 0, x + width, y, z, tipX, length, tipZ, x - width, y, z,
+    ], 3));
+    geometry.setAttribute('uv', new Float32BufferAttribute([.5, 0, 1, y / length, .5, 1, 0, y / length], 2));
+  }
+  geometry.setAttribute('color', new Float32BufferAttribute([...tint, ...tint, ...tint, ...tint], 3));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  geometry.computeVertexNormals();
+  return geometry;
+}

@@ -16,7 +16,12 @@ use bevy::{
 use osage_render::OsageCamera;
 use osage_world_paris::walk::{EYES, Stride, Walk};
 
-use crate::Options;
+use crate::{
+    Options,
+    light::WalkerId,
+    street::{Piece, Placed},
+};
+use osage_world_paris::walk::camera::{Rig, near_plane};
 
 /// The street's walk grid.
 #[derive(Resource, Clone)]
@@ -26,6 +31,9 @@ pub struct Grid(pub Arc<Walk>);
 #[derive(Resource, Debug, Clone)]
 pub struct Me {
     pub feet: Vec3,
+    pub view: Option<Vec3>,
+    pub network_input: Option<u64>,
+    pub visual_offset: Vec3,
     /// Radians about y, 0 facing -z.
     pub heading: f32,
     /// Radians, up positive.
@@ -38,7 +46,7 @@ pub struct Me {
 
 impl Me {
     pub fn eyes(&self) -> Vec3 {
-        self.feet + Vec3::Y * EYES
+        self.view.unwrap_or(self.feet + Vec3::Y * EYES + self.visual_offset)
     }
 }
 
@@ -62,6 +70,9 @@ impl Plugin for WalkerPlugin {
 fn setup(mut commands: Commands, grid: Res<Grid>, options: Res<Options>) {
     let me = match &options.shot {
         Some(shot) => Me {
+            network_input: None,
+            view: None,
+            visual_offset: Vec3::ZERO,
             feet: shot.eyes - Vec3::Y * EYES,
             heading: shot.heading,
             pitch: 0.0,
@@ -73,6 +84,9 @@ fn setup(mut commands: Commands, grid: Res<Grid>, options: Res<Options>) {
             let (feet, heading) = (options.at.map_or(grid.0.start, |eyes| eyes - Vec3::Y * EYES), options.heading);
             Me {
                 feet,
+                network_input: None,
+                view: None,
+                visual_offset: Vec3::ZERO,
                 heading,
                 pitch: 0.0,
                 stride: Stride { heading, ..Stride::default() },
@@ -162,7 +176,7 @@ fn film(
     if options.film.is_none() {
         return;
     }
-    let ready = placed.is_some_and(|p| p.0) && store.drawn > 0;
+    let ready = placed.is_some_and(|p| p.ready) && store.drawn > 0;
     *ready_for = if ready { *ready_for + clock.delta_secs() } else { 0.0 };
     me.heading = options.heading;
     let run = options.film.as_ref().is_some_and(|f| f.run);
@@ -171,21 +185,92 @@ fn film(
 }
 
 /// The walker's own steps, taken here at once.
-fn step(time: Res<Time>, grid: Res<Grid>, options: Res<Options>, mut me: ResMut<Me>) {
-    if options.shot.is_some() {
+fn step(
+    ride: Option<Res<crate::ride::Ride>>,
+    time: Res<Time>,
+    grid: Res<Grid>,
+    options: Res<Options>,
+    clock: Option<Res<crate::walk_clock::WalkClock>>,
+    mut me: ResMut<Me>,
+) {
+    if options.shot.is_some() || ride.is_some() {
         return;
     }
     let dt = time.delta_secs().min(0.1);
     let from = me.feet;
     let stride = me.stride;
-    me.feet = grid.0.step(from, &stride, dt);
-    me.velocity = if dt > 0.0 { (me.feet - from) / dt } else { Vec3::ZERO };
+    let me = &mut *me;
+    if let Some(sample) = clock.as_ref().and_then(|clock| clock.sample(stride)) {
+        me.feet = sample.feet;
+        me.visual_offset = sample.visual_offset;
+        me.network_input = Some(sample.input);
+        me.velocity = sample.velocity;
+    } else {
+        me.network_input = None;
+        me.visual_offset = Vec3::ZERO;
+        me.feet = grid.0.step(from, &stride, dt);
+        me.velocity = if dt > 0.0 { (me.feet - from) / dt } else { Vec3::ZERO };
+    }
     me.speed = me.velocity.length();
 }
 
-fn follow(me: Res<Me>, mut cameras: Query<&mut Transform, With<OsageCamera>>) {
-    let (eyes, look) = (me.eyes(), Quat::from_euler(EulerRot::YXZ, me.heading, me.pitch, 0.0));
-    for mut camera in &mut cameras {
+#[allow(clippy::too_many_arguments)]
+fn follow(
+    #[cfg(feature = "road-animation")] mut recovery: Option<ResMut<crate::net::recovery::Recovery>>,
+    mut ride: Option<ResMut<crate::ride::Ride>>,
+    mut me: ResMut<Me>,
+    options: Res<Options>,
+    time: Res<Time>,
+    mut rig: Local<Rig>,
+    mut actor: Local<Option<u64>>,
+    owner: Res<WalkerId>,
+    placed: Res<Placed>,
+    pieces: Query<(&Piece, &Transform), Without<OsageCamera>>,
+    meshes: Res<Assets<Mesh>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<OsageCamera>>,
+) {
+    let anchor = me.feet + Vec3::Y * EYES + me.visual_offset;
+    let interactive = options.shot.is_none() && options.film.is_none();
+    if *actor != owner.0 {
+        *actor = owner.0;
+        *rig = Rig::default();
+    }
+    let cast = |from, to| {
+        pieces
+            .iter()
+            .filter_map(|(piece, transform)| piece.camera_hit(transform, &meshes, from, to))
+            .min_by(|a, b| a.fraction.total_cmp(&b.fraction))
+    };
+    let view =
+        ride.as_mut().filter(|_| placed.ready).and_then(|ride| ride.sample(options.follow, time.delta_secs(), cast));
+    #[cfg(feature = "road-animation")]
+    let recovery_view = recovery.as_mut().and_then(|camera| camera.sample(me.heading, time.delta_secs(), cast));
+    #[cfg(not(feature = "road-animation"))]
+    let recovery_view: Option<(Vec3, Quat)> = None;
+    let (eyes, look) = if let Some(pose) = recovery_view {
+        *rig = Rig::default();
+        pose
+    } else if let Some(view) = view {
+        *rig = Rig::default();
+        (view.eye, Transform::default().looking_to(view.direction, Vec3::Y).rotation)
+    } else {
+        let eyes = if interactive && placed.ready {
+            rig.sample(anchor, me.heading, me.pitch, options.follow && ride.is_none(), time.delta_secs(), cast)
+        } else {
+            anchor
+        };
+        (eyes, Quat::from_euler(EulerRot::YXZ, me.heading, me.pitch, 0.))
+    };
+    me.view = Some(eyes);
+    for (mut camera, mut projection) in &mut cameras {
+        if interactive && let Projection::Perspective(lens) = &*projection {
+            let near = near_plane(lens.fov, lens.aspect_ratio);
+            if lens.near != near
+                && let Projection::Perspective(lens) = &mut *projection
+            {
+                lens.near = near;
+            }
+        }
         // Written only when the eyes move: a camera marked as moved starts
         // the reference path tracer's average again every frame.
         if camera.translation != eyes || camera.rotation != look {

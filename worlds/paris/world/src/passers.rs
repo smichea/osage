@@ -5,37 +5,119 @@
 //! to the next decision in the same fixed tick.
 mod neighbours;
 mod refuge;
+pub(crate) mod roster;
+mod schedule;
 
 use super::{
     Grid, Ids, Striding, core, proto,
-    walk::{DIAMETER_SQ, WALK, Walk},
+    walk::{RADIUS, StreetPatrol, WALK, Walk},
 };
 use bevy::prelude::*;
 use neighbours::Neighbours;
 use osage_world_module_api::{Discrete, EntityIds, Replicated, builtin};
 use refuge::Refuge;
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Component)]
+pub(super) struct BodyGrid(pub Arc<Walk>);
 
 #[derive(Component)]
 pub(super) struct Patrol {
+    #[cfg(feature = "road-animation")]
+    pub(super) gait: Gait,
     points: Vec<Vec3>,
     ends: [Vec2; 2],
     next: usize,
     forward: bool,
     velocity: Vec2,
+    dwell_ticks: [u32; 2],
+    dwell_steps: f64,
     still_seconds: f32,
     yield_remaining: f32,
     refuge: Option<Refuge>,
     passages_yielded: u64,
 }
 
+#[cfg(feature = "road-animation")]
+#[derive(Default)]
+pub(super) struct Gait {
+    pub previous: Option<Transform>,
+    pub distance_m: f64,
+    pub suspended: bool,
+    pub restarting: bool,
+    // Temporary corners in reverse order. The original patrol stays intact.
+    pub return_path: Vec<Vec3>,
+}
+
+fn facing(direction: Vec2) -> Quat {
+    Quat::from_rotation_y((-direction.x).atan2(-direction.y))
+}
+
+#[cfg(feature = "road-animation")]
+const RESTART_TURN: f32 = 240_f32.to_radians();
+
+#[cfg(feature = "road-animation")]
+fn restart_goal(transform: &mut Transform, goal: Vec3, speed: f32, dt: f32) -> Vec3 {
+    let at = transform.translation;
+    let delta = goal.xz() - at.xz();
+    if delta == Vec2::ZERO {
+        return at;
+    }
+    let heading = facing(delta);
+    if speed == 0. && transform.rotation.angle_between(heading) > std::f32::consts::FRAC_PI_4 {
+        transform.rotation = transform.rotation.rotate_towards(heading, RESTART_TURN * dt);
+        return at;
+    }
+    // Limit all candidate steps before sliding and neighbour checks.
+    let step = delta.clamp_length_max((speed + 9. * dt) * dt);
+    at + Vec3::new(step.x, 0., step.y)
+}
+
 impl Patrol {
+    #[cfg(feature = "road-animation")]
+    pub(super) fn suspend(&mut self) {
+        self.velocity = Vec2::ZERO;
+        self.gait.suspended = true;
+        self.refuge = None;
+        self.still_seconds = 0.;
+        self.yield_remaining = 0.;
+    }
+
+    #[cfg(feature = "road-animation")]
+    pub(super) fn return_path(&self, walk: &Walk, feet: Vec3) -> Option<Vec<Vec3>> {
+        if !self.gait.suspended {
+            return None;
+        }
+        let goal = self.points[self.next].xz();
+        if walk.clear_segment(feet.xz(), goal) {
+            return Some(Vec::new());
+        }
+        let mut path = walk.route(feet.xz(), goal)?;
+        path.pop();
+        path.reverse();
+        path.pop();
+        Some(path)
+    }
+
+    fn current_goal(&self) -> Vec3 {
+        #[cfg(feature = "road-animation")]
+        if let Some(&corner) = self.gait.return_path.last() {
+            return corner;
+        }
+        self.points[self.next]
+    }
+
     fn new(points: Vec<Vec3>, ends: [Vec2; 2]) -> Self {
         Self {
+            #[cfg(feature = "road-animation")]
+            gait: Gait::default(),
             points,
             ends,
             next: 1,
             forward: true,
             velocity: Vec2::ZERO,
+            dwell_ticks: [0; 2],
+            dwell_steps: 0.,
             still_seconds: 0.,
             yield_remaining: 0.,
             refuge: None,
@@ -59,10 +141,32 @@ impl Patrol {
     }
 
     fn destination(&mut self, walk: &Walk, at: Vec3) -> Vec3 {
+        #[cfg(feature = "road-animation")]
+        while let Some(&corner) = self.gait.return_path.last() {
+            let path = &self.gait.return_path;
+            let following = path.iter().rev().nth(1).copied().unwrap_or(self.points[self.next]);
+            if !walk.clear_segment(at.xz(), following.xz()) {
+                return corner;
+            }
+            self.gait.return_path.pop();
+        }
         let last = self.points.len() - 1;
         let distance = at.xz().distance_squared(self.points[self.next].xz());
         if self.next == 0 || self.next == last {
-            if at.xz().distance_squared(self.ends[usize::from(self.next == last)]) < ARRIVAL * ARRIVAL {
+            let end = usize::from(self.next == last);
+            // Timed stops use the actual standing point. The ordinary arrival
+            // tolerance would shorten a fixed walk by up to two substeps.
+            let arrived = if self.dwell_ticks == [0; 2] {
+                at.xz().distance_squared(self.ends[end]) < ARRIVAL * ARRIVAL
+            } else {
+                distance < 0.0005_f32.powi(2)
+            };
+            if arrived {
+                self.dwell_steps = 2. * f64::from(self.dwell_ticks[end]);
+                if self.dwell_steps > 0. {
+                    self.still_seconds = 0.;
+                    self.yield_remaining = 0.;
+                }
                 self.forward = self.next == 0;
                 self.next = if self.forward { 1 } else { last - 1 };
             }
@@ -128,44 +232,78 @@ fn standing_end(walk: &Walk, requested: Vec2) -> Option<Vec2> {
     None
 }
 
-pub(super) fn spawn(mut commands: Commands, grid: Res<Grid>, ids: Res<Ids>, mut entity_ids: ResMut<EntityIds>) {
+pub(super) fn spawn(
+    mut commands: Commands,
+    grid: Res<Grid>,
+    ids: Res<Ids>,
+    mut entity_ids: ResMut<EntityIds>,
+    tick: Option<Res<osage_world_module_api::Tick>>,
+) {
     let walk = &grid.0;
-    let endpoints = match &walk.patrols {
-        Some(routes) => routes.iter().map(|ends| ends.map(Vec2::from)).collect(),
-        None => crossing(walk).into_iter().flatten().map(|ends| ends.map(|p| p.xz())).collect::<Vec<_>>(),
+    let defaults;
+    let routes = match &walk.patrols {
+        Some(routes) => routes,
+        None => {
+            defaults = crossing(walk)
+                .into_iter()
+                .flatten()
+                .map(|ends| StreetPatrol::Ends(ends.map(|p| p.xz().to_array())))
+                .collect();
+            &defaults
+        }
     };
-    let mut starts: Vec<Vec3> = Vec::new();
-    for [from, to] in endpoints {
+    let mut profiles = HashMap::from([(RADIUS.to_bits(), walk.clone())]);
+    let mut starts = schedule::Reservations::new(routes.len());
+    let mut planned = Vec::new();
+    let residents = walk.residents.as_ref().map(|store| {
+        store.activate(&mut entity_ids, tick.as_ref().map(|t| t.0)).expect("cannot publish durable residents")
+    });
+    let elapsed = residents.as_ref().and_then(|(_, phase)| *phase).unwrap_or(walk.patrol_tick);
+    for (slot, spec) in routes.iter().enumerate() {
+        let (ends, radius) = spec.parts();
+        let [from, to] = ends.map(Vec2::from);
+        let walk = profiles.entry(radius.to_bits()).or_insert_with(|| Arc::new(walk.for_radius(radius)));
         let route = standing_end(walk, from).zip(standing_end(walk, to)).and_then(|(a, b)| walk.route(a, b));
         let Some(points) = route.filter(|points| points.len() >= 2) else {
             tracing::warn!(?from, ?to, "no walkable patrol route");
             continue;
         };
         let start = points[0];
-        if starts
-            .iter()
-            .any(|p| (p.y - start.y).abs() < super::walk::EYES && p.xz().distance_squared(start.xz()) < DIAMETER_SQ)
-        {
+        if !starts.reserve(start, radius) {
             tracing::warn!(?from, "patrol starts too close to another passer");
             continue;
         }
-        starts.push(start);
-        let id = entity_ids.next_id();
-        let dir = points[1] - start;
-        let discrete = Discrete::default()
-            .with(ids.content_ref, &builtin(core::BUILTIN_AVATAR))
-            .with(ids.walker, &proto::Walker { look: id.0, passer_by: true });
+        let mut patrol = Patrol::new(points, [from, to]);
+        patrol.dwell_ticks = spec.dwell_ticks();
+        planned.push((slot, walk.clone(), patrol));
+    }
+    for (index, (slot, body, mut patrol)) in planned.into_iter().enumerate() {
+        let id = residents.as_ref().map_or_else(|| entity_ids.next_id(), |(live, _)| Replicated(live.id(slot)));
+        let anchor = residents.as_ref().and_then(|(live, _)| live.arrival(id.0));
+        let start = schedule::place(&mut patrol, &body, &mut starts, index, elapsed, anchor);
+        let radius = body.radius;
+        let outgoing = patrol.current_goal() - start;
+        let dir = if patrol.dwell_steps > 0. { -outgoing } else { outgoing };
+        let discrete = Discrete::default().with(ids.content_ref, &builtin(core::BUILTIN_AVATAR)).with(
+            ids.walker,
+            &proto::Walker { look: id.0, passer_by: true, collision_radius_m: (radius != RADIUS).then_some(radius) },
+        );
         commands.spawn((
             id,
             discrete,
             Transform::from_translation(start).with_rotation(Quat::from_rotation_y((-dir.x).atan2(-dir.z))),
-            Patrol::new(points, [from, to]),
+            BodyGrid(body),
+            patrol,
         ));
+    }
+    if let Some((live, Some(_))) = residents {
+        commands.insert_resource(live);
     }
 }
 
 #[derive(Clone, Copy)]
 struct Motion {
+    radius: f32,
     at: Vec3,
     velocity: Vec2,
     /// A later walker may still choose to stand for this tick.
@@ -179,7 +317,8 @@ fn separation_sq(delta: Vec2, relative_velocity: Vec2, horizon: f32) -> f32 {
 }
 
 const HORIZON: f32 = 1.;
-const COMFORT: f32 = 0.65;
+/// Preferred space between the surfaces of two walking bodies, in metres.
+const COMFORT: f32 = 0.25;
 
 struct Clearance {
     /// Earlier decisions are final. Later walkers can still stand at their starting position.
@@ -190,10 +329,10 @@ struct Clearance {
     close_approaches: usize,
 }
 
-/// Minimum squared centre distances for this candidate.
-fn clearance<'a>(at: Vec3, v: Vec2, others: impl Iterator<Item = &'a Motion>, dt: f32) -> Clearance {
-    let mut reserved = DIAMETER_SQ;
-    let mut tick = DIAMETER_SQ;
+/// Minimum surface gaps in metres. Negative values mean penetration.
+fn clearance<'a>(at: Vec3, radius: f32, v: Vec2, others: impl Iterator<Item = &'a Motion>, dt: f32) -> Clearance {
+    let mut reserved = 0_f32;
+    let mut tick = 0_f32;
     let mut forecast = f32::INFINITY;
     let mut close_approaches = 0;
     for other in others {
@@ -204,10 +343,11 @@ fn clearance<'a>(at: Vec3, v: Vec2, others: impl Iterator<Item = &'a Motion>, dt
         let relative = v - other.velocity;
         let moving = separation_sq(delta, relative, dt);
         let committed = if other.undecided { separation_sq(delta, v, dt) } else { moving };
-        reserved = reserved.min(committed);
-        tick = tick.min(moving);
-        let approach = separation_sq(delta, relative, HORIZON);
-        close_approaches += usize::from(approach < COMFORT * COMFORT);
+        let combined = radius + other.radius;
+        reserved = reserved.min(committed.sqrt() - combined);
+        tick = tick.min(moving.sqrt() - combined);
+        let approach = separation_sq(delta, relative, HORIZON).sqrt() - combined;
+        close_approaches += usize::from(approach < COMFORT);
         forecast = forecast.min(approach);
     }
     Clearance { reserved, tick: tick.min(reserved), forecast, close_approaches }
@@ -225,7 +365,7 @@ fn choose(
     let wish = ((goal.xz() - at.xz()) / dt).clamp_length_max(WALK);
     let straight = grid.slide(at, wish * dt);
     let direct = measure((straight.xz() - at.xz()) / dt);
-    if direct.tick >= DIAMETER_SQ && direct.forecast >= DIAMETER_SQ {
+    if direct.tick >= 0. && direct.forecast >= 0. {
         return straight;
     }
     // When several streams converge, favour the same side of each walker's
@@ -239,7 +379,7 @@ fn choose(
     };
     let mut best = at;
     let mut best_cost = f32::INFINITY;
-    let mut best_gap = (-1., -1.);
+    let mut best_gap = (f32::NEG_INFINITY, f32::NEG_INFINITY);
     let headings = [0_f32, -15., 15., -30., 30., -45., 45., -65., 65., -90., 90., -135., 135., 180.];
     let candidates = if yielding { &headings[..] } else { &headings[..11] };
     for speed in [1., 0.5, 0.] {
@@ -249,7 +389,7 @@ fn choose(
             let v = (next.xz() - at.xz()) / dt;
             let safety = measure(v);
             let gap = (safety.reserved, safety.tick);
-            let comfort = (COMFORT - safety.forecast.sqrt()).max(0.);
+            let comfort = (COMFORT - safety.forecast).max(0.);
             let cost = v.distance_squared(preferred) + 0.15 * v.distance_squared(previous) + 24. * comfort * comfort;
             if gap > best_gap || (gap == best_gap && cost < best_cost) {
                 best = next;
@@ -273,29 +413,67 @@ struct Resident {
     in_refuge: bool,
 }
 
-type Walkers<'a> = (Entity, &'a Replicated, &'a mut Transform, &'a mut Patrol);
+type Walkers<'a> = (Entity, &'a Replicated, &'a mut Transform, &'a mut Patrol, &'a BodyGrid);
+
+pub(super) fn advance_crossing(
+    crossing: Option<ResMut<super::road_queue::SignalCrossing>>,
+    people: Query<(&Transform, &BodyGrid), With<Patrol>>,
+    players: Query<&Transform, (With<Striding>, Without<Patrol>)>,
+) {
+    if let Some(mut gate) = crossing {
+        let patrols = people.iter().map(|(p, body)| (p.translation, body.0.radius));
+        gate.advance(patrols.chain(players.iter().map(|p| (p.translation, RADIUS))));
+    }
+}
 
 pub(super) fn advance(
-    grid: Res<Grid>,
     time: Res<Time>,
     mut people: Query<Walkers>,
     players: Query<(&Transform, &Striding), Without<Patrol>>,
+    mut fixed: Option<ResMut<super::WalkTick>>,
+    crossing: Option<Res<super::road_queue::SignalCrossing>>,
+    mut live: Option<ResMut<roster::Live>>,
+    release: Option<Res<osage_world_module_api::Tick>>,
 ) {
-    let dt = time.delta_secs();
+    let first_half = fixed.as_ref().is_some_and(|t| t.substeps == 0);
+    let dt = if fixed.is_some() { super::walk_steps::DT } else { time.delta_secs() };
+    let crossing = crossing.as_deref().filter(|_| fixed.is_some());
     if dt <= 0. || people.is_empty() {
         return;
     }
-    let mut neighbours: Vec<_> = players
+    let neighbours: Vec<_> = players
         .iter()
-        .map(|(p, s)| Motion { at: p.translation - s.velocity * dt, velocity: s.velocity.xz(), undecided: false })
+        .map(|(p, s)| Motion {
+            radius: RADIUS,
+            at: p.translation - s.velocity * dt,
+            velocity: s.velocity.xz(),
+            undecided: false,
+        })
         .collect();
+    let tick = release.as_ref().map(|t| t.0);
+    steer(&mut people, neighbours, dt, fixed.as_deref_mut(), crossing, live.as_deref_mut(), tick);
+    if !first_half && let Some(mut live) = live {
+        live.finish_release(&people, tick).expect("cannot commit resident activities");
+    }
+}
+
+fn steer(
+    people: &mut Query<Walkers>,
+    mut neighbours: Vec<Motion>,
+    dt: f32,
+    mut fixed: Option<&mut super::WalkTick>,
+    crossing: Option<&super::road_queue::SignalCrossing>,
+    mut live: Option<&mut roster::Live>,
+    release: Option<u64>,
+) {
+    let first_half = fixed.as_ref().is_some_and(|t| t.substeps == 0);
     let mut order: Vec<_> = people
         .iter()
-        .map(|(entity, id, p, route)| Resident {
+        .map(|(entity, id, p, route, body)| Resident {
             id: id.0,
             entity,
-            motion: Motion { at: p.translation, velocity: route.velocity, undecided: true },
-            towards: route.points[route.next].xz() - p.translation.xz(),
+            motion: Motion { radius: body.0.radius, at: p.translation, velocity: route.velocity, undecided: true },
+            towards: route.current_goal().xz() - p.translation.xz(),
             passages_yielded: route.passages_yielded,
             in_refuge: route.refuge.is_some(),
         })
@@ -305,20 +483,83 @@ pub(super) fn advance(
     neighbours.extend(order.iter().map(|r| r.motion));
     let mut search = Neighbours::new(&neighbours);
     for (i, resident) in order.iter().enumerate() {
-        let (_, _, mut transform, mut patrol) = people.get_mut(resident.entity).unwrap();
+        let (_, _, mut transform, mut patrol, body) = people.get_mut(resident.entity).unwrap();
+        #[cfg(feature = "road-animation")]
+        {
+            if patrol.gait.suspended {
+                neighbours[first + i].undecided = false;
+                continue;
+            }
+            patrol.gait.previous = fixed.is_some().then_some(*transform);
+        }
         let from = transform.translation;
-        let destination = patrol.traffic_goal(&grid.0, from, &order, i);
+        let destination = if patrol.dwell_steps > 0. { from } else { patrol.traffic_goal(&body.0, from, &order, i) };
+        let dwelling = patrol.dwell_steps > 0.;
+        if dwelling {
+            let steps = f64::from(dt * (2 * crate::TICK_HZ) as f32);
+            // Avoid accumulating f32 clock rounding across long 30 or 60 Hz stops.
+            let rounded = steps.round();
+            let elapsed = if rounded > 0. && (steps - rounded).abs() < 1e-6 { rounded } else { steps };
+            patrol.dwell_steps = (patrol.dwell_steps - elapsed).max(0.);
+        }
+        #[cfg(feature = "road-animation")]
+        let destination = if patrol.gait.restarting {
+            restart_goal(&mut transform, destination, patrol.velocity.length(), dt)
+        } else {
+            destination
+        };
         let index = first + i;
         let measure = |v| search.measure(&neighbours, index, v, dt);
-        let to = choose(&grid.0, from, destination, patrol.velocity, measure, dt, patrol.yield_remaining > 0.);
+        let to = if dwelling {
+            from
+        } else {
+            choose(&body.0, from, destination, patrol.velocity, measure, dt, patrol.yield_remaining > 0.)
+        };
+        // Undecided patrols already reserve their stationary disc. Publish
+        // a signal stop before the next walker chooses a velocity.
+        let waiting = dwelling || crossing.is_some_and(|gate| gate.blocks(from, to, body.0.radius));
+        let to = if waiting { from } else { to };
         let velocity = (to.xz() - from.xz()) / dt;
         search.accept(velocity);
-        neighbours[index] = Motion { at: from, velocity, undecided: false };
+        neighbours[index] = Motion { velocity, undecided: false, ..neighbours[index] };
+        // Timestamp the completed move, before the next substep starts the wait.
+        if let Some(live) = live.as_deref_mut()
+            && !waiting
+            && patrol.dwell_ticks != [0; 2]
+            && (patrol.next == 0 || patrol.next + 1 == patrol.points.len())
+            && patrol.refuge.is_none()
+            && to.xz().distance_squared(patrol.points[patrol.next].xz()) < 0.0005_f32.powi(2)
+        {
+            live.observe(resident.id, &patrol, release, first_half).expect("cannot timestamp resident stop");
+        }
         transform.translation = to;
         if velocity.length_squared() > 1e-6 {
-            transform.rotation = Quat::from_rotation_y((-velocity.x).atan2(-velocity.y));
+            let heading = facing(velocity);
+            #[cfg(feature = "road-animation")]
+            let heading = if patrol.gait.restarting {
+                let turned = transform.rotation.rotate_towards(heading, RESTART_TURN * dt);
+                if velocity.length() >= WALK - 0.001 && turned.angle_between(heading) < 0.001 {
+                    patrol.gait.restarting = false;
+                }
+                turned
+            } else {
+                heading
+            };
+            transform.rotation = heading;
         }
-        patrol.record_step(velocity, dt);
+        if waiting {
+            patrol.velocity = Vec2::ZERO;
+        } else {
+            patrol.record_step(velocity, dt);
+        }
+        if let Some(tick) = fixed.as_mut() {
+            #[cfg(feature = "road-animation")]
+            {
+                patrol.gait.distance_m += f64::from(from.xz().distance(to.xz()));
+            }
+            tick.passer_steps += 1;
+            tick.passer_distance_m += f64::from(to.distance(from));
+        }
     }
 }
 

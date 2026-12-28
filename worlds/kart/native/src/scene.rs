@@ -327,19 +327,19 @@ impl Plugin for ScenePlugin {
                     circuit,
                     karts::dress,
                     karts::park,
-                    karts::animate,
+                    karts::animate.run_if(crate::bench::moving),
                     track::drift_clouds,
                     scenery::spare_the_rays,
-                    effects::emit,
+                    effects::emit.run_if(crate::bench::moving),
                     effects::gloom,
                     marks::lay,
                     effects::update,
-                    effects::prewarm,
+                    effects::prewarm.run_if(crate::bench::moving),
                     scenery::bob,
                     scenery::turn,
                     track::flow,
                     choose_view,
-                    follow,
+                    follow.run_if(crate::bench::moving),
                     split_view,
                     sky_loaded.run_if(resource_exists::<SkyLoading>),
                 )
@@ -625,5 +625,95 @@ fn chase_one(
         };
         let wanted = (base + 8.0 * pace + if kart.boost > 0.0 { 4.0 } else { 0.0 }).to_radians();
         lens.fov += (wanted - lens.fov) * (seconds * 4.0).min(1.0);
+    }
+}
+
+#[cfg(test)]
+mod bench_camera_tests {
+    use super::*;
+    use crate::bench::{GridClock, camera_sample, moving, settle, started};
+    use bevy::time::{TimePlugin, TimeUpdateStrategy};
+    use std::time::Duration;
+
+    #[derive(Resource, Default)]
+    struct Samples(Vec<(Duration, u64)>);
+
+    fn sample(time: Res<Time>, mut samples: ResMut<Samples>, camera: Query<(&Transform, &Projection), FirstCamera>) {
+        let (transform, lens) = camera.single().unwrap();
+        samples.0.push((time.elapsed(), camera_sample(0, transform, lens)));
+    }
+
+    // Exercise Bevy's real clock update, draw and Last schedule ordering.
+    // The control lets the camera advance during the same loading interval.
+    fn trial(delay: &[usize], control: bool) -> Vec<(Duration, u64)> {
+        let dt = Duration::from_secs_f32(osage_kart_physics::DT);
+        let mut app = App::new();
+        app.add_plugins(TimePlugin)
+            .init_resource::<Samples>()
+            .init_resource::<GridClock>()
+            .insert_resource(osage_props::Waiting(0))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(if control { dt } else { Duration::ZERO }))
+            .add_systems(Last, (settle, sample.run_if(started)).chain());
+        if control {
+            app.add_systems(Update, follow);
+        } else {
+            app.add_systems(Update, follow.run_if(moving));
+        }
+        let world = app.world_mut();
+        world.spawn(chase_camera());
+        world.spawn(Part);
+        world.spawn((
+            Followed,
+            Pose {
+                kart: Kart { heading: 0.4, ..default() },
+                color: 0,
+                held: None,
+                smoke: None,
+                trailing: false,
+                guard: 0.0,
+                ghost: false,
+                cheer: false,
+            },
+        ));
+        for &waiting in delay {
+            app.world_mut().resource_mut::<osage_props::Waiting>().0 = waiting;
+            app.update();
+        }
+        app.world_mut().resource_mut::<osage_props::Waiting>().0 = 0;
+        for _ in 0..165 {
+            app.update();
+        }
+        let samples = app.world_mut().remove_resource::<Samples>().unwrap().0;
+        assert_eq!(samples.len(), 160);
+        if !control {
+            for (i, (time, _)) in samples.iter().enumerate() {
+                assert_eq!(*time, dt * (3 + i as u32));
+            }
+        }
+        samples
+    }
+
+    #[test]
+    fn loading_delay_does_not_change_the_chase() {
+        let delayed = [1; 17];
+        assert_ne!(trial(&[], true)[19].1, trial(&delayed, true)[19].1);
+        let reference = trial(&[], false);
+        assert_ne!(reference[0].1, reference[19].1);
+        for delay in [&[1][..], &delayed, &[1, 0, 0, 1]] {
+            assert_eq!(trial(delay, false), reference);
+        }
+    }
+
+    #[test]
+    fn camera_path_includes_projection_and_history() {
+        let lens = Projection::Perspective(PerspectiveProjection::default());
+        let mut wide = lens.clone();
+        if let Projection::Perspective(p) = &mut wide {
+            p.fov *= 1.2;
+        }
+        let pose = Transform::default();
+        let initial = camera_sample(0, &pose, &lens);
+        assert_ne!(initial, camera_sample(0, &pose, &wide));
+        assert_ne!(camera_sample(initial, &pose, &lens), initial);
     }
 }

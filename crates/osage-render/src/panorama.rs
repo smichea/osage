@@ -85,7 +85,8 @@ impl Plugin for PanoramaPlugin {
         app.add_systems(PreStartup, (prepare_once, ambient).chain()).add_systems(
             Update,
             (again.run_if(resource_changed::<Panorama>), ambient.run_if(resource_changed::<Prepared>), camera, sun)
-                .chain(),
+                .chain()
+                .before(sky_light::light),
         );
     }
 }

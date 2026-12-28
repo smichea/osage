@@ -704,7 +704,8 @@ def cook(path, out, edge, storage="demand", local_images="demand", physics_stora
     doc, meshes, fingerprint, textures = source(path, with_textures=True)
     cells = defaultdict(list)
     source_area = defaultdict(float)
-    source_colliders = []
+    collision_tiles = defaultdict(list)
+    fragments = defaultdict(list)
     tiled_area = defaultdict(float)
     local_bounds = [bounds([p for part in m for p in part.positions]) for m in meshes]
     parents, placed = tree(doc)
@@ -729,6 +730,17 @@ def cook(path, out, edge, storage="demand", local_images="demand", physics_stora
                 owner,
             )
         )
+
+    def emit_collision(collider, material):
+        source_area[collider["source_node"]] += surface_area(collider["vertices"], collider["triangles"])
+        keys = set()
+        for key, piece, runs in paging_channels.collision_pages(collider, cell, bounds):
+            if runs is not None:
+                fragments[key].append([len(collision_tiles[key]), len(collider["triangles"]), runs])
+            collision_tiles[key].append((piece, material))
+            cells.setdefault(key, [])
+            keys.add(key)
+        return keys
 
     for inode in placed:
         node = doc["nodes"][inode]
@@ -758,13 +770,15 @@ def cook(path, out, edge, storage="demand", local_images="demand", physics_stora
             if not profile and label.startswith(("support/", "collider/"))
             else None
         )
+        owner = (cell((a[0] + b[0]) * 0.5), cell((a[2] + b[2]) * 0.5))
+        collision_keys = set()
         if shape is not None:
             points, faces = paging_channels.geometry(geometry)
             world = [paging_affine.apply(matrix, point) for point in points]
             collider = paging_channels.collision_shape(
                 inode, shape, world, faces, paging_channels.reverses_winding(node)
             )
-            source_colliders.append((collider, None))
+            collision_keys = emit_collision(collider, None)
         placement = {
             k: v
             for k, v in node.items()
@@ -778,8 +792,10 @@ def cook(path, out, edge, storage="demand", local_images="demand", physics_stora
                 "levels": levels,
             }
         # Keep an authored object and its alternate meshes as a single placement with union bounds.
-        if levels or max(b[0] - a[0], b[2] - a[2]) <= edge:
-            owner = (cell((a[0] + b[0]) * 0.5), cell((a[2] + b[2]) * 0.5))
+        # A legacy collider also supplies the visual owner in every physical tile.
+        # Its bounds can fit one cell width yet straddle several tile boundaries.
+        compact = max(b[0] - a[0], b[2] - a[2]) <= edge and collision_keys <= {owner}
+        if levels or compact:
             emit(owner, key, geometry, placement, shape, box, inode)
         else:
             # Baked cell fragments have identity transforms. Keep the source front side after a reflection.
@@ -830,15 +846,8 @@ def cook(path, out, edge, storage="demand", local_images="demand", physics_stora
         bindings, source_colliders = paging_channels.cook_channels(
             doc, meshes, poses, active, write, encode, bounds
         )
-    collision_tiles = defaultdict(list)
-    fragments = defaultdict(list)
-    for collider, material in source_colliders:
-        source_area[collider["source_node"]] += surface_area(collider["vertices"], collider["triangles"])
-        for key, piece, runs in paging_channels.collision_pages(collider, cell, bounds):
-            if runs is not None:
-                fragments[key].append([len(collision_tiles[key]), len(collider["triangles"]), runs])
-            collision_tiles[key].append((piece, material))
-            cells.setdefault(key, [])
+        for collider, material in source_colliders:
+            emit_collision(collider, material)
 
     parent = Glb(doc["materials"], textures, coarse=storage == "demand")
     shared_keys = []

@@ -128,10 +128,15 @@ mod tests {
         let region = region_side.join().unwrap();
 
         let member = Member {
+            snapshot_tick_floor: true,
+            state_identity_defaults: false,
+            tick_group_component: None,
+            projected_transform_source: 0,
             kind: SessionKind::Bridge,
             role: Role::Player,
             controller: Controller { per_world_id: "bridge-1".to_owned(), ..Default::default() },
             owner: "owner-1".to_owned(),
+            persistent_identity: true,
         };
         let join = ToRegion::Join { session: 7, member };
         gateway.to_region.send(join.clone()).unwrap();

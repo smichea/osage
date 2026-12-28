@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace life
+
+// Oak v1. The host owns the journal, model identity and this replay buffer.
+// The first ten words hold the last accepted stamp and receipt. The final
+// five record each absent axis in preorder. See README.md for the ABI.
+const WORDS: u64 = 15
+const GROWING: u64 = 0
+const DORMANT: u64 = 1
+const DEAD: u64 = 2
+const FLOWER: u64 = 1
+const RIPE: u64 = 2
+const FALLEN: u64 = 3
+const PICKED: u64 = 4
+const MAX_COUNT: u64 = 0xffffffff
+
+const ACCEPTED: u32 = 1
+const OLD_STAMP: u32 = 2
+const FULL_GROWTH: u32 = 3
+const MISSING_SITE: u32 = 4
+const FULL_CYCLES: u32 = 5
+const NO_ORGAN: u32 = 6
+const WRONG_PHASE: u32 = 7
+const WRONG_CHANGE: u32 = 8
+const BAD_WIRE: u32 = 9
+
+// Each primary branch occupies 1 + 6 * (1 + 5) slots. A cut thus
+// disables one contiguous interval without shifting any sibling.
+fn axis(path: [u32]) -> u64 {
+    if path.len() == 0 || path.len() > 3 || path[0] >= 8 { return 296 }
+    let first = 37 * path[0].to_u64()
+    if path.len() == 1 { return first }
+    if path[1] >= 6 { return 296 }
+    first += 1 + 6 * path[1].to_u64()
+    if path.len() == 2 { return first }
+    if path[2] >= 5 { return 296 }
+    first + 1 + path[2].to_u64()
+}
+
+fn supported(state: [u64], i: u64) -> bool {
+    i < 296 && (state[10 + i / 64] & (1u64 << (i % 64))) == 0
+}
+
+// Only successful changes write state. A refusal leaves the stamp
+// available for another request. Zero is reserved for an FFI trap.
+@export("osage_life_step")
+pub fn step(mut state: [u64], tick: u64, phase: u32, op: u32,
+            path: [u32], slot: u32, cycle: u32) -> u32 {
+    if state.len() != WORDS || phase > 65535 || op > 8 ||
+        (op >= 5 && path.len() != 3) || (op < 4 && path.len() != 0) {
+        return BAD_WIRE
+    }
+    let rank = phase.to_u64() + 1
+    if state[1] != 0 && (tick < state[0] || (tick == state[0] && rank <= state[1])) {
+        return OLD_STAMP
+    }
+    let growing = state[2] == GROWING
+    let attached = state[4] == FLOWER || state[4] == RIPE
+    if op == 0 && growing {
+        if state[3] >= MAX_COUNT { return FULL_GROWTH }
+        state[3] += 1
+    } else if op == 1 && growing {
+        state[2] = DORMANT
+    } else if op == 2 && state[2] == DORMANT {
+        state[2] = GROWING
+    } else if op == 3 && state[2] != DEAD {
+        state[2] = DEAD
+    } else if op == 4 {
+        let first = axis(path)
+        if !supported(state, first) { return WRONG_CHANGE }
+        let span = if path.len() == 1 { 37u64 } else if path.len() == 2 { 6u64 } else { 1u64 }
+        for i in first..(first + span) {
+            let word = 10 + i / 64
+            state[word] = state[word] | (1u64 << (i % 64))
+        }
+        let hit = attached
+        for i in 0..path.len() {
+            if path[i].to_u64() != state[6 + i] { hit = false }
+        }
+        if hit { state[4] = FALLEN }
+    } else if op == 5 && growing && !attached {
+        if !supported(state, axis(path)) || slot >= 9 { return MISSING_SITE }
+        if state[5] >= MAX_COUNT { return FULL_CYCLES }
+        state[4] = FLOWER
+        state[5] += 1
+        for i in 0u64..3 { state[6 + i] = path[i].to_u64() }
+        state[9] = slot.to_u64()
+    } else if op >= 6 {
+        if !attached || slot.to_u64() != state[9] || cycle.to_u64() != state[5] {
+            return NO_ORGAN
+        }
+        for i in 0u64..3 {
+            if path[i].to_u64() != state[6 + i] { return NO_ORGAN }
+        }
+        if op == 6 && state[4] == FLOWER && growing {
+            state[4] = RIPE
+        } else if op >= 7 && state[4] == RIPE {
+            state[4] = if op == 7 { FALLEN } else { PICKED }
+        } else {
+            return WRONG_PHASE
+        }
+    } else {
+        return WRONG_CHANGE
+    }
+    state[0] = tick
+    state[1] = rank
+    ACCEPTED
+}
+
+test "a refused stamp remains available and a later phase can cut an attached flower" {
+    let state = [0u64; 15]
+    let twig = [7u32, 5, 4]
+    assert step(mut state, 0, 0, 5, twig, 9, 0) == MISSING_SITE
+    assert step(mut state, 0, 0, 5, twig, 8, 0) == ACCEPTED
+    assert step(mut state, 0, 0, 4, [7u32], 0, 0) == OLD_STAMP
+    assert step(mut state, 0, 1, 4, [7u32, 5], 0, 0) == ACCEPTED
+    assert state[4] == FALLEN && !supported(state, axis(twig))
+    assert supported(state, axis([7u32, 4, 4]))
+}
+
+test "counter exhaustion and malformed spans do not consume a stamp" {
+    let state = [0u64; 15]
+    let empty: [u32; 0] = []
+    state[3] = MAX_COUNT
+    state[5] = MAX_COUNT
+    state[4] = PICKED
+    assert step(mut state, 1, 0, 0, empty, 0, 0) == FULL_GROWTH
+    assert step(mut state, 1, 0, 5, [0u32, 0, 0], 0, 0) == FULL_CYCLES
+    assert step(mut state, 1, 0, 5, [0u32], 0, 0) == BAD_WIRE
+    assert step(mut state, 1, 65536, 1, empty, 0, 0) == BAD_WIRE
+    assert state[1] == 0 && state[3] == MAX_COUNT && state[5] == MAX_COUNT
+    let short = [0u64; 14]
+    assert step(mut short, 1, 0, 1, empty, 0, 0) == BAD_WIRE
+}

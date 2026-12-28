@@ -1,0 +1,20 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "two-room control/1",
+  "brief": {
+    "intent": "Find out which room the observer can see and whether the runner can reach it.",
+    "readings": [
+      {"id": 1, "label": "Earlier plan", "place": "Fictional rooms", "period": "1900", "when": {"year": 1900}, "evidence": [1,10]},
+      {"id": 2, "label": "Opening and relay", "place": "Fictional rooms", "period": "1901", "when": {"year": 1901}, "evidence": [1,10,12]},
+      {"id": 3, "label": "Observe only", "place": "Fictional rooms", "period": "1901", "when": {"year": 1901}, "evidence": [1,10,12]}
+    ],
+    "choice": {"selected": 2, "rationale": "Test a successful relay through the newly admitted opening."}
+  },
+  "selections": [
+    {"reading": 1, "setting": {"name": "two rooms", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "relay", "revision": 1}},
+    {"reading": 2, "setting": {"name": "two rooms", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "relay", "revision": 1}},
+    {"reading": 3, "setting": {"name": "two rooms", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "observe", "revision": 1}}
+  ]
+}

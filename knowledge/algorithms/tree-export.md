@@ -16,7 +16,7 @@ sources:
   - id: comparison
     title: Comparison and checks of the two tree encodings
     resource: https://github.com/smichea/osage/blob/main/research/trees-glb.md
-generated: { by: "OpenAI/Codex", at: "2026-12-26T23:40:37Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-27T05:28:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -38,6 +38,8 @@ for readers that only understand core glTF.
 # Method
 
 1. Select the trunk, branches and foliage from one generated group.
+   Reject [transition views](tree-transition.md) containing several
+   foliage batches. Each prefix alone could omit part of the crown.
    Include the crown even when hidden for inspection. Keep transforms
    in metres and the same orientation as the original.
 2. Embed base colour, tangent normal and roughness as six PNGs in
@@ -99,6 +101,12 @@ PNG compression and other readers require their own checks.
 
 Call `treeGLB(group, mode)` with a trusted generated tree and
 `compact` or `portable`. The promise resolves to an ArrayBuffer.
+For a reduced tree, [generate a single level](tree-level.md)
+to omit unused branch vertices. A complete `lod.levels[i].object`
+from the [static builder](tree-assembly.md) also works but the
+shared branch arrays can increase the file size.
+For reduced maps, the [bark filter](bark-mip.md) runs before PNG
+encoding. The level's nonzero `reduction.textureMip` survives readback.
 Keep an editable recipe separately for later regeneration.
 
 [^writer]: [GLTFExporter](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/exporters/GLTFExporter.js).

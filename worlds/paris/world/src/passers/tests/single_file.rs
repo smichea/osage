@@ -13,7 +13,7 @@ fn street(cols: usize, rows: usize, floor: impl Fn(usize, usize) -> bool) -> Wal
 
 fn replay(mut grid: Walk, ends: [Vec2; 2], limit: u32) -> ([usize; 2], [bool; 2]) {
     let patrols = [ends, [ends[1], ends[0]]];
-    grid.patrols = Some(patrols.map(|p| p.map(|end| end.to_array())).to_vec());
+    grid.patrols = Some(patrols.map(|p| StreetPatrol::Ends(p.map(|end| end.to_array()))).to_vec());
     let mut app = app(grid);
     let grid = app.world().resource::<Grid>().0.clone();
     let actors = pair(&mut app);

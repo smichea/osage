@@ -1,0 +1,22 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "channel-control/1",
+  "brief": {
+    "intent": "Can the same observer, interpreter and runner complete their relay across a changing channel?",
+    "readings": [
+      {"id": 1, "label": "Open water", "place": "Fictional crossing", "place_id": 202, "period": "1900", "when": {"year": 1900}, "evidence": [1,10,11]},
+      {"id": 2, "label": "Rough passage", "place": "Fictional crossing", "place_id": 202, "period": "1901", "when": {"year": 1901}, "evidence": [1,10,12]},
+      {"id": 3, "label": "Road", "place": "Fictional crossing", "place_id": 202, "period": "1902", "when": {"year": 1902}, "evidence": [1,10,13]},
+      {"id": 4, "label": "Ridge", "place": "Fictional crossing", "place_id": 202, "period": "1903", "when": {"year": 1903}, "evidence": [1,10,14]}
+    ],
+    "choice": {"selected": 3, "rationale": "Check the earliest route on the fictional road before varying the date."}
+  },
+  "selections": [
+    {"reading": 1, "setting": {"name": "channel", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "relay", "revision": 1}},
+    {"reading": 2, "setting": {"name": "channel", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "relay", "revision": 1}},
+    {"reading": 3, "setting": {"name": "channel", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "relay", "revision": 1}},
+    {"reading": 4, "setting": {"name": "channel", "revision": 1}, "population": {"name": "interpreted conversation", "revision": 1}, "mission": {"name": "relay", "revision": 1}}
+  ]
+}

@@ -34,7 +34,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def recipe(out):
+def recipe(out, *, small_deviation=False):
     colours = [[70, 200, 92, 255], [229, 63, 55, 255]]
     materials = [
         {
@@ -76,6 +76,10 @@ def recipe(out):
 
     def mesh(y, indices, material, colours):
         p = [(-2, y, -2), (-2, y, 2), (2, y, 2), (2, y, -2)]
+        if small_deviation and material == 0:
+            # The extra High triangle extends at most sqrt(2) * 0.05 m beyond
+            # Medium's long diagonal, so its 0.08 m bound also holds near the slab.
+            p[3] = (0.05, y, -0.05)
         channels = {}
         if colours:
             ch = COOK["Channel"]
@@ -112,7 +116,7 @@ def recipe(out):
                 "osage": {
                     "id": "slab",
                     "visualLods": [
-                        {"level": "medium", "mesh": 1, "maxDeviationM": 3.0}
+                        {"level": "medium", "mesh": 1, "maxDeviationM": 0.08 if small_deviation else 3.0}
                     ],
                     "collision": [{"id": "landing", "mesh": 2, "material": "stone"}],
                     "acoustic": [
@@ -277,13 +281,17 @@ def run(exe, out, source, gpu, lock, fixture):
     focal = 90 / (3**-0.5)
     d = focal * error
     near = 5
+    # At the public slab the nearest surface is two metres in front of
+    # the centre. Sample both histories inside the 3–4 pixel band.
+    band_distance = d / 3.5 + (group["bounds"][1][2] - group["bounds"][0][2]) / 2
+    old_band = d * 0.57 + 4
     itinerary = [
         (0, near),
         (40, near),
         (41, d * 1.6 + 8),
         (85, d * 1.6 + 8),
-        (86, d * 0.57 + 4),
-        (116, d * 0.57 + 4),
+        (86, band_distance),
+        (116, band_distance),
         (117, near),
         (160, near),
     ]
@@ -299,9 +307,10 @@ def run(exe, out, source, gpu, lock, fixture):
         ("travel", itinerary, False),
         (
             "band",
-            [(0, near), (40, near), (41, d * 0.57 + 4), (160, d * 0.57 + 4)],
+            [(0, near), (40, near), (41, band_distance), (160, band_distance)],
             False,
         ),
+        ("earlier", [(0, near), (40, near), (41, old_band), (160, old_band)], False),
         ("back", [(0, near), (160, near)], True),
         ("cold-medium", [(0, d * 1.6 + 8), (160, d * 1.6 + 8)], False),
     ):
@@ -410,6 +419,12 @@ def run(exe, out, source, gpu, lock, fixture):
     require(
         [e["level"] for e in band["storage"]["visual_lods"]["requests"]] == ["high"],
         "hysteresis must preserve the opposite history",
+    )
+    earlier = invoke("earlier", "earlier")
+    require(
+        [(e["tick"], e["level"]) for e in earlier["storage"]["visual_lods"]["requests"]]
+        == [(0, "high"), (41, "medium")],
+        "the old waiting band must now request the cheaper level on retreat",
     )
     back = invoke("back", "back")
     require(

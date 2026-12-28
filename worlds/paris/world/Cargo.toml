@@ -11,13 +11,30 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+road-impact = ["dep:osage-dynamics", "dep:osage-sound-voices"]
+road-animation = ["road-impact", "dep:gltf", "dep:anyhow"]
+tag-admission-trial = []
+
 [dependencies]
+anyhow = { workspace = true, optional = true }
+osage-sound-voices = { workspace = true, optional = true }
+gltf = { version = "1.4.1", default-features = false, features = ["names", "utils"], optional = true }
+osage-dynamics = { path = "../../../crates/osage-dynamics", optional = true, default-features = false }
+osage-paris-walk-motion = { path = "../walk-motion" }
 osage-world-module-api.workspace = true
 bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor"] }
 prost.workspace = true
+rapier3d = "0.36.1"
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+crossbeam-channel.workspace = true
+libc.workspace = true
+tokio.workspace = true
 
 [build-dependencies]
 prost-build.workspace = true

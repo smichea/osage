@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace bark
+
+// High word = total output bytes. Low word = scratch float count.
+@export("osage_bark_cost")
+pub fn cost(size: u32) -> u64 {
+    if size != 256 && size != 512 && size != 1024 { return 0 }
+    let pixels = size.to_u64() * size.to_u64()
+    ((12 * pixels) << 32) | (layout().end + pixels)
+}
+
+// Match JS Math.round at positive ties including the flat normal's 127.5.
+fn byte(x: f64) -> u8 {
+    if x <= 0.0 { return 0 }
+    if x >= 255.0 { return 255 }
+    let lo = x.floor()
+    if x < lo + 0.5f64 { lo.to_u8() } else { lo.to_u8() + 1 }
+}
+
+fn normals(n: u64, base: u64, heights: [f32], mut maps: [u8]) {
+    let mask = n - 1
+    let scale = n.to_f64() / 2000.0f64
+    for y in 0u64..n {
+        let row = base + y * n
+        let down = base + ((y + mask) & mask) * n
+        let up = base + ((y + 1) & mask) * n
+        for x in 0u64..n {
+            let left = heights[row + ((x + mask) & mask)].to_f64()
+            let right = heights[row + ((x + 1) & mask)].to_f64()
+            let dx = scale * (left - right)
+            let dy = scale * (heights[down + x].to_f64() - heights[up + x].to_f64())
+            let length = 127.5f64 / (1.0f64 + dx * dx + dy * dy).sqrt()
+            let p = 4 * (n * n + y * n + x)
+            maps[p] = byte(127.5 + length * dx)
+            maps[p + 1] = byte(127.5 + length * dy)
+            maps[p + 2] = byte(127.5 + length)
+            maps[p + 3] = 255
+        }
+    }
+}
+
+// Both spans are caller-owned, disjoint and reusable. Reject invalid
+// requests before preparing fields or writing the first pixel.
+@export("osage_bark")
+pub fn generate(seed: u64, size: u32, mut maps: [u8], mut scratch: [f32]) -> u32 {
+    let price = cost(size)
+    if price == 0 || maps.len() < (price >> 32) || scratch.len() < (price & 0xffffffffu64) { return 0 }
+    if seed > 9007199254740991u64 && seed < 0xffe0000000000001u64 { return 0 }
+    let f = layout()
+    prepare(seed, f, mut scratch)
+    let n = size.to_u64()
+    let fine = n.to_f64() / 1024.0f64
+    for y in 0u64..n {
+        let v = (y.to_f64() + 0.5f64) / n.to_f64()
+        for x in 0u64..n {
+            let u = (x.to_f64() + 0.5f64) / n.to_f64()
+            let sample = furrows(scratch, f, u, v, fine)
+            let i = y * n + x
+            let p = 4 * i
+            let q = 8 * n * n + p
+            maps[p] = byte(sample.red)
+            maps[p + 1] = byte(sample.green)
+            maps[p + 2] = byte(sample.blue)
+            maps[p + 3] = 255
+            scratch[f.end + i] = sample.height.to_f32()
+            let r = byte(255.0 * unit(sample.roughness))
+            maps[q] = r
+            maps[q + 1] = r
+            maps[q + 2] = r
+            maps[q + 3] = 255
+        }
+    }
+    normals(n, f.end, scratch, mut maps)
+    1
+}
+
+test "layout and short buffers" {
+    assert layout().end == 369024
+    assert cost(1024) == ((12582912u64 << 32) | 1417600u64)
+    assert cost(0) == 0 && cost(513) == 0
+    let maps = [42u8; 12]
+    let scratch = [7.0f32; 1]
+    assert generate(1253, 256, mut maps, mut scratch) == 0
+    assert maps[0] == 42 && scratch[0] == 7.0
+}
+
+test "sRGB and tangent byte boundaries" {
+    assert byte(-0.2) == 0 && byte(0.5) == 1
+    assert byte(127.5) == 128 && byte(254.5) == 255
+    assert byte(256.0) == 255
+}

@@ -32,7 +32,7 @@ use tokio::{
     task::JoinHandle,
     time::timeout,
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config, tungstenite::Message};
 use wtransport::{
     ClientConfig, Connection, Endpoint, RecvStream, SendStream, endpoint::endpoint_side::Client, tls::Sha256Digest,
 };
@@ -48,6 +48,11 @@ pub fn hello(implementation: &str, version: &str, role: Role, tier: Tier) -> Hel
         capabilities: Some(Capabilities {
             tier: tier.into(),
             max_datagram_size: 0,
+            snapshot_tick_floor: true,
+            state_identity_defaults: false,
+            suffix_components: Vec::new(),
+            independent_components: Vec::new(),
+            projected_transform_source: String::new(),
             content_kinds: vec!["builtin".to_owned()],
         }),
         credentials: Some(Credentials { credential: Some(credentials::Credential::Anonymous(Anonymous {})) }),
@@ -192,7 +197,58 @@ pub struct Session {
 pub struct SessionSender(Sender);
 
 /// Receiving half of a [`Session`], see [`Session::split`].
-pub struct SessionReceiver(Receiver);
+pub struct SessionReceiver {
+    receiver: Receiver,
+    bases: osage_proto::suffix::Bases,
+    compact_transform: Option<u32>,
+    failed: bool,
+    last_timing: Option<ReceiveTiming>,
+}
+
+/// Local samples from a timed WebTransport connection, in the caller's clock units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamTiming {
+    /// Read containing the final byte of this reliable frame.
+    pub read: u64,
+    /// Complete frame extracted from the stream buffer.
+    pub framed: u64,
+    /// Protobuf decoding finished, before waiting for channel capacity.
+    pub decoded: u64,
+    /// Capacity reserved, immediately before publishing the message.
+    pub reserved: u64,
+    /// Message taken by the SDK consumer, before suffix reconstruction.
+    pub received: u64,
+}
+
+/// Local samples for a reliable WebTransport write in the caller's clock units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamWriteTiming {
+    /// Entry into the SDK send path, before encoding.
+    pub entered: u64,
+    /// Length-delimited message ready for the stream.
+    pub framed: u64,
+    /// Local write completion. The peer may read before the writer resumes.
+    pub written: u64,
+}
+
+/// Samples for one delivered State datagram in the timed connection's clock units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatagramTiming {
+    /// Transport receive completed, before protobuf decoding.
+    pub read: u64,
+    /// State decoded, before the nonblocking channel send.
+    pub decoded: u64,
+    /// Consumer removed the message from the SDK channel.
+    pub received: u64,
+}
+
+#[derive(Clone, Copy)]
+enum ReceiveTiming {
+    Stream(StreamTiming),
+    Datagram(DatagramTiming),
+}
+
+type Inbound = Result<(ServerMessage, usize, Option<ReceiveTiming>)>;
 
 enum Sender {
     WebSocket(SplitSink<Socket, Message>),
@@ -203,9 +259,12 @@ enum Receiver {
     WebSocket(SplitStream<Socket>),
     /// Fed by a task reading the stream and the datagrams; aborted on drop.
     WebTransport {
-        messages: mpsc::Receiver<Result<ServerMessage>>,
+        messages: mpsc::Receiver<Inbound>,
+        clock: Option<fn() -> u64>,
         task: JoinHandle<()>,
         datagrams: Arc<AtomicU64>,
+        published: Option<Arc<AtomicU64>>,
+        consumed: u64,
     },
 }
 
@@ -265,14 +324,36 @@ pub async fn discover(url: &str) -> Result<Option<WebTransportEndpoint>> {
 
 /// Connects over WebSocket (`ws://…`) only.
 pub async fn connect_websocket(url: &str, hello: Hello) -> Result<Session> {
-    let (socket, _) = connect_async(url).await.with_context(|| format!("connecting to {url}"))?;
+    // Real-time inputs are small frames. A delayed ACK must not hold the next input behind it.
+    let (socket, _) =
+        connect_async_with_config(url, None, true).await.with_context(|| format!("connecting to {url}"))?;
     let (sink, stream) = socket.split();
-    let (sender, receiver) = (SessionSender(Sender::WebSocket(sink)), SessionReceiver(Receiver::WebSocket(stream)));
+    let (sender, receiver) =
+        (SessionSender(Sender::WebSocket(sink)), SessionReceiver::new(Receiver::WebSocket(stream)));
     handshake(sender, receiver, hello).await
 }
 
 /// Connects over WebTransport only.
 pub async fn connect_webtransport(endpoint: &WebTransportEndpoint, hello: Hello) -> Result<Session> {
+    open_webtransport(endpoint, hello, None).await
+}
+
+/// Like [`connect_webtransport`], sampling a fast, nonblocking clock on both
+/// receiver tasks. Inspect [`SessionReceiver::last_stream_timing`] or
+/// [`SessionReceiver::last_datagram_timing`] after each read.
+pub async fn connect_webtransport_timed(
+    endpoint: &WebTransportEndpoint,
+    hello: Hello,
+    clock: fn() -> u64,
+) -> Result<Session> {
+    open_webtransport(endpoint, hello, Some(clock)).await
+}
+
+async fn open_webtransport(
+    endpoint: &WebTransportEndpoint,
+    hello: Hello,
+    clock: Option<fn() -> u64>,
+) -> Result<Session> {
     let config = ClientConfig::builder().with_bind_default();
     let config = if endpoint.certificate_hashes.is_empty() {
         config.with_native_certs()
@@ -285,17 +366,75 @@ pub async fn connect_webtransport(endpoint: &WebTransportEndpoint, hello: Hello)
     let (stream, recv) = connection.open_bi().await?.await?;
     let (to_receiver, messages) = mpsc::channel(1024);
     let datagrams = Arc::new(AtomicU64::new(0));
-    let task = tokio::spawn(receive_webtransport(connection.clone(), recv, to_receiver, datagrams.clone()));
+    let published = clock.map(|_| Arc::new(AtomicU64::new(0)));
+    let task = tokio::spawn(receive_webtransport(
+        connection.clone(),
+        recv,
+        to_receiver,
+        datagrams.clone(),
+        clock,
+        published.clone(),
+    ));
     let sender = SessionSender(Sender::WebTransport { stream, connection, _endpoint: client });
-    handshake(sender, SessionReceiver(Receiver::WebTransport { messages, task, datagrams }), hello).await
+    handshake(
+        sender,
+        SessionReceiver::new(Receiver::WebTransport { messages, task, datagrams, clock, published, consumed: 0 }),
+        hello,
+    )
+    .await
 }
 
 async fn handshake(mut sender: SessionSender, mut receiver: SessionReceiver, hello: Hello) -> Result<Session> {
+    let offered = hello.capabilities.clone();
     sender.send(client_message::Message::Hello(hello)).await?;
     loop {
         let first = receiver.next_message().await.ok_or_else(|| anyhow!("connection closed before Welcome"))??;
         return match first.message {
-            Some(server_message::Message::Welcome(welcome)) => Ok(Session { welcome, sender, receiver }),
+            Some(server_message::Message::Welcome(welcome)) => {
+                anyhow::ensure!(
+                    welcome.independent_components.is_empty(),
+                    "this SDK does not read independent component streams"
+                );
+                if welcome.projected_transform_source != 0 {
+                    let id = welcome.projected_transform_source;
+                    let valid = offered.as_ref().is_some_and(|c| {
+                        c.snapshot_tick_floor
+                            && welcome.schemas.as_ref().is_some_and(|schema| {
+                                schema
+                                    .types
+                                    .iter()
+                                    .any(|t| t.id == id && !t.volatile && t.name == c.projected_transform_source)
+                            })
+                    });
+                    anyhow::ensure!(
+                        valid && !welcome.suffix_components.contains(&id),
+                        "unrequested transform projection"
+                    );
+                }
+                if !welcome.suffix_components.is_empty() {
+                    let schema = welcome.schemas.as_ref().context("suffix negotiation without a schema")?;
+                    let valid = osage_proto::suffix::negotiated(offered.as_ref(), schema);
+                    anyhow::ensure!(
+                        welcome.suffix_components.iter().all(|id| valid.contains(id)),
+                        "unrequested compact component"
+                    );
+                    receiver.bases = osage_proto::suffix::Bases::new(&welcome.suffix_components);
+                }
+                if offered.as_ref().is_some_and(|caps| caps.state_identity_defaults) {
+                    receiver.compact_transform = welcome.schemas.as_ref().and_then(|schema| {
+                        schema
+                            .types
+                            .iter()
+                            .find(|ty| {
+                                ty.volatile
+                                    && ty.name == osage_proto::types::TRANSFORM
+                                    && ty.message_type == osage_proto::types::TRANSFORM_MESSAGE
+                            })
+                            .map(|ty| ty.id)
+                    });
+                }
+                Ok(Session { welcome, sender, receiver })
+            }
             Some(server_message::Message::Goodbye(goodbye)) => {
                 Err(Refused { reason: goodbye.reason(), detail: goodbye.detail }.into())
             }
@@ -311,40 +450,66 @@ async fn handshake(mut sender: SessionSender, mut receiver: SessionReceiver, hel
 async fn receive_webtransport(
     connection: Connection,
     mut stream: RecvStream,
-    to_receiver: mpsc::Sender<Result<ServerMessage>>,
+    to_receiver: mpsc::Sender<Inbound>,
     datagrams: Arc<AtomicU64>,
+    clock: Option<fn() -> u64>,
+    published: Option<Arc<AtomicU64>>,
 ) {
     let mut frames = FrameReader::default();
     let mut chunk = vec![0; 64 * 1024];
     loop {
         tokio::select! {
             read = stream.read(&mut chunk) => {
+                let stamp = clock.map(|now| (now, now()));
                 match read {
                     Ok(Some(n)) => frames.push(&chunk[..n]),
                     Ok(None) => return,
                     Err(error) => return drop(to_receiver.send(Err(error.into())).await),
                 }
                 loop {
-                    let message = match frames.next_frame() {
-                        Ok(Some(payload)) => ServerMessage::decode(payload.as_slice()).map_err(Into::into),
+                    let payload = match frames.next_frame() {
+                        Ok(Some(payload)) => payload,
                         Ok(None) => break,
-                        Err(error) => Err(error.into()),
+                        Err(error) => return drop(to_receiver.send(Err(error.into())).await),
                     };
+                    let framed = stamp.map(|(now, read)| (now, read, now()));
+                    let message = decode_received(&payload);
+                    let decoded = framed.map(|(now, read, framed)| (now, read, framed, now()));
                     let failed = message.is_err();
-                    if to_receiver.send(message).await.is_err() || failed {
+                    let Ok(permit) = to_receiver.reserve().await else { return };
+                    let timing = decoded.map(|(now, read, framed, decoded)| StreamTiming {
+                        read, framed, decoded, reserved: now(), received: 0,
+                    });
+                    permit.send(message.map(|(packet, size)| (packet, size, timing.map(ReceiveTiming::Stream))));
+                    if failed {
                         return;
+                    }
+                    if let Some(count) = &published {
+                        count.fetch_add(1, Ordering::Release);
                     }
                 }
             }
             datagram = connection.receive_datagram() => {
                 let Ok(datagram) = datagram else { continue };
-                if let Ok(message) = ServerMessage::decode(datagram.payload()) {
+                let stamp = clock.map(|now| (now, now()));
+                if let Ok(message) = decode_received(&datagram.payload())
+                    && matches!(message.0.message, Some(server_message::Message::State(_))) {
+                    let timing = stamp.map(|(now, read)| ReceiveTiming::Datagram(DatagramTiming {
+                        read, decoded: now(), received: 0,
+                    }));
                     datagrams.fetch_add(1, Ordering::Relaxed);
-                    let _ = to_receiver.try_send(Ok(message));
+                    if to_receiver.try_send(Ok((message.0, message.1, timing))).is_ok()
+                        && let Some(count) = &published {
+                        count.fetch_add(1, Ordering::Release);
+                    }
                 }
             }
         }
     }
+}
+
+fn decode_received(payload: &[u8]) -> Result<(ServerMessage, usize)> {
+    Ok((ServerMessage::decode(payload)?, payload.len()))
 }
 
 impl Session {
@@ -359,6 +524,19 @@ impl Session {
     /// Next message from the gateway; `None` once the connection is closed.
     pub async fn next_message(&mut self) -> Option<Result<ServerMessage>> {
         self.receiver.next_message().await
+    }
+
+    /// Returns the message and the actual protobuf payload length, excluding transport framing.
+    pub async fn next_message_with_size(&mut self) -> Option<Result<(ServerMessage, usize)>> {
+        self.receiver.next_message_with_size().await
+    }
+
+    /// Observe the original wire envelope before optional component reconstruction.
+    pub async fn next_message_observed(
+        &mut self,
+        observe: impl FnOnce(&ServerMessage, usize),
+    ) -> Option<Result<(ServerMessage, usize)>> {
+        self.receiver.next_message_observed(observe).await
     }
 
     pub async fn send(&mut self, message: client_message::Message) -> Result<()> {
@@ -380,6 +558,25 @@ impl SessionSender {
     }
 
     pub async fn send(&mut self, message: client_message::Message) -> Result<()> {
+        self.send_inner(message, None).await.map(|_| ())
+    }
+
+    /// Send with the same routing as [`Self::send`]. Returns samples only for
+    /// reliable WebTransport writes. Supply a fast, nonblocking clock.
+    pub async fn send_timed(
+        &mut self,
+        message: client_message::Message,
+        clock: fn() -> u64,
+    ) -> Result<Option<StreamWriteTiming>> {
+        self.send_inner(message, Some(clock)).await
+    }
+
+    async fn send_inner(
+        &mut self,
+        message: client_message::Message,
+        clock: Option<fn() -> u64>,
+    ) -> Result<Option<StreamWriteTiming>> {
+        let entered = clock.map(|now| now());
         let message = ClientMessage { message: Some(message) };
         match &mut self.0 {
             Sender::WebSocket(sink) => sink.send(Message::binary(message.encode_to_vec())).await?,
@@ -389,34 +586,118 @@ impl SessionSender {
                     && connection.max_datagram_size().is_some_and(|max| message.encoded_len() <= max)
                     && connection.send_datagram(message.encode_to_vec()).is_ok()
                 {
-                    return Ok(());
+                    return Ok(None);
                 }
-                stream.write_all(&frame(&message)).await?;
+                let bytes = frame(&message);
+                let framed = clock.map(|now| now());
+                stream.write_all(&bytes).await?;
+                if let (Some(now), Some(entered), Some(framed)) = (clock, entered, framed) {
+                    return Ok(Some(StreamWriteTiming { entered, framed, written: now() }));
+                }
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
 impl SessionReceiver {
+    fn new(receiver: Receiver) -> Self {
+        Self { receiver, compact_transform: None, bases: Default::default(), failed: false, last_timing: None }
+    }
+
     /// Next message from the gateway; `None` once the connection is closed.
     pub async fn next_message(&mut self) -> Option<Result<ServerMessage>> {
-        match &mut self.0 {
+        self.next_message_with_size().await.map(|result| result.map(|(message, _)| message))
+    }
+
+    /// Returns the message and the actual protobuf payload length, excluding transport framing.
+    pub async fn next_message_with_size(&mut self) -> Option<Result<(ServerMessage, usize)>> {
+        self.next_message_observed(|_, _| {}).await
+    }
+
+    async fn next_message_observed(
+        &mut self,
+        observe: impl FnOnce(&ServerMessage, usize),
+    ) -> Option<Result<(ServerMessage, usize)>> {
+        if self.failed {
+            return None;
+        }
+        let result = self.next_wire().await?.and_then(|(mut packet, size)| {
+            observe(&packet, size);
+            self.bases.decode(&mut packet).map_err(anyhow::Error::msg)?;
+            if let Some(ty) = self.compact_transform
+                && let Some(server_message::Message::State(state)) = &mut packet.message
+            {
+                osage_proto::projection::restore_state(state, ty)?;
+            }
+            Ok((packet, size))
+        });
+        self.failed = result.is_err();
+        Some(result)
+    }
+
+    async fn next_wire(&mut self) -> Option<Result<(ServerMessage, usize)>> {
+        match &mut self.receiver {
             Receiver::WebSocket(stream) => loop {
                 match stream.next().await? {
-                    Ok(Message::Binary(bytes)) => return Some(ServerMessage::decode(bytes).map_err(Into::into)),
+                    Ok(Message::Binary(bytes)) => return Some(decode_received(&bytes)),
                     Ok(Message::Close(_)) => return None,
                     Ok(_) => continue,
                     Err(error) => return Some(Err(error.into())),
                 }
             },
-            Receiver::WebTransport { messages, .. } => messages.recv().await,
+            Receiver::WebTransport { messages, clock, consumed, .. } => {
+                let message = messages.recv().await;
+                self.last_timing = None;
+                message.map(|result| {
+                    result.map(|(packet, size, mut timing)| {
+                        if let (Some(t), Some(now)) = (&mut timing, clock) {
+                            match t {
+                                ReceiveTiming::Stream(t) => t.received = now(),
+                                ReceiveTiming::Datagram(t) => t.received = now(),
+                            }
+                        }
+                        *consumed += 1;
+                        self.last_timing = timing;
+                        (packet, size)
+                    })
+                })
+            }
+        }
+    }
+
+    /// Samples for the last reliable message on a timed connection. Datagrams
+    /// and untimed connections have no samples.
+    pub fn last_stream_timing(&self) -> Option<StreamTiming> {
+        match self.last_timing {
+            Some(ReceiveTiming::Stream(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Last delivered datagram on a timed connection. Reliable messages clear it.
+    pub fn last_datagram_timing(&self) -> Option<DatagramTiming> {
+        match self.last_timing {
+            Some(ReceiveTiming::Datagram(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Lower bound on already published, unread messages on a timed WebTransport connection.
+    /// The single producer counts successful sends after publication. A racing send can be
+    /// absent from this snapshot, including one the consumer has already taken.
+    pub fn published_backlog(&self) -> Option<u64> {
+        match &self.receiver {
+            Receiver::WebTransport { published: Some(count), consumed, .. } => {
+                Some(count.load(Ordering::Acquire).saturating_sub(*consumed))
+            }
+            _ => None,
         }
     }
 
     /// Server messages received as datagrams so far (WebTransport only).
     pub fn datagrams(&self) -> u64 {
-        match &self.0 {
+        match &self.receiver {
             Receiver::WebSocket(_) => 0,
             Receiver::WebTransport { datagrams, .. } => datagrams.load(Ordering::Relaxed),
         }
@@ -432,4 +713,71 @@ fn from_hex(hex: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
     }
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stream_samples_follow_their_frame_and_clear_on_a_datagram() {
+        let (tx, messages) = mpsc::channel(4);
+        let task = tokio::spawn(std::future::pending());
+        let mut receiver = SessionReceiver::new(Receiver::WebTransport {
+            messages,
+            task,
+            datagrams: Arc::default(),
+            clock: Some(|| 50),
+            published: Some(Arc::new(AtomicU64::new(3))),
+            consumed: 0,
+        });
+        for framed in [11, 21] {
+            let timing = StreamTiming { read: 10, framed, decoded: framed + 1, reserved: framed + 2, received: 0 };
+            tx.send(Ok((ServerMessage::default(), 0, Some(ReceiveTiming::Stream(timing))))).await.unwrap();
+        }
+        let d = DatagramTiming { read: 30, decoded: 32, received: 0 };
+        tx.send(Ok((ServerMessage::default(), 0, Some(ReceiveTiming::Datagram(d))))).await.unwrap();
+        tx.send(Ok((ServerMessage::default(), 0, None))).await.unwrap();
+        assert_eq!(receiver.published_backlog(), Some(3));
+        for framed in [11, 21] {
+            receiver.next_message().await.unwrap().unwrap();
+            assert!(receiver.last_datagram_timing().is_none());
+            let t = receiver.last_stream_timing().unwrap();
+            assert_eq!((t.read, t.framed, t.received), (10, framed, 50));
+        }
+        receiver.next_message().await.unwrap().unwrap();
+        assert!(receiver.last_stream_timing().is_none());
+        assert_eq!(receiver.published_backlog(), Some(0));
+        assert_eq!(receiver.last_datagram_timing(), Some(DatagramTiming { received: 50, ..d }));
+        receiver.next_message().await.unwrap().unwrap();
+        assert!(receiver.last_datagram_timing().is_none());
+        assert_eq!(receiver.published_backlog(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_reliable_frame_ends_the_reference_stream() {
+        let (tx, messages) = mpsc::channel(2);
+        let task = tokio::spawn(std::future::pending());
+        let mut receiver = SessionReceiver::new(Receiver::WebTransport {
+            messages,
+            task,
+            datagrams: Arc::default(),
+            clock: None,
+            published: None,
+            consumed: 0,
+        });
+        assert_eq!(receiver.published_backlog(), None);
+        tx.send(decode_received(&[0xff]).map(|(packet, size)| (packet, size, None))).await.unwrap();
+        tx.send(Ok((ServerMessage::default(), 0, None))).await.unwrap();
+        assert!(receiver.next_message().await.unwrap().is_err());
+        assert!(receiver.next_message().await.is_none());
+    }
+
+    #[test]
+    fn received_length_includes_unknown_fields_skipped_by_prost() {
+        // Future field 100 with value zero. A decoded v0 message omits it when encoded again.
+        let (message, size) = decode_received(&[0xa0, 0x06, 0x00]).unwrap();
+        assert_eq!(message.encoded_len(), 0);
+        assert_eq!(size, 3);
+    }
 }

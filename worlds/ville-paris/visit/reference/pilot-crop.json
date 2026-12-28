@@ -1,0 +1,18 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "MIT OR Apache-2.0",
+  "projected_crs": "EPSG:2154",
+  "axis_order": [
+    "easting",
+    "northing"
+  ],
+  "bounds_en_m": [
+    646729.1,
+    6860972.39,
+    648729.1,
+    6862972.39
+  ],
+  "bridge_feature": "75056155",
+  "bridge_sha256": "3deddb8f860adec288a4a90e1fe6d5d48b705f85746e44ef9780d79837438da5",
+  "source": "Pont de Bir-Hakeim, L’Institut Paris Region, 2015, Licence Ouverte 2.0 (bridge.geojson.license)"
+}

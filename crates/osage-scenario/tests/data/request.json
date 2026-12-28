@@ -1,0 +1,13 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "channel-request/1",
+  "intent": "Can the same observer, interpreter and runner complete their relay across a changing channel?",
+  "place_id": 202,
+  "calendar": "gregorian",
+  "dates": [{"year": 1900}, {"year": 1901}, {"year": 1902}, {"year": 1903}],
+  "setting": {"name": "channel", "revision": 1},
+  "population": {"name": "interpreted conversation", "revision": 1},
+  "mission": {"name": "relay", "revision": 1}
+}

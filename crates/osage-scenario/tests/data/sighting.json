@@ -1,0 +1,113 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "sighting-control/2",
+  "brief": {
+    "intent": "When could someone below deck learn of land sighted from a ship of Magellan's expedition?",
+    "readings": [
+      {"id": 1, "label": "Land seen from the vessel", "place": "Off Samar", "period": "16 March 1521, voyage date", "evidence": [1, 10, 11], "place_id": 101},
+      {"id": 2, "label": "Landing", "place": "Homonhon", "period": "17 March 1521, voyage date", "when": {"year": 1521, "month": 3, "day": 17}, "evidence": [2], "place_id": 102},
+      {"id": 3, "label": "Encounter ashore", "place": "Homonhon", "period": "18 March 1521, voyage date", "when": {"year": 1521, "month": 3, "day": 18}, "evidence": [3], "place_id": 102}
+    ],
+    "choice": {
+      "selected": 1,
+      "rationale": "Follow the shipboard chronology in research/16-place-time.md, Worked example. Keep the Julian voyage date without a local date adjustment. Neither later episode supplies the sighting."
+    }
+  },
+  "ticks_per_second": 1,
+  "duration": 9,
+  "history": {
+    "calendar": "julian",
+    "date": {"year": 1521, "month": 3, "day": 16},
+    "original_expression": "Saturday 16 March, around daybreak, voyage reckoning",
+    "revision": 1,
+    "assertions": [
+      {
+        "id": 1, "subject": 1, "property": "episode", "value": "Pigafetta reports high land called Zamal",
+        "valid_from": {"year": 1521, "month": 3, "day": 16},
+        "valid_until": {"year": 1521, "month": 3, "day": 17},
+        "known_from": 1, "status": "supported",
+        "source": {
+          "locator": "https://www.gutenberg.org/files/74723/74723-h/74723-h.htm",
+          "revision": "Stanley translation, Zamal passage, cited in research/16-place-time.md",
+          "rights": "Reference and original summary only. No rights to reuse external material asserted.",
+          "approved": true
+        }
+      },
+      {
+        "id": 2, "subject": 1, "property": "episode", "value": "Landing on Homonhon",
+        "valid_from": {"year": 1521, "month": 3, "day": 17},
+        "valid_until": {"year": 1521, "month": 3, "day": 18},
+        "known_from": 1, "status": "supported",
+        "source": {
+          "locator": "https://philhistoricsites.nhcp.gov.ph/registry_database/homonhon-2/",
+          "revision": "Homonhon marker cited in research/16-place-time.md",
+          "rights": "Reference only. No external reuse rights asserted.",
+          "approved": true
+        }
+      },
+      {
+        "id": 3, "subject": 1, "property": "episode", "value": "A reported meeting with visitors after landing",
+        "valid_from": {"year": 1521, "month": 3, "day": 18},
+        "valid_until": {"year": 1521, "month": 3, "day": 19},
+        "known_from": 1, "status": "supported",
+        "source": {
+          "locator": "https://www.nqc.gov.ph/en/resources/homonhon/",
+          "revision": "Commemorative account cited in research/16-place-time.md",
+          "rights": "Reference only. No external reuse rights asserted.",
+          "approved": true
+        }
+      },
+      {
+        "id": 10, "subject": 1, "property": "control", "value": "Fictional lookout, listener and shore marker",
+        "valid_from": {"year": 1521, "month": 3, "day": 16},
+        "valid_until": {"year": 1521, "month": 3, "day": 17},
+        "known_from": 1, "status": "invented", "approved": true,
+        "rationale": "All coordinates, memberships, vessel motion and timing are synthetic to test rigid translation. Both roles, presence, trust, policies, opportunity to look, message, range and delays are invented to isolate who learns of marker 3 and when. No track, clock time, visibility or conversation is reconstructed."
+      },
+      {
+        "id": 11, "subject": 101, "property": "place", "value": "Synthetic shipboard frame off Samar",
+        "valid_from": {"year": 1521, "month": 3, "day": 16},
+        "valid_until": {"year": 1521, "month": 3, "day": 17},
+        "known_from": 1, "status": "invented", "approved": true,
+        "rationale": "Name the shipboard control for this reading only. No vessel location or coastline is inferred from the account."
+      }
+    ],
+    "required": [{"subject": 1, "property": "episode"}]
+  },
+  "sites": [
+    {
+      "id": 1, "place": 101, "identity": 11,
+      "frame": {"id": "synthetic-vessel-control/1, local east, north, up", "origin": "Deck at tick 0", "datum": "Fictional local drawing v1", "axes": "east_north_up", "unit": "centimetre"},
+      "points": [
+        {"id": 1, "position_cm": [0, 0, 400], "uncertainty_cm": 0, "kind": "synthetic", "locator": "shipboard-drawing/1/point-1", "evidence": [10]},
+        {"id": 2, "position_cm": [0, 0, 0], "uncertainty_cm": 0, "kind": "synthetic", "locator": "shipboard-drawing/1/point-2", "evidence": [10]},
+        {"id": 3, "position_cm": [1000000, 0, 30000], "uncertainty_cm": 0, "kind": "synthetic", "locator": "shipboard-drawing/1/point-3", "evidence": [10]}
+      ]
+    }
+  ],
+  "space": {
+    "frame": "synthetic-vessel-control/1, local east, north, up",
+    "anchors": [],
+    "links": [],
+    "people": [
+      {"id": 10, "at": 1, "enters": 0, "leaves": 9, "evidence": [10]},
+      {"id": 20, "at": 2, "enters": 0, "leaves": 9, "evidence": [10]}
+    ]
+  },
+  "motion": [
+    {"id": 1, "anchors": [1, 2], "keys": [{"tick": 0, "offset_cm": [0, 0, 0]}, {"tick": 8, "offset_cm": [800, 0, 0]}], "evidence": [10]}
+  ],
+  "cast": [
+    {"role": "lookout", "policy": {"actor": 10, "trusted": [10], "topic": 50, "verb": 1}, "playable": false, "mobile": false, "evidence": [10]},
+    {"role": "listener below deck", "policy": {"actor": 20, "trusted": [10], "topic": 50, "verb": 1}, "playable": false, "mobile": false, "evidence": [10]}
+  ],
+  "looks": [
+    {"id": 1, "actor": 10, "target": 3, "tick": 1, "topic": 50, "revision": 1, "radius_cm": 1001000, "evidence": [1, 10]}
+  ],
+  "signals": [
+    {"id": 2, "source": 10, "recipient": 20, "topic": 50, "revision": 1, "dispatch": 2, "delay": 2,
+     "medium": {"kind": "radius", "cm": 400}, "permitted": ["delay"], "evidence": [10]}
+  ]
+}

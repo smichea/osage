@@ -10,7 +10,14 @@
 
 mod mcp;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use osage_sdk::{
@@ -31,6 +38,9 @@ const INTENT_PERIOD: Duration = Duration::from_millis(50);
 /// A live agent session and the tools it offers.
 pub struct Agent {
     welcome: Welcome,
+    endpoint: String,
+    delegation: String,
+    connected: Arc<AtomicBool>,
     world: Arc<Mutex<World>>,
     sender: Mutex<SessionSender>,
     messages: HashMap<String, MessageDescriptor>,
@@ -61,15 +71,41 @@ impl Agent {
         let world = Arc::new(Mutex::new(World::new(&welcome)));
         let results = Arc::new(Mutex::new(HashMap::new()));
         let (replica, answers) = (world.clone(), results.clone());
+        let connected = Arc::new(AtomicBool::new(true));
+        let live = connected.clone();
         tokio::spawn(async move {
             while let Some(Ok(message)) = receiver.next_message().await {
+                if matches!(message.message, Some(server_message::Message::Goodbye(_))) {
+                    break;
+                }
                 if let Some(server_message::Message::ActionResult(result)) = &message.message {
                     answers.lock().await.insert(result.request_id, result.clone());
                 }
                 replica.lock().await.apply(&message);
             }
+            let mut world = replica.lock().await;
+            live.store(false, Ordering::Release);
+            *world = World::default();
         });
-        Ok(Self { welcome, world, sender: Mutex::new(sender), messages, sequence: Default::default(), results })
+        Ok(Self {
+            endpoint: url.to_owned(),
+            delegation: delegation.to_owned(),
+            connected,
+            welcome,
+            world,
+            sender: Mutex::new(sender),
+            messages,
+            sequence: Default::default(),
+            results,
+        })
+    }
+
+    /// Resume read-only observation with a fresh Welcome, type table and empty replica.
+    pub async fn reconnect_for_observation(&mut self) -> Result<()> {
+        if !self.connected.load(Ordering::Acquire) {
+            *self = Self::join(&self.endpoint, &self.delegation).await?;
+        }
+        Ok(())
     }
 
     fn me(&self) -> &str {
@@ -82,6 +118,7 @@ impl Agent {
         let identity = self.welcome.identity.clone().unwrap_or_default();
         json!({
             "world": world.name,
+            "connected": self.connected.load(Ordering::Acquire),
             "tick_rate_hz": world.tick_rate_hz,
             "source": world.source_offer.map(|s| json!({ "url": s.url, "version": s.version })),
             "me": {
@@ -109,7 +146,7 @@ impl Agent {
                 json!({ "entity": entity, "mine": Some(entity) == mine, "components": components })
             })
             .collect();
-        json!({ "tick": world.tick(), "entities": entities })
+        json!({ "connected": self.connected.load(Ordering::Acquire), "tick": world.tick(), "entities": entities })
     }
 
     /// `move`: walks this agent's avatar in direction (x, z) for `seconds`.

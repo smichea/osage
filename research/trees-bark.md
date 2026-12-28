@@ -11,9 +11,9 @@ layered surface even when the viewer has a small texture budget.
 
 ## Comparison before implementation
 
-* A separate prototype of procedural bark
+* The existing [Cygnes bark](../knowledge/algorithms/cygnes-bark.md)
   works on geometry without UVs. It projects vertical grain in world
-  space and supplies colour alone. A second material study
+  space and supplies colour alone. The local [material pyramid](../knowledge/algorithms/surface-pyramid.md)
   preserves every parent byte. Its oak is sawn wood with four boards.
   Keep the stable metric key. Here the caller needs three separate
   RGBA planes, including a tangent normal for a curved trunk.

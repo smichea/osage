@@ -38,6 +38,13 @@ pub struct RigStart<'a> {
 }
 
 impl AnimationHandoff {
+    /// Predict the same world poses and anchor-compatible velocities as
+    /// activation without inserting any rigid bodies into the scene.
+    pub fn preview(&self, rig: &[Part], origin_m: [f32; 3], velocity_m_s: [f32; 3]) -> Result<Vec<Pose>> {
+        super::validate_parts(rig)?;
+        self.initial_poses(rig, origin_m.into(), velocity_m_s.into())
+    }
+
     pub(super) fn initial_poses(&self, rig: &[Part], origin: Vec3, velocity: Vec3) -> Result<Vec<Pose>> {
         let dt = self.sample_interval_s;
         ensure!(dt.is_finite() && dt > 0., "invalid animation sample interval");

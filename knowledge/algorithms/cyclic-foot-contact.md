@@ -33,9 +33,11 @@ Choose a footprint using the whole interval. A fixed contact during stance and a
 
 Take equally spaced samples of one contact point relative to the actor. Add the nominal horizontal travel since the start of each cycle. Unwrap the sequence starting at a landing so a low interval crossing phase zero is treated as one step. For each low interval, place the footprint halfway between the extrema on each horizontal axis. Store the difference between that footprint and the point at each sample. During swing, interpolate from the last correction to the next landing correction with a cubic smoothstep.
 
-At runtime, interpolate neighboring entries at the current clip phase. Map the correction to the actor heading and scale and pass the planned point to the existing world-space [foot planting](/algorithms/forefoot-plant.md). This leaves its bounded correction available for residual motion. When a low planned footprint exhausts leg reach, the visual armature can descend by the vertical shortfall, bounded by the requested displacement. The actor root follows its original path. Height and [terrain clearance](/algorithms/skinned-sole-clearance.md) still use the sampled pose and the world's traversable surfaces.
+At runtime, interpolate neighboring entries at the current clip phase. Map the correction to the actor heading and scale and pass the planned point to the existing world-space [foot planting](/algorithms/forefoot-plant.md). This leaves its bounded correction available for residual motion, including the support foot during a change of stride heading. When a low planned footprint exhausts leg reach, the visual armature can descend by the vertical shortfall, bounded by the requested displacement. The actor root follows its original path. Height and [terrain clearance](/algorithms/skinned-sole-clearance.md) still use the sampled pose and the world's traversable surfaces.
 
 # Invariants
+
+A human using [stride steering](/algorithms/stride-heading.md) turns the stored contact offset with its gait before checking the world-space footprint.
 
 At the sampled low phases, adding the stored correction to the expected contact position yields one horizontal footprint per interval. Clip time, root trajectory and bone lengths remain under their existing owners. Both ends of the table represent adjacent samples of one loop.
 

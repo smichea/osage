@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace oak
+
+// Version 1 of osage-procedural Lineage. Only the mixer and the local
+// random stream use wrapping arithmetic. Array sizes remain checked.
+@overflow(wrap)
+fn mix64(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
+    let b = (a ^ (a >> 27)) * 0x94d049bb133111ebu64
+    b ^ (b >> 31)
+}
+
+@export("osage_child")
+pub fn child(seed: u64, domain: u32, slot: u32) -> u64 {
+    let parent = mix64(seed.wrapping_add(0x9e3779b97f4a7c15u64))
+    mix64(parent ^ ((domain.to_u64() << 32) | slot.to_u64()))
+}
+
+test "historical seeds and integer boundaries" {
+    let branch = child(0x0123456789abcdefu64, 1, 7)
+    assert branch == 0x55f147f98f47dd30u64
+    let leaf = child(branch, 2, 127)
+    assert leaf == 0x3715a55e80a65f50u64
+    assert child(leaf, 3, 0) == 0x67ed5c61efb75b99u64
+    assert child(0, 0, 0) == 0x48218226ff3cd4bfu64
+    assert child(std.u64.MAX, std.u32.MAX, std.u32.MAX) == 0x4650bc0eb3312e23u64
+}

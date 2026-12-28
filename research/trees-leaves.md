@@ -10,7 +10,8 @@ material. The returned linear vertex colours multiply a caller's tint.
 
 ## What to compare
 
-A separate oak blade prototype
+The local [continuous oak blade](../assets/procedural/oak/src/oak_leaf.rs)
+in [D-1253](../design/decisions.md#d-1253--let-each-organ-keep-its-shape-across-tessellations)
 has a deterministic profile, curved surface and nested samples. It is
 the closest working reference for a shared shape across resolutions.
 Its lowest budget is already about 24 triangles per blade. This study

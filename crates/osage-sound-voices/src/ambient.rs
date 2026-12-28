@@ -46,6 +46,14 @@
 //! - `scuff`, 1: how much the sole scuffs, times the default (less for soft
 //!   rubber, more for leather on grit).
 //!
+//! The numbered presentation strikes use the same pace and delayed roll,
+//! with a separate shoe contact for both asphalt and limestone. A short
+//! pressure pulse shapes broadband noise low in the spectrum, while a
+//! second band spreads the friction across two overlapping bursts as
+//! different parts of the tread catch. Their duration, balance and colour
+//! vary with the seed. Rough asphalt gives more low-mid friction and grit.
+//! Cut limestone gives a shorter, firmer contact and a thinner scuff.
+//!
 //! # The city far off ([`CityBed`], the kind `city-bed`)
 //!
 //! The hum of traffic on the quays and beyond, with nothing in it to point
@@ -192,6 +200,7 @@ struct Part {
     lasts: (f32, f32),
     /// How much of the scuff's power is grains.
     grit: f32,
+    shoe: ShoeShape,
 }
 
 const HEEL: Part = Part {
@@ -205,6 +214,7 @@ const HEEL: Part = Part {
     rise: 0.001,
     lasts: (0.030, 0.055),
     grit: 0.25,
+    shoe: ShoeShape { press: 0.026, rise: 0.0012, scuff: 0.047, catch: 0.010 },
 };
 
 const SOLE: Part = Part {
@@ -218,6 +228,7 @@ const SOLE: Part = Part {
     rise: 0.012,
     lasts: (0.050, 0.075),
     grit: 0.5,
+    shoe: ShoeShape { press: 0.038, rise: 0.006, scuff: 0.068, catch: 0.019 },
 };
 
 /// The push of a foot on the ground, `u` of the way through: a smooth bump,
@@ -261,6 +272,25 @@ impl Grit {
     }
 }
 
+/// Seconds of pressure, attack, friction, and delay before another patch of tread catches.
+struct ShoeShape {
+    press: f32,
+    rise: f32,
+    scuff: f32,
+    catch: f32,
+}
+
+/// A rubber sole spreads the impact across a band of frequencies. The
+/// pressure envelope weights the noise directly, without a resonant tail.
+struct ShoePressure {
+    floor: Low,
+    top: [Low; 2],
+    onset: f32,
+    fall: f32,
+    catch: f32,
+    catch_share: f32,
+}
+
 /// What one foot keeps from step to step, each about 1.
 #[derive(Clone, Copy)]
 struct Foot {
@@ -299,6 +329,7 @@ struct Contact {
     fall: f32,
     age: usize,
     life: usize,
+    shoe: Option<ShoePressure>,
 }
 
 impl Contact {
@@ -314,6 +345,7 @@ impl Contact {
             fall: 0.0,
             age: 0,
             life: 0,
+            shoe: None,
         }
     }
 
@@ -322,10 +354,14 @@ impl Contact {
     }
 
     /// Lands; `scuff` is how much the sole scuffs, times the part's own.
-    fn strike(&mut self, part: &Part, tread: Tread, scuff: f32) {
+    fn strike(&mut self, part: &Part, tread: Tread, scuff: f32, surface: Option<FootstepSurface>) {
         // The pace and the lengths below keep a foot from landing on its
         // own sound: cut short, it would click.
         debug_assert!(!self.awake(), "a foot landed while its last step still sounded");
+        if let Some(surface) = surface {
+            self.strike_shoe(part, tread, scuff, surface);
+            return;
+        }
         let rate = RATE as f32;
         let centre = part.thud * tread.pitch;
         let bump = (BUMP / centre * rate).max(2.0);
@@ -349,9 +385,60 @@ impl Contact {
         self.life = if tread.thud { self.scuff.max((bump + ring) as usize) } else { self.scuff };
     }
 
+    fn strike_shoe(&mut self, part: &Part, tread: Tread, scuff: f32, surface: FootstepSurface) {
+        let shape = &part.shoe;
+        // Cut paving makes a firmer contact with less loose grit across the tread.
+        let (body, band, grain, duration, friction, gain) = match surface {
+            FootstepSurface::Asphalt => (340.0, (620.0, 3350.0), 0.23, 1.0, 1.10, 1.55),
+            FootstepSurface::LimestonePaving => (530.0, (1050.0, 4600.0), 0.07, 0.76, 0.68, 1.18),
+        };
+        let noise = &mut self.grit.noise;
+        let colour = tread.colour * noise.between(0.83, 1.19);
+        let weight = noise.between(0.78, 1.22);
+        let catch = shape.catch * noise.between(0.65, 1.40) * RATE as f32;
+        let length = shape.scuff * duration * noise.between(0.84, 1.15) * RATE as f32;
+        let pressure = shape.press * duration * noise.between(0.80, 1.25) * RATE as f32;
+        let rise = shape.rise * duration * noise.between(0.75, 1.25) * RATE as f32;
+        let top = Low::at(body * colour * tread.pitch);
+        let friction = friction * noise.between(0.77, 1.26);
+        let catch_share = noise.between(0.24, 0.54);
+        self.grit.tune((band.0 * colour, band.1 * colour), if tread.grains { grain } else { 0.0 });
+        self.shoe = Some(ShoePressure {
+            floor: Low::at(73.0),
+            top: [top.clone(), top],
+            // A firm stone strike is already audible in the first sample.
+            onset: if surface == FootstepSurface::LimestonePaving { 0.5 } else { 0.0 },
+            fall: 1.0 / pressure,
+            catch,
+            catch_share,
+        });
+        let strength = tread.strength * gain;
+        self.thud_gain = if tread.thud { strength * part.weight * 9.0 * weight } else { 0.0 };
+        self.scuff_gain = strength * part.hiss * scuff * friction / (part.through * colour.sqrt());
+        self.rise = 1.0 / rise;
+        self.fall = 1.0 / length;
+        self.age = 0;
+        self.life = (length + catch).ceil() as usize;
+    }
+
     /// Adds its next samples to `out`, until it has died away.
     fn render(&mut self, out: &mut [f32]) {
         let n = out.len().min(self.life - self.age);
+        if let Some(shoe) = &mut self.shoe {
+            for sample in &mut out[..n] {
+                let t = self.age as f32 + shoe.onset;
+                let body = shoe.floor.above(self.grit.noise.next());
+                let body = shoe.top[0].pass(body);
+                let body = shoe.top[1].pass(body);
+                let pressure = contact_envelope(t, self.rise, shoe.fall);
+                let primary = contact_envelope(t, self.rise, self.fall);
+                let catch = contact_envelope(t - shoe.catch, self.rise, self.fall);
+                let friction = primary * (1.0 - shoe.catch_share) + catch * shoe.catch_share;
+                *sample += body * pressure * self.thud_gain + self.grit.next() * friction * self.scuff_gain;
+                self.age += 1;
+            }
+            return;
+        }
         for sample in &mut out[..n] {
             let t = self.age as f32;
             let mut y = 0.0;
@@ -370,6 +457,11 @@ impl Contact {
     }
 }
 
+fn contact_envelope(t: f32, rise: f32, fall: f32) -> f32 {
+    let tail = (1.0 - t * fall).max(0.0);
+    (t * rise).clamp(0.0, 1.0) * tail * tail
+}
+
 /// The sole that follows a heel already down.
 struct Roll {
     /// Samples until it lands.
@@ -379,8 +471,14 @@ struct Roll {
     full: bool,
 }
 
-/// The steps of somebody walking on asphalt (the kind `footsteps`): see the
-/// module's documentation.
+/// The support under an explicitly triggered heel and its following sole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FootstepSurface {
+    Asphalt,
+    LimestonePaving,
+}
+
+/// The steps of somebody walking. Ambient playback uses the original asphalt tuning.
 pub struct Footsteps {
     step_length: f32,
     scuff: f32,
@@ -395,6 +493,7 @@ pub struct Footsteps {
     heel: Contact,
     sole: Contact,
     roll: Option<Roll>,
+    surface: Option<FootstepSurface>,
 }
 
 impl Footsteps {
@@ -428,7 +527,35 @@ impl Footsteps {
             heel,
             sole,
             roll: None,
+            surface: None,
         }
+    }
+
+    /// Land one foot on a presentation event. Render with zero drive speed to hear
+    /// only that heel, its delayed sole, and their decay, independently of the audio clock.
+    pub fn single_strike(seed: u32, right: bool, speed: f32) -> Self {
+        Self::single_strike_on(seed, right, speed, FootstepSurface::Asphalt)
+    }
+
+    /// Surface selection does not consume the random sequence that controls gait.
+    pub fn single_strike_on(seed: u32, right: bool, speed: f32, surface: FootstepSurface) -> Self {
+        let mut voice = Self::new(seed, &Params::default());
+        voice.surface = Some(surface);
+        voice.side = usize::from(right);
+        // The two sides share gait parameters, but their tread hits different grains.
+        if right {
+            voice.heel.grit.noise = voice.heel.grit.noise.fork();
+            voice.sole.grit.noise = voice.sole.grit.noise.fork();
+        }
+        voice.phase = voice.next;
+        let drive = Drive { speed, ..Drive::default() };
+        voice.strike_heel(&drive, voice.pace(speed));
+        voice
+    }
+
+    /// Whether any part of an explicitly triggered footfall is still due.
+    pub fn sounding(&self) -> bool {
+        self.roll.is_some() || self.heel.awake() || self.sole.awake()
     }
 
     /// Steps a second at `speed`.
@@ -447,7 +574,7 @@ impl Footsteps {
         let full = drive.detail >= 0.5;
         let pitch = foot.pitch * self.chance.between(0.94, 1.06);
         let colour = foot.colour * self.chance.between(0.9, 1.1);
-        self.heel.strike(&HEEL, Tread { strength, pitch, colour, thud: true, grains: full }, self.scuff);
+        self.heel.strike(&HEEL, Tread { strength, pitch, colour, thud: true, grains: full }, self.scuff, self.surface);
         // The foot rolls in 100 to 150 ms at a walk, and in less of the
         // step's time at a run.
         let walk = WALK / 0.75;
@@ -459,7 +586,12 @@ impl Footsteps {
         let strength = roll.strength * self.chance.between(0.85, 1.15);
         let pitch = roll.foot.pitch * self.chance.between(0.94, 1.06);
         let colour = roll.foot.colour * self.chance.between(0.9, 1.1);
-        self.sole.strike(&SOLE, Tread { strength, pitch, colour, thud: roll.full, grains: roll.full }, self.scuff);
+        self.sole.strike(
+            &SOLE,
+            Tread { strength, pitch, colour, thud: roll.full, grains: roll.full },
+            self.scuff,
+            self.surface,
+        );
     }
 }
 

@@ -196,6 +196,14 @@ impl Default for Biquad {
 }
 
 impl Biquad {
+    pub(crate) fn clear_tiny_state(&mut self) {
+        for value in &mut self.z {
+            if value.abs() < 1e-24 {
+                *value = 0.;
+            }
+        }
+    }
+
     fn set(&mut self, b: [f32; 3], a: [f32; 3]) {
         self.b = [b[0] / a[0], b[1] / a[0], b[2] / a[0]];
         self.a = [a[1] / a[0], a[2] / a[0]];

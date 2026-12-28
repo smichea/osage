@@ -5,6 +5,8 @@ syntax = "proto3";
 
 package paris.v1;
 
+import "osage/math/v1/math.proto";
+
 // Intent for a walker: how to move, relative to where it faces, and where
 // it faces. It stops 0.5 s after the last one.
 message Stroll {
@@ -24,6 +26,29 @@ message Walker {
   uint64 look = 1;
   // A passer-by of the world rather than a person or an agent.
   bool passer_by = 2;
+  // Horizontal collision radius in metres. An absent field means 0.20 m, including on older servers.
+  optional float collision_radius_m = 3;
+}
+
+// A region-driven chassis. Its ordinary Transform is the centre of mass, with +Z forward.
+message RoadVehicle {
+  string id = 1; // Authored key from the verified visit catalogue.
+}
+
+// Reliable permission for the illustrative Passy crossing on this car.
+message PassySignal {
+  bool walk = 1;
+  uint64 step = 2; // First 60 Hz substep of this permission.
+}
+
+// Latest acoustic controls for the same chassis. Each sample stands alone.
+message RoadSound {
+  uint64 tick = 1; // Vehicle solver step at 60 Hz.
+  float speed_m_s = 2;
+  float lateral_power_w = 3; // Total dissipated across the loaded tyres.
+  bool wet = 4;
+  float wall_power_w = 5; // Sliding hull against fixed walls.
+  optional bool braking = 6; // Positive brake input on this step, including a stationary hold.
 }
 
 // The world itself, on an entity of its own.
@@ -33,4 +58,162 @@ message World {
   uint32 light_port = 1;
   // How far ahead, in seconds of walking, the light is sent.
   float horizon = 2;
+  // SHA-256 of manifests/<hex>.json under the Welcome content base URL.
+  bytes manifest_sha256 = 3;
+  // Optional regional weather. Linear interpolation at the replicated
+  // region tick modulo the last key tick. Normalize the sun after mixing.
+  repeated WeatherKey weather = 4;
+  uint32 weather_hz = 5;
+}
+
+// World axes, metres and seconds. Cloud cover and wetness are in [0,1].
+// The sun points from a receiver toward the light.
+message WeatherKey {
+  uint32 tick = 1;
+  float sun_x = 2;
+  float sun_y = 3;
+  float sun_z = 4;
+  float cloud = 5;
+  float rain_mm_h = 6;
+  float wind_x = 7;
+  float wind_z = 8;
+  float wetness = 9;
+}
+
+message DoorState {
+  string id = 1;
+  bool open = 2;
+  uint64 revision = 3;
+  // Present on a region-shared door. Ownership changes can leave the content revision unchanged.
+  optional uint64 owner_epoch = 4;
+  optional string owner_region = 5;
+}
+
+message DoorSet {
+  string id = 1;
+  optional bool open = 2;
+  optional uint64 expected_revision = 3;
+  // Unique per writing client; retain it and the request sequence across reconnects.
+  string incarnation = 4;
+  // Capture this at intent creation and retain it on retry.
+  optional uint64 expected_owner_epoch = 5;
+}
+
+// Consecutive 60 Hz inputs. The sender repeats unacknowledged steps in order.
+message WalkSteps {
+  uint64 first = 1;
+  repeated Stroll steps = 2;
+}
+
+// One atomic sample after the indicated input was applied to the walk grid.
+message WalkPose {
+  uint64 applied = 1;
+  float x = 2;
+  float y = 3;
+  float z = 4;
+  // Optional local fixed-walk FIFO high-water mark at this applied pose.
+  // Inclusive, session-local, volatile; retain inputs until "applied" acknowledges execution.
+  optional uint64 admitted_through = 5;
+  // Only on a remote State value. XYZ matched the authoritative translation
+  // at this datagram's tick. Never carry this assurance to a later tick.
+  bool current_translation = 6;
+  // Opt-in fixed walk. Consecutive applied steps ending here whose XZ
+  // targets were reached without clipping, capped at six. Zero breaks
+  // the suffix. This is presentation evidence, never queue admission.
+  optional uint32 unimpeded_steps = 7;
+}
+
+// A game action against the view published at view_tick. ActionRequest.target
+// is the sending player's controlled avatar. Retain epoch, target and sequence
+// for retries, even if the new session has been assigned another avatar.
+message TagAttempt {
+  uint64 epoch = 1;
+  uint64 sequence = 2;
+  uint64 view_tick = 3;
+  message Point { float x = 1; float y = 2; float z = 3; }
+  Point origin = 4;
+  Point direction = 5;
+}
+
+message TagResult {
+  enum Decision {
+    UNSPECIFIED = 0;
+    TAGGED = 1;
+    BLOCKED = 2;
+    MISS = 3;
+  }
+  Decision decision = 1;
+  uint64 target = 2; // Entity in the originating epoch, zero for a blocked view or a miss.
+  uint64 revision = 3;
+  uint64 commit_tick = 4;
+}
+
+// Reliable component carried by a player in the optional sporting visit.
+message TagPlayer {
+  uint64 epoch = 1;
+  uint64 times_tagged = 2;
+  uint64 last_tag_revision = 3;
+  uint64 last_action_revision = 4;
+}
+
+// Game-course obstacle. Its centre follows the ordinary replicated transform.
+message TagGate { TagAttempt.Point half_extents = 1; }
+
+// One durable edge of a geometric contact episode between two Paris walkers.
+message ContactEvent {
+  string event_id = 1;
+  string episode_id = 2;
+  string kind = 3; // begin or end
+  uint64 tick = 4;
+  uint32 substep = 5; // 1 or 2 in a fixed Paris region tick
+  repeated uint64 revisions = 6; // Low-ID participant first
+  string solver = 7;
+  uint64 solver_generation = 8; // Deciding process incarnation
+  uint64 solver_epoch = 9; // Ownership epoch of the smaller actor at commit
+  repeated string sample_regions = 10; // Region that observed each body, low-ID participant first
+  repeated uint64 sample_generations = 11; // Observing process incarnations in the same order
+  repeated uint64 body_epochs = 12; // Ownership epochs at the observed substep
+}
+
+// Reliable world component shared by the participating regions.
+message ContactState {
+  repeated uint64 actors = 1; // Increasing replicated IDs
+  repeated uint64 revisions = 2;
+  string phase = 3;
+  string reason = 4;
+  optional bool inside = 5; // Absent when the geometry is unknown
+  string episode_id = 6;
+  uint64 through_tick = 7;
+  uint32 through_substep = 8;
+  repeated ContactEvent events = 9;
+}
+
+
+// A complete regional scene at one simulation tick. Its world marker has no
+// pose. Each admitted sporting object carries its exact authoritative pose.
+message TagDisplay {
+  uint64 tick = 1;
+  bool complete = 2;
+  message Pose {
+    osage.math.v1.Vec3 translation = 1;
+    osage.math.v1.Quat rotation = 2;
+    // An absent scale is (1, 1, 1). Each pose replaces the previous pose in full.
+    osage.math.v1.Vec3 scale = 3;
+  }
+  Pose pose = 3;
+}
+
+// The pole's foot is the entity transform. The manifest supplies the authored
+// model and detached placement. Both visual and collision projections use revision.
+message BollardState {
+  string id = 1;
+  bool detached = 2;
+  uint64 revision = 3;
+  bytes model_sha256 = 4;
+}
+
+message DetachBollard {
+  string id = 1;
+  optional uint64 expected_revision = 2;
+  string incarnation = 3;
 }

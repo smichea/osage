@@ -22,7 +22,7 @@ sources:
   - id: ribbon
     title: Plants ribbon meshes and shader outlines
     resource: https://github.com/Oaken78/plants
-generated: { by: "OpenAI/Codex", at: "2026-12-26T23:00:14Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-27T02:11:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -72,6 +72,15 @@ that place lobes or teeth also anchor the secondary veins.
    emits one triangle. A row of m vertices next to n vertices gives
    m + n − 2 triangles. Accumulate area-weighted normals from the
    indexed faces. Store lateral offset and height as normalised UVs.
+7. For [thinned crowns](tree-assembly.md), optionally fit two
+   triangles to detail 0. Integrate the projected XY area A, centroid
+   C and mean linear tint over the indexed triangles. With length L
+   and h = 3Cᵧ − L, a pointed blade has shoulders at h with half-width
+   A/L. Offset them to keep the transverse and depth means. Both
+   triangles share the midrib. A blunt needle instead joins two
+   parallel end edges with half-widths (1 − h/L)A/L and (h/L)A/L.
+   This keeps the longitudinal centroid without widening a nearly
+   rectangular needle into a kite. The arch and twist are lost.
 
 # Invariants
 
@@ -79,7 +88,8 @@ The attachment is at the origin. Length runs along +Y in metres,
 width along X and the upper side faces +Z. Changing detail keeps
 the same maximum Y and organ seed. Vertex indices and normals may
 change. Every request owns its buffers. Colour multiplies the tint
-supplied by the caller.
+supplied by the caller. A two-triangle needle meets the shoot at
+the midpoint of its base edge, with interpolated UV (0.5, 0).
 
 # Cost
 
@@ -89,6 +99,8 @@ uses 5–6 triangles and the middle level 24–32. Inspection reached
 852 triangles on a needle and 13,060 on a willow leaf. Reserve that
 level for an isolated blade. The table[^review] excludes temporary
 arrays, instance transforms, materials and driver storage.
+The optional fitted blade uses four vertices and six indices,
+188 bytes shared by all its instances.
 
 # Failure modes
 
@@ -105,8 +117,8 @@ Skeleton sweeps allow independent lobe deformation[^sweep].
 TreeForge triangulates botanical outlines and folds them[^forge].
 Plants cuts the contour on a ribbon in the fragment shader[^ribbon].
 Explicit strips cost more vertices up close and give ordinary depth,
-shadow and colour passes the same geometric edge. A separate
-continuous oak prototype
+shadow and colour passes the same geometric edge. The local
+[continuous oak](https://github.com/smichea/osage/blob/main/assets/procedural/oak/src/oak_leaf.rs)
 preserves shared samples more strictly. The five-shape study
 prioritises a much smaller distant budget and close vein relief.
 
@@ -122,6 +134,8 @@ geometry as its reference. On 26 December 2026 the middle level
 stayed below 3% mean error on all five shapes[^review]. Seed 1253
 checks the margin, raised ribs and notched needle. No measured
 botanical accuracy or frame-time claim follows.
+For each species, six seeds also check the fitted area, mean tint,
+attachment, tip centre, longitudinal centroid, UVs and normals.
 
 # Reuse
 
@@ -129,6 +143,8 @@ Call `leaf(species, seed, detail)` with `oak`, `fir`, `beech`,
 `birch` or `willow`. Use detail 0 for distant instances, 1 for
 the whole tree and 2 for inspection. Place the returned Three.js
 geometry by its attachment. Enable vertex colours and both faces.
+Call `distantLeaf(leafGeometry)` on a detail 0 source to obtain
+an independent two-triangle geometry for reduced levels.
 Dispose of the geometry once its last instance is gone.
 
 [^design]: [D-1257](https://github.com/smichea/osage/blob/main/design/decisions.md#d-1257--test-five-species-as-procedural-source-assets).

@@ -21,7 +21,7 @@ reconstructs both transforms and colours. Other readers can support
 the transforms and ignore custom colours. A white material with pale
 vertex multipliers would then lose the species tint.
 
-A separate block export prototype
+The [local block exporter](../worlds/ville-paris/visit/export-block.mjs)
 uses the same binary writer on ordinary meshes. [Bevy 0.20.1](https://github.com/bevyengine/bevy/blob/v0.20.1/crates/bevy_gltf/src/lib.rs#L125)
 lists no support for the instancing extension. Offer a second encoding
 with each leaf transformed into the crown mesh. Apply the inverse

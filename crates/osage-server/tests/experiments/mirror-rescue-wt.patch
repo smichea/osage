@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+--- a/crates/osage-server/src/gateway.rs
++++ b/crates/osage-server/src/gateway.rs
+@@ -337,10 +337,20 @@
+             if let Some(progress) = progress {
+                 routes.writers.insert(session, progress);
+             }
++            // Experiment only: even/odd generic mirror duplicates on designated WT reader sockets.
++            let phase = (transport == "webtransport" && projection != 0)
++                .then(|| hello.client.as_ref()?.implementation.strip_prefix("mirror-s5-rescue/")?.parse::<u64>().ok())
++                .flatten().filter(|phase| *phase < 2);
+             let projection = std::cell::RefCell::new(crate::mirror_projection::Route::new(projection));
+             routes.router.open_with_checked_sink(session, snapshot_tick_floor, move |mut message| {
+                 crate::mirror_projection::trace_selection(session, &message);
+-                projection.borrow_mut().prepare(&mut message);
++                let rescue = phase.is_some_and(|phase| {
++                    matches!(&message, Delivery::Automatic(packet)
++                        if matches!(&packet.message, Some(server_message::Message::State(s)) if s.tick % 2 == phase))
++                });
++                if !rescue {
++                    projection.borrow_mut().prepare(&mut message);
++                }
+                 if let Some(stamp) = queue_probe.as_ref().and_then(|p| p.stamp(&message)) {
+                     let before = crate::now_us();
+                     let sent = route.send(message).is_ok();

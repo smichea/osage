@@ -13,7 +13,7 @@ sources:
   - id: own
     resource: "osage's own design, tools/paris-soundscape/DESIGN.md, 2026-11-23"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-24T09:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T18:15:32Z" }
 ---
 
 # Problem
@@ -36,6 +36,10 @@ At 48 kHz:
 6. **Each sample:** read each line; take its kept value `oᵢ`; write back `input + oᵢ − ¼·Σⱼ oⱼ` (the Householder matrix `I − (2/8)·11ᵀ`, lossless: nothing added, nothing lost); left out `0.35·Σ ±oᵢ` with signs `+−+−+−+−`, right `0.35·Σ ±oᵢ` with signs `++−−++−−`, two decorrelated outputs.
 7. **Input:** every way of every emitter adds what its face scatters, `level · √(scattered energy) · reverb gain`, read from the emitter's line at that way's own delay — on the mirrored way when it is rendered, otherwise on a way of its own that reaches the ears with nothing. It is shared among the eight lines by where the way comes from. Line `i` stands for the corner `(±1, ±1, ±1)/√3` of a cube round the head, with signs taken from the bits of `i`. It takes `max(0, u·corner)²`, scaled so that the squares sum to 8: as much power as feeding every line all of it. Most directions lean away from half the corners, and a line given nothing is not written. Ways left out by the budget still feed it. So does an emitter none of whose ways reaches the ears, hidden or left out: the loudest of those by what they send, as many as a quarter of the quality's ways. Its voice is made for that.
 8. Filter states under 10⁻¹⁵ are set to zero (denormals are a hundred times slower).
+
+9. An optional room scales the stereo return before it reaches the listener. For the six inward distances to the bounds in world metres, divide the minimum by the fade width and clamp to [0,1]. For this fraction t, use t²(3−2t). Interpolate the weight from the preceding block end to this block end over 128 samples. The first block starts with its end weight. The input, feedback paths and early reflections are independent of this weight. In the far field the listening point is the field centre.
+
+The [tunnel comparison](../oracles/paris-tunnel-drive.md) uses a one-metre inner fade. The room is axis-aligned and static. Adjacent rooms and paths through multiple doors require separate routing.
 
 # Invariants
 

@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace batch
+
+// Group levels belonging to one visible identity. Input ordering is
+// independent of execution order. Bit zero asks for the cheapest grid.
+@derive(Copy)
+pub struct Request { seed: u64, levels: u32 }
+
+pub struct Page {
+    request: u64, level: u32, grid: Grid, base: u64, first_index: u64,
+    source: Grid, write_indices: bool
+}
+
+@derive(Copy)
+pub struct Counts { vertices: u64, indices: u64, evaluations: u64 }
+
+// Reserve all storage once. Each page refers to twelve consecutive
+// planes of source.vertices floats and a span of local u32 indices.
+pub struct Bank {
+    limit: u64, profiles: Vec<Leaf>, pages: Vec<Page>, data: Vec<f32>, indices: Vec<u32>
+}
+
+pub fn reserve(requests: u64, vertices: u64, indices: u64) -> Bank {
+    Bank {
+        limit: requests, profiles: Vec.with_capacity<Leaf>(requests),
+        pages: Vec.with_capacity<Page>(6 * requests),
+        data: Vec.filled<f32>(12 * vertices,0.0f32),
+        indices: Vec.filled<u32>(indices,0u32)
+    }
+}
+
+// Only call after checking the mask is in 1..63.
+fn highest_level(mask: u32) -> u32 {
+    let top = 5u32
+    while (mask & (1u32 << top)) == 0 { top -= 1 }
+    top
+}
+
+// Complete the plan before either output is touched. A refused batch
+// clears descriptors, leaving the previous geometry storage unchanged.
+fn plan(requests: [Request], mut bank: Bank, compact: bool) -> bool {
+    bank.pages.clear()
+    bank.profiles.clear()
+    if requests.len() > bank.limit { return false }
+    // Three interval counts, six highest levels and six drawn levels.
+    let offsets = [std.u64.MAX; 108]
+    let vertices = 0u64
+    let indices = 0u64
+    for i in 0u64..requests.len() {
+        let q = requests[i]
+        if q.levels == 0 || q.levels > 63 {
+            bank.pages.clear()
+            bank.profiles.clear()
+            return false
+        }
+        let leaf = profile(q.seed)
+        let top = highest_level(q.levels)
+        let fine = grid(leaf,top)
+        for level in 0u32..6u32 {
+            if (q.levels & (1u32 << level)) == 0 { continue }
+            let g = grid(leaf, level)
+            let key = (leaf.intervals/2 - 5)*36 + top.to_u64()*6 + level.to_u64()
+            let source = if compact { fine } else { g }
+            let fresh = !compact || offsets[key] == std.u64.MAX
+            if source.vertices > bank.data.len()/12 - vertices ||
+                (fresh && g.indices > bank.indices.len() - indices) {
+                bank.pages.clear()
+                bank.profiles.clear()
+                return false
+            }
+            if fresh {
+                offsets[key] = indices
+                indices += g.indices
+            }
+            bank.pages.push(Page { request: i, level, grid: g, base: vertices*12,
+                first_index: offsets[key], source, write_indices: fresh })
+            if !compact || level == top { vertices += g.vertices }
+        }
+        bank.profiles.push(move leaf)
+    }
+    true
+}

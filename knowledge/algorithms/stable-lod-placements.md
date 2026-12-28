@@ -19,7 +19,7 @@ sources:
   - id: winding
     title: glTF 2.0 mesh instantiation and winding
     resource: https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#instantiation
-generated: { by: "OpenAI/Codex", at: "2026-11-23T19:46:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-21T06:57:43Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -34,7 +34,7 @@ Treat the immutable placement ordinal inside a fine page as the identity of one 
 
 # Method
 
-The CPU projects the source mesh's certified geometric deviation using the view and its perspective focal length. A cheaper mesh becomes eligible at one pixel and may remain active up to two pixels. An active placement keeps its previous verified mesh while a requested replacement arrives. A change to its resource or cell can then revise the drawable page.[^choices] [Projected error](/algorithms/projected-mesh-error.md) · [Publishing district LODs](/algorithms/publishing-paged-lods.md)
+The CPU projects the source mesh's certified geometric deviation using the view and its perspective focal length. Each visual level has a separate pixel threshold for entry and a higher threshold for retention. An active placement keeps its previous verified mesh while a requested replacement arrives. A change to its resource or cell can then revise the drawable page.[^choices] [Projected error](/algorithms/projected-mesh-error.md) · [Publishing district LODs](/algorithms/publishing-paged-lods.md)
 
 Within a fine-to-fine update, iterate the previous and new draw lists in source order. The comparison key starts with the immutable placement ordinal and the primitive ordinal inside its mesh. The full identity includes the resource and primitive, the source owner, the world affine, all bound PBR factors, the alpha mode and threshold, sidedness, and the selected base-colour texture. A surviving draw keeps its render entity and references. A disappearing or changed draw releases its previous references after all cells have acquired their replacements. Parent fallback slots follow the fine placements in the directory's parent order.
 
@@ -75,7 +75,9 @@ The normal persistent renderer uses stable bindings. Use `--gpu-bindings rebuild
 
 # Oracle
 
-The benchmark drives a camera from a distant pose through the field, across it, away from it and finally facing away. It measures selected levels on simulation ticks, the actual Bevy render-world camera submissions, Vulkan clipper and vertex work, native entity creations and retirements, uploads and cold reads. It runs with all resource bytes resident and with the ordinary simulated 80 ms read delay. The untraced native screenshot follows the tracked camera pixel for pixel at the close and mixed poses. The former production executable retains the same submitted geometry, choices and final pictures on all 84 sampled frames and five screenshot poses. A public generated two-level panel exercises the same pipeline independently.[^field]
+The benchmark drives a camera from a distant pose through the field, across it, away from it and finally facing away. It measures selected levels on simulation ticks, the actual Bevy render-world camera submissions, Vulkan clipper and vertex work, native entity creations and retirements, uploads and cold reads. It runs with all resource bytes resident and with the ordinary simulated 80 ms read delay. In the original binding comparison the untraced native screenshot matched the tracked camera pixel for pixel at the close and mixed poses. Both executables submitted the same geometry and made the same choices on all 84 sampled frames, with matching pictures at five poses. A public generated two-level panel exercises the same pipeline independently.[^field]
+
+With the [closer transitions](https://github.com/smichea/osage/blob/main/design/08-object-format.md#closer-detail-transitions-d-1028), the original approach at tick 128 contains both levels. The publication test keeps that route. The binding test moves closer to require only High at this stop. The native reader confirmed 156 High and no Medium panels with the adjusted eye. The new GPU pictures remain to be checked. Use a reference with the same selection policy for binding comparisons.
 
 The affine oracle builds a separate world-space reference from transformed tangent vectors and signed triangle order. In the initial reader-only control, the native paged images differed from their reference at 14,148 pixels from above and 16,585 from below. With corrected placements, the resident GLB, normal paged capture, persistent renderer and coarse fallback reproduce the front and rear views exactly at 360 × 192. For a 54 m face crossing cell boundaries, six pixels in the paged view differ from the reference by a single channel unit. The underside matches exactly. An independent wrong-winding control on the final shared scene differs on 13,140 pixels from above and 21,725 from below. Using the wrong normal transformation changes 6,988 pixels from above.[^affine]
 

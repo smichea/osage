@@ -264,7 +264,7 @@ mod tests {
         assert!(d.is_empty() && d.templates.is_empty() && d.tree.is_empty());
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "jolt", not(target_arch = "wasm32")))]
     #[test]
     fn jolt_removing_a_body_preserves_the_other_placed_shape() {
         let mut world = oxijolt::PhysicsWorld::new(oxijolt::WorldSettings::default().single_threaded()).unwrap();

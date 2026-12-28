@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+syntax = "proto3";
+package paris.impact.v1;
+
+// Volatile on the existing walker. Absence means ordinary walking.
+message Root {
+  enum Mode {
+    DRIVEN = 0;
+    RELEASING = 1;
+    FREE = 2;
+    RISE_UP = 3;
+    RISE_DOWN = 4;
+    COOLDOWN = 5;
+  }
+  uint64 walker = 1;
+  uint64 tick = 2; // 60 Hz chassis clock
+  Mode mode = 3;
+  float phase = 4; // progress within release, rise or cooldown
+  repeated float pelvis = 5; // world XYZ metres, then XYZW unit quaternion
+}
+
+// Volatile on a nearby-only companion entity. Match walker and tick to Root.
+message Limbs {
+  uint64 walker = 1;
+  uint64 tick = 2;
+  // Paris human profile order after pelvis. Fourteen groups of seven
+  // little-endian i16s. XYZ millimetres from pelvis along world axes,
+  // then world XYZW quaternion components multiplied by 32767.
+  bytes bodies = 3;
+  // Oldest first, last six chassis ticks including this one.
+  repeated Onset onsets = 4;
+}
+
+// One loaded episode. Identity within a visit is vehicle, walker, tick,
+// substep. Walker is inherited from the enclosing Limbs.
+message Onset {
+  uint64 vehicle = 1;
+  uint64 tick = 2;
+  uint32 substep = 3; // 0..7 within the 60 Hz tick
+  uint32 part = 4;
+  repeated float point_m = 5; // world XYZ, impulse-weighted
+  float work_j = 6;
+}
+
+// Static on the same entity as paris.door/1. Corner arrays are four
+// consecutive world XYZ triples around the rectangle, in metres.
+message Passage {
+  string door_id = 1;
+  repeated Cell cells = 2; // street first, then courtyard
+  repeated double aperture_m = 3;
+  repeated double closed_m = 4;
+  repeated double open_m = 5;
+  repeated double transmission = 6; // energy at 250, 1000 and 4000 Hz
+
+  // Optional free opening from cells[1] to the next volume.
+  Exit exit = 7;
+
+  message Exit {
+    Cell room = 1;
+    repeated double aperture_m = 2;
+  }
+
+  message Cell {
+    repeated double origin_m = 1;
+    double yaw_deg = 2;
+    repeated double bounds_m = 3; // local min XYZ, max XYZ
+  }
+}
+
+// Volatile on a controlled walker. Identity is (entity, regional tick).
+message Footfall {
+  uint64 tick = 1;
+  uint32 sequence = 2;
+  repeated float feet_m = 3;
+  float speed_mps = 4;
+  bool paving = 5; // untagged ground uses asphalt
+}

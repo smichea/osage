@@ -47,7 +47,8 @@
 //! two a mix), `rpm` (engine speed at 30 km/h in the gear held there,
 //! 1 800), `size` (1 the model's car; a bigger one is lower and louder),
 //! `tone` (−1…1: the tyres' colour, duller or brighter by 3 dB an octave
-//! about 1 kHz, at the same level). The seed gives each car its own: a
+//! about 1 kHz, at the same level), `rolling_db` (−12…12 dB on the tyres
+//! alone before the output limiter, default 0). The seed gives each car its own: a
 //! decibel and a half either way in each octave, 4 % on the revs, unequal
 //! cylinders, 15 % on the whine's pitch.
 //!
@@ -121,12 +122,13 @@ use osage_kart_sound::{Drive as KartDrive, IDLE_RPM, MAX_RPM, Voice as Kart};
 
 use crate::{
     Drive, Params, Voice,
-    dsp::{DT, Low, NOMINAL_RMS, Noise, RATE, db, soft},
+    dsp::{Band, DT, Low, NOMINAL_RMS, Noise, RATE, db, soft},
 };
 
 pub const CAR: &str = "A car as it radiates passing by, after the CNOSSOS-EU road source: tyres on asphalt, and a \
                        four-cylinder engine or an electric motor's whine";
-pub const CAR_PARAMS: &[(&str, f32)] = &[("engine", 1.0), ("rpm", 1_800.0), ("size", 1.0), ("tone", 0.0)];
+pub const CAR_PARAMS: &[(&str, f32)] =
+    &[("engine", 1.0), ("rpm", 1_800.0), ("size", 1.0), ("tone", 0.0), ("rolling_db", 0.0)];
 
 pub const SCOOTER: &str = "A 50 cc two-stroke scooter on its variator: the kart's engine, without the kart's wind";
 pub const SCOOTER_PARAMS: &[(&str, f32)] = &[("rpm", 6_500.0), ("throttle", 0.6)];
@@ -422,11 +424,48 @@ impl Firing {
     }
 }
 
+/// A separate random stream keeps the base car identical during a slide.
+/// The 40 kW reference corresponds roughly to 10 kN at 4 m/s side slip.
+struct Friction {
+    clean: Band,
+    noise: Noise,
+    band: Band,
+    target: f32,
+    level: f32,
+}
+
+impl Friction {
+    fn new(seed: u32, band: Band) -> Self {
+        Self { noise: Noise::new(seed), clean: band.clone(), band, target: 0., level: 0. }
+    }
+
+    fn set(&mut self, watts: f32) {
+        self.target = if watts.is_finite() { (watts / 40_000.).clamp(0., 1.).sqrt() } else { 0. };
+    }
+
+    fn mix(&mut self, samples: &mut [f32]) {
+        if self.level == 0. && self.target == 0. {
+            return;
+        }
+        for sample in samples {
+            self.level += (self.target - self.level) * (DT / 0.015);
+            if self.target == 0. && self.level < 1e-5 {
+                self.level = 0.;
+                self.band = self.clean.clone();
+                break;
+            }
+            *sample += 0.17 * self.level * self.band.pass(self.noise.next());
+        }
+    }
+}
+
 /// A car passing.
 pub struct Car {
+    scrub: Friction,
+    scrape: Friction,
     // What the scene chose, and what the seed made of it.
     engine: f32,
-    /// 1; a test silences the tyres to hear the engine alone.
+    /// Linear rolling noise gain for the selected road and tyre pair.
     tyres: f32,
     rpm: f32,
     whine: f32,
@@ -476,6 +515,17 @@ impl Car {
         Self::build(seed, params, TRIMS, 1.0)
     }
 
+    /// Update the sliding layer with the sum of dissipated lateral power
+    /// across all loaded tyres. Set zero when the contacts release.
+    pub fn set_lateral_power_w(&mut self, watts: f32) {
+        self.scrub.set(watts);
+    }
+
+    /// Update the continuous body scrape independently of lateral tyre slip.
+    pub fn set_wall_power_w(&mut self, watts: f32) {
+        self.scrape.set(watts);
+    }
+
     /// A car; `own` is how much of its own the seed gives it (none: the
     /// model's mean car).
     fn build(seed: u32, params: &Params, trims: Trims, own: f32) -> Self {
@@ -509,8 +559,14 @@ impl Car {
         let far = |part: usize, lane: usize| (FAR[part][lane].0 * down, FAR[part][lane].1);
 
         Self {
+            scrub: Friction::new(seed ^ 0x5c72_ab17, Band::at(1_200., 14.)),
+            // Pilot steel hull against a limestone wall. The softer surface sets the grit band.
+            scrape: Friction::new(
+                seed ^ 0x74af_2181,
+                crate::contact::scuff_band(crate::contact::Matter::LIMESTONE.hardness),
+            ),
             engine: get("engine").clamp(0.0, 1.0),
-            tyres: 1.0,
+            tyres: db(get("rolling_db").clamp(-12., 12.)),
             // No two cars turn at quite the same speed: two engines a few
             // thousandths apart would otherwise sound as one.
             rpm: get("rpm").clamp(900.0, 4_000.0) * (1.0 + 0.07 * own * noise.next()),
@@ -757,6 +813,8 @@ impl Voice for Car {
                 let [high, low] = &mut self.tones;
                 now.iter_mut().for_each(|sample| *sample += high.next() + low.next());
             }
+            self.scrub.mix(now);
+            self.scrape.mix(now);
             now.iter_mut().for_each(|sample| *sample = bound(*sample));
         }
     }
@@ -1017,6 +1075,56 @@ mod tests {
                 let miss = 10.0 * (octave(&s, centre) / want).log10();
                 assert!(miss.abs() < 2.0, "tyres, {kmh} km/h, {centre} Hz: {miss} dB");
             }
+        }
+    }
+
+    #[test]
+    fn lateral_power_drives_one_continuous_layer() {
+        let signal = |power, chunk| {
+            let mut voice = car(18);
+            voice.tyres = 0.;
+            voice.engine = 0.;
+            voice.whine = 0.;
+            voice.set_lateral_power_w(power);
+            let mut samples = vec![0.; RATE as usize];
+            for block in samples.chunks_mut(chunk) {
+                voice.render(&at(54.), block);
+            }
+            voice.set_lateral_power_w(0.);
+            let tail = run(&mut voice, at(54.), 0.25);
+            assert!(tail[10_000..].iter().all(|x| *x == 0.));
+            samples
+        };
+        let quiet = signal(2_000., 128);
+        assert_eq!(quiet, signal(2_000., 73));
+        let loud = signal(8_000., 128);
+        let gain = decibels(rms(&loud) / rms(&quiet));
+        println!("fourfold lateral power, gain {gain:.4} dB");
+        assert!((gain - 6.0206).abs() < 0.01);
+        for watts in [-1., f32::NAN, f32::INFINITY] {
+            assert!(signal(watts, 128).iter().all(|x| *x == 0.));
+        }
+    }
+
+    #[test]
+    fn rolling_gain_leaves_the_motor_alone() {
+        for detail in [0., 1.] {
+            let drive = Drive { detail, ..at(20.) };
+            let rolling = |gain| {
+                let mut voice = mean_car(&Params::default().with("engine", 0.).with("rolling_db", gain), TRIMS);
+                voice.whine = 0.;
+                run(&mut voice, drive, 2.)
+            };
+            let dry = rolling(0.);
+            let wet = rolling(4.);
+            let delta = decibels(rms(&wet) / rms(&dry));
+            println!("detail {detail}, rolling change {delta:.4} dB");
+            assert!((delta - 4.).abs() < 0.01);
+            let idle = |params: &Params| run(&mut Car::new(18, params), Drive { detail, ..at(0.) }, 1.);
+            assert_eq!(idle(&Params::default()), idle(&Params::default().with("rolling_db", 4.)));
+            assert_eq!(rolling(f32::NAN), dry);
+            assert_eq!(rolling(30.), rolling(12.));
+            assert_eq!(rolling(-30.), rolling(-12.));
         }
     }
 

@@ -165,6 +165,10 @@ pub struct Impact {
     grain: f32,
 }
 
+pub(crate) fn scuff_band(hardness: f32) -> Band {
+    Band::at(1_200.0 + 2_600.0 * hardness, 0.9)
+}
+
 /// How long a scuff takes to fall by a factor of e, s: 7 ms for steel, 14
 /// for a sole — a rub lasts no longer than the push and a little after. (At
 /// 12 + 30 ms per unit of softness, a hiss outlasted the ring of what was
@@ -187,7 +191,7 @@ impl Impact {
             blows: Vec::with_capacity(BLOWS),
             still: 0.0,
             // Brighter grit for harder things.
-            grit: Band::at(1_200.0 + 2_600.0 * hardness, 0.9),
+            grit: scuff_band(hardness),
             crack: Band::at(3_800.0, 1.3),
             tone: get("tone").clamp(20.0, 4_000.0),
             // None: what does not ring only shapes the push and rubs.
@@ -199,7 +203,7 @@ impl Impact {
         }
     }
 
-    fn strike(&mut self, wait: usize, strength: f32) {
+    pub(crate) fn strike(&mut self, wait: usize, strength: f32) {
         // Not a number is no blow, nor is nothing.
         if strength.is_nan() || strength <= 0.0 {
             return;

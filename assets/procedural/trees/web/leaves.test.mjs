@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {leaf} from './leaves.mjs';
+import {distantLeaf, leaf} from './leaves.mjs';
 
 // Bounding dimensions in metres. Length includes the petiole.
 const ranges = {
@@ -14,23 +14,39 @@ const ranges = {
   willow: [.082, .105, .012, .020],
 };
 
-function measure(g, detail) {
+function midpoint(attr, first) {
+  return Array.from({length: attr.itemSize}, (_, j) =>
+    (attr.getComponent(first, j) + attr.getComponent(first + 1, j)) / 2);
+}
+
+function measure(g, detail, edgeBase = false) {
   const {position, normal, uv, color} = g.attributes;
   assert(g.isBufferGeometry && g.index);
   assert.deepEqual([position.itemSize, normal.itemSize, uv.itemSize, color.itemSize], [3, 3, 2, 3]);
-  assert.deepEqual([...position.array.slice(0, 3)], [0, 0, 0]);
+  if (edgeBase) {
+    assert.deepEqual(midpoint(position, 0), [0, 0, 0]);
+    assert.deepEqual(midpoint(uv, 0), [.5, 0]);
+  } else {
+    assert.deepEqual([...position.array.slice(0, 3)], [0, 0, 0]);
+  }
   for (const attr of [normal, uv, color]) assert.equal(attr.count, position.count);
   const p = position.array, index = g.index.array;
   const triangles = index.length / 3;
   const [lo, hi] = [[2, 6], [12, 32], [33, 16000]][detail];
   assert(triangles >= lo && triangles <= hi);
+  const weights = new Float64Array(position.count);
   let twiceArea = 0;
   for (let i = 0; i < index.length; i += 3) {
     const a = 3 * index[i], b = 3 * index[i + 1], c = 3 * index[i + 2];
     const cross = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[c] - p[a]);
     if (!(cross > 0)) assert.fail('Out-of-range index, degenerate face or reversed winding');
     twiceArea += cross;
+    weights[a / 3] += cross;
+    weights[b / 3] += cross;
+    weights[c / 3] += cross;
   }
+  const mean = (attr, channel) => weights.reduce((sum, w, i) =>
+    sum + w * attr.getComponent(i, channel), 0) / (3 * twiceArea);
   for (let i = 0; i < position.count; i++) {
     const norm = Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i));
     if (!(Math.abs(norm - 1) < 1e-5 && normal.getZ(i) > 0)) assert.fail('Invalid front normal');
@@ -44,11 +60,44 @@ function measure(g, detail) {
   assert(min.x < 0 && max.x > 0 && max.z > min.z);
   return {
     area: twiceArea / 2, length: max.y, width: max.x - min.x, triangles,
+    centroid: [0, 1, 2].map(channel => mean(position, channel)),
+    tint: [0, 1, 2].map(channel => mean(color, channel)),
     bytes: index.byteLength + Object.values(g.attributes).reduce((sum, a) => sum + a.array.byteLength, 0),
   };
 }
 
 for (const [species, [short, long, narrow, wide]] of Object.entries(ranges)) {
+  test(species + ' keeps projected area, longitudinal centroid, endpoints and tint on two triangles', () => {
+    const needle = species === 'fir';
+    for (const seed of [0, 1, 7, 42, 1253, 0xffffffff]) {
+      const source = leaf(species, seed, 0), before = measure(source, 0);
+      const blade = distantLeaf(source), after = measure(blade, 0, needle);
+      const {position, uv} = blade.attributes;
+      assert.equal(position.count, 4);
+      assert.deepEqual([...blade.index.array], [0, 1, 2, 0, 2, 3]);
+      assert(Math.abs(after.area / before.area - 1) < 1e-6);
+      for (const i of needle ? [1] : [0, 1, 2])
+        assert(Math.abs(after.centroid[i] - before.centroid[i]) < 1e-7 * before.length);
+      after.tint.forEach((v, i) => assert(Math.abs(v - before.tint[i]) < 1e-7));
+
+      // The needle ends in two corners. Other blades end in a single point.
+      const p = source.attributes.position;
+      if (needle) {
+        assert.deepEqual([...uv.array], [0, 0, 1, 0, 1, 1, 0, 1]);
+        assert.equal(position.getY(2), before.length);
+        assert.equal(position.getY(3), before.length);
+        const tip = midpoint(p, p.count - 2);
+        midpoint(position, 2).forEach((v, i) => assert(Math.abs(v - tip[i]) < 1e-7 * before.length));
+        continue;
+      }
+      assert.deepEqual(position.array.slice(6, 9), p.array.slice(-3));
+      for (let i = 0; i < 4; i++) {
+        assert.equal(uv.getX(i), [.5, 1, .5, 0][i]);
+        assert(Math.abs(uv.getY(i) - position.getY(i) / before.length) < 1e-7);
+      }
+    }
+  });
+
   test(species + ' keeps its attachment and improves projected area at the middle budget', t => {
     const error = [0, 0], triangles = [0, 0, 0], bytes = [0, 0, 0];
     for (let seed = 0; seed < 32; seed++) {

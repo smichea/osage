@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paris · Relecture de Bir-Hakeim</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#11262d;color:#eef6f5;font:1rem system-ui;display:grid;grid-template-rows:auto 1fr auto;height:100dvh}
+header,footer{padding:.8rem 1.2rem;display:flex;align-items:center;flex-wrap:wrap;gap:.7rem 1rem}
+header{justify-content:space-between}
+canvas{display:block;width:100%;height:100%;min-height:0;min-width:0}
+button,select{font:inherit;background:#d1ede8;color:#11262d;padding:.5rem .8rem;border:none;border-radius:.35rem}
+input[type=range]{flex:1;min-width:8rem;accent-color:#74d7be}
+output{font-variant-numeric:tabular-nums}
+#nearby-label{position:fixed;top:4rem;left:50%;transform:translateX(-50%);pointer-events:none;
+  text-align:center;background:#11262de6;color:#eef6f5;padding:.45rem .8rem;border-radius:.35rem}
+#nearby-label:empty{padding:0}
+#local-sound{min-width:9rem}
+small{width:100%;color:#bad0d4}
+footer{position:relative}
+#city-join{max-width:100%;overflow-wrap:anywhere}
+#city-join input{max-width:100%;font:inherit}
+#city-door{position:absolute;right:1rem;bottom:calc(100% + .5rem);max-width:calc(100% - 2rem);
+  background:#11262de8;color:#eef6f5;padding:.5rem .7rem;border-radius:.5rem}
+#city-door button:disabled{opacity:.7}
+</style>
+<script type="importmap">{"imports":{"@dimforge/rapier3d-compat":"/rapier/rapier.es.js","@osage/sdk":"/osage-sdk/index.js","@bufbuild/protobuf":"/protobuf/index.js","@bufbuild/protobuf/codegenv2":"/protobuf/codegenv2/index.js","@bufbuild/protobuf/wkt":"/protobuf/wkt/index.js","three/addons/":"/three/examples/jsm/","three":"/three/build/three.module.js"}}</script>
+<header><strong>Paris · Bir-Hakeim</strong><output id="status" aria-live="off">Chargement du parcours…</output></header>
+<canvas tabindex="0" aria-label="Relecture du trajet piéton. Flèches gauche et droite pour regarder sur les côtés, haut pour revenir de face." title="← Gauche · ↑ Devant · → Droite"></canvas>
+<footer>
+<select aria-label="Trajet" disabled></select>
+<details id="city-join" hidden>
+<summary>Accès joueur facultatif</summary>
+<p>Passerelle&nbsp; <bdi id="city-gateway"></bdi></p>
+<label>Justificatif de joueur <input id="city-credential" type="password" autocomplete="off" aria-describedby="city-help"></label>
+<p id="city-help">Laissez le champ vide pour visiter en observateur. Vérifiez la passerelle avant de saisir votre justificatif.</p>
+</details>
+<button disabled>Lire</button>
+<aside id="city-door" hidden aria-label="Porte de la cour">
+<output id="city-door-state" role="status"></output>
+<button id="city-door-action" type="button" aria-keyshortcuts="E" hidden disabled>Ouvrir la porte (E)</button>
+</aside>
+<button id="city-rejoin" type="button" hidden>Rejoindre à nouveau</button>
+<input type="range" min="0" value="0" step="1" aria-label="Position sur le trajet" disabled>
+<output id="time"></output>
+<button id="city-face" type="button" aria-keyshortcuts="C" hidden>Viser la prochaine étape (C)</button>
+<button id="city-passy" type="button" aria-keyshortcuts="P" hidden>Vitrines de Passy (P)</button>
+<button id="city-home" type="button" aria-keyshortcuts="R" hidden>Retour au pont (R)</button>
+<button id="local-sound" aria-pressed="false" hidden disabled>Activer les pas</button>
+<span id="local-stride" aria-live="off" hidden style="min-width:4rem"></span>
+<label hidden id="nearby-control"><input type="checkbox" id="nearby-cues" checked> Indications des pas proches</label>
+<span id="nearby-label" role="status"></span>
+<small>Décor partiel · Berges illustratives · IGN BD TOPO, 7 décembre 2026, Licence Ouverte 2.0 · Arrondissements © Direction de l’Urbanisme – Ville de Paris, ODbL 1.0</small>
+</footer>
+<script type="module" src="/route/city-replay.mjs"></script>
+</html>

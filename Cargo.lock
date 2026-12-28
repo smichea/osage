@@ -5065,6 +5065,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-asset-oak"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "osage-procedural",
+ "osage-run",
+]
+
+[[package]]
 name = "osage-bridge"
 version = "0.1.0"
 dependencies = [
@@ -5130,6 +5139,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-grenelle-descent"
+version = "0.1.0"
+dependencies = [
+ "osage-dynamics",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "osage-history"
+version = "0.1.0"
+dependencies = [
+ "petgraph",
+ "serde",
+]
+
+[[package]]
 name = "osage-hologram"
 version = "0.1.0"
 dependencies = [
@@ -5160,6 +5186,22 @@ name = "osage-humans"
 version = "0.1.0"
 dependencies = [
  "bevy",
+]
+
+[[package]]
+name = "osage-kart-boundary-light"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.33.12",
+ "gltf",
+ "image",
+ "osage-kart-physics",
+ "osage-kart-tracks",
+ "parry3d",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -5220,6 +5262,7 @@ dependencies = [
  "osage-hologram",
  "osage-hologram-stream",
  "osage-humans",
+ "osage-kart-boundary-light",
  "osage-kart-crowd",
  "osage-kart-cup",
  "osage-kart-items",
@@ -5239,7 +5282,9 @@ dependencies = [
  "osage-sdk",
  "osage-voice",
  "osage-world-kart",
+ "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "wgpu",
 ]
@@ -5314,6 +5359,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-minds"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "osage-mission"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "osage-music"
 version = "0.1.0"
 dependencies = [
@@ -5351,11 +5410,28 @@ dependencies = [
  "osage-props",
  "osage-render",
  "osage-sdk",
+ "osage-sound",
+ "osage-sound-voices",
  "osage-update",
  "osage-world-paris",
  "prost",
+ "rodio",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
+]
+
+[[package]]
+name = "osage-paris-passage-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.33.12",
+ "prost",
+ "prost-build",
+ "protox",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5363,12 +5439,29 @@ name = "osage-paris-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gltf",
  "osage-content",
+ "osage-credentials",
+ "osage-dynamics",
  "osage-hologram-stream",
  "osage-sdk",
  "osage-server",
+ "osage-sound-voices",
  "osage-world-paris",
+ "prost",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "osage-paris-walk-motion"
+version = "0.1.0"
+dependencies = [
+ "rapier3d",
 ]
 
 [[package]]
@@ -5389,10 +5482,12 @@ dependencies = [
 name = "osage-proto"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "prost",
  "prost-build",
  "prost-types",
  "protox",
+ "serde_json",
 ]
 
 [[package]]
@@ -5412,6 +5507,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "half",
+ "osage-props",
 ]
 
 [[package]]
@@ -5421,6 +5517,33 @@ dependencies = [
  "serde_json",
  "tracing-subscriber",
  "ureq",
+]
+
+[[package]]
+name = "osage-run"
+version = "0.1.0"
+
+[[package]]
+name = "osage-scenario"
+version = "0.1.0"
+dependencies = [
+ "osage-history",
+ "osage-minds",
+ "osage-mission",
+ "osage-run",
+ "osage-world-build",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "osage-scenario-client"
+version = "0.1.0"
+dependencies = [
+ "osage-proto",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5446,14 +5569,20 @@ dependencies = [
  "crossbeam-channel",
  "futures-util",
  "getrandom 0.4.3",
+ "libc",
  "osage-credentials",
  "osage-proto",
  "osage-region-link",
+ "osage-scenario",
+ "osage-scenario-client",
  "osage-sdk",
  "osage-world-module-api",
  "prost",
  "prost-types",
+ "same-file",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -5492,6 +5621,7 @@ name = "osage-sound-web"
 version = "0.1.0"
 dependencies = [
  "osage-sound",
+ "osage-sound-voices",
 ]
 
 [[package]]
@@ -5511,17 +5641,21 @@ dependencies = [
  "base64 0.22.1",
  "basis-universal",
  "bevy",
+ "crossbeam-channel",
  "flate2",
  "gltf",
  "image",
  "ktx2",
  "osage-dynamics",
+ "osage-grenelle-descent",
  "osage-humans",
  "osage-objects",
  "osage-render",
+ "osage-sdk",
  "osage-sound",
  "osage-sound-analysis",
  "osage-sound-voices",
+ "osage-world-paris",
  "paris-soundscape",
  "rapier3d",
  "rodio",
@@ -5530,6 +5664,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "tokio",
  "ureq",
  "zstd",
 ]
@@ -5541,6 +5676,13 @@ dependencies = [
  "bevy",
  "cpal",
  "crossbeam-channel",
+]
+
+[[package]]
+name = "osage-world-build"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -5584,13 +5726,23 @@ dependencies = [
 name = "osage-world-paris"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bevy",
+ "crossbeam-channel",
+ "gltf",
+ "libc",
+ "osage-dynamics",
+ "osage-paris-walk-motion",
+ "osage-sound-voices",
  "osage-world-module-api",
  "prost",
  "prost-build",
  "protox",
+ "rapier3d",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tokio",
  "tracing",
 ]
 
@@ -6720,9 +6872,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

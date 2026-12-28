@@ -8,11 +8,12 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::Result;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use osage_proto::{
     WEBTRANSPORT_DISCOVERY_PATH,
     v0::{ClientMessage, ServerMessage},
 };
+
 use prost::Message as _;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -40,9 +41,17 @@ async fn connection(mut stream: TcpStream, gateway: &Gateway) -> Result<()> {
     if timeout(HELLO_TIMEOUT, asks_for_discovery(&stream)).await?? {
         return answer_discovery(&mut stream, gateway).await;
     }
+    if gateway.config.websocket_nodelay {
+        stream.set_nodelay(true)?;
+    }
+    if tracing::enabled!(target: "osage_websocket", tracing::Level::DEBUG)
+        && let Ok(nodelay) = stream.nodelay()
+    {
+        tracing::debug!(target: "osage_websocket", nodelay, "accepted WebSocket socket");
+    }
     let (mut sink, mut source) = accept_async(stream).await?.split();
     let (to_session, incoming) = mpsc::channel(INBOX);
-    let (out, mut outbox) = mpsc::unbounded_channel::<ServerMessage>();
+    let (out, mut outbox) = gateway.outbox();
     let reader = tokio::spawn(async move {
         while let Some(Ok(frame)) = source.next().await {
             let Message::Binary(bytes) = frame else { continue };
@@ -54,13 +63,26 @@ async fn connection(mut stream: TcpStream, gateway: &Gateway) -> Result<()> {
     });
     let writer = tokio::spawn(async move {
         while let Some(message) = outbox.recv().await {
-            if sink.send(Message::binary(message.encode_to_vec())).await.is_err() {
+            if write_frame(&mut sink, ServerMessage::from(message), SinkExt::start_send_unpin).await.is_err() {
                 return;
             }
         }
         let _ = sink.close().await;
     });
-    gateway.run("websocket", incoming, out, reader, writer).await
+    gateway.run("websocket", incoming, out, reader, writer, None).await
+}
+
+// Keep readiness and flushing outside the synchronous handoff. A writer
+// can recheck a revocable delivery after waiting for transport capacity.
+pub(crate) async fn write_frame<S: Sink<Message> + Unpin>(
+    sink: &mut S,
+    message: ServerMessage,
+    start: impl FnOnce(&mut S, Message) -> Result<(), S::Error>,
+) -> Result<(), S::Error> {
+    let frame = Message::binary(message.encode_to_vec());
+    std::future::poll_fn(|cx| sink.poll_ready_unpin(cx)).await?;
+    start(sink, frame)?;
+    sink.flush().await
 }
 
 /// Whether the request on `stream` is the discovery request, read without

@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace oak
+
+// Keep the operation order of glam Vec3
+// normalisation, multiplying by the reciprocal length once per vector.
+@inline(always)
+fn vertex(leaf: Leaf, t: f32, across: f32, mut verts: [f32], index: u64,
+    planar: bool, mut normals: [f32], mut uv: [f32], mut tangents: [f32]) {
+    let x = across * half_width(leaf, t, across > 0.0)
+    let sweep = leaf.sweep * 4.0f32 * t * (1.0f32 - t)
+    let roll_angle = leaf.twist * (t - 0.5f32)
+    let arch = 0.12f32 * t * (1.0f32 - t) + leaf.bend * t * t
+    let z = leaf.length * arch + x * (roll_angle + leaf.cup * x / leaf.radius)
+    let dx = roll_angle + 2.0f32 * leaf.cup * x / leaf.radius
+    let dy = 0.12f32 * (1.0f32 - 2.0f32 * t) + 2.0f32 * leaf.bend * t +
+        (leaf.twist * x - dx * leaf.sweep * 4.0f32 * (1.0f32 - 2.0f32 * t)) / leaf.length
+    let norm = 1.0f32 / (dx * dx + dy * dy + 1.0f32).sqrt()
+    let tangent = 1.0f32 / (1.0f32 + dx * dx).sqrt()
+    let u = 0.5f32 + 0.5f32 * x / leaf.radius
+    if planar {
+        let p = index * 3
+        verts[p] = sweep + x
+        verts[p + 1] = leaf.length * t
+        verts[p + 2] = z
+        normals[p] = -dx * norm
+        normals[p + 1] = -dy * norm
+        normals[p + 2] = norm
+        uv[2 * index] = u
+        uv[2 * index + 1] = t
+        tangents[4 * index] = tangent
+        tangents[4 * index + 1] = 0.0
+        tangents[4 * index + 2] = dx * tangent
+        tangents[4 * index + 3] = 1.0
+        return
+    }
+    let p = index * 12
+    verts[p] = sweep + x
+    verts[p + 1] = leaf.length * t
+    verts[p + 2] = z
+    verts[p + 3] = -dx * norm
+    verts[p + 4] = -dy * norm
+    verts[p + 5] = norm
+    verts[p + 6] = u
+    verts[p + 7] = t
+    verts[p + 8] = tangent
+    verts[p + 9] = 0.0
+    verts[p + 10] = dx * tangent
+    verts[p + 11] = 1.0
+}

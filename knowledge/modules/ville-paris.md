@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/worlds/ville-paris
 licence: MIT OR Apache-2.0
 status: draft
 tags: [paris, world, replay, physics]
-generated: { by: "OpenAI/Codex", at: "2026-11-24T07:11:38Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T11:46:38Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -39,7 +39,33 @@ The rigid replay can time a window of public physics steps with `--time-physics-
 
 The viewer follows the GLB object tree when placing static geometry. The headless inspector identifies the model path in each geometry channel. `--predict-impact` returns that path with the first instant of a geometric capsule contact. [Object profile](/modules/osage-objects.md) · [Ballistic impact](/algorithms/ballistic-impact.md)
 
+The optional [hosted descent](/modules/grenelle-descent.md) runs the same resident Rust capsule in WebAssembly and displays the recorded camera keys over the mapped scene. The visit cooker binds the original native replay bytes to the same manifest as the contact mesh.
+
 # Interfaces
+
+The district crop uses a 2,000 m square in Lambert-93, centred at the mean of the four projected bridge corners. Run `python3 worlds/ville-paris/pilot_crop.py --geojson pilot.geojson` to export its boundary and the four historical IGN request windows. The S1 oracle transforms all 1,600 grid centres into the published GLB frame before checking its collision triangles. [Frozen bounds](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/reference/pilot-crop.json) · [Source extents and controls](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/s1-local.md#scene-coverage-and-render-workload)
+
+The bidirectional horizontal frame converter verifies the visit manifest digest and maps the pilot’s projected E/N to local X/Z. The same implementation supplies the S1 coverage sample coordinates. Two shoreline controls near named roads in Passy and Grenelle compare this conversion to actual placed GLB vertices. It leaves height and survey accuracy to separately sourced controls. [Converter](https://github.com/smichea/osage/blob/main/worlds/ville-paris/pilot_scene.py) · [Control points and invocation](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/s1-local.md#convert-lambert-93-and-the-cooked-scene)
+
+
+The local IGN road axes identify both the upper Quai de Grenelle and the lower Port de Grenelle. The preserved terrain queries and municipal levels leave the first 100 m of both pedestrian floors unresolved. The coverage check distinguishes the elevated bridge collision from the lower route at plan-view intersections. [Coverage, source limits and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md)
+
+For Q02 acquisition, four narrow polygons cover the two floor searches and their connections to the published walk. The worksheet joins 202 transects to archived terrain catalogue coverage; no local height falls within a metre of either set of transects. The offline delivery check distinguishes a pair of pavement edges, individual floor observations and an estimated three-point cross-section. The under-deck stations require separate level evidence. [Search windows, evidence and reception procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md#offline-acquisition-package-for-the-two-proposed-levels)
+
+The offline MNT tool prepares the four native-grid WMS windows from the archived catalogue and samples local GeoTIFFs by source cell. A missing value stays missing. The record distinguishes the vertical datum named by the catalogue from a CRS actually encoded in the file and carries separate authority for field observations of a pedestrian surface. [Raster request and receiving procedure](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/quay-coverage.md#preparing-and-checking-the-mnt-raster-locally)
+
+
+
+The shared browser can run its authenticated session, Rapier walker and 60 Hz numbered-input producer in a dedicated worker. The page forwards keyboard state, heading and visibility and reads the latest corrected display pose. The S5 comparison checks the physical capsule, SDK sends, gateway queue and historical server position on the same clock. [Worker and reproduction](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/worker.md)
+
+When a shared sporting visit advertises both tag component types, the browser displays the received-tag count, other players, and the course gates. The space key or button sends the camera ray and region tick from the last drawn frame. A tab journals one operation before transmission. After a disconnect or reload, the authenticated player can verify that operation with its original actor, epoch, sequence and argument bytes. The replica supplies the counter when the player rejoins. [Browser implementation and Chromium oracle](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/sport.md)
+
+Run `cargo run -p osage-ville-paris -- --walk-bridge` to follow a Quaternius pedestrian on the lower deck of Bir-Hakeim. The pedestrian walks at 1.4 m/s along a circle of radius 2 m. The world finds the named road in the collision geometry of the same GLB it draws. The two top triangles supply both point heights and support under each overlapping shoe face. Selecting the road by name keeps the railway overhead out of the foot solve. This route covers a flat deck with continuous turns. It requires the local humanoid assets listed in the manifest.
+
+Append `--shot FILE.png` for an offscreen picture, `--trace` for ten seconds of joint positions at 60 Hz, or `--trace-clip` to repeat the same motion with the calibrated walk clip alone. Coordinates are world metres. The left and right joint samples are the balls of the feet. The optional phase column identifies frames driven by the contact plan. Pass the two CSV paths to `python3 worlds/ville-paris/check-bridge-walk.py PLANNED.csv CLIP.csv`. On nine complete cycles the root traces match. For each foot and cycle the oracle selects the lowest quarter of heights in the clip control. Across 221 intervals whose ends both qualify, the 95th percentile horizontal forefoot speed is 0.798 m/s in the control and 0.00012 m/s with the plan. These are joint measurements on the authored walkway. [Human steps](/modules/osage-humans.md)
+
+
+The shared ground visit opens with `--visit-world GATEWAY`. Its native observer reads the Paris world manifest digest on the reliable replica, verifies the scene, walk, contact and door, then renders the mapped door at its authored pose. `--visit-watch GATEWAY` reports the observed manifest and door state with the same network and verification path. Both modes clear door state on disconnect and accept a new snapshot after rejoining. The native visit and browser ground route share an sRGB daylight background. The [registered two-client view](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/export-block.md#daylight-in-the-two-visit-clients) records the pose, visual hash and foreground lighting differences. The standalone HTTP door fixture remains available through `--visit-state HTTP_BASE [open|close]`.
 
 A route can request a finer native clock around the first predicted lift encounter. The resulting report records the predicted body slots, the first nonpositive native witness and the extra intervals spent. A second route field can spend additional solves as the joints take the load during the next tick. [Lift contact clock](../algorithms/lift-contact-clock.md) · [Load transfer](../algorithms/lift-contact-response.md)
 
@@ -69,6 +95,8 @@ Keys 1, 2 and 3 select the corresponding route in the current replay. The defaul
 
 Run `python3 worlds/ville-paris/check-paging.py --frames` to build independently readable pages, sweep request distances during the three descents and capture delayed and ready visual detail. The dedicated `ville-paris --paging` entry accepts a page directory or an HTTP(S) base URL, replay, latency, bandwidth and per-channel distances. An optional disk cache shares verified file contents between processes. [District content over HTTP](/algorithms/district-http.md) Its receipts include actual read bytes, installation and eviction ticks and the first supported landing. [Selection and controls](/algorithms/district-paging.md)
 
+For the authenticated bridge spawn, the S5 join probe times the ordinary form submission, the first camera frame on the road, the first trusted walking input, its regional application and the next supported frame after acknowledgement. A separate frame identifies the detailed district GLB. A second Chromium process reopens the same HTTP disk cache on each transport. [Software browser oracle](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/route/check-join-readiness.py) The route host can serve the SDK and Protobuf through one optional dependency module. The comparison replays both real transport and cache states, checks the served module hashes and measures submission to Hello and the first supported frame. [Production and paired checks](https://github.com/smichea/osage/blob/main/worlds/ville-paris/visit/join-readiness.md#paired-joins-with-one-dependency-module)
+
 # Invariants
 
 The point-control CPU receipt checks every tick, including the starting pose and the resting ticks. At display cadences of 30, 60 and 144 Hz the indexed path must reproduce the exhaustive trace byte for byte. Both bridge approaches finish within 2 cm of one another in plan and reach their named deck. The verifier reads both input digests and regenerates the complete trace before it accepts a run. A separate JavaScript check opens the GLB in Three.js, sums the velocities analytically in double precision and intersects each segment with the actual mesh triangles. It checks the surface and tick exactly and the contact point within 1 cm.
@@ -76,6 +104,8 @@ The point-control CPU receipt checks every tick, including the starting pose and
 The rigid recorder writes `dynamics.csv` with one row per tick. It includes root pose, child poses, moving-box poses and reported contacts. Each contact identifies its collision substep. The JSON pairs each index with its stable part or surface ID. It reports which target was reached and the peak and final joint anchor gaps. The verifier reruns the same backend and checks the full trace. Per-step timing excludes trace encoding and world construction. Repeating a trace establishes reproducibility on that build.
 
 # Knowledge
+
+The city human profile is also used in the [suspended chassis trial](paris-road-impact.md).
 
 The lower deck carries the road, the upper deck the metro. The fixture uses a crossing length of 237.16 m. The author chose the deck heights of 8 and 16 m for the vertical overlap test. Buildings, streets, terrain and the tower are original simplified geometry. [City of Paris](https://www.paris.fr/pages/le-pont-bir-hakeim-retrouve-une-seconde-jeunesse-cet-ete-8169) · [Musée d’Orsay](https://anosgrandshommes.musee-orsay.fr/index.php/Detail/objects/33359)
 

@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace axes
+
+// Oak v1 in tree-local metres. Only evaluate the requested path.
+struct V { x: f32, y: f32, z: f32 }
+struct Axis {
+    seed: u64, attachment: f32, start: V, chord: V, bend: V,
+    radius: f32, phase: f32
+}
+
+fn add(a: V, b: V) -> V { V { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+fn mul(a: V, k: f32) -> V { V { x: a.x * k, y: a.y * k, z: a.z * k } }
+fn cross(a: V, b: V) -> V {
+    V { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+fn length(v: V) -> f32 { (v.x * v.x + v.y * v.y + v.z * v.z).sqrt() }
+fn unit(v: V) -> V { mul(v, 1.0f32 / length(v)) }
+
+// Duff et al., Building an Orthonormal Basis, Revisited. Use the same
+// basis direction and signed-zero convention as glam's Vec3.
+fn perpendicular(v: V) -> V {
+    let sign = std.f32.copysign(1.0f32, v.z)
+    let a = -1.0f32 / (sign + v.z)
+    V { x: v.x * v.y * a, y: sign + v.y * v.y * a, z: -v.y }
+}
+
+fn trunk(seed: u64) -> Axis {
+    let rng = seed
+    let height = between(mut rng, 5.5, 7.5)
+    let chord = V { x: between(mut rng, -0.4, 0.4), y: height, z: between(mut rng, -0.4, 0.4) }
+    let bend = V { x: between(mut rng, -0.9, 0.9), y: 0.0, z: between(mut rng, -0.9, 0.9) }
+    let radius = height * between(mut rng, 0.029, 0.037)
+    let phase = between(mut rng, 0.0, std.f32.TAU)
+    Axis { seed, attachment: 0.0, start: V { x: 0.0, y: 0.0, z: 0.0 }, chord, bend, radius, phase }
+}
+
+fn centre(a: Axis, t: f32) -> V {
+    add(a.start, mul(add(a.chord, mul(a.bend, 1.0f32 - t)), t))
+}
+
+fn radius_at(a: Axis, t: f32) -> f32 { a.radius * (1.0f32 - 0.63f32 * t) }
+
+// Each fork records two (angle, sine, cosine) triples. The second pass
+// must reproduce the exact angle before consuming the host's pair.
+fn trig(angle: f32, mut trace: [f32], i: u64, replay: bool) -> (f32, f32, bool) {
+    if replay {
+        if trace[i].to_bits() != angle.to_bits() { return (0.0f32, 0.0f32, false) }
+        return (trace[i + 1], trace[i + 2], true)
+    }
+    let (s, c) = std.f32.sin_cos(angle)
+    trace[i] = angle
+    trace[i + 1] = s
+    trace[i + 2] = c
+    (s, c, true)
+}
+
+fn fork(a: Axis, order: u64, slot: u32, t: f32, mut trace: [f32], replay: bool) -> (Axis, bool) {
+    let seed = child(a.seed, 0x4c494d42u32, slot)
+    let rng = seed
+    let axis = unit(add(a.chord, mul(a.bend, 1.0f32 - 2.0f32 * t)))
+    let side = unit(cross(axis, perpendicular(unit(a.chord))))
+    let azimuth = a.phase + 2.3999631f32 * slot.to_f32() + between(mut rng, -0.24, 0.24)
+    let (s, c, azimuth_ok) = trig(azimuth, mut trace, 6 * order, replay)
+    if !azimuth_ok { return (a.clone(), false) }
+    let radial = add(mul(side, c), mul(cross(axis, side), s))
+    let (angle, ratio) = if order == 0 { (1.6f32 - 0.88f32 * t, 0.64f32 - 0.32f32 * t * t) }
+        else if order == 1 { (0.85f32, 0.43f32) } else { (0.72f32, 0.37f32) }
+    let (sin, cos, angle_ok) = trig(angle + between(mut rng, -0.2, 0.2), mut trace, 6 * order + 3, replay)
+    if !angle_ok { return (a.clone(), false) }
+    let span = length(a.chord) * ratio * between(mut rng, 0.83, 1.17)
+    let up = V { x: 0.0, y: 1.0, z: 0.0 }
+    let chord = mul(unit(add(add(mul(axis, cos), mul(radial, sin)), mul(up, 0.12))), span)
+    let lateral = mul(cross(axis, radial), between(mut rng, -0.2, 0.2))
+    let bend = mul(add(lateral, mul(up, -between(mut rng, 0.1, 0.3))), span)
+    let radius = radius_at(a, t) * between(mut rng, 0.38, 0.49)
+    let phase = between(mut rng, 0.0, std.f32.TAU)
+    (Axis { seed, attachment: t, start: centre(a, t), chord, bend, radius, phase }, true)
+}
+
+@export("osage_axis")
+pub fn lookup(seed: u64, path: [u32], detail: u32, parameters: [f32],
+              mut info: [u64], mut samples: [f32], mut trace: [f32], replay: u32) -> u32 {
+    let depth = path.len()
+    if depth > 3 || detail > 3 || info.len() < 5 || samples.len() / 4 < parameters.len() ||
+        trace.len() < 6 * depth || replay > 1 { return 0 }
+    let buds = [8u32, 6u32, 5u32, 9u32]
+    let segments = [12u32, 8u32, 6u32, 10u32]
+    for i in 0u64..depth {
+        if path[i] >= buds[i] { return 0 }
+    }
+    let a = trunk(seed)
+    for i in 0u64..depth {
+        let t = (segments[i] + 1 - buds[i] + path[i]).to_f32() / segments[i].to_f32()
+        let (next, valid) = fork(a, i, path[i], t, mut trace, replay == 1)
+        if !valid { return 0 }
+        a = next
+    }
+    info[0] = a.seed
+    info[1] = if depth < 3 { buds[depth].to_u64() } else { 0u64 }
+    info[2] = if depth == 3 { buds[depth].to_u64() } else { 0u64 }
+    info[3] = 8 * segments[depth].to_u64() << (2 * detail.to_u64())
+    info[4] = a.attachment.to_bits().to_u64()
+    for i in 0u64..parameters.len() {
+        let x = parameters[i]
+        let t = if std.f32.is_nan(x) || x < 0.0 { 0.0f32 } else if x > 1.0 { 1.0f32 } else { x }
+        let p = centre(a, t)
+        samples[4 * i] = p.x
+        samples[4 * i + 1] = p.y
+        samples[4 * i + 2] = p.z
+        samples[4 * i + 3] = radius_at(a, t)
+    }
+    1
+}
+
+test "upper twig, bounded addresses and refusals before writes" {
+    let info = [0u64; 5]
+    let points = [0.0f32; 8]
+    let trace = [0.0f32; 18]
+    let t = [0.0f32, 1.0f32]
+    assert lookup(1253, [7u32, 5u32, 4u32], 3, t, mut info, mut points, mut trace, 0) == 1
+    assert info[1] == 0 && info[2] == 9 && info[3] == 5120
+    assert points[3] > points[7] && points[7] > 0.0
+    let key = info[0]
+    assert lookup(1253, [7u32, 5u32, 5u32], 3, t, mut info, mut points, mut trace, 0) == 0
+    assert lookup(1253, [1u32], 4, t, mut info, mut points, mut trace, 0) == 0
+    assert key == info[0]
+}
+
+test "a shared trigonometric pair belongs to exactly one argument" {
+    let info = [0u64; 5]
+    let points = [0.0f32; 4]
+    let trace = [0.0f32; 6]
+    let path = [3u32]
+    let t = [1.0f32]
+    assert lookup(0, path, 0, t, mut info, mut points, mut trace, 0) == 1
+    let x = points[0]
+    assert lookup(0, path, 0, t, mut info, mut points, mut trace, 1) == 1
+    assert points[0] == x
+    trace[3] = std.f32.from_bits(trace[3].to_bits() ^ 1u32)
+    assert lookup(0, path, 0, t, mut info, mut points, mut trace, 1) == 0
+    assert points[0] == x
+}

@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-dynamics
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [physics, collision, replay, rapier, jolt]
-generated: { by: "OpenAI/Codex", at: "2026-11-24T04:42:57Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T12:00:22Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -42,6 +42,8 @@ An isolated translating capsule or jointly translating rig can split a collision
 The continuous ballistic query builds an index into the existing fixed meshes. It returns surface and triangle indices so the world can recover the owner's model path. [Ballistic impact](/algorithms/ballistic-impact.md)
 
 # Interfaces
+
+RapierActor::insert adds a validated parent-first rig to a host PhysicsWorld. RapierActor::from_rig additionally accepts an animation handoff. It validates samples before inserting bodies and builds joints before applying sampled poses. Reserve collision group 2 for the actor. Keep its body and collider handles in that same scene and call prepare_step before every host step. The host supplies the timestep, gravity and solver settings. The [suspended chassis](paris-road-impact.md) uses this path. Native builds include Jolt by default. A Rapier-only host may disable default features to omit the Jolt build and its CMake dependency.
 
 A route can request a finer native clock around the first predicted lift encounter. The resulting report records the predicted body slots, the first nonpositive native witness and the extra intervals spent. A second route field can spend additional solves as the joints take the load during the next tick. [Lift contact clock](../algorithms/lift-contact-clock.md) · [Load transfer](../algorithms/lift-contact-response.md)
 

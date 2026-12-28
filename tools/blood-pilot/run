@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+
+# Install this launcher at bench/out/blood-pilot/run. The source and
+# output paths are relative to the installed copy, independent of cwd.
+set -euo pipefail
+cache="$HOME/.cache/osage/blood-pilot/0.0.25"
+out="$(dirname "$(realpath "$0")")"
+pilot="$(realpath "$out/../../../tools/blood-pilot")"
+rust="$(rustc --print sysroot)"
+linker=/rust/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld
+
+exec bwrap --die-with-parent --unshare-all --new-session \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+    --dev /dev --proc /proc --tmpfs /tmp \
+    --ro-bind "$cache/toolchain" /blood --ro-bind "$pilot" /source --ro-bind "$rust" /rust \
+    --bind "$cache/home" /home/user --bind "$out/build" /work --chdir /work \
+    --clearenv --setenv HOME /home/user --setenv PATH "/blood:/usr/bin:$linker" \
+    --setenv BLOOD_TOOLCHAIN local --setenv BLOOD_WASM_LD "$linker/wasm-ld" "$@"

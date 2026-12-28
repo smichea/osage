@@ -15,6 +15,8 @@ import bevy_pbr::render::{
 };
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_render::globals::Globals;
+@if(OSAGE_SOLAR_CONTACTS && !PREPASS_PIPELINE)
+import osage_render::solar_contact::solar_visibility;
 
 // Drawn forward, lit here; or into the deferred G-buffer (D-093: the
 // traced light's), lit after.
@@ -318,6 +320,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let out = deferred_output(in, pbr_input);
 @if(!PREPASS_PIPELINE)
     var out: FragmentOutput;
+@if(OSAGE_SOLAR_CONTACTS && !PREPASS_PIPELINE)
+    pbr_input.directional_shadow_factor *= solar_visibility(pbr_input);
 @if(!PREPASS_PIPELINE)
     out.color = apply_pbr_lighting(pbr_input);
 @if(!PREPASS_PIPELINE)

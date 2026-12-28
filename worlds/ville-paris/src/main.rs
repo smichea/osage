@@ -6,12 +6,14 @@ mod compressed_texture;
 mod impact;
 mod object;
 mod paging;
+mod pedestrian;
 mod people;
 mod physics;
 mod replay;
 mod scene;
 mod texture;
 mod view;
+mod visit;
 
 use anyhow::{Context, Result, ensure};
 use impact::{Listening, Playback};
@@ -27,14 +29,22 @@ const HELP: &str =
     "ville-paris [--scene FILE.glb] [--replay FILE.json] [--route ID] [--physics rapier|jolt|point] [--actor capsule|human | --actor-rig FILE.glb] [--full-detail]
            [--shot FILE.png --tick N | --bench DIR | --verify DIR | --render-bench FILE.json]
            [--visual-lod LEVEL] [--collision-lod LEVEL] [--acoustic-lod LEVEL] [--inspect-object [--ray X,Y,Z X,Y,Z]... [--detail-view EYE TARGET FOV_DEG HEIGHT_PX]...] | --inspect-textures | --predict-impact | --impact-response | --time-physics-from TICK]
-           [--impact-wav FILE.wav | --mute] [--listening speakers|headphones] [--direct-only] [--paging --help] [--room-audio --help]
+           [--impact-wav FILE.wav | --mute] [--listening speakers|headphones] [--direct-only] [--walk-bridge [--trace | --trace-clip | --shot FILE.png]] [--paging --help] [--room-audio --help]
 --time-physics-from warms up to TICK, then times the remaining rigid physics steps.
 The window defaults to Rapier and an articulated human. --bench alone runs the point control.
 Levels: high, medium, low, veryLow.
+Shared visit: --visit-world GATEWAY (native viewer), --visit-watch GATEWAY (JSON lines), --visit-state HTTP_BASE [open|close] (HTTP fixture).
 Window controls: 1/2/3 select a drop, R restarts, Space pauses or resumes, Escape exits.";
 
 fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
+        Some("--walk-bridge") => return pedestrian::cli(env::args().skip(2)),
+        Some("--visit-world" | "--visit-watch") => {
+            let args: Vec<_> = env::args().collect();
+            ensure!(args.len() == 3, "supply the gateway URL");
+            return visit::start(&args[2], args[1] == "--visit-watch");
+        }
+        Some("--visit-state") => return visit::state_cli(env::args().skip(2)),
         Some("--paging") => return paging::cli(env::args().skip(2)),
         Some("--room-audio") => return impact::room_audio::cli(env::args().skip(2)),
         _ => {}

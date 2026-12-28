@@ -20,7 +20,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-10"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-10T09:30:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-22T03:08:15Z" }
 ---
 
 # What it does
@@ -39,6 +39,16 @@ Where the cubemaps come from depends on the world:
   - below, the ground: `g (0.5 + 1.4 max(s.y, 0))`, joined to the horizon colour over the first 0.12 of `−d.y`, as haze.
   
   The matte cubemap (8 texels a side) averages 48 directions spread as `cos θ` around each texel's direction; each level of the glossy one (64 texels a side, 7 levels) averages 48 directions spread as `cosⁿ θ`, with `n = 2 / r⁴ − 2` for the roughness `r` that Bevy reads at that level. Directions are spread by the golden angle, so that the result is the same on every machine.
+
+While [frame pacing](frame-pacing.md) suspends map lighting,
+skip the Bevy system that assigns and regenerates these maps.
+Its change detection then covers the whole interval at the
+first Update after recovery. Restore saved lights before that
+system. If the photograph changed, use the new prepared maps.
+A late camera also gets the current sky. For a clear day with
+no atmosphere, a change of ground colour or sun direction
+triggers one regeneration on return. An unchanged pair can be
+reused. The `pace::tests::lighting` checks exercise these paths.
 
 # Settings per tier
 

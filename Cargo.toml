@@ -3,7 +3,7 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/*", "worlds/kart/physics", "worlds/kart/world", "worlds/kart/server", "worlds/kart/native", "worlds/kart/components/*", "worlds/paris/world", "worlds/paris/server", "worlds/paris/native", "worlds/ville-paris", "tools/paris-soundscape"]
+members = ["crates/*", "assets/procedural/oak", "worlds/kart/physics", "worlds/kart/world", "worlds/kart/server", "worlds/kart/native", "worlds/kart/components/*", "worlds/paris/world", "worlds/paris/walk-motion", "worlds/paris/passage-web", "worlds/paris/server", "worlds/paris/native", "worlds/ville-paris", "worlds/ville-paris/descent", "tools/paris-soundscape"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ rust-version = "1.90"
 repository = "https://github.com/smichea/osage"
 
 [workspace.dependencies]
+petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 osage-proto = { path = "crates/osage-proto" }
 osage-sdk = { path = "crates/osage-sdk" }
 osage-credentials = { path = "crates/osage-credentials" }
@@ -31,6 +32,13 @@ osage-kart-tracks = { path = "worlds/kart/components/tracks" }
 osage-kart-cup = { path = "worlds/kart/components/cup" }
 osage-kart-ghost = { path = "worlds/kart/components/ghost" }
 osage-kart-profile = { path = "worlds/kart/components/profile" }
+osage-history = { path = "crates/osage-history" }
+osage-world-build = { path = "crates/osage-world-build" }
+osage-minds = { path = "crates/osage-minds" }
+osage-mission = { path = "crates/osage-mission" }
+osage-run = { path = "crates/osage-run" }
+osage-scenario = { path = "crates/osage-scenario" }
+osage-scenario-client = { path = "crates/osage-scenario-client" }
 osage-render = { path = "crates/osage-render" }
 osage-dynamics = { path = "crates/osage-dynamics" }
 osage-objects = { path = "crates/osage-objects" }
@@ -59,6 +67,7 @@ bytemuck = "1.25.2"
 crossbeam-channel = "0.5.17"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
+same-file = "1.0.6"
 half = "2.7.1"
 hmac = "0.13.0"
 libc = "0.2.191"
@@ -68,7 +77,7 @@ p256 = { version = "0.14.0", features = ["ecdsa"] }
 prost = "0.14.4"
 prost-types = "0.14.4"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 sha2 = "0.11.1"
 prost-build = "0.14.4"
 prost-reflect = { version = "0.16.5", features = ["serde"] }

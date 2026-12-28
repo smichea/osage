@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace batch
+
+// The scalar tail and the two tips obey OakLeaf v1 including signed
+// zeros. The column has already been converted to a physical offset.
+@inline(always)
+fn single(leaf: Leaf, t: f32, x: f32, mut data: [f32], base: u64, stride: u64) {
+    let sweep = leaf.sweep * 4.0f32 * t * (1.0f32 - t)
+    let roll = leaf.twist * (t - 0.5f32)
+    let arch = 0.12f32 * t * (1.0f32 - t) + leaf.bend * t * t
+    let z = leaf.length * arch + x * (roll + leaf.cup * x / leaf.radius)
+    let dx = roll + 2.0f32 * leaf.cup * x / leaf.radius
+    let slope = 1.0f32 - 2.0f32 * t
+    let dy = 0.12f32 * slope + 2.0f32 * leaf.bend * t +
+        (leaf.twist * x - dx * leaf.sweep * 4.0f32 * slope) / leaf.length
+    let norm = 1.0f32 / (dx * dx + dy * dy + 1.0f32).sqrt()
+    let tangent = 1.0f32 / (1.0f32 + dx * dx).sqrt()
+    data[base] = sweep + x
+    data[base + stride] = leaf.length * t
+    data[base + 2 * stride] = z
+    data[base + 3 * stride] = -dx * norm
+    data[base + 4 * stride] = -dy * norm
+    data[base + 5 * stride] = norm
+    data[base + 6 * stride] = 0.5f32 + 0.5f32 * x / leaf.radius
+    data[base + 7 * stride] = t
+    data[base + 8 * stride] = tangent
+    data[base + 9 * stride] = 0.0
+    data[base + 10 * stride] = dx * tangent
+    data[base + 11 * stride] = 1.0
+}
+
+// Width is constant on either side of a row. Do not mix opposite
+// sides in a vector. The midrib belongs to the left half.
+fn sample(leaf: Leaf, page: Page, mut data: [f32], vector: bool) {
+    let g = page.grid
+    let row = page.base + 1
+    single(leaf,0.0,0.0,mut data,page.base,g.vertices)
+    for i in 1u64..g.span {
+        if page.level == 0 && i % 2 == 0 { continue }
+        let t = i.to_f32() / g.span.to_f32()
+        let j = 0u64
+        for side in 0u64..2u64 {
+            let half = half_width(leaf,t,side == 1)
+            let end = if side == 0 { g.edges/2 + 1 } else { g.edges + 1 }
+            if vector {
+                while j + 8 <= end {
+                    eight(leaf,t,half,j,g.edges,mut data,row + j,g.vertices)
+                    j += 8
+                }
+            }
+            while j < end {
+                let across = 2.0f32 * j.to_f32() / g.edges.to_f32() - 1.0f32
+                single(leaf,t,across * half,mut data,row + j,g.vertices)
+                j += 1
+            }
+        }
+        row += g.edges + 1
+    }
+    single(leaf,1.0,0.0,mut data,row,g.vertices)
+}
+
+// The fine and coarse grids share integer material coordinates. The
+// finest page is always strictly above zero when a coarse page exists.
+// It therefore contains every row including the odd ones of level 0.
+fn gather(fine: Page, coarse: Page, mut data: [f32]) {
+    let step = fine.grid.edges / coarse.grid.edges
+    let g = coarse.grid
+    for channel in 0u64..12u64 {
+        let src = fine.base + channel * fine.grid.vertices
+        let dst = coarse.base + channel * g.vertices
+        data[dst] = data[src]
+        let k = dst + 1
+        for i in 1u64..g.span {
+            if coarse.level == 0 && i % 2 == 0 { continue }
+            let start = src + 1 + (i*step - 1) * (fine.grid.edges + 1)
+            for j in 0u64..=g.edges {
+                data[k] = data[start + j*step]
+                k += 1
+            }
+        }
+        data[k] = data[src + fine.grid.vertices - 1]
+    }
+}
+
+// Local indices address the finest resident grid directly. Only the
+// step along the two axes changes. A level-zero source already omits
+// even rows, unlike a level-zero subset of any finer source.
+fn connect(page: Page, mut indices: [u32]) {
+    let g = page.grid
+    let fine = page.source
+    let step = fine.edges / g.edges
+    let odd = page.level == 0 && g.vertices != fine.vertices
+    let pitch = (fine.edges + 1) * step * (if odd { 2u64 } else { 1u64 })
+    let cursor = page.first_index
+    let row = 1 + (step - 1) * (fine.edges + 1)
+    let previous = 0u64
+    let rows = (g.vertices - 2) / (g.edges + 1)
+    for i in 0u64..rows {
+        for j in 0u64..g.edges {
+            let b = row + j*step
+            if previous == 0 {
+                triangle(mut indices,mut cursor,0,b+step,b)
+            } else {
+                let a = previous + j*step
+                triangle(mut indices,mut cursor,a,a+step,b)
+                triangle(mut indices,mut cursor,b,a+step,b+step)
+            }
+        }
+        previous = row
+        row += pitch
+    }
+    for j in 0u64..g.edges {
+        let a = previous + j*step
+        triangle(mut indices,mut cursor,a,a+step,fine.vertices-1)
+    }
+}
+
+priv fn fill(pages: [Page], leaves: [Leaf], mut data: [f32], mut indices: [u32],
+        reuse: bool, vector: bool) -> Counts {
+    let total = Counts { vertices: 0, indices: 0, evaluations: 0 }
+    let highest = 0u64
+    for i in 0u64..pages.len() {
+        let pos = pages.len() - i - 1
+        let page = pages[pos]
+        if i == 0 || pages[highest].request != page.request { highest = pos }
+        if page.write_indices {
+            connect(page,mut indices)
+            total.indices += page.grid.indices
+        }
+        if page.grid.vertices != page.source.vertices { continue }
+        if reuse && pos != highest {
+            gather(pages[highest],page,mut data)
+        } else {
+            sample(leaves[page.request],page,mut data,vector)
+            total.evaluations += page.grid.vertices
+        }
+        total.vertices += page.grid.vertices
+    }
+    total
+}
+
+@derive(Copy)
+pub enum Layout { Independent, Gather, Indexed }
+
+pub fn generate(requests: [Request], mut bank: Bank, layout: Layout, vector: bool) -> Option<Counts> {
+    if !plan(requests,mut bank,layout is .Indexed) { return .None }
+    let n = bank.data.len()
+    let k = bank.indices.len()
+    let data = bank.data.items.slice_mut(0,n)
+    let ids = bank.indices.items.slice_mut(0,k)
+    .Some(fill(bank.pages, bank.profiles, mut data, mut ids, layout is .Gather, vector))
+}

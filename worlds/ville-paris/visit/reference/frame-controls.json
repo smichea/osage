@@ -1,0 +1,44 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "MIT OR Apache-2.0",
+  "feature": "BATIMENT0000000316902557",
+  "vertexIndices": [
+    0,
+    5
+  ],
+  "expectedLocal": [
+    [
+      205.19387032074536,
+      0,
+      184.54866482244287
+    ],
+    [
+      194.98263807279514,
+      11.7,
+      194.54172060312516
+    ]
+  ],
+  "localToEnuXyzw": [
+    0.7071067811865476,
+    0,
+    0,
+    0.7071067811865476
+  ],
+  "enuBasisImages": [
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      -1,
+      0
+    ]
+  ]
+}

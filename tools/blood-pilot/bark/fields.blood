@@ -1,0 +1,112 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+namespace bark
+
+// The web workshop uses a signed JS safe integer as its seed. A pair
+// of unsigned halves also represents negative seeds in two's complement.
+fn start(seed: u64) -> u32 {
+    ((seed ^ (seed >> 32)) & 0xffffffffu64).to_u32()
+}
+
+@overflow(wrap)
+fn random(mut state: u32) -> f64 {
+    state += 0x9e3779b1u32
+    let a = (state ^ (state >> 16)) * 0x7feb352du32
+    let b = (a ^ (a >> 15)) * 0x846ca68bu32
+    (b ^ (b >> 16)).to_f64() / 4294967296.0f64
+}
+
+@derive(Copy)
+struct Grid { base: u64, nx: u64, ny: u64 }
+
+fn reserve(mut cursor: u64, nx: u64, ny: u64, sites: bool) -> Grid {
+    let grid = Grid { base: cursor, nx, ny }
+    cursor += if sites { 2 * (nx + 2) * (ny + 2) } else { nx * ny }
+    grid
+}
+
+// Fill each pair once in scan order. The border copies are exact and
+// consume no random samples. A 3 by 3 cell search can now cross the seam.
+fn sites(mut state: u32, mut data: [f32], g: Grid) {
+    let stride = 2 * (g.nx + 2)
+    for j in 1u64..=g.ny {
+        let row = g.base + j * stride
+        for k in 2u64..(stride - 2) {
+            data[row + k] = (0.2f64 + 0.6f64 * random(mut state)).to_f32()
+        }
+        for k in 0u64..2u64 {
+            data[row + k] = data[row + stride - 4 + k]
+            data[row + stride - 2 + k] = data[row + 2 + k]
+        }
+    }
+    for k in 0u64..stride {
+        data[g.base + k] = data[g.base + g.ny * stride + k]
+        data[g.base + (g.ny + 1) * stride + k] = data[g.base + stride + k]
+    }
+}
+
+fn gap(data: [f32], g: Grid, u: f64, v: f64) -> f64 {
+    let x = (u - u.floor()) * g.nx.to_f64()
+    let y = (v - v.floor()) * g.ny.to_f64()
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let a = x - i.to_f64() + 1.0f64
+    let b = y - j.to_f64() + 1.0f64
+    let near = 1.44f64
+    let next = 1.44f64
+    for row in 0u64..3u64 {
+        let base = g.base + 2 * ((j + row) * (g.nx + 2) + i)
+        for col in 0u64..3u64 {
+            let k = base + 2 * col
+            let dx = a - col.to_f64() - data[k].to_f64()
+            let dy = b - row.to_f64() - data[k + 1].to_f64()
+            let d = dx * dx + dy * dy
+            if d < near {
+                next = near
+                near = d
+            } else if d < next {
+                next = d
+            }
+        }
+    }
+    next.sqrt() - near.sqrt()
+}
+
+fn smooth(x: f64) -> f64 {
+    x * x * (3.0f64 - 2.0f64 * x)
+}
+
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    a + t * (b - a)
+}
+
+// All noise dimensions are powers of two. Warped coordinates can be
+// negative, so mask a signed lattice index before converting to u64.
+fn noise(data: [f32], g: Grid, u: f64, v: f64) -> f64 {
+    let x = u * g.nx.to_f64()
+    let y = v * g.ny.to_f64()
+    let i = x.floor()
+    let j = y.floor()
+    let a = (i.to_i64() & (g.nx - 1).to_i64()).to_u64()
+    let b = (a + 1) & (g.nx - 1)
+    let row = (j.to_i64() & (g.ny - 1).to_i64()).to_u64()
+    let c = g.base + g.nx * row
+    let d = g.base + g.nx * ((row + 1) & (g.ny - 1))
+    let s = smooth(x - i)
+    let lo = mix(data[c + a].to_f64(), data[c + b].to_f64(), s)
+    let hi = mix(data[d + a].to_f64(), data[d + b].to_f64(), s)
+    mix(lo, hi, smooth(y - j))
+}
+
+test "workshop seed folding, mixer and periodic boundaries" {
+    assert start(0xffffffff00000000u64) == std.u32.MAX
+    assert start(0x100000001u64) == 0
+    let state = start(1253)
+    assert random(mut state) * 4294967296.0f64 == 2699521847.0f64
+    assert random(mut state) * 4294967296.0f64 == 1890419571.0f64
+    let data = [0.0f32; 32]
+    let grid = Grid { base: 0, nx: 2, ny: 2 }
+    sites(mut state, mut data, grid)
+    assert gap(data, grid, -0.125, 1.5) == gap(data, grid, 0.875, 0.5)
+    assert noise(data, grid, -0.125, 1.5) == noise(data, grid, 0.875, 0.5)
+}

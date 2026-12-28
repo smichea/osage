@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: The osage contributors
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import assert from 'node:assert/strict';
+import {CitySteps} from './city-steps.mjs';
+
+const packets=[];
+const steps=new CitySteps((first,inputs)=>packets.push({first,inputs}));
+const grant=Symbol();
+steps.accept(grant,100n);
+steps.key('z',true,0);
+assert.equal(steps.advance(16,0),false);
+assert.ok(steps.advance(17,0));
+steps.key('d',true,20);
+steps.key('shift',true,21);
+assert.ok(steps.advance(51,1));
+assert.equal(steps.head,103n);
+const diagonal={forward:1,right:1,run:true,heading:1};
+assert.deepEqual(packets.at(-1),{first:101n,inputs:[{forward:1,right:0,run:false,heading:0},diagonal,diagonal]});
+steps.accept(grant,101n);
+assert.ok(steps.advance(5010,2));
+assert.equal(steps.pending.length,6);
+assert.equal(packets.at(-1).first,102n);
+assert.deepEqual(packets.at(-1).inputs.slice(0,2),[diagonal,diagonal]);
+assert.equal(steps.advance(6010,2),false);
+steps.accept(grant,107n);
+assert.equal(steps.advance(6011,2),false);
+assert.equal(steps.accept(grant,106n),false);
+assert.equal(steps.head,107n);
+steps.key('z',false,6012);
+steps.key('d',false,6013);
+assert.equal(steps.advance(8000,2),false);
+assert.ok(steps.batch(3));
+assert.equal(steps.batch(3),false);
+assert.equal(steps.head,131n);
+steps.key('q',true,8001);
+assert.equal(steps.advance(8200,2),false);
+steps.accept(Symbol(),0n);
+assert.equal(steps.head,0n);
+assert.equal(steps.busy,false);
+assert.equal(steps.advance(9999,2),false);
+assert.equal(steps.input().run,false);
+assert.deepEqual(packets.map(p=>p.inputs.length),[1,3,6,24]);
+assert.ok(packets.at(-1).inputs.every(input=>!input.run));
+assert.ok(steps.batch(-1,true));
+assert.equal(steps.head,24n);
+assert.ok(packets.at(-1).inputs.every(input=>input.run && input.heading===-1));
+console.log({packets:packets.length,lengths:packets.map(p=>p.inputs.length)});

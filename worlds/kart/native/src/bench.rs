@@ -81,7 +81,8 @@ impl Plugin for BenchPlugin {
         };
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
             .insert_resource(crate::crowd::CrowdSeed(0))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+            .init_resource::<GridClock>()
             .insert_resource(Output(Some(self.resolution.into())))
             .insert_resource(Bench {
                 tier: self.tier,
@@ -105,7 +106,7 @@ impl Plugin for BenchPlugin {
                 saved: Vec::new(),
                 passes: Default::default(),
                 race: 0,
-                settled: 0,
+                camera_path: 0xcbf2_9ce4_8422_2325,
             })
             .add_systems(Startup, line_up)
             .add_systems(First, main_begins)
@@ -168,8 +169,8 @@ struct Bench {
     /// at the last step, in grid order. The same on every run, or the runs
     /// did not time the same frames.
     race: u64,
-    /// Frames in a row with the circuit built and nothing left to load.
-    settled: u32,
+    /// FNV-1a over the main camera transform and projection for every numbered frame.
+    camera_path: u64,
 }
 
 /// The race starts once the circuit is built and every model it places has
@@ -198,14 +199,53 @@ fn main_begins(mut bench: ResMut<Bench>) {
     bench.began = Some(Instant::now());
 }
 
-fn settle(mut bench: ResMut<Bench>, waiting: Res<osage_props::Waiting>, parts: Query<(), With<Part>>) {
-    if bench.settled < SETTLED {
-        bench.settled = if !parts.is_empty() && waiting.0 == 0 { bench.settled + 1 } else { 0 };
+/// Loading may take any number of draws. The stationary grid then gets
+/// the same number of camera and scenery updates on every machine.
+const GRID_STEPS: u32 = 3;
+
+#[derive(Resource, Default)]
+pub(crate) struct GridClock {
+    loading: u32,
+    ready: u32,
+    steps: u32,
+}
+
+pub(crate) fn settle(
+    mut grid: ResMut<GridClock>,
+    mut strategy: ResMut<TimeUpdateStrategy>,
+    waiting: Res<osage_props::Waiting>,
+    parts: Query<(), With<Part>>,
+) {
+    if grid.ready < SETTLED {
+        grid.loading += 1;
+        grid.ready = if !parts.is_empty() && waiting.0 == 0 { grid.ready + 1 } else { 0 };
+        if grid.ready == SETTLED {
+            // Last runs after drawing. The next update is the first grid step.
+            *strategy = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT));
+        }
+    } else if grid.steps < GRID_STEPS {
+        grid.steps += 1;
     }
 }
 
-fn started(bench: Res<Bench>) -> bool {
-    bench.settled >= SETTLED
+/// The live client has no grid clock. On the bench even a zero delta
+/// advances some animation counters and the chase camera's minimum step.
+pub(crate) fn moving(grid: Option<Res<GridClock>>) -> bool {
+    grid.is_none_or(|grid| grid.ready == SETTLED)
+}
+
+pub(crate) fn started(grid: Res<GridClock>) -> bool {
+    grid.steps == GRID_STEPS
+}
+
+pub(crate) fn camera_sample(hash: u64, transform: &Transform, lens: &Projection) -> u64 {
+    transform
+        .to_matrix()
+        .to_cols_array()
+        .into_iter()
+        .chain(lens.get_clip_from_view().to_cols_array())
+        .flat_map(f32::to_le_bytes)
+        .fold(hash, |h, byte| (h ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// Whether the frame handed to the GPU last is done.
@@ -256,6 +296,7 @@ fn line_up(mut commands: Commands, bench: Res<Bench>) {
         let racer = Racer { slot, kart, temper, mind: Mind::new(slot as u32 + 1) };
         let mut racer = commands.spawn((
             racer,
+            crate::karts::RigSeed(slot as u32),
             Pose {
                 kart,
                 color: slot as u32,
@@ -316,6 +357,8 @@ fn measure(
     mut commands: Commands,
     mut bench: ResMut<Bench>,
     picture: Res<Picture>,
+    grid: Res<GridClock>,
+    camera: Query<(&Transform, &Projection), crate::scene::FirstCamera>,
     composite: Option<Res<crate::preview::Composite>>,
     adapter: Res<RenderAdapterInfo>,
     diagnostics: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
@@ -343,6 +386,9 @@ fn measure(
         }
         return;
     }
+
+    let (transform, lens) = camera.single().expect("one primary benchmark camera");
+    bench.camera_path = camera_sample(bench.camera_path, transform, lens);
 
     // Where the frame's time goes: the GPU's time in each pass, as the
     // renderer's own spans give it (a frame or two late, which a mean does
@@ -403,14 +449,14 @@ fn measure(
         bench.skip = AFTER_SHOT;
     }
     if frame == bench.total {
-        match report(&bench, picture.size, &adapter) {
+        match report(&bench, &grid, picture.size, &adapter) {
             Ok(summary) => println!("{summary}"),
             Err(error) => eprintln!("kart-native: cannot write the report: {error}"),
         }
     }
 }
 
-fn report(bench: &Bench, rendered: UVec2, adapter: &RenderAdapterInfo) -> anyhow::Result<String> {
+fn report(bench: &Bench, grid: &GridClock, rendered: UVec2, adapter: &RenderAdapterInfo) -> anyhow::Result<String> {
     let mut sorted = bench.times.clone();
     sorted.sort_by(f32::total_cmp);
     anyhow::ensure!(!sorted.is_empty(), "no frame was timed: run more than {WARM_UP} frames");
@@ -446,6 +492,9 @@ fn report(bench: &Bench, rendered: UVec2, adapter: &RenderAdapterInfo) -> anyhow
         // The GPU's time in each pass, ms: mean and worst, the costliest first (D-121).
         "passes_ms": passes(bench),
         // The race as a number: the same on every run that raced the same frames (D-115).
+        "camera_path": format!("{:016x}", bench.camera_path),
+        "loading_frames": grid.loading,
+        "grid_steps": grid.steps,
         "race": format!("{:016x}", bench.race),
         "frame_ms": {
             "mean": round(mean),

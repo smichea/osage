@@ -114,7 +114,7 @@ sha256 = "77ade807bd208195073a51b970dea574fa70cd80cf666aeedf5cd416ab5c8abd"
 licence = "CC0-1.0"
 author = "Greg Zaal (Poly Haven)"
 source = "https://polyhaven.com/a/kloofendal_overcast_puresky"
-used_by = "worlds/kart/native: the sky of races run in the rain (V2.5), calibrated by its brightness overhead; HDR image, 4k"
+used_by = "worlds/kart/native: the sky of races run in the rain (V2.5), calibrated by its brightness overhead; worlds/ville-paris: municipal overcast panorama; HDR image, 4k"
 
 [[asset]]
 path = "assets/polyhaven/asphalt_02/asphalt_02_diff_2k.jpg"
@@ -123,7 +123,7 @@ sha256 = "28f5ba8690553f192c0e5e1a5ff40f34765b4b93f4cc7059b1a3e9c795b6c28c"
 licence = "CC0-1.0"
 author = "Rob Tuytel (Poly Haven)"
 source = "https://polyhaven.com/a/asphalt_02"
-used_by = "worlds/kart/native: road surface, photoreal look (R6); colour, 2k"
+used_by = "worlds/kart/native: road surface, photoreal look (R6); colour, 2k; worlds/ville-paris: Grenelle browser road finish, 1k derivative, Paris Passy optional street finish"
 
 [[asset]]
 path = "assets/polyhaven/asphalt_02/asphalt_02_nor_gl_2k.jpg"
@@ -132,7 +132,7 @@ sha256 = "ffe49db71a0fd34c1e259625df66a302a237597d6ef655307987ec4e45bc6f21"
 licence = "CC0-1.0"
 author = "Rob Tuytel (Poly Haven)"
 source = "https://polyhaven.com/a/asphalt_02"
-used_by = "worlds/kart/native: road surface, photoreal look (R6); normal map, 2k"
+used_by = "worlds/kart/native: road surface, photoreal look (R6); normal map, 2k; worlds/ville-paris: Grenelle browser road finish, 1k derivative, Paris Passy optional street finish"
 
 [[asset]]
 path = "assets/polyhaven/asphalt_02/asphalt_02_arm_2k.jpg"
@@ -141,7 +141,7 @@ sha256 = "ed70e88640e4ed51cf1c3e57cb20db26983599b20b867c2526439e3a2c849fea"
 licence = "CC0-1.0"
 author = "Rob Tuytel (Poly Haven)"
 source = "https://polyhaven.com/a/asphalt_02"
-used_by = "worlds/kart/native: road surface, photoreal look (R6); occlusion-roughness-metal, 2k"
+used_by = "worlds/kart/native: road surface, photoreal look (R6); occlusion-roughness-metal, 2k; worlds/ville-paris: Grenelle browser road finish, 1k derivative, Paris Passy optional street finish"
 
 [[asset]]
 path = "assets/polyhaven/leafy_grass/leafy_grass_diff_2k.jpg"
@@ -204,7 +204,7 @@ sha256 = "b08a20dcb306d08ee7f4a05ec216b19b7fd37e95745998ec5f81ecedaac1f0e9"
 licence = "CC0-1.0"
 author = "Rob Tuytel (Poly Haven)"
 source = "https://polyhaven.com/a/concrete_floor_02"
-used_by = "worlds/kart/native: concrete: start area, walls, grandstand (R6); colour, 2k"
+used_by = "worlds/kart/native: concrete: start area, walls, grandstand (R6); colour, 2k, Paris Passy optional street finish"
 
 [[asset]]
 path = "assets/polyhaven/concrete_floor_02/concrete_floor_02_nor_gl_2k.jpg"
@@ -213,7 +213,7 @@ sha256 = "ce12d18f283f884f4be6f6c110f81582376049caada1e226958659d3d5fbaae1"
 licence = "CC0-1.0"
 author = "Rob Tuytel (Poly Haven)"
 source = "https://polyhaven.com/a/concrete_floor_02"
-used_by = "worlds/kart/native: concrete: start area, walls, grandstand (R6); normal map, 2k"
+used_by = "worlds/kart/native: concrete: start area, walls, grandstand (R6); normal map, 2k, Paris Passy optional street finish"
 
 [[asset]]
 path = "assets/polyhaven/concrete_floor_02/concrete_floor_02_arm_2k.jpg"
@@ -222,7 +222,7 @@ sha256 = "bea1da529cfaf1dba9d127b8ae89793530d261f199409cdebb23abf750306c74"
 licence = "CC0-1.0"
 author = "Rob Tuytel (Poly Haven)"
 source = "https://polyhaven.com/a/concrete_floor_02"
-used_by = "worlds/kart/native: concrete: start area, walls, grandstand (R6); occlusion-roughness-metal, 2k"
+used_by = "worlds/kart/native: concrete: start area, walls, grandstand (R6); occlusion-roughness-metal, 2k, Paris Passy optional street finish"
 
 [[asset]]
 path = "assets/polyhaven/rock_face_03/rock_face_03_diff_2k.jpg"
@@ -1359,7 +1359,7 @@ made_from = "assets/quaternius/Universal Base Characters[Standard].zip"
 licence = "CC0-1.0"
 author = "Quaternius"
 source = "https://quaternius.itch.io/universal-base-characters"
-used_by = "osage-humans: people of the kart circuit"
+used_by = "osage-humans: people of the kart circuit, osage-world-paris: road-animation, osage-paris-native: road-animation"
 
 [[asset]]
 path = "assets/quaternius/humans/Superhero_Female_FullBody.gltf"
@@ -1368,7 +1368,7 @@ made_from = "assets/quaternius/Universal Base Characters[Standard].zip"
 licence = "CC0-1.0"
 author = "Quaternius"
 source = "https://quaternius.itch.io/universal-base-characters"
-used_by = "osage-humans: people of the kart circuit"
+used_by = "osage-humans: people of the kart circuit, osage-world-paris: road-animation, osage-paris-native: road-animation"
 
 [[asset]]
 path = "assets/quaternius/humans/Superhero_Male_FullBody.bin"
@@ -1377,7 +1377,7 @@ made_from = "assets/quaternius/Universal Base Characters[Standard].zip"
 licence = "CC0-1.0"
 author = "Quaternius"
 source = "https://quaternius.itch.io/universal-base-characters"
-used_by = "osage-humans: people of the kart circuit"
+used_by = "osage-humans: people of the kart circuit, osage-world-paris: road-animation, osage-paris-native: road-animation"
 
 [[asset]]
 path = "assets/quaternius/humans/Superhero_Male_FullBody.gltf"
@@ -1386,7 +1386,7 @@ made_from = "assets/quaternius/Universal Base Characters[Standard].zip"
 licence = "CC0-1.0"
 author = "Quaternius"
 source = "https://quaternius.itch.io/universal-base-characters"
-used_by = "osage-humans: people of the kart circuit"
+used_by = "osage-humans: people of the kart circuit, osage-world-paris: road-animation, osage-paris-native: road-animation"
 
 [[asset]]
 path = "assets/quaternius/humans/T_Eye_Brown.png"
@@ -1746,7 +1746,7 @@ made_from = "assets/quaternius/Universal Animation Library[Standard].zip"
 licence = "CC0-1.0"
 author = "Quaternius"
 source = "https://quaternius.itch.io/universal-animation-library"
-used_by = "osage-humans: people of the kart circuit"
+used_by = "osage-humans: people of the kart circuit, osage-world-paris: road-animation, osage-paris-native: road-animation"
 
 # A building facade for the holographic textures experiment (issue #7).
 [[asset]]
@@ -16215,6 +16215,12 @@ author = "Rob Tuytel, Rico Cilliers (Poly Haven)"
 source = "https://polyhaven.com/a/fir_tree_01"
 used_by = "worlds/kart/native: the woods' holograms (D-133); model data"
 
+# MediaPipe face landmarker — Google, Apache-2.0: the model cards of its three
+# networks each say "Licensed under: Apache License, Version 2.0" (BlazeFace
+# short range, 2021-06-09; FaceMesh V2, 2022-09-15; Blendshape V2, 2022-11-11).
+# The bundle is the one the task's documentation links. It is the only learnt
+# part of the gaze bench (D-257): no weights trained on a gaze dataset enter here.
+
 [[asset]]
 path = "assets/mediapipe/face_landmarker.task"
 url = "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/resolve/main/face_landmarker.task"
@@ -16223,6 +16229,45 @@ licence = "Apache-2.0"
 author = "Google (MediaPipe): V. Bazarevsky; G. Yan, I. Grishchenko; A. Zanfir, E. G. Bazavan"
 source = "https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker"
 used_by = "packages/gaze: the face landmarks of the gaze bench (D-257)"
+
+[[asset]]
+path = "worlds/ville-paris/fixtures/furniture/bollard.glb"
+made_by = "sculta-core 0.4.6"
+made_from = "worlds/ville-paris/fixtures/furniture/bollard.sculta"
+sha256 = "35494de958e19ab851a027068253d410724184a8d8cd08313f84c07e51b32ffa"
+licence = "MIT OR Apache-2.0"
+author = "The osage contributors"
+source = "worlds/ville-paris/fixtures/furniture/bollard.sculta"
+used_by = "Grenelle shared visit: anchored and detached cast-iron bollard"
+
+[[asset]]
+path = "assets/kinemiq/Move_get_up_from_the_ground.glb"
+manual = "Extract GLB/Move_get_up_from_the_ground.glb from KinemIQ_Free_Animations_CC0_GLB.zip (v1.0, SHA256 64ca5ab4a92c9da079c5e88ca509391b0a58a24ccf2a1307b16e2f0fc6b23ffc)"
+sha256 = "c73f732d845d57bff54ac07bf034310582b37c7ee3ecaaeb63bc6ae4780ec714"
+licence = "CC0-1.0"
+author = "Quaternius, retargeted by KinemIQ"
+source = "https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0"
+used_by = "Paris Q12 optional patrol recovery motion and tests"
+
+# Paris Data — retrieved 2026-12-18. These rolling endpoints can change.
+# Store decoded HTTP bodies. Do not silently update a mismatching edition.
+[[asset]]
+path = "assets/paris-data/arrondissements.geojson"
+manual = "Save the decoded GeoJSON export from https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/arrondissements/exports/geojson (data_processed 2026-12-03T09:00:17+00:00)"
+sha256 = "b16dbdc2a5f19bbfff1d9644102695694645d8d90ce6c53b582da13e5b178729"
+licence = "ODbL-1.0"
+author = "Direction de l'Urbanisme - Ville de Paris"
+source = "https://opendata.paris.fr/explore/dataset/arrondissements/information/"
+used_by = "Paris Q20 municipal footprint, separately attributed database"
+
+[[asset]]
+path = "assets/paris-data/metadata.json"
+manual = "Save the decoded metadata from https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/arrondissements for the matching GeoJSON edition"
+sha256 = "9e60fc5bdff85e4212e0ded0ecfc86b3b16a4cf9d7b23579b4addd0a80a6e9c5"
+licence = "ODbL-1.0"
+author = "Direction de l'Urbanisme - Ville de Paris"
+source = "https://opendata.paris.fr/explore/dataset/arrondissements/information/"
+used_by = "Paris Q20 data licence, publisher and processing date"
 
 [[asset]]
 path = "site/img/tree-workshop.png"

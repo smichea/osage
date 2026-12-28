@@ -22,6 +22,8 @@ osage-kart-items.workspace = true
 osage-kart-sound = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 osage-kart-land.workspace = true
+osage-kart-boundary-light = { path = "../components/boundary-light" }
+serde.workspace = true
 osage-kart-roadside.workspace = true
 osage-kart-model.workspace = true
 osage-kart-crowd.workspace = true
@@ -55,3 +57,6 @@ default = ["sound"]
 sound = ["bevy/audio", "dep:osage-kart-sound", "dep:lewton", "osage-music/bevy", "osage-voice/bevy", "osage-voice/device"]
 # Ray-traced light at T4 (D-093): Bevy Solari, on hardware that traces rays.
 raytracing = ["osage-render/raytracing"]
+
+[dev-dependencies]
+tempfile = "3.27"

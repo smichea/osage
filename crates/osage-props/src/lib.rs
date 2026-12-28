@@ -21,15 +21,18 @@ use std::collections::HashMap;
 
 pub mod carpet;
 pub mod impostor;
+mod leaf;
 pub mod lod;
 
 pub use carpet::Carpet;
-pub use impostor::Woods;
+pub use impostor::{Woods, WoodsVariants};
+pub use leaf::{Leaf, LeafLighting, LeafMaterial, LeafPlugin, LeafShading};
 
 use bevy::{
+    asset::UntypedAssetId,
     camera::visibility::VisibilityRange,
     gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode},
-    light::NotShadowCaster,
+    light::{NotShadowCaster, TransmittedShadowReceiver},
     pbr::gltf::standard_material_from_gltf_material,
     prelude::*,
 };
@@ -75,6 +78,7 @@ pub struct Scatter {
     /// Coarser meshes further off ([`lod`]): the whole mesh near, a
     /// simplified one further, a coarse one beyond (foliage thinned, solid
     /// things clustered). For dense models seen far away: trees, bushes, rocks.
+    /// Add [`KeepGeometry`] to preserve selected parts at every distance.
     pub lods: bool,
     /// A plain colour instead of the model's colour texture: for tiny
     /// things (tufts of grass) whose texture, an atlas on black, would
@@ -87,6 +91,14 @@ pub struct Scatter {
     /// Lit as the ground it grows from ([`Carpet::lit_as_ground`]): grass.
     pub lit_as_ground: bool,
 }
+
+/// Optional companion to [`Scatter`]. Keep the full geometry of primitives
+/// using these zero-based material indices in the original glTF. For example,
+/// `KeepGeometry(vec![0, 1])` can preserve a trunk and its branches while
+/// foliage on slot 2 still thins. The final distance fade applies to all.
+/// Missing indices are ignored. Independent of [`Leaf`] and material overrides.
+#[derive(Component, Clone, Debug, Default)]
+pub struct KeepGeometry(pub Vec<usize>);
 
 /// The model's material as a standard material, its colour texture
 /// replaced by `tint` if there is one, opaque if asked.
@@ -151,16 +163,146 @@ fn prewarm(
     }
 }
 
-/// The standard material made of each glTF material, made once; the
-/// coarser meshes made of each mesh, made once.
+/// Materials shared by scatters of a model, and the coarser meshes made once per mesh.
 #[derive(Resource, Default)]
-struct Converted(HashMap<AssetId<GltfMaterial>, Handle<StandardMaterial>>, HashMap<AssetId<Mesh>, Levels>);
+struct Converted {
+    standard: HashMap<AssetId<GltfMaterial>, Handle<StandardMaterial>>,
+    leaves: HashMap<(AssetId<GltfMaterial>, Leaf, bool), Handle<LeafMaterial>>,
+    levels: HashMap<AssetId<Mesh>, Levels>,
+}
+
+impl Converted {
+    /// Select on the source material, before forced opacity hides its alpha mode.
+    /// An explicit slot replaces the alpha test and never falls back to another slot.
+    fn leaf(
+        &mut self,
+        scatter: &Scatter,
+        leaf: Leaf,
+        slots: &[Handle<GltfMaterial>],
+        handle: &Handle<GltfMaterial>,
+        sources: &Assets<GltfMaterial>,
+        leaves: Option<&mut Assets<LeafMaterial>>,
+    ) -> Option<Handle<LeafMaterial>> {
+        if scatter.lit_as_ground {
+            return None;
+        }
+        let leaves = leaves?;
+        let source = sources.get(handle)?;
+        let selected = match leaf.slot() {
+            Some(index) => slots.get(index) == Some(handle),
+            None => source.double_sided && matches!(source.alpha_mode, AlphaMode::Blend | AlphaMode::Mask(_)),
+        };
+        if !selected {
+            return None;
+        }
+        let key = (handle.id(), leaf, scatter.opaque);
+        if scatter.tint.is_none()
+            && let Some(material) = self.leaves.get(&key)
+        {
+            return Some(material.clone());
+        }
+        // A shared standard material may already have lost its detail textures to the frame budget.
+        let base = finish(source, scatter.tint, scatter.opaque);
+        if !Leaf::supports(&base) {
+            return None;
+        }
+        let material = leaves.add(leaf.material(base));
+        if scatter.tint.is_none() {
+            self.leaves.insert(key, material.clone());
+        }
+        Some(material)
+    }
+
+    /// Only automatic reductions are shared by mesh ID. The same source
+    /// mesh can also appear on a protected material, even in this scatter.
+    fn draw_levels(
+        &mut self,
+        scatter: &Scatter,
+        piece: &Piece,
+        slots: &[Handle<GltfMaterial>],
+        keep: Option<&KeepGeometry>,
+        models: &mut Assets<Mesh>,
+    ) -> Vec<(Handle<Mesh>, Option<VisibilityRange>)> {
+        let upright =
+            models.get(&piece.mesh).filter(|_| scatter.lit_as_ground).map(|m| carpet::facing_up(m, piece.place));
+        let mesh = upright.map_or_else(|| piece.mesh.clone(), |m| models.add(m));
+        let Some(far) = scatter.within else { return vec![(mesh, None)] };
+        let fade = |from: f32, to: f32| {
+            Some(VisibilityRange { start_margin: from * 0.9..from, end_margin: to * 0.9..to, use_aabb: false })
+        };
+        let protected = keep
+            .zip(piece.material.as_ref())
+            .is_some_and(|(keep, material)| keep.0.iter().any(|&i| slots.get(i) == Some(material)));
+        if !scatter.lods || protected {
+            return vec![(mesh, fade(0.0, far))];
+        }
+        let levels = self
+            .levels
+            .entry(mesh.id())
+            .or_insert_with(|| {
+                let Some(source) = models.get(&mesh) else {
+                    return Levels { meshes: [None, None], ends: LEVEL_ENDS };
+                };
+                let (made, ends) = if let Some(thinned) = lod::foliage_levels(source) {
+                    (thinned, THINNED_ENDS)
+                } else {
+                    let size = lod::extent(source);
+                    (COARSER.map(|share| lod::simplify(source, size * share)), LEVEL_ENDS)
+                };
+                let triangles = |mesh: Option<&Mesh>| mesh.and_then(Mesh::indices).map_or(0, |i| i.len() / 3);
+                debug!(
+                    "levels of detail of {:?}: {} {} {} triangles{}",
+                    scatter.model.path(),
+                    triangles(Some(source)),
+                    triangles(made[0].as_ref()),
+                    triangles(made[1].as_ref()),
+                    if ends == THINNED_ENDS { ", thinned" } else { "" }
+                );
+                let [first, second] = made;
+                Levels { meshes: [first.map(|m| models.add(m)), second.map(|m| models.add(m))], ends }
+            })
+            .clone();
+        let [near, middle] = levels.ends.map(|share| share * far);
+        let [first, second] = levels.resolve(&mesh);
+        vec![(mesh, fade(0.0, near)), (first, fade(near, middle)), (second, fade(middle, far))]
+    }
+}
+
+enum ScatterMaterial {
+    Standard(Handle<StandardMaterial>),
+    Leaf(Handle<LeafMaterial>),
+}
+
+impl ScatterMaterial {
+    fn id(&self) -> UntypedAssetId {
+        match self {
+            Self::Standard(material) => material.id().untyped(),
+            Self::Leaf(material) => material.id().untyped(),
+        }
+    }
+
+    fn put(&self, entity: &mut EntityCommands) {
+        match self {
+            Self::Standard(material) => entity.insert(MeshMaterial3d(material.clone())),
+            Self::Leaf(material) => entity.insert((MeshMaterial3d(material.clone()), TransmittedShadowReceiver)),
+        };
+    }
+}
 
 /// The two coarser meshes of a mesh, and where its first two levels end.
 #[derive(Clone)]
 struct Levels {
     meshes: [Option<Handle<Mesh>>; 2],
     ends: [f32; 2],
+}
+
+impl Levels {
+    fn resolve(self, full: &Handle<Mesh>) -> [Handle<Mesh>; 2] {
+        let [first, second] = self.meshes;
+        let first = first.unwrap_or_else(|| full.clone());
+        let second = second.unwrap_or_else(|| first.clone());
+        [first, second]
+    }
 }
 
 /// Solid things, by clustering: how much of the mesh's size each coarser
@@ -176,6 +318,13 @@ const THINNED_ENDS: [f32; 2] = [0.04, 0.15];
 
 /// A mesh with its material, where the model puts it.
 pub(crate) type Look = (Handle<Mesh>, Handle<StandardMaterial>, Transform);
+
+/// Prepared once per primitive, shared by prewarming and every placement.
+struct ScatterLook {
+    levels: Vec<(Handle<Mesh>, Option<VisibilityRange>)>,
+    material: ScatterMaterial,
+    place: Transform,
+}
 
 /// A mesh of a model where the model puts it.
 struct Piece {
@@ -278,22 +427,27 @@ fn pieces(gltf: &Gltf, nodes: &Assets<GltfNode>, meshes: &Assets<GltfMesh>, usin
     Some(variants)
 }
 
+type ScatterRequest<'a> = (Entity, &'a Scatter, Option<&'a Leaf>, Option<&'a KeepGeometry>);
+
 #[allow(clippy::too_many_arguments)]
 fn scatter(
     mut commands: Commands,
-    scatters: Query<(Entity, &Scatter), Without<Scattered>>,
+    scatters: Query<ScatterRequest<'_>, Without<Scattered>>,
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
     meshes: Res<Assets<GltfMesh>>,
     mut models: ResMut<Assets<Mesh>>,
     gltf_materials: Res<Assets<GltfMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    leaves: Option<ResMut<Assets<LeafMaterial>>>,
+    lighting: Option<Res<LeafLighting>>,
     mut converted: ResMut<Converted>,
     mut waiting: ResMut<Waiting>,
     server: Res<AssetServer>,
 ) {
+    let mut leaves = leaves.filter(|_| lighting.as_deref() == Some(&LeafLighting::Forward));
     waiting.0 = 0;
-    for (entity, scatter) in &scatters {
+    for (entity, scatter, leaf, keep) in &scatters {
         // Placed once whole, textures and all: nothing appears white first.
         if server.load_state(&scatter.model).is_failed() {
             warn!("a model did not load: {:?}", server.get_path(&scatter.model));
@@ -304,10 +458,8 @@ fn scatter(
             waiting.0 += 1;
             continue;
         }
-        let Some(variants) = gltfs.get(&scatter.model).and_then(|gltf| pieces(gltf, &nodes, &meshes, scatter.using))
-        else {
-            continue;
-        };
+        let Some(gltf) = gltfs.get(&scatter.model) else { continue };
+        let Some(variants) = pieces(gltf, &nodes, &meshes, scatter.using) else { continue };
         // A textured piece without texture coordinates (a trunk of Poly
         // Haven's fir_tree_01) would be drawn in the texture's absence,
         // white: it is given coordinates wrapped round its height.
@@ -321,26 +473,14 @@ fn scatter(
                 wrap_uvs(&mut mesh);
             }
         }
-        let far = scatter.within;
-        // Each level, from near to far: its mesh index and the range it is seen in.
-        let fade = |from: f32, to: f32| VisibilityRange {
-            start_margin: from * 0.9..from,
-            end_margin: to * 0.9..to,
-            use_aabb: false,
-        };
-        let levels = |ends: [f32; 2]| -> Vec<(usize, Option<VisibilityRange>)> {
-            match far {
-                Some(far) if scatter.lods => vec![
-                    (0, Some(VisibilityRange { start_margin: 0.0..0.0, ..fade(0.0, far * ends[0]) })),
-                    (1, Some(fade(far * ends[0], far * ends[1]))),
-                    (2, Some(fade(far * ends[1], far))),
-                ],
-                Some(far) => vec![(0, Some(VisibilityRange { start_margin: 0.0..0.0, ..fade(0.0, far) }))],
-                None => vec![(0, None)],
+        let mut material = |piece: &Piece, converted: &mut Converted| -> ScatterMaterial {
+            let Some(handle) = &piece.material else { return ScatterMaterial::Standard(Handle::default()) };
+            if let Some(&leaf) = leaf
+                && let Some(material) =
+                    converted.leaf(scatter, leaf, &gltf.materials, handle, &gltf_materials, leaves.as_deref_mut())
+            {
+                return ScatterMaterial::Leaf(material);
             }
-        };
-        let mut material = |piece: &Piece| -> Handle<StandardMaterial> {
-            let Some(handle) = &piece.material else { return Handle::default() };
             // A tinted, forced-opaque or ground-lit material is this
             // scatter's own: the shared one keeps the model's.
             if scatter.tint.is_some() || scatter.opaque || scatter.lit_as_ground {
@@ -350,137 +490,292 @@ fn scatter(
                     material.double_sided = false;
                     material.cull_mode = None;
                 }
-                return materials.add(material);
+                return ScatterMaterial::Standard(materials.add(material));
             }
-            converted
-                .0
-                .entry(handle.id())
-                .or_insert_with(|| {
-                    let source = gltf_materials.get(handle).cloned().unwrap_or_default();
-                    materials.add(finish(&source, scatter.tint, false))
-                })
-                .clone()
+            let standard = converted.standard.entry(handle.id()).or_insert_with(|| {
+                let source = gltf_materials.get(handle).cloned().unwrap_or_default();
+                materials.add(finish(&source, scatter.tint, false))
+            });
+            ScatterMaterial::Standard(standard.clone())
         };
-        let looks: Vec<Vec<Look>> = variants
+        let looks: Vec<Vec<ScatterLook>> = variants
             .iter()
             .map(|pieces| {
                 pieces
                     .iter()
-                    .map(|p| {
-                        let upright = models
-                            .get(&p.mesh)
-                            .filter(|_| scatter.lit_as_ground)
-                            .map(|m| carpet::facing_up(m, p.place));
-                        let mesh = upright.map_or_else(|| p.mesh.clone(), |m| models.add(m));
-                        (mesh, material(p), p.place)
+                    .map(|p| ScatterLook {
+                        levels: converted.draw_levels(scatter, p, &gltf.materials, keep, &mut models),
+                        material: material(p, &mut converted),
+                        place: p.place,
                     })
                     .collect()
             })
             .collect();
-        // Each mesh at each level, and where its levels end; the coarser
-        // ones made once per mesh, a level that leaves nothing keeping the
-        // finer one.
-        let mut level_meshes: HashMap<(AssetId<Mesh>, usize), Handle<Mesh>> = HashMap::new();
-        let mut level_ends: HashMap<AssetId<Mesh>, [f32; 2]> = HashMap::new();
-        for (mesh, ..) in looks.iter().flatten() {
-            for level in 0..3 {
-                level_meshes.insert((mesh.id(), level), mesh.clone());
-            }
-            level_ends.insert(mesh.id(), LEVEL_ENDS);
-            if !scatter.lods {
+        place_scatter(&mut commands, entity, scatter, &looks);
+    }
+}
+
+fn place_scatter(commands: &mut Commands, entity: Entity, scatter: &Scatter, looks: &[Vec<ScatterLook>]) {
+    // One prewarming copy of each mesh at each level, with its material.
+    let mut warmed = std::collections::HashSet::new();
+    for ScatterLook { levels, material, .. } in looks.iter().flatten() {
+        for (mesh, range) in levels {
+            if !warmed.insert((mesh.id(), material.id(), range.is_some())) {
                 continue;
             }
-            let Levels { meshes: [first, second], ends } = converted
-                .1
-                .entry(mesh.id())
-                .or_insert_with(|| {
-                    let Some(source) = models.get(mesh) else {
-                        return Levels { meshes: [None, None], ends: LEVEL_ENDS };
-                    };
-                    // One seed for both levels: the pieces the coarser keeps are among those the finer keeps.
-                    let thinned = KEPT.map(|keep| lod::thin(source, keep, 0x05a6e));
-                    let (made, ends) = if thinned.iter().all(Option::is_some) {
-                        (thinned, THINNED_ENDS)
-                    } else {
-                        let size = lod::extent(source);
-                        (COARSER.map(|share| lod::simplify(source, size * share)), LEVEL_ENDS)
-                    };
-                    let triangles = |mesh: Option<&Mesh>| mesh.and_then(Mesh::indices).map_or(0, |i| i.len() / 3);
-                    debug!(
-                        "levels of detail of {:?}: {} {} {} triangles{}",
-                        server.get_path(&scatter.model),
-                        triangles(Some(source)),
-                        triangles(made[0].as_ref()),
-                        triangles(made[1].as_ref()),
-                        if ends == THINNED_ENDS { ", thinned" } else { "" }
-                    );
-                    let [first, second] = made;
-                    Levels { meshes: [first.map(|m| models.add(m)), second.map(|m| models.add(m))], ends }
-                })
-                .clone();
-            let first = first.unwrap_or_else(|| mesh.clone());
-            let second = second.unwrap_or_else(|| first.clone());
-            level_meshes.insert((mesh.id(), 1), first);
-            level_meshes.insert((mesh.id(), 2), second);
-            level_ends.insert(mesh.id(), ends);
-        }
-        // One prewarming copy of each mesh at each level, with its material.
-        let mut warmed = std::collections::HashSet::new();
-        for (mesh, material, _) in looks.iter().flatten() {
-            for (level, range) in &levels(level_ends[&mesh.id()]) {
-                let mesh = level_meshes[&(mesh.id(), *level)].clone();
-                if !warmed.insert((mesh.id(), material.id(), range.is_some())) {
-                    continue;
-                }
-                let mut copy = commands.spawn((
-                    Prewarm(PREWARM),
-                    Mesh3d(mesh),
-                    MeshMaterial3d(material.clone()),
-                    Transform::from_scale(Vec3::splat(1e-4)),
-                    Visibility::Inherited,
-                ));
-                if range.is_some() {
-                    // A range that fades, as the copy's model's does, that the camera is within.
-                    copy.insert(VisibilityRange { start_margin: 0.0..0.0, end_margin: 1.0e5..1.0e6, use_aabb: false });
-                }
-                if !scatter.shadows {
-                    copy.insert(NotShadowCaster);
-                }
+            let mut copy = commands.spawn((
+                Prewarm(PREWARM),
+                Mesh3d(mesh.clone()),
+                Transform::from_scale(Vec3::splat(1e-4)),
+                Visibility::Inherited,
+            ));
+            material.put(&mut copy);
+            if range.is_some() {
+                // A range that fades, as the copy's model's does, that the camera is within.
+                copy.insert(VisibilityRange { start_margin: 0.0..0.0, end_margin: 1.0e5..1.0e6, use_aabb: false });
+            }
+            if !scatter.shadows {
+                copy.insert(NotShadowCaster);
             }
         }
-        let mut scattered = commands.entity(entity);
-        scattered.insert((Scattered, Transform::IDENTITY, Visibility::Inherited));
-        if looks.is_empty() {
-            continue;
-        }
-        scattered.with_children(|parent| {
-            for (i, place) in scatter.places.iter().enumerate() {
-                for (mesh, material, inside) in &looks[i % looks.len()] {
-                    let levels = levels(level_ends[&mesh.id()]);
-                    for (level, range) in &levels {
-                        let mesh = level_meshes[&(mesh.id(), *level)].clone();
-                        let mut child = parent.spawn((
-                            Mesh3d(mesh),
-                            MeshMaterial3d(material.clone()),
-                            *place * *inside,
-                            Level { index: *level as u8, of: levels.len() as u8 },
-                        ));
-                        if let Some(range) = range {
-                            child.insert(range.clone());
-                        }
-                        if !scatter.shadows {
-                            child.insert(NotShadowCaster);
-                        }
+    }
+    let mut scattered = commands.entity(entity);
+    scattered.insert((Scattered, Transform::IDENTITY, Visibility::Inherited));
+    if looks.is_empty() {
+        return;
+    }
+    scattered.with_children(|parent| {
+        for (i, place) in scatter.places.iter().enumerate() {
+            for ScatterLook { levels, material, place: inside } in &looks[i % looks.len()] {
+                for (level, (mesh, range)) in levels.iter().enumerate() {
+                    let mut child = parent.spawn((
+                        Mesh3d(mesh.clone()),
+                        *place * *inside,
+                        Level { index: level as u8, of: levels.len() as u8 },
+                    ));
+                    material.put(&mut child);
+                    if let Some(range) = range {
+                        child.insert(range.clone());
+                    }
+                    if !scatter.shadows {
+                        child.insert(NotShadowCaster);
                     }
                 }
             }
-        });
-    }
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tree() -> Scatter {
+        Scatter {
+            model: Handle::default(),
+            places: vec![Transform::IDENTITY],
+            using: Use::Variants,
+            within: Some(500.0),
+            shadows: true,
+            lods: true,
+            tint: None,
+            opaque: false,
+            lit_as_ground: false,
+        }
+    }
+
+    #[test]
+    fn protected_and_thinned_primitives_share_a_mesh_in_either_order() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+
+        // Disconnected pieces that would all qualify for aggregate thinning.
+        let positions: Vec<_> = (0..256)
+            .flat_map(|i| {
+                let x = i as f32;
+                [[x, 0.0, 0.0], [x + 0.1, 0.0, 0.0], [x, 0.1, 0.0]]
+            })
+            .collect();
+        let aggregate = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_indices(Indices::U32((0..768).collect()))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        let mut sources = Assets::<GltfMaterial>::default();
+        let slots = [(); 3].map(|_| sources.add(GltfMaterial::default()));
+        let mut materials = Assets::<StandardMaterial>::default();
+        let [wood, leaves] = [(); 2].map(|_| materials.add(StandardMaterial::default()));
+        let scatter = tree();
+        let keep = KeepGeometry(vec![0, 1, 99]);
+        for order in [[1usize, 2], [2, 1]] {
+            let mut models = Assets::default();
+            let full = models.add(aggregate.clone());
+            let mut converted = Converted::default();
+            let mut looks = Vec::new();
+            for slot in order {
+                let piece =
+                    Piece { mesh: full.clone(), material: Some(slots[slot].clone()), place: Transform::IDENTITY };
+                let levels = converted.draw_levels(&scatter, &piece, &slots, Some(&keep), &mut models);
+                let material = if slot == 1 { &wood } else { &leaves };
+                looks.push(ScatterLook {
+                    levels,
+                    material: ScatterMaterial::Standard(material.clone()),
+                    place: piece.place,
+                });
+                if slot == 1 && looks.len() == 1 {
+                    assert!(converted.levels.is_empty());
+                    assert_eq!(models.len(), 1);
+                }
+            }
+            assert_eq!(converted.levels.len(), 1);
+            assert_eq!(models.len(), 3);
+
+            let mut world = World::new();
+            let entity = world.spawn_empty().id();
+            place_scatter(&mut world.commands(), entity, &scatter, &[looks]);
+            world.flush();
+            let mut warm = [0; 2];
+            let mut placed = [0; 2];
+            let mut query = world.query::<(
+                &Mesh3d,
+                &MeshMaterial3d<StandardMaterial>,
+                &VisibilityRange,
+                Option<&Level>,
+                Has<Prewarm>,
+            )>();
+            for (mesh, material, range, level, warming) in query.iter(&world) {
+                let foliage = usize::from(material.0 == leaves);
+                if foliage == 0 {
+                    assert_eq!(material.0, wood);
+                    assert_eq!(mesh.0, full);
+                }
+                if warming {
+                    warm[foliage] += 1;
+                    continue;
+                }
+                placed[foliage] += 1;
+                let level = *level.unwrap();
+                if foliage == 0 {
+                    assert_eq!(level, Level { index: 0, of: 1 });
+                    assert_eq!(range.start_margin, 0.0..0.0);
+                    assert_eq!(range.end_margin, 450.0..500.0);
+                } else {
+                    assert_eq!(level.of, 3);
+                    let i = level.index as usize;
+                    assert_eq!(range.end_margin.end, [20.0, 75.0, 500.0][i]);
+                    let triangles = models.get(&mesh.0).unwrap().indices().unwrap().len() / 3;
+                    assert_eq!(triangles, [256, 42, 8][i]);
+                }
+            }
+            assert_eq!(warm, [1, 3]);
+            assert_eq!(placed, [1, 3]);
+        }
+    }
+
+    #[test]
+    fn only_a_matching_source_slot_overrides_automatic_levels() {
+        let mut sources = Assets::<GltfMaterial>::default();
+        let slots = [sources.add(GltfMaterial::default())];
+        let mut piece = Piece { mesh: Handle::default(), material: Some(slots[0].clone()), place: Transform::IDENTITY };
+        let mut models = Assets::default();
+        let mut converted = Converted::default();
+        let mut scatter = tree();
+        let keep = KeepGeometry(vec![0, 42]);
+        assert_eq!(converted.draw_levels(&scatter, &piece, &slots, Some(&keep), &mut models).len(), 1);
+        assert_eq!(converted.draw_levels(&scatter, &piece, &slots, None, &mut models).len(), 3);
+        piece.material = None;
+        assert_eq!(converted.draw_levels(&scatter, &piece, &slots, Some(&keep), &mut models).len(), 3);
+        scatter.lods = false;
+        assert_eq!(converted.draw_levels(&scatter, &piece, &slots, None, &mut models).len(), 1);
+        scatter.lods = true;
+        scatter.within = None;
+        let unlimited = converted.draw_levels(&scatter, &piece, &slots, None, &mut models);
+        assert_eq!(unlimited.len(), 1);
+        assert!(unlimited[0].1.is_none());
+    }
+
+    #[test]
+    fn leaf_selection_uses_original_slots_and_checks_the_finished_material() {
+        let mut sources = Assets::<GltfMaterial>::default();
+        let slots = [
+            sources.add(GltfMaterial::default()),
+            sources.add(GltfMaterial { double_sided: true, alpha_mode: AlphaMode::Blend, ..default() }),
+            sources.add(GltfMaterial { double_sided: true, alpha_mode: AlphaMode::Mask(0.35), ..default() }),
+            sources.add(GltfMaterial { unlit: true, ..default() }),
+            sources.add(GltfMaterial { alpha_mode: AlphaMode::Mask(0.35), ..default() }),
+        ];
+        let mut leaves = Assets::default();
+        let mut converted = Converted::default();
+        let mut select = |scatter: &Scatter, leaf, index: usize| {
+            converted.leaf(scatter, leaf, &slots, &slots[index], &sources, Some(&mut leaves))
+        };
+        let mut tree = tree();
+        let broad = Leaf::BROAD;
+        assert!(select(&tree, broad, 0).is_none(), "wood");
+        assert!(select(&tree, broad, 1).is_none(), "still blended");
+        let mask = select(&tree, broad, 2).expect("a cutout");
+        assert!(select(&tree, broad.on_material(0), 0).is_some(), "an explicitly marked opaque leaf");
+        assert!(select(&tree, broad.on_material(0), 2).is_none(), "no second slot");
+        assert!(select(&tree, broad.on_material(5), 2).is_none(), "no fallback for a bad slot");
+        assert!(select(&tree, broad, 4).is_none(), "preserve culling on single-sided masks");
+        assert!(select(&tree, broad.on_material(3), 3).is_none(), "unlit");
+        tree.opaque = true;
+        assert!(select(&tree, broad, 0).is_none(), "wood stays solid");
+        assert!(select(&tree, broad, 1).is_some(), "the original blend identifies the leaves");
+        let solid = select(&tree, broad, 2).unwrap();
+        assert_ne!(solid, mask);
+        tree.lit_as_ground = true;
+        assert!(select(&tree, broad.on_material(2), 2).is_none());
+        assert_eq!(leaves.get(&mask).unwrap().base.alpha_mode, AlphaMode::Mask(0.35));
+        assert_eq!(leaves.get(&solid).unwrap().base.alpha_mode, AlphaMode::Opaque);
+    }
+
+    #[test]
+    fn leaves_share_handles_and_keep_the_original_detail_for_late_loading() {
+        let mut sources = Assets::<GltfMaterial>::default();
+        let mut images = Assets::<Image>::default();
+        let normal = images.add(Image::default());
+        let source = sources.add(GltfMaterial {
+            alpha_mode: AlphaMode::Mask(0.5),
+            double_sided: true,
+            normal_map_texture: Some(normal.clone()),
+            ..default()
+        });
+        let mut leaves = Assets::default();
+        let mut converted = Converted::default();
+        // The frame budget already removed detail from the shared standard material.
+        let mut standard = Assets::<StandardMaterial>::default();
+        converted.standard.insert(source.id(), standard.add(StandardMaterial::default()));
+        let tree = tree();
+        let slots = std::slice::from_ref(&source);
+        let mut make = |leaf, assets: Option<&mut Assets<LeafMaterial>>| {
+            converted.leaf(&tree, leaf, slots, &source, &sources, assets)
+        };
+        let broad = make(Leaf::BROAD, Some(&mut leaves)).unwrap();
+        assert_eq!(make(Leaf::BROAD, Some(&mut leaves)), Some(broad.clone()));
+        assert!(make(Leaf::BROAD, None).is_none(), "no leaf plugin even with a cached material");
+        assert_ne!(make(Leaf::NEEDLE, Some(&mut leaves)).unwrap(), broad);
+        assert_eq!(leaves.len(), 2);
+        assert_eq!(leaves.get(&broad).unwrap().base.normal_map_texture.as_ref(), Some(&normal));
+    }
+
+    #[test]
+    fn only_a_leaf_receives_transmitted_shadows() {
+        let mut world = World::new();
+        let leaf = ScatterMaterial::Leaf(Handle::default());
+        let wood = ScatterMaterial::Standard(Handle::default());
+        assert_ne!(leaf.id(), wood.id(), "prewarming distinguishes both material types");
+        let [blade, trunk] = [leaf, wood].map(|material| {
+            let mut commands = world.commands();
+            let mut entity = commands.spawn_empty();
+            material.put(&mut entity);
+            entity.id()
+        });
+        world.flush();
+        assert!(world.get::<MeshMaterial3d<LeafMaterial>>(blade).is_some());
+        assert!(world.get::<TransmittedShadowReceiver>(blade).is_some());
+        assert!(world.get::<MeshMaterial3d<StandardMaterial>>(blade).is_none());
+        assert!(world.get::<MeshMaterial3d<StandardMaterial>>(trunk).is_some());
+        assert!(world.get::<TransmittedShadowReceiver>(trunk).is_none());
+    }
 
     #[test]
     fn a_mesh_without_coordinates_is_wrapped() {

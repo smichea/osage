@@ -189,6 +189,22 @@ pub struct Touch {
     pub strength: f64,
 }
 
+/// A static enclosure for the late return, in world metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReverbRoom {
+    pub min: Vec3,
+    pub max: Vec3,
+    pub fade_m: f64,
+}
+
+impl ReverbRoom {
+    pub fn weight(&self, listener: Vec3) -> f32 {
+        let distances = (listener - self.min).array().into_iter().chain((self.max - listener).array());
+        let t = distances.fold(self.fade_m, f64::min).max(0.) / self.fade_m;
+        (t * t * (3. - 2. * t)) as f32
+    }
+}
+
 /// The space's own answer after the first reflections.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reverb {
@@ -198,6 +214,8 @@ pub struct Reverb {
     /// (`"secondsT60": "fromFaces"`, [`crate::decay`]); `seconds` are then
     /// what the space rings for until the first are found.
     pub from_faces: bool,
+    /// Optional listener weighting of the late return only.
+    pub room: Option<ReverbRoom>,
     /// Its level, as a gain on what the surfaces scatter.
     pub gain: f64,
 }
@@ -699,6 +717,17 @@ impl Scene {
         if t60.iter().any(|s| !(0.05..=10.0).contains(s)) {
             return reverb.fail("a decay between 0.05 and 10 s, or \"fromFaces\"");
         }
+        let room = if let Some(bounds) = reverb.get("room") {
+            let min = bounds.need("minM")?.point()?;
+            let max = bounds.need("maxM")?.point()?;
+            let fade_m = bounds.need("fadeM")?.number()?;
+            if fade_m <= 0. || (max - min).array().iter().any(|d| !d.is_finite() || *d < 2. * fade_m) {
+                return bounds.fail("a positive inner fade no larger than half the smallest room dimension");
+            }
+            Some(ReverbRoom { min, max, fade_m })
+        } else {
+            None
+        };
         Ok(Scene {
             id,
             listener: node_at(&tree, &hears.need("node")?)?,
@@ -706,7 +735,7 @@ impl Scene {
             seconds,
             seed: about.number_or("seed", 1.0)? as u64,
             loudness: about.number_or("loudnessLufs", -20.0)?,
-            reverb: Reverb { seconds: t60, from_faces, gain: gain(reverb.number_or("gainDb", 0.0)?) },
+            reverb: Reverb { seconds: t60, from_faces, room, gain: gain(reverb.number_or("gainDb", 0.0)?) },
             air: Air { celsius: air.number_or("celsius", 15.0)?, humidity: air.number_or("humidityPercent", 70.0)? },
             tree,
             surfaces,
@@ -829,6 +858,22 @@ mod tests {
         // Or how long the space rings found from its faces.
         let found = Scene::from_json(&SMALL.replace("[0.5, 0.4, 0.3]", r#""fromFaces""#)).unwrap();
         assert!(found.reverb.from_faces);
+    }
+
+    #[test]
+    fn late_room_fades_only_inside_the_bounds() {
+        let input =
+            SMALL.replace(r#""reverb": {"#, r#""reverb": {"room":{"minM":[-4,0,45],"maxM":[4,4,135],"fadeM":1},"#);
+        let room = Scene::from_json(&input).unwrap().reverb.room.unwrap();
+        for (z, expected) in [(0., 0.), (45., 0.), (45.25, 0.15625), (46., 1.), (134.5, 0.5), (135., 0.), (200., 0.)] {
+            assert_eq!(room.weight(vec3(0., 2., z)), expected);
+        }
+        assert_eq!(room.weight(vec3(4., 2., 80.)), 0.);
+        assert_eq!(room.weight(vec3(0., 4.1, 80.)), 0.);
+        for bad in ["0", "-1", "2.1", "null"] {
+            assert!(Scene::from_json(&input.replace(r#""fadeM":1"#, &format!(r#""fadeM":{bad}"#))).is_err());
+        }
+        assert!(Scene::from_json(&input.replace("[4,4,135]", "[4,4,44]")).is_err());
     }
 
     #[test]

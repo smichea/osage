@@ -6,8 +6,10 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-render
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [rendering, tiers, bevy]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T10:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-26T20:22:00Z" }
 ---
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
 # Purpose
 
@@ -25,13 +27,26 @@ Let many people improve rendering in parallel: one technique is one plugin, and 
 
 `OsageRenderPlugin { tier, without }` inserts the tier and adds one plugin per technique not listed in `without`. Each technique plugin is a few systems that react to a newly marked camera or sun and insert Bevy components on it, chosen by tier. Techniques do not call each other; where one constrains another (ambient occlusion needs multisampling off), the constraint is written in both cards.
 
+The [frame pacing plugin](../techniques/frame-pacing.md) applies
+the current effect budget to cameras added during a reduction.
+When the sky returns, it restores lighting in Update before the
+sky light producer runs. Panorama preparation also precedes that
+producer. This ordering lets one frame use the same photograph
+for the sky and its lighting after a change of quality.
+
+The [resolution plugin](../techniques/resolution-and-upscaling.md)
+directs a marked camera on the primary window to the scene picture.
+It updates the projection on target changes or a picture resize
+before Bevy computes the view. The interface keeps the full window.
+
 # Interfaces
 
 - `OsageRenderPlugin`, `Tier`, `Technique`, `Look`, `OsageCamera`, `Sun`.
-- `pace::{FrameTarget, Pace, LADDER, Governor}`: the frame rate wanted, and where the picture is on the ladder.
+- `pace::{FrameTarget, Pace, LADDER, Governor}`: the frame rate wanted, and where the picture is on the ladder. The [governor](../techniques/frame-pacing.md) reacts to a slow median and tests whether reducing quality helps recurring misses. Calling `Governor::suspend` discards the timing history and rolls back an unproven reduction.
 - `resolution::Output` (follow the window, or a fixed size) and `resolution::Picture` (the image and its size).
 - `Tier::budget_ms`, `Tier::bench_resolution`, `Tier::max_height`, `Tier::render_scale`.
 - `ground::{GroundMaterial, Ground}`: a standard material extended for ground that varies, registered at every tier for worlds to use.
+- `osage_props::Leaf` selects [light through a leaf](/algorithms/leaf-light.md) on participating scatters. The renderer registers the material on T1–T3. T4 requests `LeafLighting::Standard` at placement to keep both fallback and traced scenes intact.
 
 # Invariants
 

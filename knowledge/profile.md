@@ -11,7 +11,7 @@ sources:
   - id: okf-federation
     resource: https://github.com/manaty/okf-federation/blob/main/SPEC.md
     title: OKF Federation 0.1-draft
-generated: { by: "claude-code/claude-fable-5-2", at: "2026-11-10T06:45:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T20:38:42Z" }
 ---
 
 # Purpose
@@ -62,6 +62,9 @@ Headings a card of each type has, in this order. A section with nothing to say s
 4. **Agents propose, people verify.** An agent writes itself in `generated.by` and never writes a `human:` verification. Absence of `verified` means unverified.
 5. **Clean sources.** A card cites public material only; nothing learnt from the decompilation of a commercial game ([CONTRIBUTING](https://github.com/smichea/osage/blob/main/CONTRIBUTING.md#clean-sources)).
 6. **English**, plain words, one idea per sentence.
+7. **Build on the state of the art.** Follow the [algorithm comparison guide](https://github.com/smichea/osage/blob/main/CONTRIBUTING.md#algorithm-design-and-the-state-of-the-art). Before coding, use `# Alternatives` or link a review that identifies the strongest relevant reference, preferably open source, the intended gain and the constraints. In `# Oracle`, link the reproducible comparison and report costs, regressions and gaps.
+
+For example, to claim faster ray queries at equal accuracy, run both methods on the same scenes and rays with the same hardware and thread budget. Report query latency, index build time, peak memory and any disagreement on hits. If only the previous Osage implementation ran, limit the claim to that comparison.
 
 # Checking
 

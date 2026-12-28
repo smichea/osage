@@ -21,6 +21,9 @@ name = "paris-update"
 path = "src/update.rs"
 
 [dependencies]
+osage-sound = { workspace = true, optional = true }
+osage-sound-voices = { workspace = true, optional = true }
+rodio = { optional = true, version = "0.22.2", default-features = false, features = ["playback"] }
 osage-update.workspace = true
 osage-world-paris.workspace = true
 osage-hologram-stream.workspace = true
@@ -36,12 +39,15 @@ bytemuck.workspace = true
 crossbeam-channel.workspace = true
 prost.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 
 [features]
+road-audio = ["road-animation", "dep:osage-sound", "dep:osage-sound-voices", "dep:rodio"]
+road-animation = ["osage-world-paris/road-animation"]
 # The block traced at T4 (Bevy Solari, D-093), on hardware that traces rays:
 # `paris --tier T4`.
 raytracing = ["osage-render/raytracing"]

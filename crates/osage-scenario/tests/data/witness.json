@@ -1,0 +1,112 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "witness-exercise/1",
+  "brief": {
+    "intent": "Could an anonymous bystander hear a fictional meeting instruction at a crucifixion?",
+    "readings": [
+      {
+        "id": 1,
+        "label": "Distance motif from Mark",
+        "place": "Abstract stage outside Jerusalem",
+        "period": "Invented exercise date",
+        "evidence_choices": [{"selected": 1, "rationale": "Stage the distant observer alone."}],
+        "evidence": [10, 1]
+      },
+      {
+        "id": 2,
+        "label": "Proximity motif from John",
+        "place": "Abstract stage outside Jerusalem",
+        "period": "Invented exercise date",
+        "evidence_choices": [{"selected": 2, "rationale": "Stage the nearer observer alone."}],
+        "evidence": [10, 2]
+      }
+    ],
+    "choice": {"selected": 1, "rationale": "Isolate one spatial motif without reconciling traditions."}
+  },
+  "ticks_per_second": 1,
+  "duration": 8,
+  "history": {
+    "calendar": "julian",
+    "date": {"year": 30, "month": 1, "day": 1},
+    "original_expression": "Entire date invented for this exercise. No historical reconstruction.",
+    "revision": 1,
+    "assertions": [
+      {
+        "id": 1,
+        "subject": 1,
+        "property": "staging",
+        "value": "Distant bystander",
+        "valid_from": {"year": 30, "month": 1, "day": 1},
+        "known_from": 1,
+        "status": "invented",
+        "approved": true,
+        "rationale": "Mark 15:40–41, https://www.aelf.org/bible/Mc/15 inspires distance only. No identification of the actors with named witnesses."
+      },
+      {
+        "id": 2,
+        "subject": 1,
+        "property": "staging",
+        "value": "Nearby bystander",
+        "valid_from": {"year": 30, "month": 1, "day": 1},
+        "known_from": 1,
+        "status": "invented",
+        "approved": true,
+        "rationale": "John 19:25–27, https://www.aelf.org/bible/Jn/19 inspires proximity only. No common chronology assumed."
+      },
+      {
+        "id": 10,
+        "subject": 1,
+        "property": "control",
+        "value": "Fictional anonymous speaker and observer",
+        "valid_from": {"year": 30, "month": 1, "day": 1},
+        "known_from": 1,
+        "status": "invented",
+        "approved": true,
+        "rationale": "See research/17-human-decisions.md. The meeting point (topic 50, anchor 1), positions, times and hearing radius are invented. Neither account supplies these measurements or this exchange."
+      }
+    ]
+  },
+  "space": {
+    "frame": "invented-stage/1, speaker at origin, east north up",
+    "anchors": [
+      {"id": 1, "position_cm": [0, 0, 0], "evidence": [10]},
+      {"id": 2, "position_cm": [301, 0, 0], "evidence": [10]},
+      {"id": 3, "position_cm": [300, 0, 0], "evidence": [10]}
+    ],
+    "links": [],
+    "people": [{"id": 20, "at": 1, "enters": 0, "leaves": 8, "evidence": [10]}],
+    "placement": {
+      "slots": [
+        {"id": 100, "at": 2, "opens": 0, "closes": 8, "tags": ["bystander"], "evidence": [10, 1]},
+        {"id": 101, "at": 3, "opens": 0, "closes": 8, "tags": ["bystander"], "evidence": [10, 2]}
+      ],
+      "roles": [{"id": 10, "enters": 0, "leaves": 8, "needs": ["bystander"], "evidence": [10]}]
+    }
+  },
+  "cast": [
+    {"role": "observer", "policy": {"actor": 10, "trusted": [20], "topic": 50, "verb": 1}, "playable": false, "mobile": false, "evidence": [10]},
+    {"role": "speaker", "policy": {"actor": 20, "trusted": [20], "topic": 50, "verb": 1}, "playable": false, "mobile": false, "evidence": [10]}
+  ],
+  "memories": [
+    {
+      "observation": {"id": 1, "recipient": 20, "source": 20, "topic": 50, "value": 1, "revision": 1, "observed": 0, "delivered": 0},
+      "evidence": [10]
+    }
+  ],
+  "signals": [
+    {
+      "id": 4,
+      "source": 20,
+      "recipient": 10,
+      "topic": 50,
+      "revision": 1,
+      "dispatch": 1,
+      "delay": 1,
+      "medium": {"kind": "radius", "cm": 300},
+      "permitted": [],
+      "evidence": [10]
+    }
+  ]
+}

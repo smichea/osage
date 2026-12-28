@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-sound-voices
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [sound, synthesis, procedural-audio]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-24T09:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-16T21:06:31Z" }
 ---
 
 # Purpose
@@ -25,9 +25,9 @@ Give every emitter of [osage-sound](/modules/osage-sound.md) a sound made from w
 Each kind lists its own assumptions in its module:
 
 - **river** — a broad river against stone: a noise bed that swells, bubbles as short sines, the shallowest rising (after van den Doel, "Physically-based models for liquid sounds", 2005), a lap now and then as the water stirs — none on still water.
-- **car** — tyres and engine shaped to the octave levels of the CNOSSOS-EU road source (Directive (EU) 2015/996) at its speed; a four-cylinder engine, its firing note over the rumble of its exhaust, or an electric whine. **scooter** — the 50 cc two-stroke of [osage-kart-sound](/modules/kart-sound.md) on its variator, without the kart's wind.
+- **car** — tyres and engine shaped to the octave levels of the CNOSSOS-EU road source (Directive (EU) 2015/996) at its speed; a four-cylinder engine, its firing note over the rumble of its exhaust, or an electric whine. The optional `rolling_db` parameter applies −12 to +12 dB to the tyre bands alone before limiting, with a default of zero. The [Paris tunnel drive](../oracles/paris-tunnel-drive.md#wet-asphalt-comparison-plan-2026-12-16) chooses the gain from the road surface. A persistent Car can receive [lateral tyre power](../algorithms/tyre-scrub.md) from physics at each step. The default is silent scrub. **scooter** — the 50 cc two-stroke of [osage-kart-sound](/modules/kart-sound.md) on its variator, without the kart's wind.
 - **metro-bogie** — a rubber-tyred bogie rolling: tyre noise through the shape of a heavy vehicle's rolling noise, a low body, guide-wheel ticks. **metro-motor** — two GTO inverters whose tone steps through pulse modes as the motor speeds up, the gear mesh, the casing, a fan. **metro-joint** — a runway joint crossed: a thump and two muted knocks. **metro-span** — a span of the steel viaduct: six resonant modes fed by noise as the train loads it, ringing down when it leaves, and a rattle on the peaks.
-- **footsteps** — heel then sole on asphalt, at the pace of the walker's speed. **city-bed** — distant traffic all round, drifting slowly.
+- **footsteps** — heel then sole on asphalt, at the pace of the walker's speed; each numbered presentation strike on asphalt or limestone has a short low-band pressure pulse and two overlapping bursts of filtered tread friction. A seed varies the weight, timing and colour of the contact, with rougher friction on asphalt and a shorter, brighter impact on cut paving. **city-bed** — distant traffic all round, drifting slowly.
 - **impact** — two things touching: a short push (a raised cosine of 0.3 ms hard on hard to 6 ms for a sole), set by the softer of the two, rings up to six modes at the ratios of a slab, a plate or a bar, each decaying faster the higher it is (one damping number per material); a scuff of band-passed noise; a crackle for what is brittle. Both things sound, each a voice of its own: a hammer on an anvil is the anvil ringing and the hammer's head ticking. Preset matters: `ANVIL`, `HAMMER`, `PAVING`, `LEATHER` and others.
 - **tone**, **noise** — references whose pitch and level are known, to measure a way by.
 - **recorded** — not a kind a scene names by itself: loops that follow a speed or a load (`Loop`) and one-shots drawn for each blow (`Shot`), from `Clip`s a world gives, over a synthesised `Layer`, each clip kept at four levels of rate played by what the air leaves ([recorded voices](/algorithms/recorded-voices.md)).
@@ -35,6 +35,8 @@ Each kind lists its own assumptions in its module:
 Filters are state-variable band-passes and one-pole low-passes; what changes slowly is set every 32 samples. Under a `detail` of a half, a voice makes a cheaper sound of the same level and colour (fewer bubbles, fewer partials, no guide wheels), and must not click when `detail` changes.
 
 The example `audition` renders each voice alone to a WAV file, driven as the scene would drive it, to listen to it without the bridge.
+
+The car has two independent friction bands for lateral tyre slip and [body scrape](../algorithms/wall-scrape.md). Each receives an independent power control and releases when it returns to zero.
 
 # Interfaces
 
@@ -57,6 +59,11 @@ Tested in each module (about a hundred tests), and reviewed independently ([rese
 
 - Used by [osage-sound](/modules/osage-sound.md); measured with [osage-sound-analysis](/modules/osage-sound-analysis.md).
 - Listened to on 2026-11-24 (issue #20): the scooter, the bogie, the runway joint, the footsteps alone and the city bed sound right; the car alone sounds a little like a propeller aircraft's engine; the metro's traction sounds like a motorbike shifting gears; the default contact sounds like a hand on a thin metal sheet; the river is exaggerated. Recordings and levels of detail came with issue #22 (D-245). After the review (issue #20), the river laps less and chirps less, the car rumbles under its firing note, and a contact's scuff no longer outlasts its ring; to be heard again.
+
+Transmission::preallocated reserves the three-band filter for a changing
+path. Transmission::reset clears its signal state and reuses the storage.
+The [footstep comparison](../algorithms/moving-footsteps.md) measures the
+cost of clearing tiny feedback states on the filter sample clock.
 
 # Reuse
 

@@ -206,6 +206,27 @@ async fn the_gateway_announces_its_webtransport_endpoint() {
 }
 
 #[tokio::test]
+async fn timed_send_samples_only_reliable_webtransport_writes() {
+    fn clock() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    let url = start_server_with_webtransport();
+    let request = hello("timed", "0", Role::Observer, Tier::T0Headless);
+    let player = connect(&url, request.clone()).await.unwrap();
+    let (_, mut sender, _receiver) = player.split();
+    let goodbye = || osage_sdk::v0::client_message::Message::Goodbye(Default::default());
+    let timing = sender.send_timed(goodbye(), clock).await.unwrap().unwrap();
+    assert_eq!((timing.entered, timing.framed, timing.written), (1, 2, 3));
+
+    let socket = connect_websocket(&url, request).await.unwrap();
+    let (_, mut sender, _receiver) = socket.split();
+    assert!(sender.send_timed(goodbye(), clock).await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn webtransport_and_websocket_clients_share_a_world() {
     let url = start_server_with_webtransport();
     let observer = connect_websocket(&url, hello("observer", "0", Role::Observer, Tier::T0Headless)).await.unwrap();
@@ -244,4 +265,63 @@ async fn a_refusal_over_webtransport_is_not_retried_over_websocket() {
     old.protocol_versions = vec!["9.9".to_owned()];
     let error = connect(&url, old).await.err().expect("refused");
     assert!(error.downcast_ref::<Refused>().is_some(), "{error}");
+}
+
+#[tokio::test]
+async fn the_welcome_carries_the_worlds_content_url_and_earth_frame() {
+    let earth_frame = osage_proto::v0::EarthFrame {
+        latitude_deg: 48.8557191467,
+        longitude_deg: 2.28755943222,
+        height_m: 36.78,
+        orientation: None,
+    };
+    let config = osage_server::Config {
+        content_base_url: "https://assets.example.invalid/grenelle".to_owned(),
+        earth_frame: Some(earth_frame),
+        ..Default::default()
+    };
+    let url = start_server_with(config);
+    let session = connect(&url, hello("osage-test", "0", Role::Observer, Tier::T0Headless)).await.unwrap();
+
+    let world_descriptor = session.welcome().world.clone().unwrap();
+    assert_eq!(world_descriptor.content_base_url, "https://assets.example.invalid/grenelle");
+    assert!(world_descriptor.earth_frame.unwrap() == earth_frame);
+}
+
+#[tokio::test]
+async fn snapshot_capability_is_selected_per_connection() {
+    use osage_sdk::v0::{EntityEnter, server_message};
+
+    async fn next_enter(session: &mut osage_sdk::Session) -> EntityEnter {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let envelope = session.next_message().await.unwrap().unwrap();
+                if let Some(server_message::Message::EntityEnter(enter)) = envelope.message {
+                    return enter;
+                }
+            }
+        })
+        .await
+        .expect("entity snapshot")
+    }
+
+    let url = start_server_with_webtransport();
+    let mut legacy = hello("legacy", "0", Role::Observer, Tier::T0Headless);
+    legacy.capabilities.as_mut().unwrap().snapshot_tick_floor = false;
+    let mut old = connect_websocket(&url, legacy).await.unwrap();
+    assert!(next_enter(&mut old).await.snapshot_tick.is_none());
+
+    let mut current = connect(&url, hello("current", "0", Role::Player, Tier::T0Headless)).await.unwrap();
+    assert_eq!(current.transport(), Transport::WebTransport);
+    let cube = next_enter(&mut current).await;
+    let avatar = next_enter(&mut current).await;
+    assert_ne!(cube.entity, avatar.entity);
+    assert_eq!(
+        cube.snapshot_tick.unwrap() + 1,
+        avatar.snapshot_tick.unwrap(),
+        "join sees the preceding tick, new avatar sees the completed world tick"
+    );
+    let also_avatar = next_enter(&mut old).await;
+    assert_eq!(also_avatar.entity, avatar.entity);
+    assert!(also_avatar.snapshot_tick.is_none(), "legacy broadcast omits the negotiated field");
 }

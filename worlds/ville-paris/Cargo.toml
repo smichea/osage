@@ -21,6 +21,10 @@ sound = ["dep:rodio"]
 
 [dependencies]
 anyhow.workspace = true
+osage-sdk.workspace = true
+osage-world-paris.workspace = true
+tokio.workspace = true
+crossbeam-channel.workspace = true
 base64 = "0.22.1"
 basis-universal = "0.3.1"
 bevy = { workspace = true, features = ["3d", "ui", "hdr"] }
@@ -35,6 +39,7 @@ paris-soundscape = { path = "../../tools/paris-soundscape" }
 rodio = { optional = true, version = "0.22.2", default-features = false, features = ["playback"] }
 osage-render.workspace = true
 osage-dynamics.workspace = true
+osage-grenelle-descent = { path = "descent" }
 rapier3d = "0.36.1"
 ruzstd = "0.9.1"
 zstd = { version = "0.13.5", default-features = false }
@@ -44,6 +49,4 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3.27"
 ureq = "3.5.2"
-
-[dev-dependencies]
 osage-humans.workspace = true

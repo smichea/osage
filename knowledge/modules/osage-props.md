@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-props
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, gltf, instancing, scenery]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T17:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-27T00:09:32Z" }
 ---
 
 # Purpose
@@ -16,6 +16,8 @@ Put a model of the asset manifest (a glTF file) at hundreds or thousands of plac
 # Concepts
 
 - **Scatter:** one model and the places it stands; how far it is seen; whether it casts shadows.
+- **KeepGeometry** preserves a set of original glTF material slots at full geometric detail through the final distance fade.
+- **Leaf** selects [two-sided diffuse transmission](/algorithms/leaf-light.md) for a plant's foliage slots. The standard material still draws its wood.
 - **Use:** the whole model at each place, or one of its **variants**: libraries such as Poly Haven lay several plants or rocks side by side in one file, each a top-level node.
 - **Waiting:** the number of scatters whose model is still loading.
 - **Carpet:** a model laid around the camera in a grid of cells and moved with it, where the world says it grows: grass as seen up close.
@@ -27,9 +29,24 @@ Put a model of the asset manifest (a glTF file) at hundreds or thousands of plac
 
 # Architecture
 
-A Bevy plugin. Each frame it looks at scatters not yet placed whose model has loaded with all its textures. It walks the model's nodes, composing each node's place with those above it, and collects its meshes; with variants, each top-level node is brought to the origin (its offset dropped, its turn kept). Each glTF material is converted to a standard material once and shared. Every place then gets children with the shared meshes and materials, so that Bevy draws each mesh of the set in one batch. A distance limit becomes a visibility range that fades the set out over its last tenth. A carpet is a fixed pool of instances, one per cell of a square window around the camera; instance `i` always stands in the one cell of the window equal to `i` modulo the window's side, so that when the camera moves on, only the instances whose cell left the window move, to the cells that entered it. Where each stands in its cell, its turn and size come from a hash of the cell: the same camera path gives the same carpet. They fade out before the window's edge. With levels of detail, each mesh is also simplified twice, once per mesh and shared. A mesh of many small separate pieces (needles, leaves) is [thinned](/algorithms/aggregate-thinning.md): 15 % and 3 % of its pieces kept, grown to cover as much; the whole mesh is drawn up to 4 % of the scatter's distance, the first coarse one to 15 %, the second beyond. Any other mesh is clustered: its box is cut into cells of 2.5 % and 6 % of its size, the vertices of a cell merge at their mean, and triangles that collapse vanish; the whole mesh is drawn up to 15 % of the distance, the first coarse one to 45 %, the second beyond. Each level fades into the next (measured at T3 on the Iris Xe, 2026-11-11: the roadside with twice the trees went from about 125 to 81 ms with clustering; thinning the foliage costs the same and keeps the crowns full). The triangles of each level are logged at `debug`.
+When placing a scatter with `Leaf`, select two-sided masks and
+blends on the source glTF, or one explicit material index.
+Only opaque or masked lit sheets qualify after the scatter's
+colour and opacity changes. Share a separate handle per source,
+leaf setting and opacity override unless tinted. Each level and
+prewarming copy receives the same material and shadow flags.
+Use standard materials when `LeafPlugin` is absent or the renderer
+requests `LeafLighting::Standard`. Other placements, carpets and
+crossed cards retain their original material paths.
+
+A Bevy plugin. Each frame it looks at scatters not yet placed whose model has loaded with all its textures. It walks the model's nodes, composing each node's place with those above it, and collects its meshes; with variants, each top-level node is brought to the origin (its offset dropped, its turn kept). Each glTF material is converted to a standard material once and shared. Every place then gets children with the shared meshes and materials, so that Bevy draws each mesh of the set in one batch. A distance limit becomes a visibility range that fades the set out over its last tenth. A carpet is a fixed pool of instances, one per cell of a square window around the camera; instance `i` always stands in the one cell of the window equal to `i` modulo the window's side, so that when the camera moves on, only the instances whose cell left the window move, to the cells that entered it. Where each stands in its cell, its turn and size come from a hash of the cell: the same camera path gives the same carpet. They fade out before the window's edge. When levels and a distance limit are set, unprotected meshes are simplified twice and shared. Protected primitives bypass this cache, so the same mesh can be thinned on another material or in a different scatter. A mesh of many small separate pieces (needles, leaves) is [thinned](/algorithms/aggregate-thinning.md): 15 % and 3 % of its pieces kept, grown to cover as much; the whole mesh is drawn up to 4 % of the scatter's distance, the first coarse one to 15 %, the second beyond. Any other mesh is clustered: its box is cut into cells of 2.5 % and 6 % of its size, the vertices of a cell merge at their mean including linear RGBA when present, and triangles that collapse vanish; the whole mesh is drawn up to 15 % of the distance, the first coarse one to 45 %, the second beyond. Each level fades into the next (measured at T3 on the Iris Xe, 2026-11-11: the roadside with twice the trees went from about 125 to 81 ms with clustering; thinning the foliage costs the same and keeps the crowns full). The triangles of each level are logged at `debug`.
 
 # Interfaces
+
+`Leaf::{BROAD, NEEDLE}`, `Leaf::on_material(index)`, `LeafPlugin`,
+`LeafLighting`, `LeafMaterial` and `Leaf::material(base)`.
+
+`KeepGeometry(Vec<usize>)` takes zero-based material indices from the original glTF. For example, on a tree with trunk, branches and foliage in that order, `KeepGeometry(vec![0, 1])` retains both wood meshes while foliage follows the ordinary distance rules. This selection is independent of `Leaf::on_material(2)`.
 
 `PropsPlugin`, `Scatter { model, places, using, within, shadows, lods, tint, opaque, lit_as_ground }`, `Use::{Whole, Variants}`, `Waiting`, `poly_haven(server, id)` (the path of a Poly Haven model in the manifest's content), `lod::{simplify, thin, extent}`, `Carpet { model, using, spacing, radius, ground, tint, lit_as_ground }`, `Woods { model, using, places }`, `impostor::{VIEWS, View, axes}`.
 
@@ -41,8 +58,10 @@ A Bevy plugin. Each frame it looks at scatters not yet placed whose model has lo
 - A textured piece without texture coordinates (a trunk of Poly Haven's `fir_tree_01`) is given coordinates wrapped round its vertical axis, rather than drawn white without its texture. Tested.
 - A malformed model (a cycle of nodes, an index out of range) places what it can and never loops.
 - A carpet's window has exactly one instance per cell; moving one cell moves one row of instances; a place is the same at every call, inside its cell, and absent where the ground says nothing grows. Tested.
-- A coarser level has fewer triangles, keeps the mesh's size and unit normals, and never a triangle collapsed to a line or a point; a level that would leave nothing keeps the finer one. Tested.
-- Thinning keeps the share of pieces asked for and their area, leaves large pieces whole, refuses a solid mesh, and gives the same mesh at every run. Tested.
+- A level that would discard the entire crown reuses the previous mesh handle, even if a large trunk survives. An unprotected solid mesh still uses clustering.
+- A protected primitive has one level with the original geometry, including during prewarming. A missing slot or a primitive without a material cannot match.
+- Both clustering and card generation carry linear vertex colour when present. Cards multiply it with the base factor and colour texture before applying the alpha mask.
+- Foliage levels use the same seed. Their selected pieces are nested. The requested fraction describes a sampling probability. An individual crown may retain a different fraction and cover a different area.
 
 # Knowledge
 
@@ -56,4 +75,4 @@ Any Bevy app: give the asset server the manifest's content as its root and spawn
 
 # Limits
 
-Vertex clustering is coarse; thinning cannot lighten a tree whose needles are joined to its twigs. An error-driven simplification would go further; tree cards serve only trees that are always far. Skinned and animated models are drawn in their rest pose.
+Full structural geometry can dominate the cost of a distant model. Use the override selectively. Vertex clustering can merge UV seams and average colour across sharp boundaries; thinning cannot lighten a tree whose needles are joined to its twigs. An error-driven simplification would go further; tree cards serve only trees that are always far. Skinned and animated models are drawn in their rest pose.

@@ -1,0 +1,84 @@
+{
+  "SPDX-FileCopyrightText": "The osage contributors",
+  "SPDX-License-Identifier": "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions",
+  "version": 1,
+  "revision": "ferry-control/1",
+  "brief": {
+    "intent": "Can the passenger board before the bell after hearing the attendant?",
+    "readings": [
+      {"id": 1, "label": "A brief approach, then a stop", "place_id": 60,
+       "place": "Fictional landing", "period": "First day", "evidence": [10,11,12,20]},
+      {"id": 2, "label": "An earlier stop", "place_id": 60, "when": {"year": 1900, "month": 1, "day": 2},
+       "place": "Fictional landing", "period": "Second day", "evidence": [10,11,12,21]}
+    ],
+    "choice": {"selected": 1, "rationale": "Check the missed approach and the next possible crossing."}
+  },
+  "ticks_per_second": 1,
+  "duration": 20,
+  "history": {
+    "calendar": "gregorian", "date": {"year": 1900, "month": 1, "day": 1}, "revision": 1,
+    "assertions": [
+      {"id": 10, "subject": 1, "property": "control", "value": "Synthetic passengers, reference points and timing",
+       "valid_from": {"year":1900,"month":1,"day":1}, "known_from": 1, "status": "invented",
+       "approved": true, "rationale": "All positions, errors, people, abilities, reports and deadlines are invented."},
+      {"id": 11, "subject": 60, "property": "place", "value": "Fictional landing",
+       "valid_from": {"year":1900,"month":1,"day":1}, "known_from": 1, "status": "invented",
+       "approved": true, "rationale": "Keep one identity across two drawings of the same voyage."},
+      {"id": 12, "subject": 1, "property": "boarding", "value": "Three ticks within a gap of one metre",
+       "valid_from": {"year":1900,"month":1,"day":1}, "known_from": 1, "status": "invented",
+       "approved": true, "rationale": "A discrete access condition for this exercise. No real boarding advice."},
+      {"id": 20, "subject": 2, "property": "trajectory", "value": "Two passes",
+       "valid_from": {"year":1900,"month":1,"day":1}, "valid_until": {"year":1900,"month":1,"day":2},
+       "known_from": 1, "status": "invented", "approved": true, "rationale": "The first approach is too short."},
+      {"id": 21, "subject": 2, "property": "trajectory", "value": "One pass",
+       "valid_from": {"year":1900,"month":1,"day":2}, "known_from": 1, "status": "invented",
+       "approved": true, "rationale": "Hold position on the first approach."}
+    ]
+  },
+  "sites": [{
+    "id": 5, "place": 60, "identity": 11,
+    "frame": {"id": "landing/1", "origin": "Quay edge", "datum": "Fictional drawing", "axes": "east_north_up", "unit": "centimetre"},
+    "points": [
+      {"id": 1, "position_cm": [0,0,0], "uncertainty_cm": 4, "kind": "synthetic", "locator": "quay", "evidence": [10]},
+      {"id": 2, "position_cm": [0,0,0], "uncertainty_cm": 6, "kind": "synthetic", "locator": "deck before translation", "evidence": [10]}
+    ]
+  }],
+  "space": {
+    "frame": "landing/1",
+    "anchors": [],
+    "links": [{"id": 5, "from": 1, "to": 2, "ticks": 3, "opens": 0, "closes": 20, "pass": 9, "evidence": [10]}],
+    "people": [
+      {"id": 10, "at": 1, "enters": 0, "leaves": 20, "passes": [9], "evidence": [10]},
+      {"id": 20, "at": 1, "enters": 0, "leaves": 20, "evidence": [10]}
+    ]
+  },
+  "motion": [{
+    "id": 4, "anchors": [2], "evidence": [20],
+    "keys": [
+      {"tick": 0, "offset_cm": [390,0,0]}, {"tick": 3, "offset_cm": [90,0,0]},
+      {"tick": 4, "offset_cm": [90,0,0]}, {"tick": 7, "offset_cm": [390,0,0]},
+      {"tick": 10, "offset_cm": [90,0,0]}, {"tick": 14, "offset_cm": [90,0,0]},
+      {"tick": 19, "offset_cm": [590,0,0]}
+    ]
+  }],
+  "motion_alternatives": [{
+    "kind": "translation", "track": 4, "evidence": [21],
+    "keys": [
+      {"tick": 0, "offset_cm": [390,0,0]}, {"tick": 3, "offset_cm": [90,0,0]},
+      {"tick": 6, "offset_cm": [90,0,0]}, {"tick": 19, "offset_cm": [1390,0,0]}
+    ]
+  }],
+  "boarding": [{"link": 5, "max_gap_cm": 100, "max_tests": 40, "evidence": [12]}],
+  "cast": [
+    {"role": "passenger", "policy": {"actor":10, "trusted":[20], "topic":50, "verb":1}, "playable":true, "mobile":true, "evidence":[10]},
+    {"role": "attendant", "policy": {"actor":20, "trusted":[20], "topic":50, "verb":1}, "playable":false, "mobile":false, "evidence":[10]}
+  ],
+  "memories": [
+    {"observation":{"id":100, "recipient":20, "source":20, "topic":50, "value":2, "revision":1, "observed":0, "delivered":0}, "evidence":[10]}
+  ],
+  "signals": [
+    {"id":1, "source":20, "recipient":10, "topic":50, "revision":1, "dispatch":0, "delay":1,
+     "medium":{"kind":"together"}, "permitted":["delay","miss","ignore"], "evidence":[10]}
+  ],
+  "objectives": [{"id":100, "start":0, "end":14, "actor":10, "verb":1, "place":2}]
+}

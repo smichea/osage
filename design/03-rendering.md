@@ -65,15 +65,15 @@ Each workstream has a scope, a state, its next milestones and its oracle. Milest
 | # | Workstream | State (2026-11) | Next milestones | Accepted when |
 |---|---|---|---|---|
 | R1 | **Sky and sun**: physical atmosphere, sun, time of day | `osage_render::sky`: physical atmosphere (T2+), flat sky and fog (T1); `osage_render::panorama`: a world's unclipped HDR photograph of the sky, the sun found in it and calibrated to 100 000 lux, its light from T3 with the sun taken out; the kart world has two, noon and a late afternoon with the sun 7° up, each turned and exposed for itself (`--sky`, 2026-11-11); `osage_render::sky_light`: a constant light below T3 | a time of day that moves; moving clouds (with R12) | bench screenshots at three times of day; no budget regression |
-| R2 | **Shadows**: cascades, contact shadows, soft shadows | `osage_render::shadows`: cascades per tier, contact shadows and soft shadows (PCSS, smoothed by TAA) T3+ | tuning from the bench shots; soft shadows at T2 if the budget allows | no visible shadow acne or peter-panning in shots; budget held |
-| R3 | **Ambient occlusion** | `osage_render::ambient_occlusion`: screen-space, T2+ | cost on integrated GPUs; GTAO-class quality T3 | shots; budget |
-| R4 | **Global illumination** | none (T1–T3); at T4 `osage_render::raytracing`: Bevy Solari's direct and indirect light with ReSTIR on hardware with ray queries, each drawn mesh doubled for the rays, lamps marked as shining surfaces (`Emitter`), glows exposed as the raster shows them (D-093–D-095); 26.3 ms by day, 32.8 ms at night in the rain on the cloud L4 | probe GI (T2–T3: irradiance volumes or DDGI-like); T4 measured on a player's RTX card | indirect light visible under the bridge/barriers; budget per tier |
+| R2 | **Cascades, contact shadows and soft shadows** | `osage_render::shadows` uses cascades per raster tier and PCSS from T3. [Forward ground](../knowledge/algorithms/solar-contact.md) can test a finite solar segment on raster T3 and T4. Both this and [native contacts](../knowledge/techniques/sun-shadows.md) are opt-in. | Address [remaining errors near blockers](11-roadmap-review.md#finite-solar-contacts-on-forward-ground) and check motion with TAA and material cost on hardware. | No visible acne or detached shadows within budget. |
+| R3 | **Ambient occlusion** | [Native screen-space occlusion](../knowledge/techniques/ambient-occlusion.md) from raster T3. Optional [fine ground visibility](../knowledge/algorithms/sky-ground.md) for static level WebGL receivers. | Verify temporal stability and cost on integrated graphics. | Compare near and distant receivers against rays, and check frame pacing. |
+| R4 | **Global illumination** | WebGL experiment with [directional sky visibility](../knowledge/algorithms/sky-volume.md) and a diffuse return from a level floor ([D-1236 and D-1237](11-roadmap-review.md#directional-sky-under-cover)). No native GI at T1–T3. At T4 `osage_render::raytracing`: Bevy Solari's direct and indirect light with ReSTIR on hardware with ray queries, each drawn mesh doubled for the rays, lamps marked as shining surfaces (`Emitter`), glows exposed as the raster shows them (D-093–D-095); 26.3 ms by day, 32.8 ms at night in the rain on the cloud L4 | probe GI (T2–T3: irradiance volumes or DDGI-like); T4 measured on a player's RTX card | indirect light visible under the bridge/barriers; budget per tier |
 | R5 | **Reflections** | Bevy SSR; traced reflections at T4 (Solari: the floodlights in a wet road at night, D-094) | SSR T3; RT reflections T4; reflection probes | wet asphalt and kart paint shots |
 | R6 | **Materials and textures** | 2k Poly Haven surfaces through `osage-content` (mipmaps in linear light, anisotropy): asphalt darkened along the racing line, grass as a grain under meadow colours varied in clumps and patches by a ground material (`osage_render::ground`), gravel traps, painted concrete kerbs and walls; farmland colours far out | road wear and tyre marks as decals; texture streaming and compression (KTX2); sampling the grain at two scales against repetition; splatting grass, earth and gravel by masks (parallax occlusion on the road and the gravel was tried on 2026-11-11 with Poly Haven's height maps: at the chase camera's grazing angle it smeared the aggregate rather than raising it, and was not kept) | shots; asset manifest checks |
-| R7 | **Vegetation and terrain** | hills from noise (`osage-kart-land`); from T3, modelled pines, firs and broadleaf trees, bushes, ferns, flowers and rocks placed by `osage-kart-roadside` on `osage-props`, a carpet of grass tufts that follows the camera, lit as the ground; woods of tree cards (pictures of the models, rasterised at load) from 110 m off the track at T3 and from 35 m at T2; procedural trees at T1 | octahedral impostors (no visible crossing); grass fields in 3D; modelled trees near the track at T2 | 10 000+ plants within T2 budget |
+| R7 | **Vegetation and terrain** | [Addressed geometry](../knowledge/algorithms/addressed-geometry.md) and [inverse modelling](../knowledge/algorithms/procedural-fit.md) tested on a separate [oak program](../knowledge/modules/procedural-oak.md). [Two-sided leaf lighting](../knowledge/algorithms/leaf-light.md) on selected T1–T3 materials, [tested on fixed meshes](11-roadmap-review.md#two-sided-leaf-light-at-fixed-geometry). Hills from noise (`osage-kart-land`); from T3, modelled pines, firs and broadleaf trees, bushes, ferns, flowers and rocks placed by `osage-kart-roadside` on `osage-props`, a carpet of grass tufts that follows the camera, lit as the ground; woods of tree cards (pictures of the models, rasterised at load) from 110 m off the track at T3 and from 35 m at T2; procedural trees at T1 | octahedral impostors (no visible crossing); grass fields in 3D; modelled trees near the track at T2 | 10 000+ plants within T2 budget |
 | R8 | **Geometry and LOD** | `osage-props`: glTF models placed many times in batches, with levels of detail by vertex clustering for solid things and by thinning for foliage (T3 on the Iris Xe from about 125 to 81 ms with twice the trees); `osage-procedural`: blended solids (signed distance fields meshed by surface nets) for figures | error-driven simplification; meshlets (T3+); HLOD for static scenery | dense scenery shot within budget |
 | R9 | **Vehicles, people and effects** | `osage-kart-model`: a racing kart to scale with a material per finish, rounded moulded bodywork, numbers, its driver sculpted as one body, its body tumbling through a trick and bouncing on landing (D-096); `osage-kart-crowd`: spectators seated and standing, marshals; tyre smoke a faint veil and dust, no sparks or flames on the photographed circuit | modelled karts and drivers; decals; tyre marks | shots; effects within budget |
-| R10 | **Post-processing and anti-aliasing** | `osage_render::post`: HDR and exposure (all), FXAA (T1–T2), bloom (T2+), TAA and motion blur (T3+); the world's `Look`: tonemapper (ACES for the kart world), saturation, exposure offset, and a lens from T3 (vignette, colour fringes) | SMAA; auto exposure; depth of field for replays | shots; budget |
+| R10 | **Post-processing and anti-aliasing** | [Per-camera temporal history](../knowledge/techniques/post-processing.md) follows changes to target, size and viewport. `osage_render::post`: HDR and exposure (all), FXAA (T1–T2), bloom (T2+), TAA and motion blur (T3+); the world's `Look`: tonemapper (ACES for the kart world), saturation, exposure offset, and a lens from T3 (vignette, colour fringes) | Improve [crown and line stability together](11-roadmap-review.md#spatial-antialiasing-on-trees-and-thin-lines) before changing FXAA. Auto exposure and depth of field for replays | shots; budget |
 | R11 | **Upscaling and denoising** | `osage_render::resolution`: the scene is drawn into a picture no taller than the tier allows and stretched to the window under a sharp interface; T2 draws 85 % of its output size; `osage_render::denoise`: the traced light averaged over the frames before (reprojected, variance-clipped) then filtered by an edge-avoiding à-trous wavelet, 2.3 ms on the L4 (D-095, D-097) | a sharper upscaler than bilinear; temporal upscaling (T3+), which would buy T4 back its margin; DLSS behind licence answer | quality vs native resolution at equal time |
 | R12 | **Weather, water, volumetrics** | rain under an overcast photographed sky, wet roads that grip less and reflect, spray and haze (D-068, D-069); night under floodlights (D-085) | volumetric fog, clouds, rain, wet surfaces | shots; budget |
 | R13 | **Performance and scalability** | the bench, on the laptop (T1, T2) and a cloud L4 (T3, T4, at most once an hour, D-042, D-043); it waits for the scenery to load and, without a window, keeps one frame in flight | GPU timings per pass; automatic tier detection; a universal shader while specialised ones compile (no first-use stutter: a level of detail first in range cost the L4 0.75 s mid-lap until osage-props drew every level once at the start) | every PR shows its bench |
@@ -95,3 +95,190 @@ The research is clear that the hardest gap is **content and tools** (research/04
 2. Implement it as a plugin in `osage-render` (or a change to one), with settings per tier and a doc comment that says what it does and costs.
 3. Run the bench on at least one reference machine before and after; paste both summaries and two screenshots in the PR.
 4. AI agents follow the same path; their PRs are signed off by their responsible human (CONTRIBUTING).
+
+## Shared material loading and character compatibility
+
+D-847 corrects [odd texture reduction](../knowledge/algorithms/texture-mip-area.md)
+in the shared R6 loader. On 2026-12-20 the previous reduction failed
+a 3 × 1 mean and a 5 × 3 edge impulse. The new implementation passed
+both, all 289 shapes from 1 × 1 through 17 × 17, and fractional area
+comparisons. Direct comparison with the previous loader on every
+pair of power-of-two dimensions from 1 through 256 across colour,
+grain, data and normal textures yielded 324 identical complete byte
+chains. The input allocation now holds each successive level. No GPU
+time or process memory change is inferred from this CPU comparison.
+
+D-848 adds [bounded skin palettes](../knowledge/algorithms/skin-draw-palettes.md)
+for preparing large skeletons under a per-draw limit. D-849 preserves
+the same interactions on all tiers. Draw compatibility and animation
+cost have separate oracles. A successful partition alone says nothing
+about frame pacing or input latency.
+
+## Walking crowds on the web
+
+D-963 and D-964 add [shared skin clips](../knowledge/algorithms/skin-clip.md)
+to the TypeScript SDK. For repeated movement on one binding, the
+client can evaluate each actor at the current phase without repeating
+the hierarchy traversal. Retain the live evaluator for blends, physical
+interaction and custom poses. Never derive contacts or input from a
+reduced visual clip.
+
+The [walking crowd control](../knowledge/oracles/walking-crowd.md)
+compares both meshes of a manifest walk against the original animation.
+For 10 mm and 2 mm tested tolerances the selected samples used 18.1%
+and 34.5% fewer bytes than uniform interpolation. The original 160
+interval grid failed one intermediate check. The 320 interval grid
+passes those checks. This is specific to the measured motion and
+binding. A second control times a software projection of 512 independently
+phased skeletons while a player acts through the browser SDK.
+
+D-965 adds [instanced skin surfaces](../knowledge/algorithms/skin-instances.md)
+for opaque WebGL2 characters with a fixed identity binding. Keep a
+separate live path for close interaction and unique motion. The renderer
+shares clip samples across differently phased actors, including their
+depth and distance passes. The software control compares it with a
+separate skinned mesh per actor on the same triangles.
+
+D-970 adds [distant animated impostors](../knowledge/algorithms/skin-impostors.md).
+Only use these where the projection, illumination and heading set are
+stable and one depth per actor is acceptable. The same role clock,
+inputs, root positions and deadlines apply. Image error, animation frame
+gaps and command delivery are separate acceptance checks. See the
+[measured limits](../knowledge/oracles/walking-crowd.md) before choosing
+a representation. Neither path selects hardware tiers automatically.
+
+## Moving observers and local detail
+
+D-971 and D-972 add a [perspective crowd](../knowledge/algorithms/skin-crowd.md)
+for repeated walks. The client can select an actor for a full mesh.
+The remaining people move between full surfaces, reduced surfaces and
+azimuth-dependent images with front surface depth. Use the images for
+small, distant characters. Frozen colour requires lighting symmetric
+about the vertical. D-973 adds [live scene lighting](../knowledge/algorithms/skin-lighting.md)
+for opaque standard materials. A stable identity carries the previous
+choice between frames. Each root and cycle time comes from the same
+source regardless of representation.
+
+The [720p control](../knowledge/oracles/walking-crowd.md#moving-camera-20-december-2026)
+runs a moving observer on the software adapter while a role receives
+a private cue and acts. With all near geometry at full detail the
+three measured p95 frame gaps exceeded 33.3 ms. Updating the optional
+mesh count from completed draws brought the three gaps below that
+proposal. Always using the reduced near meshes was faster and lost
+more detail on the image samples. Account for startup, image error,
+outlying intervals, lighting and the cost of the rest of the world
+before choosing a budget. A renderer running on another device must
+measure its own completed work.
+
+In the [daylight check](../knowledge/oracles/walking-crowd.md#changing-daylight-20-december-2026)
+on 512 walkers, D-973 reduced the mean error in colour change from
+24.70 to 9.49 levels at equal sampling. Fitting the surface properties
+into the 32 MiB texture budget raised silhouette disagreement from
+6.59% to 6.91% against the previous larger cells. Two of three runs
+per lighting method met the 33.3 ms frame-gap proposal. The last pair
+missed it with almost no optional upgrades left. The scene had one
+moving sun, a hemisphere light and no buildings or shadows.
+
+### Reducing transparent area and drawing resolution
+
+D-974 and D-975 optionally [trim each captured view](../knowledge/algorithms/skin-window.md).
+At fixed mesh detail the 720p software draw p95 fell from 18.6 to
+14.1 ms for T1. The original square and trimmed path differed on
+0.33% of mask pixels. At matched subpixel alignment three pixels
+changed across eight images. Against full geometry both paths were
+near 7.3% disagreement. The capture still occupies the original space.
+
+D-976 optionally [adapts drawing resolution](../knowledge/algorithms/crowd-resolution.md)
+after the mesh budget runs out. The [six-CPU control](../knowledge/oracles/walking-crowd.md#trimming-and-resolution-20-december-2026)
+kept p95 completion gaps below 33.3 ms in three runs. Most draws
+used the 540p floor. Its mask disagreement reached 13.0% on average
+after scaling to 720p. Use the fixed-size path when this loss is
+unacceptable. The live test covers one browser participant and a
+visual crowd in isolation. Real device pacing and the combined cost
+of the scene remain open.
+
+### Visibility and daylight in an opaque street
+
+D-977 gives the browser crowd an optional [per-actor visibility test](../knowledge/algorithms/skin-visibility.md).
+Keep the full pose list and supply guaranteed solid wall rectangles for
+the current view only. In the [junction comparison](../knowledge/oracles/walking-crowd.md#street-visibility-20-december-2026),
+the walls hid about 55% of the actors left after the frustum test.
+All 128 views at fixed mesh quota matched the batch reference exactly.
+Do not use these results to remove actors from simulation, perception,
+other camera passes or network state.
+
+D-978 adds [vertex daylight](../knowledge/algorithms/vertex-daylight.md)
+for opaque, matte, untextured surfaces with explicit normals. It leaves
+moving bodies alone. On this street the mean display-channel error
+relative to standard shading was 0.924 against 3.189 for Lambert.
+Both the accuracy and timing advantage depend on geometry and lights.
+
+D-979 tests a fourth scale in the existing browser budget. In the
+[six-CPU street trial](../knowledge/oracles/walking-crowd.md#street-daylight-20-december-2026)
+with vertex daylight, the 540-line floor gave 34.6–36.4 ms p95 gaps.
+Allowing 450 lines gave 29.0–33.1 ms. The latter sacrificed more
+silhouette detail, spent most draws at minimum size and still reached
+63.5 ms on one interval. The fixed default remains. This trial uses
+illustrative geometry, one connected participant and a software
+renderer. Physical device pacing, shadows and a complete city with
+textured surfaces remain open.
+
+### Showing the regional walking stream
+
+D-980 adds an SDK [walking sampler](../knowledge/algorithms/walking-poses.md)
+between the public replica and the renderer. At 1.2 m/s, two ticks
+of delay at 30 Hz cost 8 cm of lag and removed the repeated samples
+in the one-tick jitter control. In the [street trial](../knowledge/oracles/walking-crowd.md#regional-walkers-20-december-2026)
+a single participant received 512 scripted walkers. Their positions
+and phases followed the public stream through a server-only stop.
+All eight runs preserved the private decision and met 33.3 ms p95
+between completed draws on six logical CPUs with software rendering.
+Most draws used 450 lines. This leaves real device performance,
+independent behaviour and sustained wide-area jitter untested.
+
+D-981 lets clients [prepare the empty crowd](../knowledge/algorithms/crowd-preload.md)
+before joining. The first populated image matched the cold image
+in the fixed-view comparisons. In paced sessions the first populated
+draw took 92–133 ms after preparation against 206–242 ms cold.
+Only two of four pairs met the halving target. Readiness took
+152–326 ms longer. Keep preparation optional and measure both
+intervals when assessing admission latency.
+
+### Showing 512 roles with private decisions
+
+D-982 through D-985 connect [approved positions on a journey](../knowledge/algorithms/scenario-bodies.md)
+to the previous walking stream. The player and all walkers share
+one authored authority. Only the player uses a network session.
+[Staggered refreshes](../knowledge/algorithms/transform-refresh.md)
+kept a short initial step inside the client's five-tick gap limit.
+They raised accepted updates by about 0.65% in this moving population.
+A stationary population would pay proportionally more.
+
+In the [paired readings](../knowledge/oracles/walking-crowd.md#walking-decisions-20-december-2026)
+the guide's account changed the listener's intermediate stop by
+1.39 m. Both T1 and T4 submitted the expected body and phase on both
+routes. Five of eight runs met the 33.3 ms p95 gap target. The three
+misses spent over 95% of draws at the 450-line floor. A separate
+365.5 ms interval affected a run with a passing p95. Compare worst
+intervals and the age of the sampled poses as well as steady frame
+times. The combined nominal interpolation delay was 210 ms before
+network, drawing and display costs. Input uses an independent path.
+
+### Keep static scenery detail when the camera moves
+
+D-986 and D-987 add an [ordered index view](../knowledge/algorithms/static-triangles.md)
+to the shared Three.js client. It can skip groups of triangles
+outside the camera and send only a changed suffix of the index
+buffer. Retain the complete geometry for other passes. The regional
+walking control uses the view by default. Whole submission remains
+available through `OSAGE_WALK_STATIC=full`.
+
+In the [six-CPU comparison](../knowledge/oracles/walking-crowd.md#static-triangle-submission-20-december-2026)
+this removed 61.5% of submitted static triangles. All RGBA bytes
+matched in 128 moving views at each tier. At 450 lines the median
+cost for the entire scene fell by 8.9–10.1% against the original
+and 5.4–6.0% against Three.js BatchedMesh. The four paced runs
+with the narrower view stayed at or above 540 lines with p95 gaps
+below 29 ms. Repeating the original also met the pacing target,
+using 450 lines for 30% of its draws. The view costs a separate
+geometry allocation. These are local software-rendering results.

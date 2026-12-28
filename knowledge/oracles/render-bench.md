@@ -9,10 +9,10 @@ parameters:
   - { name: tier, type: string, required: true }
 executor:
   resource: https://github.com/smichea/osage/blob/main/bench/README.md
-  receipt: [bench, tier, camera, without, commit, machine, resolution, rendered, assets, frames, frame_ms, budget_ms, over_budget_percent, screenshots]
+  receipt: [bench, tier, camera, without, commit, machine, resolution, rendered, assets, frames, frame_ms, budget_ms, over_budget_percent, screenshots, race, camera_path, loading_frames, grid_steps]
 attester:
   resource: https://github.com/smichea/osage/blob/main/tools/attest-bench.py
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-12T02:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-20T03:40:13Z" }
 ---
 
 # Computation
@@ -22,6 +22,21 @@ generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-12T02:00:00Z" }
 The run writes `report.json` and four screenshots; `report.json` is the receipt. How the bench makes every machine draw the same frames is described in [timedemo bench](/algorithms/timedemo-bench.md).
 
 Tiers T3 and T4 also run on a cloud GPU for the changes merged into `main`, at most once an hour (D-042, D-043): the workflow `cloud-bench` builds the bench, runs it with `--headless` on a Google Cloud machine with an NVIDIA L4, and attests the receipts it brings back ([tools/cloud-bench](https://github.com/smichea/osage/tree/main/tools/cloud-bench)). That machine has no checkout, so the commit is compiled into the build (`OSAGE_COMMIT`) instead of asked of `git`.
+
+## Exact frame comparison
+
+For two new standard four-shot runs on the same renderer, use
+
+    python3 tools/attest-bench.py --compare-frames BEFORE/report.json AFTER/report.json
+
+Require equal tier, track, sky, camera mode, exclusions, resolutions,
+asset presence, total frame count, grid steps, race and camera path.
+Compare the scheduled PNG files byte for byte. Ignore differences
+in time spent loading. This mode reports `frames_match` and reasons.
+It does not award a performance verdict. Older receipts lack the
+camera history and cannot pass this comparison. The check expects
+the local renderer's PNG encoding and does not decode or score
+visual similarity across drivers.
 
 # What it proves
 
