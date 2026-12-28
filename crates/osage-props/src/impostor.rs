@@ -304,8 +304,12 @@ fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVaria
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// The triangles of a mesh, placed, with their texture coordinates.
+/// The triangles of a mesh, placed, with their texture coordinates; none of
+/// one that is not [`sound`](crate::lod::sound).
 fn triangles_of(mesh: &Mesh, place: Transform, material: usize, out: &mut Vec<Triangle>) {
+    if !crate::lod::sound(mesh) {
+        return;
+    }
     let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
     let uvs: Vec<Vec2> = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
         Some(VertexAttributeValues::Float32x2(uvs)) => uvs.iter().map(|uv| Vec2::from(*uv)).collect(),
@@ -339,7 +343,7 @@ pub(crate) fn plant(
     mut waiting: ResMut<crate::Waiting>,
 ) {
     for (entity, wood, place_variants) in &woods {
-        if server.load_state(&wood.model).is_failed() {
+        if server.recursive_dependency_load_state(&wood.model).is_failed() {
             warn!("a model did not load: {:?}", server.get_path(&wood.model));
             commands.entity(entity).insert(Planted);
             continue;
@@ -352,6 +356,10 @@ pub(crate) fn plant(
         else {
             continue;
         };
+        if variants.is_empty() {
+            commands.entity(entity).insert(Planted);
+            continue;
+        }
         let mut colourings = Vec::new();
         let views: Vec<Vec<View>> = variants
             .iter()

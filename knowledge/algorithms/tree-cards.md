@@ -13,7 +13,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-11"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T13:00:00Z" }
+generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-28T22:27:00Z" }
 ---
 
 # Problem
@@ -33,7 +33,7 @@ Draw a tree that is always far as a picture of itself. Crossed cards — flat qu
 5. **Atlas.** Views in columns, variants in rows. Fill transparent pixels with the mean colour, so that filtering never pulls black into the edges. Halve level by level; at each level scale alpha (by bisection) so that as many pixels pass the cut as at the top: a card does not thin out as it shrinks[^castano].
 6. **Cards.** For each place, for each view, a quad through the trunk, facing the view's direction, as wide and tall as the view's square, its texture the view's cell; both faces, counter-clockwise from the side each faces. Normals lean up and out from the trunk, so that the card is lit like a rounded crown rather than a sheet. Every place of a set of woods goes into one mesh, alpha-tested at 0.5, casting no shadow.
 
-In osage, the kart circuit's woods are groves of pines, firs and broadleaf trees from 110 m off the track to the edge of the modelled land: about one tree per 20 m², one per 3.6 m cell at most (at T2, where no modelled tree stands nearer, from 35 m): some 18 000 trees (8 200 pines, 7 300 firs, 2 700 broadleaf trees), 440 000 triangles[^own].
+In osage, the kart circuit's woods are groves of pines, firs and broadleaf trees from 110 m off the track to the edge of the modelled land: about one tree per 20 m², one per 3.6 m cell at most (at T2, where no modelled tree stands nearer, from 35 m): some 18 000 trees (8 200 pines, 7 300 firs, 2 700 broadleaf trees), 220 000 triangles[^own].
 
 # Invariants
 
@@ -41,7 +41,7 @@ A view is fitted to the tree, its foot at the bottom, its trunk where its axis f
 
 # Cost
 
-At load, a fraction of a second per model in a release build (700 000 triangles, three views of 512² before averaging). At draw, 24 triangles per tree. Measured at T3 on the Iris Xe at 2560×1440, 2026-11-11: replacing 700 modelled trees of the far woods by some 18 000 cards took the race view from 128 to 115 ms and the wide view over the meadows from 113 to 98 ms ([the render bench](/oracles/render-bench.md)).
+At load, a fraction of a second per model in a release build (700 000 triangles, three views of 512² before averaging). At draw, 12 triangles per tree: two for each face of three cards. Measured at T3 on the Iris Xe at 2560×1440, 2026-11-11: replacing 700 modelled trees of the far woods by some 18 000 cards took the race view from 128 to 115 ms and the wide view over the meadows from 113 to 98 ms ([the render bench](/oracles/render-bench.md)).
 
 # Failure modes
 
@@ -52,7 +52,7 @@ At load, a fraction of a second per model in a release build (700 000 triangles,
 
 # Alternatives
 
-Octahedral impostors (many views, chosen per pixel by the view direction; no visible crossing, a larger atlas and a custom shader); billboards turned to the camera (one card, rotating, needing a shader or a per-frame update); rendering the pictures on the GPU (faster, but a render pass to schedule at load).
+[Crown pictures](/algorithms/crown-pictures.md): one square a tree, 25 sides blended by where the eye is, lit as leaves are and hiding as much of the sky as the tree does; they need a shader of their own, and three textures for each variant of a model: 2.4 MB in all, for 1 MB a variant in the atlas of these cards. Octahedral impostors (many views, chosen per pixel by the view direction; no visible crossing, a larger atlas and a custom shader); billboards turned to the camera (one card, rotating, needing a shader or a per-frame update); rendering the pictures on the GPU (faster, but a render pass to schedule at load).
 
 # Oracle
 
