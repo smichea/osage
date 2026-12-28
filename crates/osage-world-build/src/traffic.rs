@@ -64,7 +64,7 @@ impl Calendar {
 
     fn coalesce(&mut self, time: u64) {
         let here = &self.occupants[&time];
-        if self.occupants.range(..time).next_back().map_or_else(|| here.is_empty(), |(_, v)| v == here) {
+        if self.occupants.range(..time).next_back().map_or(here.is_empty(), |(_, v)| v == here) {
             self.occupants.remove(&time);
         }
     }

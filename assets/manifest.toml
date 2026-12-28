@@ -16231,6 +16231,26 @@ source = "https://developers.google.com/edge/mediapipe/solutions/vision/face_lan
 used_by = "packages/gaze: the face landmarks of the gaze bench (D-257)"
 
 [[asset]]
+path = "worlds/ville-paris/fixtures/furniture/bench.glb"
+made_by = "sculta-core 0.4.6"
+made_from = "worlds/ville-paris/fixtures/furniture/bench.sculta"
+sha256 = "156ae8edf1594937ca8e24111c2b388be9fd266a2b5ad1ec2c386bc81d055c7e"
+licence = "MIT OR Apache-2.0"
+author = "The osage contributors"
+source = "worlds/ville-paris/fixtures/furniture/bench.sculta"
+used_by = "Ville-Paris street furniture fixture, street bench"
+
+[[asset]]
+path = "worlds/ville-paris/fixtures/furniture/tree-grate.glb"
+made_by = "sculta-core 0.4.6"
+made_from = "worlds/ville-paris/fixtures/furniture/tree-grate.sculta"
+sha256 = "b0f5aa1fd9fc1e9eff9abad193a59182033d943de63ea029e6204c85686ec914"
+licence = "MIT OR Apache-2.0"
+author = "The osage contributors"
+source = "worlds/ville-paris/fixtures/furniture/tree-grate.sculta"
+used_by = "Ville-Paris street furniture fixture, tree grate"
+
+[[asset]]
 path = "worlds/ville-paris/fixtures/furniture/bollard.glb"
 made_by = "sculta-core 0.4.6"
 made_from = "worlds/ville-paris/fixtures/furniture/bollard.sculta"

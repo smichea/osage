@@ -1,3 +1,4 @@
+<!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 
 # Where the walker waits after the S5 door blackout

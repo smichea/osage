@@ -1949,7 +1949,9 @@ impl Engine {
                         moving += near * f64::from(self.sources[j].speed);
                     }
                     load = (weight / full).clamp(0.0, 1.0) as f32;
-                    near_speed = (weight > 1e-9).then(|| (moving / weight) as f32);
+                    if weight > 1e-9 {
+                        near_speed = Some((moving / weight) as f32);
+                    }
                 }
                 Some(Load::Fixed(fixed)) => load = *fixed as f32,
                 None => {}

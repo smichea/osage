@@ -52,7 +52,19 @@ SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 # Self-contained geometry and the replay authored for the city experiment.
 [[annotations]]
-path = ["worlds/ville-paris/fixtures/bir-hakeim.glb", "worlds/ville-paris/fixtures/descent.json", "worlds/ville-paris/fixtures/deck-edge.json", "worlds/ville-paris/fixtures/bonnet.json", "worlds/ville-paris/fixtures/lift.json"]
+path = [
+    "worlds/ville-paris/fixtures/bir-hakeim.glb",
+    "worlds/ville-paris/fixtures/descent.json",
+    "worlds/ville-paris/fixtures/deck-edge.json",
+    "worlds/ville-paris/fixtures/bonnet.json",
+    "worlds/ville-paris/fixtures/lift.json",
+    "worlds/ville-paris/fixtures/furniture/bench.glb",
+    "worlds/ville-paris/fixtures/furniture/bollard.glb",
+    "worlds/ville-paris/fixtures/furniture/tree-grate.glb",
+    "worlds/ville-paris/visit/door.json",
+    "worlds/ville-paris/visit/reference/frame-controls.json",
+    "worlds/ville-paris/visit/reference/pilot-crop.json",
+]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "The osage contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
@@ -63,3 +75,10 @@ path = ["crates/osage-scenario/tests/data/*.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "The osage contributors"
 SPDX-License-Identifier = "LicenseRef-osage-AGPL-3.0-or-later-with-exceptions"
+
+# The specification example stores its SPDX fields as JSON properties.
+[[annotations]]
+path = ["spec/examples/replica-tick-floor.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "The osage contributors"
+SPDX-License-Identifier = "Apache-2.0"

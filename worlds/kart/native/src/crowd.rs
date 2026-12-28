@@ -306,27 +306,6 @@ fn react(time: Res<Time>, karts: Query<&Pose>, mut watchers: Query<(&mut Watcher
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_kart_close_and_fast_interests_more_than_one_far_or_slow_and_a_spin_most() {
-        let close_fast = interest(5.0, MAX_SPEED, 0.0, false);
-        assert!(close_fast > interest(5.0, 2.0, 0.0, false));
-        assert!(close_fast > interest(30.0, MAX_SPEED, 0.0, false));
-        assert_eq!(interest(40.0, MAX_SPEED, 0.0, false), 0.0, "out of sight");
-        assert!(interest(10.0, 5.0, 4.0, false) > close_fast * 0.8, "a spin draws every eye");
-    }
-
-    #[test]
-    fn tempers_differ_from_one_spectator_to_the_next() {
-        let thresholds: Vec<f32> = (0..20).map(|k| hashed(k, 2)).collect();
-        let spread = thresholds.iter().cloned().fold(0.0, f32::max) - thresholds.iter().cloned().fold(1.0, f32::min);
-        assert!(spread > 0.5, "{thresholds:?}");
-    }
-}
-
 /// A marshal at a post, gathered by the scenery: the figure, the staff in
 /// the hand's own space (from its foot to its top), and where the hand is
 /// (D-109).
@@ -568,5 +547,26 @@ fn wave(
             let fabric = cloth_mesh(|u, v| marshal.cloth_point(u, v, t));
             *mesh = fabric;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kart_close_and_fast_interests_more_than_one_far_or_slow_and_a_spin_most() {
+        let close_fast = interest(5.0, MAX_SPEED, 0.0, false);
+        assert!(close_fast > interest(5.0, 2.0, 0.0, false));
+        assert!(close_fast > interest(30.0, MAX_SPEED, 0.0, false));
+        assert_eq!(interest(40.0, MAX_SPEED, 0.0, false), 0.0, "out of sight");
+        assert!(interest(10.0, 5.0, 4.0, false) > close_fast * 0.8, "a spin draws every eye");
+    }
+
+    #[test]
+    fn tempers_differ_from_one_spectator_to_the_next() {
+        let thresholds: Vec<f32> = (0..20).map(|k| hashed(k, 2)).collect();
+        let spread = thresholds.iter().cloned().fold(0.0, f32::max) - thresholds.iter().cloned().fold(1.0, f32::min);
+        assert!(spread > 0.5, "{thresholds:?}");
     }
 }
