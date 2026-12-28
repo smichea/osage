@@ -9,12 +9,14 @@
 //!
 //! - The picture is never taller than the tier allows (T1 720, T2 1080,
 //!   T3 1440, T4 2160 lines).
-//! - T2 draws at 85 % of that in each direction: on the Iris Xe reference
-//!   the scene is bound by the number of pixels, and this is what brings a
-//!   1080p output within 16.7 ms.
+//! - T2 draws at 85 % of that in each direction to reduce shading cost.
+//!   Meeting the frame budget still depends on the scene and hardware.
 //! - Holding a frame rate ([`crate::pace`]) draws a share of that again.
-//! - Stretching is bilinear for now; sharper upscalers are this
-//!   workstream's next milestones.
+//! - Stretching is bilinear by default. [`AreaUpscalingPlugin`] integrates
+//!   the scene colour over each output pixel for more stable fine detail.
+
+mod area;
+pub use area::AreaUpscalingPlugin;
 
 use bevy::{
     camera::{CameraUpdateSystems, RenderTarget},
@@ -80,6 +82,7 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let image = images.add(target(size));
     commands.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     commands.spawn((
+        area::SceneImage,
         ImageNode::new(image.clone()),
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
         GlobalZIndex(-1),

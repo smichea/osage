@@ -297,6 +297,7 @@ fn line_up(mut commands: Commands, bench: Res<Bench>) {
         let mut racer = commands.spawn((
             racer,
             crate::karts::RigSeed(slot as u32),
+            osage_render::particles::Emitter(slot as u64),
             Pose {
                 kart,
                 color: slot as u32,

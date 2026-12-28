@@ -2,7 +2,7 @@
 type: Algorithm
 title: Resident geometry per placement
 description: Select ranges for a view under a triangle ceiling while sharing uploaded geometry.
-resource: https://github.com/smichea/osage/blob/main/crates/osage-procedural/src/detail.rs
+resource: https://github.com/smichea/osage/blob/main/crates/osage-geometry/src/detail.rs
 licence: MIT OR Apache-2.0
 status: draft
 tags: [rendering, geometry, lod, budgeting, procedural]
@@ -16,7 +16,7 @@ sources:
   - id: projection
     title: WebGPU box projection and ordered draw submission in osage-render
     resource: https://github.com/smichea/osage/blob/main/crates/osage-render/src/detail.rs
-generated: { by: "OpenAI/Codex", at: "2026-12-28T11:36:49Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T14:33:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -87,7 +87,7 @@ when the cost of drawing all requested ranges is already covered.
 
 # Oracle
 
-Run `cargo test -p osage-procedural detail::` for exhaustive small
+Run `cargo test -p osage-geometry detail::` for exhaustive small
 budgets, ordering and camera isolation. Run `cargo test -p osage-render
 detail::` for projection, instance offsets and preflight checks.
 The indexed example's `--detail` mode compares visible geometry with

@@ -10,6 +10,7 @@ const kernels = {
   bounded25: {BOUNDED:1, CUBIC_SLOPE:.25},
   bounded75: {BOUNDED:1, CUBIC_SLOPE:.75},
   detail: {BOUNDED:1, DETAIL:1},
+  area: {AREA:1},
   hermite: {BOUNDED:1, HERMITE:1},
   hermiteFlat: {BOUNDED:1, HERMITE:1, FLAT_CELLS:1},
   adaptive: {BOUNDED:1, HERMITE:1, ADAPTIVE:1},
@@ -28,6 +29,46 @@ const kernels = {
 const fragmentShader = `
 uniform sampler2D image;
 uniform vec2 outputSize;
+
+#ifdef AREA
+// One slope per source cell on the strip covered by this output row
+// or column. See research/26-spatial-reconstruction.md for the bound.
+vec4 areaSlope(vec4 before, vec4 after, vec4 reserve) {
+  vec4 small = max(min(before,after),0.) - min(max(before,after),0.);
+  vec4 bound = small + max(small-reserve,0.);
+  return clamp(.5*(before+after),-bound,bound);
+}
+
+vec4 areaMean(vec2 uv) {
+  ivec2 last = textureSize(image,0) - 1;
+  vec2 grid = vec2(last + 1), pitch = grid / outputSize;
+  if (any(greaterThan(pitch,vec2(1.))) || all(equal(pitch,vec2(1.))))
+    return textureLod(image,uv,0.);
+  vec2 centre = uv * grid - .5, cell = floor(centre), f = centre-cell;
+  // Two overlapping boxes. Average their integrals before limiting.
+  vec2 shift = .375*min(pitch,1.-pitch);
+  vec2 u = clamp(.5+(f-.5-shift)/pitch,0.,1.), v = clamp(.5+(f-.5+shift)/pitch,0.,1.);
+  vec2 w = .5*(u+v);
+  vec2 trim = .25*pitch*(u*(1.-u)+v*(1.-v)) + .5*shift*(v-u);
+  vec2 m = (1.-w)*f - trim, n = w*(1.-f) - trim;
+  vec2 reach = 2.*max(m,n);
+  ivec2 a = clamp(ivec2(cell),ivec2(0),last), b = clamp(ivec2(cell)+1,ivec2(0),last);
+  vec4 p = texelFetch(image,a,0), q = texelFetch(image,ivec2(b.x,a.y),0);
+  vec4 r = texelFetch(image,ivec2(a.x,b.y),0), s = texelFetch(image,b,0);
+  vec4 left = mix(p,r,w.y), right = mix(q,s,w.y);
+  vec4 top = mix(p,q,w.x), bottom = mix(r,s,w.x);
+  // The outer taps average across the same strip as the two inner taps.
+  vec2 along = (cell+.5+w)/grid, lo = (cell-.5)/grid, hi = (cell+2.5)/grid;
+  vec4 l = textureLod(image,vec2(lo.x,along.y),0.);
+  vec4 h = textureLod(image,vec2(hi.x,along.y),0.);
+  vec4 t = textureLod(image,vec2(along.x,lo.y),0.);
+  vec4 d = textureLod(image,vec2(along.x,hi.y),0.);
+  vec4 dx = right-left, dy = bottom-top;
+  return mix(top,bottom,w.y)
+       + m.x*areaSlope(left-l,dx,reach.y*abs(p-r)) - n.x*areaSlope(dx,h-right,reach.y*abs(q-s))
+       + m.y*areaSlope(top-t,dy,reach.x*abs(p-q)) - n.y*areaSlope(dy,d-bottom,reach.x*abs(r-s));
+}
+#endif
 
 #ifdef TURN
 uniform sampler2D preceding;
@@ -141,6 +182,8 @@ void main() {
   vec2 uv = gl_FragCoord.xy / outputSize;
 #if defined( LINEAR )
   gl_FragColor = texture2D(image, uv);
+#elif defined( AREA )
+  gl_FragColor = areaMean(uv);
 #else
   ivec2 size = textureSize(image, 0);
   vec2 p = uv * vec2(size) - .5;

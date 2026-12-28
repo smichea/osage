@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {checkSpatialResolve,checkMovingLines,checkObliqueLines,checkSmallChanges} from '../../../../crates/osage-hologram/web/check-spatial-resolve.mjs';
 
 const methods=['linear','centre','cross','cubic','bounded','bounded25','bounded75','detail',
-  'hermite','adaptive','saddle'];
+  'hermite','adaptive','saddle','area'];
 
 export function measureDisplay(W,H,w,h,low,full,pixels){
   const previous=new Map();
@@ -118,8 +118,8 @@ async function setupReconstruction(modes,measure){
     water.dirty=true;
     routeAudit.renderView(true);
     const pixel=new Uint8Array(4),x=camera.position.x;
-    const frame={full:[],bounded:[],hermite:[],adaptive:[],resized:[]},transition=[],kernel={};
-    const controls={bounded:spatialResolve(r,'bounded'),hermite:spatialResolve(r,'hermite')};
+    const frame={full:[],bounded:[],hermite:[],adaptive:[],area:[],resized:[]},transition=[],kernel={};
+    const controls={bounded:spatialResolve(r,'bounded'),hermite:spatialResolve(r,'hermite'),area:spatialResolve(r,'area')};
     for(const mode of modes)kernel[mode]=[];
     function finish(){
       gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
@@ -183,13 +183,13 @@ export async function measureReconstruction(tab,run,poses){
     assert(run.changes.adaptive.shade[0].distance<2);
     run.oblique=await tab.evaluate('('+checkObliqueLines+')('+JSON.stringify(methods)+')');
     run.lines=await tab.evaluate('('+checkMovingLines+')('+JSON.stringify(methods)+')');
-    const controls=['bounded','hermite','adaptive'];
+    const controls=['bounded','hermite','adaptive','area'];
     run.between=await tab.evaluate('('+checkMovingLines+')('+JSON.stringify(controls)+',393)');
     for(const mode of methods){
       const oblique=run.oblique[mode];
       console.log('Oblique',mode,...oblique.flatMap(row=>[row.rms,row.motion,row.max]));
       assert(oblique.every(row=>row.count>0 && Number.isFinite(row.rms) && Number.isFinite(row.motion)));
-      if(['hermite','bounded','adaptive'].includes(mode))assert(oblique[2].max<1);
+      if(controls.includes(mode))assert(oblique[2].max<1);
       const {grey,saturated,dark}=run.lines[mode];
       console.log('Rail',mode,grey.ripple,saturated.ripple,dark.ripple,grey.rms,grey.overshoot);
       for(const row of [grey,saturated,dark]){
@@ -206,6 +206,10 @@ export async function measureReconstruction(tab,run,poses){
       assert.notDeepEqual(rail.adaptive[key],rail.hermite[key]);
       assert(rail.adaptive[key].ripple<rail.bounded[key].ripple);
       assert.equal(rail.adaptive[key].overshoot,0);
+      for(const rows of [run.lines,run.between]){
+        assert(rows.area[key].ripple<=.5*rows.hermite[key].ripple,key+' area swing');
+        assert.equal(rows.area[key].overshoot,0);
+      }
     }
     for(const i of [0,1])for(const metric of ['rms','motion'])
       assert(run.oblique.adaptive[i][metric]<run.oblique.bounded[i][metric],metric);
@@ -227,7 +231,7 @@ export async function measureReconstruction(tab,run,poses){
   }
   assert.equal(new Set(run.views.slice(0,5).map(v=>v.hash)).size,5);
   const total=(key,metric)=>run.views.reduce((n,v)=>n+(v.results[key][metric]??0),0);
-  for(const mode of ['hermite','adaptive']){
+  for(const mode of ['hermite','adaptive','area']){
     for(const metric of ['energy','edgeEnergy','delta']){
       assert(total(mode,metric)<total('bounded',metric),mode+' '+metric);
       for(const {label,results} of run.views){

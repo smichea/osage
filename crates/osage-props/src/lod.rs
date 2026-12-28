@@ -15,7 +15,7 @@
 //!   Planck and Ryu, SIGGRAPH 2007). Clustering would merge each needle into
 //!   nothing and leave a bare crown; thinning keeps the crown's coverage.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -142,15 +142,19 @@ const SMALL: f32 = 0.1;
 /// A mesh is an aggregate with at least this many small pieces.
 const MANY: usize = 64;
 
-/// The pieces of a mesh that touch no other — a needle, a leaf, a blade —
-/// each as the list of its vertices; corners at the same place are one
-/// corner, so a piece split by a texture seam stays whole.
-fn pieces(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Vec<u32>> {
-    // Corners welded by position, then joined through their triangles.
-    let mut welded: HashMap<[u32; 3], u32> = HashMap::new();
-    let corner: Vec<u32> =
-        positions.iter().enumerate().map(|(i, p)| *welded.entry(p.map(f32::to_bits)).or_insert(i as u32)).collect();
-    let mut parent: Vec<u32> = (0..positions.len() as u32).collect();
+struct Bounds {
+    low: Vec3,
+    high: Vec3,
+    count: usize,
+}
+
+/// Label connected pieces in order of first vertex. Weld positions across
+/// texture seams for connectivity alone. Keep each copy in the source.
+fn pieces(positions: &[[f32; 3]], indices: &[u32]) -> Option<(Vec<u32>, Vec<Bounds>)> {
+    let mut parent: Vec<u32> = {
+        let mut welded = HashMap::with_capacity(positions.len());
+        positions.iter().enumerate().map(|(i, p)| *welded.entry(p.map(f32::to_bits)).or_insert(i as u32)).collect()
+    };
     fn root(parent: &mut [u32], mut i: u32) -> u32 {
         while parent[i as usize] != i {
             parent[i as usize] = parent[parent[i as usize] as usize];
@@ -158,24 +162,37 @@ fn pieces(positions: &[[f32; 3]], indices: &[u32]) -> Vec<Vec<u32>> {
         }
         i
     }
-    for t in indices.as_chunks::<3>().0 {
-        let [a, b, c] = t.map(|i| root(&mut parent, corner[i as usize]));
-        parent[b as usize] = a;
-        let c = root(&mut parent, c);
-        parent[c as usize] = root(&mut parent, a);
-    }
-    let mut slot: HashMap<u32, usize> = HashMap::new();
-    let mut pieces: Vec<Vec<u32>> = Vec::new();
-    for i in 0..positions.len() as u32 {
-        let r = root(&mut parent, corner[i as usize]);
-        let next = pieces.len();
-        let s = *slot.entry(r).or_insert(next);
-        if s == next {
-            pieces.push(Vec::new());
+    for triangle in indices.as_chunks::<3>().0 {
+        if triangle.iter().any(|&i| i as usize >= parent.len()) {
+            return None;
         }
-        pieces[s].push(i);
+        let roots = triangle.map(|i| root(&mut parent, i));
+        let [a, b, c] = roots;
+        let first = a.min(b).min(c);
+        for r in roots {
+            parent[r as usize] = first;
+        }
     }
-    pieces
+
+    // Both welding and joining point strictly backwards except at a
+    // root. Its label is already available when we visit a child, even
+    // along a long chain. Reuse the parent storage for the labels.
+    let mut bounds = Vec::new();
+    for (i, &p) in positions.iter().enumerate() {
+        let previous = parent[i] as usize;
+        let label = if previous == i {
+            bounds.push(Bounds { low: Vec3::MAX, high: Vec3::MIN, count: 0 });
+            bounds.len() - 1
+        } else {
+            parent[previous] as usize
+        };
+        parent[i] = label as u32;
+        let b = &mut bounds[label];
+        b.low = b.low.min(Vec3::from(p));
+        b.high = b.high.max(Vec3::from(p));
+        b.count += 1;
+    }
+    Some((parent, bounds))
 }
 
 /// A repeatable number in 0..1 for a piece.
@@ -210,110 +227,121 @@ fn gather(values: &VertexAttributeValues, pick: &[u32]) -> Option<VertexAttribut
 /// Large pieces (a trunk) stay whole. Returns `None` for an unsuitable
 /// mesh or if no small triangle survives the selection.
 pub fn thin(mesh: &Mesh, keep: f32, seed: u32) -> Option<Mesh> {
-    try_thin(mesh, keep, seed).ok()
-}
-
-enum ThinFailure {
-    NotAggregate,
-    EmptyCrown,
+    if !(0.0 < keep && keep < 1.0) {
+        return None;
+    }
+    Aggregate::new(mesh, seed)?.thin(keep)
 }
 
 /// One seed for both levels keeps the coarser pieces among the finer
 /// ones. An empty crown reuses the previous mesh. Only a non-aggregate
 /// goes through the solid-mesh simplifier.
 pub(super) fn foliage_levels(mesh: &Mesh) -> Option<[Option<Mesh>; 2]> {
+    let source = Aggregate::new(mesh, 0x05a6e)?;
     let mut levels = [None, None];
     for (level, keep) in levels.iter_mut().zip(super::KEPT) {
-        match try_thin(mesh, keep, 0x05a6e) {
-            Ok(thinned) => *level = Some(thinned),
-            Err(ThinFailure::EmptyCrown) => break,
-            Err(ThinFailure::NotAggregate) => return None,
+        *level = source.thin(keep);
+        if level.is_none() {
+            break;
         }
     }
     Some(levels)
 }
 
-fn try_thin(mesh: &Mesh, keep: f32, seed: u32) -> Result<Mesh, ThinFailure> {
-    if mesh.primitive_topology() != PrimitiveTopology::TriangleList || !(0.0..1.0).contains(&keep) || keep <= 0.0 {
-        return Err(ThinFailure::NotAggregate);
-    }
-    let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
-        return Err(ThinFailure::NotAggregate);
-    };
-    let indices: Vec<u32> = match mesh.indices() {
-        Some(indices) => indices.iter().map(|i| i as u32).collect(),
-        None => (0..positions.len() as u32).collect(),
-    };
-    let size = extent(mesh);
-    let pieces = pieces(positions, &indices);
-    let bounds = |piece: &[u32]| {
-        piece.iter().fold((Vec3::MAX, Vec3::MIN), |(low, high), &i| {
-            let p = Vec3::from(positions[i as usize]);
-            (low.min(p), high.max(p))
-        })
-    };
-    // For each vertex: dropped, or kept and grown about a centre by a factor.
-    let grow = 1.0 / keep.sqrt();
-    let mut fate: Vec<Option<(Vec3, bool)>> = vec![None; positions.len()];
-    let mut small = 0;
-    for (n, piece) in pieces.iter().enumerate() {
-        let (low, high) = bounds(piece);
-        let fated = if (high - low).max_element() >= size * SMALL {
-            Some((low, false))
-        } else if piece.len() >= 3 && low != high {
-            // Welding can group many unused copies of one position.
-            // Only a triangle can join different positions into a piece.
-            small += 1;
-            (chance(n, seed) < keep).then_some(((low + high) / 2.0, true))
-        } else {
-            None
-        };
-        for &i in piece {
-            fate[i as usize] = fated;
+enum Piece {
+    Large(Vec3),
+    Small { centre: Vec3, rank: f32 },
+    Unused,
+}
+
+/// Shared by all the requested densities of a primitive, then dropped.
+/// Each level samples the original vertices, avoiding compounded growth.
+struct Aggregate<'a> {
+    mesh: &'a Mesh,
+    positions: &'a [[f32; 3]],
+    indices: Cow<'a, [u32]>,
+    labels: Vec<u32>,
+    pieces: Vec<Piece>,
+}
+
+impl<'a> Aggregate<'a> {
+    fn new(mesh: &'a Mesh, seed: u32) -> Option<Self> {
+        if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+            return None;
         }
-    }
-    if small < MANY {
-        return Err(ThinFailure::NotAggregate);
+        let VertexAttributeValues::Float32x3(positions) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)? else {
+            return None;
+        };
+        let count = u32::try_from(positions.len()).ok()?;
+        if positions.len() < 3 * MANY {
+            return None;
+        }
+        let indices = match mesh.indices() {
+            Some(Indices::U32(v)) => Cow::Borrowed(v.as_slice()),
+            Some(Indices::U16(v)) => Cow::Owned(v.iter().copied().map(u32::from).collect()),
+            None => Cow::Owned((0..count).collect()),
+        };
+        let (labels, bounds) = pieces(positions, &indices)?;
+        let threshold = extent(mesh) * SMALL;
+        let mut small = 0;
+        let pieces = bounds
+            .into_iter()
+            .enumerate()
+            .map(|(n, Bounds { low, high, count })| {
+                if (high - low).max_element() >= threshold {
+                    Piece::Large(low)
+                } else if count >= 3 && low != high {
+                    // Only a triangle can join different positions into a piece.
+                    small += 1;
+                    Piece::Small { centre: (low + high) / 2.0, rank: chance(n, seed) }
+                } else {
+                    Piece::Unused
+                }
+            })
+            .collect();
+        (small >= MANY).then_some(Self { mesh, positions, indices, labels, pieces })
     }
 
-    // The kept vertices, renumbered in order; the triangles all of whose corners are kept.
-    let mut renumber = vec![u32::MAX; positions.len()];
-    let mut pick = Vec::new();
-    for (i, f) in fate.iter().enumerate() {
-        if f.is_some() {
+    fn thin(&self, keep: f32) -> Option<Mesh> {
+        let grow = 1.0 / keep.sqrt();
+        let mut renumber = vec![u32::MAX; self.positions.len()];
+        let mut pick = Vec::new();
+        let mut grown = Vec::new();
+        for (i, &label) in self.labels.iter().enumerate() {
+            let (centre, factor) = match self.pieces[label as usize] {
+                Piece::Large(low) => (low, 1.0),
+                Piece::Small { centre, rank } if rank < keep => (centre, grow),
+                _ => continue,
+            };
             renumber[i] = pick.len() as u32;
             pick.push(i as u32);
+            grown.push((centre + (Vec3::from(self.positions[i]) - centre) * factor).to_array());
         }
-    }
-    let mut kept = Vec::new();
-    let mut has_leaf = false;
-    for &triangle in indices.as_chunks::<3>().0 {
-        // All three vertices belong to the same connected piece.
-        if let Some((_, leaf)) = fate[triangle[0] as usize] {
-            has_leaf |= leaf;
-            kept.extend(triangle.map(|i| renumber[i as usize]));
+        let mut kept = Vec::new();
+        let mut has_leaf = false;
+        for triangle in self.indices.as_chunks::<3>().0 {
+            // All three vertices belong to the same connected piece.
+            let first = triangle[0] as usize;
+            if renumber[first] != u32::MAX {
+                has_leaf |= matches!(self.pieces[self.labels[first] as usize], Piece::Small { .. });
+                kept.extend(triangle.map(|i| renumber[i as usize]));
+            }
         }
-    }
-    if !has_leaf {
-        return Err(ThinFailure::EmptyCrown);
-    }
-    let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
-    for (attribute, values) in mesh.attributes() {
-        if let Some(values) = gather(values, &pick) {
-            out.insert_attribute(*attribute, values);
+        if !has_leaf {
+            return None;
         }
+        let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, grown)
+            .with_inserted_indices(Indices::U32(kept));
+        for (attribute, values) in self.mesh.attributes() {
+            if attribute.id != Mesh::ATTRIBUTE_POSITION.id
+                && let Some(values) = gather(values, &pick)
+            {
+                out.insert_attribute(*attribute, values);
+            }
+        }
+        Some(out)
     }
-    let grown: Vec<[f32; 3]> = pick
-        .iter()
-        .map(|&i| {
-            let (centre, leaf) = fate[i as usize].unwrap_or((Vec3::ZERO, false));
-            let factor = if leaf { grow } else { 1.0 };
-            (centre + (Vec3::from(positions[i as usize]) - centre) * factor).to_array()
-        })
-        .collect();
-    out.insert_attribute(Mesh::ATTRIBUTE_POSITION, grown);
-    out.insert_indices(Indices::U32(kept));
-    Ok(out)
 }
 
 /// The mesh's size: the longest side of its box.
@@ -413,6 +441,65 @@ mod tests {
                 (b - a).cross(c - a).length() / 2.0
             })
             .sum()
+    }
+
+    #[test]
+    fn labels_follow_source_order_across_seams_corner_contacts_and_backwards_chains() {
+        let mut p: Vec<_> = (0..12).map(|i| [i as f32, 0.0, 0.0]).collect();
+        p[1][0] = -0.0; // distinct from the unused +0.0
+        p[9] = p[2]; // a seam between two triangles
+        p[10] = p[2]; // an unused copy
+        let mut faces = [[8, 7, 6], [9, 5, 4], [6, 5, 3], [2, 1, 2]];
+        for _ in 0..2 {
+            let (labels, bounds) = pieces(&p, faces.as_flattened()).unwrap();
+            assert_eq!(labels, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+            assert_eq!(bounds.len(), 3);
+            assert_eq!(bounds[1].count, 10);
+            assert_eq!((bounds[1].low, bounds[1].high), (Vec3::ZERO, Vec3::X * 8.0));
+            faces.reverse();
+        }
+        assert!(pieces(&p, &[0, 1, 12]).is_none());
+    }
+
+    #[test]
+    fn every_level_keeps_seam_attributes_and_grows_from_the_source() {
+        // Two triangles per square, with different UVs on the seam.
+        let mut positions = Vec::new();
+        for n in 0..256 {
+            for [x, z] in [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] {
+                positions.push([(2 * n + x) as f32, 0.0, z as f32]);
+            }
+        }
+        let uv: Vec<_> = (0..positions.len()).map(|i| [i as f32, 0.25]).collect();
+        let source = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv.clone());
+        let short = source.clone().with_inserted_indices(Indices::U16((0..positions.len() as u16).collect()));
+        for mesh in [&source, &short] {
+            let levels = foliage_levels(mesh).unwrap();
+            for (level, keep) in levels.into_iter().zip(crate::KEPT) {
+                let result = level.unwrap();
+                let mut expected = Vec::new();
+                let mut expected_uv = Vec::new();
+                for n in 0..256 {
+                    if chance(n, 0x05a6e) < keep {
+                        let c = Vec3::new(2.0 * n as f32 + 0.5, 0.0, 0.5);
+                        for i in 6 * n..6 * n + 6 {
+                            expected.push((c + (Vec3::from(positions[i]) - c) * (1.0 / keep.sqrt())).to_array());
+                            expected_uv.push(uv[i]);
+                        }
+                    }
+                }
+                let Some(Indices::U32(ids)) = result.indices() else { panic!("32-bit indices") };
+                assert!(ids.iter().copied().eq(0..expected.len() as u32));
+                for (attribute, values) in [
+                    (Mesh::ATTRIBUTE_POSITION, VertexAttributeValues::Float32x3(expected)),
+                    (Mesh::ATTRIBUTE_UV_0, VertexAttributeValues::Float32x2(expected_uv)),
+                ] {
+                    assert_eq!(result.attribute(attribute).unwrap().get_bytes(), values.get_bytes());
+                }
+            }
+        }
     }
 
     #[test]

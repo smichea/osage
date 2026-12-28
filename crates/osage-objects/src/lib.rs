@@ -8,6 +8,10 @@ mod articulation;
 #[cfg(feature = "profile")]
 pub use articulation::*;
 #[cfg(feature = "profile")]
+mod deviation;
+#[cfg(feature = "profile")]
+pub use deviation::{SurfaceDeviation, VisualSurface};
+#[cfg(feature = "profile")]
 mod foot_rig;
 #[cfg(feature = "profile")]
 mod profile;
@@ -15,6 +19,8 @@ mod profile;
 pub use foot_rig::ObjectFootRig;
 #[cfg(feature = "profile")]
 pub use profile::*;
+#[cfg(feature = "profile")]
+mod reduction;
 #[cfg(feature = "profile")]
 mod visual_detail;
 #[cfg(feature = "profile")]

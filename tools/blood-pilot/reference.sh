@@ -38,8 +38,11 @@ PY
     fi
     local flags=(--edition 2024 -C opt-level=3 -L "dependency=$(dirname "$bevy")" -L "dependency=$tmp"
         --extern "bevy=$bevy")
-    # Compile both local crates from their current sources. Only the asset's
+    # Compile the local crates from their current sources. Only the asset's
     # geometry feature is needed. The world history never enters the pilot.
+    rustc --edition 2024 -C opt-level=3 --crate-type rlib --crate-name osage_geometry \
+        crates/osage-geometry/src/lib.rs -o "$tmp/libosage_geometry.rlib"
+    flags+=(--extern "osage_geometry=$tmp/libosage_geometry.rlib")
     rustc "${flags[@]}" --crate-type rlib --crate-name osage_procedural \
         crates/osage-procedural/src/lib.rs -o "$tmp/libosage_procedural.rlib"
     local oak=(--crate-name osage_asset_oak --cfg 'feature="geometry"' \

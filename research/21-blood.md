@@ -412,7 +412,7 @@ latency, frame pacing and the separate branch arithmetic remain open.
 ## Rust integration in Osage
 
 [D-1272](../design/decisions.md#d-1272--share-nested-procedural-draws-before-renderer-upload)
-transfers the storage algorithm to [osage-procedural](../crates/osage-procedural/src/indexed.rs).
+transfers the storage algorithm to [the geometry core](../crates/osage-geometry/src/indexed.rs).
 The asset owns all botanical and grid-specific calculations. A surface
 slot represents one visible part and revision. Repeated selections of
 that slot can address different subsets of one vertex range. Even

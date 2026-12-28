@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-procedural
 licence: MIT OR Apache-2.0
 status: draft
 tags: [procedural, geometry, batching, materials]
-generated: { by: "OpenAI/Codex", at: "2026-12-28T11:36:49Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T21:42:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -185,6 +185,10 @@ the key, final pyramid or gameplay. Dispose it on room exit.
 
 `Shape::{new, lathe, gore, sweep, faces, block, extrude, extrude_rounded}`, `Paint::{plain, blend, shaded}`, `Batch::{add, add_within, append, merged, meshes}`, `box_uv`, `Dice::{roll, between, pick}`, `Sculpture::{new, cone, ellipsoid, cuboid, rounded, paint_cone, paint_box, folded, bone, distance, group_at, weights, shapes, skinned}`.
 
+This crate re-exports the renderer-independent [geometry core](osage-geometry.md)
+under the original names. Run its budget tests separately with
+`cargo test -p osage-geometry`.
+
 For [shared indexed levels](../algorithms/indexed-levels.md),
 implement `NestedSurface` on a recipe with stable material frames.
 Pass the resolved surfaces and (slot, level) pairs to `indexed_levels`.
@@ -193,6 +197,12 @@ descriptors. Geometry bytes are shared, triangles count per draw.
 Compile the available ranges and their local deviations once with
 `detail::ResidentLevels`. Use a [view planner](../algorithms/resident-detail.md)
 to select a draw for each visible placement under one triangle ceiling.
+
+For lists of triangles using the same sample numbers,
+`prefixes::VertexPrefixes::new` prepares [vertex prefixes](../algorithms/vertex-prefixes.md)
+from coarse to fine. Use `bind` to provide attributes by raw
+number. The batch reads only the largest requested prefix per
+source after checking both budgets.
 
 # Invariants
 

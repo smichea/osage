@@ -9,24 +9,28 @@
 //! [`VIEWS`] directions around the vertical — its own textures, its own
 //! leaves, darker inside the crown — into an atlas; each place then gets
 //! [`VIEWS`] cards crossing on its trunk, each showing the view from its
-//! side, all merged into one mesh: a forest of thousands of trees in a few
-//! draws.
+//! side. By default one mesh holds the whole set. [`SpatialBatches`] can
+//! split it at load for independent frustum culling with one shared atlas.
 //!
 //! For trees that are always far from the camera (woods off the circuit):
 //! the cards never turn into models, so up close they show what they are.
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::visibility::{RenderLayers, VisibilityRange},
     gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::NotShadowCaster,
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    mesh::{Indices, PrimitiveTopology},
     pbr::gltf::standard_material_from_gltf_material,
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    render::render_resource::TextureFormat,
 };
 
-use crate::{Use, pieces};
+use crate::{FilteredCutout, SpatialBatches, Use, pieces};
+
+mod bake;
+use bake::{Surface, draw};
 
 /// Views of each tree, evenly spread around the vertical; one card each.
 pub const VIEWS: usize = 3;
@@ -36,7 +40,13 @@ const SIDE: usize = 256;
 const FINER: usize = 2;
 
 /// A model standing at many places, always far from the camera, drawn as
-/// crossed cards.
+/// crossed cards. With [`SpatialBatches`] the drawable meshes may be
+/// children of this entity. Transform and hide them through the parent.
+/// Set any per-mesh components on the children. An explicit layer or
+/// distance range at planting keeps the original single drawable.
+/// Add [`FilteredCutout`] before planting to calibrate the lower mip
+/// levels per picture for the material's fixed half-opacity test,
+/// including a small opacity increase for overlapping cards.
 #[derive(Component, Clone)]
 pub struct Woods {
     pub model: Handle<Gltf>,
@@ -51,47 +61,6 @@ pub struct WoodsVariants(pub Vec<usize>);
 /// Woods whose cards are made.
 #[derive(Component)]
 pub(crate) struct Planted;
-
-/// A triangle of the model, in the model's space, with what colours it.
-struct Triangle {
-    corners: [Vec3; 3],
-    indices: [usize; 3],
-    material: usize,
-}
-
-/// Borrow the original attributes for all views instead of expanding
-/// another three RGBA values per triangle in the bake.
-struct Colouring<'a> {
-    factor: Vec4,
-    texture: Option<(Vec<u8>, usize, usize)>,
-    cutoff: f32,
-    uvs: Option<&'a [[f32; 2]]>,
-    colours: Option<&'a [[f32; 4]]>,
-}
-
-impl<'a> Colouring<'a> {
-    fn from_mesh(mesh: &'a Mesh) -> Self {
-        let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0) {
-            Some(VertexAttributeValues::Float32x2(uvs)) => Some(uvs.as_slice()),
-            _ => None,
-        };
-        let colours = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
-            Some(VertexAttributeValues::Float32x4(colours)) => Some(colours.as_slice()),
-            _ => None,
-        };
-        Self { factor: Vec4::ONE, texture: None, cutoff: 0.0, uvs, colours }
-    }
-
-    /// The colour at `uv`, linear, with its alpha.
-    fn at(&self, uv: Vec2) -> Vec4 {
-        let Some((data, width, height)) = &self.texture else { return self.factor };
-        let x = ((uv.x.rem_euclid(1.0) * *width as f32) as usize).min(width - 1);
-        let y = ((uv.y.rem_euclid(1.0) * *height as f32) as usize).min(height - 1);
-        let i = (y * width + x) * 4;
-        let texel = Color::srgba_u8(data[i], data[i + 1], data[i + 2], data[i + 3]).to_linear();
-        Vec4::new(texel.red, texel.green, texel.blue, texel.alpha) * self.factor
-    }
-}
 
 /// One view of a model: its picture (linear colour and coverage, `SIDE`²,
 /// rows from the top), and the card that shows it: its width and the
@@ -112,163 +81,12 @@ pub fn axes(k: usize) -> (Vec3, Vec3) {
     (from, right)
 }
 
-/// Draws view `k` of the triangles: an orthographic picture, square,
-/// fitted to the model's height or width, its foot at the bottom; deeper
-/// pixels darker, as the inside of a crown is.
-fn draw(triangles: &[Triangle], colourings: &[Colouring], k: usize) -> View {
-    let (from, right) = axes(k);
-    let points = triangles.iter().flat_map(|t| t.corners);
-    let (low, high) = points.fold((Vec3::MAX, Vec3::MIN), |(low, high), p| {
-        let q = Vec3::new(p.dot(right), p.y, p.dot(from));
-        (low.min(q), high.max(q))
-    });
-    let size = (high.x - low.x).max(high.y - low.y).max(1e-3);
-    let centre = (low.x + high.x) / 2.0;
-    let fine = SIDE * FINER;
-    let scale = fine as f32 / size;
-    let mut colour = vec![Vec4::ZERO; fine * fine];
-    let mut depth = vec![f32::MIN; fine * fine];
-    for triangle in triangles {
-        let colouring = &colourings[triangle.material];
-        // Screen positions: x right, y down from the top; depth towards the viewer.
-        let screen = triangle.corners.map(|p| {
-            Vec3::new((p.dot(right) - centre) * scale + fine as f32 / 2.0, (low.y + size - p.y) * scale, p.dot(from))
-        });
-        let (a, b, c) = (screen[0], screen[1], screen[2]);
-        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if area.abs() < 1e-9 {
-            continue;
-        }
-        let x0 = a.x.min(b.x).min(c.x).floor().max(0.0) as usize;
-        let x1 = (a.x.max(b.x).max(c.x).ceil() as usize).min(fine);
-        let y0 = a.y.min(b.y).min(c.y).floor().max(0.0) as usize;
-        let y1 = (a.y.max(b.y).max(c.y).ceil() as usize).min(fine);
-        let uvs = triangle.indices.map(|i| colouring.uvs.map_or(Vec2::ZERO, |uvs| Vec2::from(uvs[i])));
-        let colours = colouring.colours.map(|values| triangle.indices.map(|i| Vec4::from(values[i])));
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let w0 = ((b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x)) / area;
-                let w1 = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / area;
-                let w2 = 1.0 - w0 - w1;
-                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
-                    continue;
-                }
-                let z = w0 * a.z + w1 * b.z + w2 * c.z;
-                let slot = y * fine + x;
-                if z <= depth[slot] {
-                    continue;
-                }
-                let uv = uvs[0] * w0 + uvs[1] * w1 + uvs[2] * w2;
-                let mut texel = colouring.at(uv);
-                // glTF COLOR_0 multiplies linear base RGBA before the mask test.
-                if let Some([a, b, c]) = colours {
-                    texel *= a * w0 + b * w1 + c * w2;
-                }
-                if texel.w < colouring.cutoff {
-                    continue;
-                }
-                depth[slot] = z;
-                colour[slot] = texel.with_w(1.0);
-            }
-        }
-    }
-    // Deeper inside the crown, darker: light reaches it less.
-    let (near, far) = (high.z, low.z);
-    for (pixel, z) in colour.iter_mut().zip(&depth) {
-        if pixel.w > 0.0 {
-            let inside = ((near - z) / (near - far).max(1e-3)).clamp(0.0, 1.0);
-            *pixel = (pixel.truncate() * (1.0 - 0.45 * inside)).extend(1.0);
-        }
-    }
-    // Averaged down: colour weighted by coverage, coverage as alpha.
-    let mut pixels = vec![Vec4::ZERO; SIDE * SIDE];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let mut sum = Vec4::ZERO;
-            for dy in 0..FINER {
-                for dx in 0..FINER {
-                    let p = colour[(y * FINER + dy) * fine + x * FINER + dx];
-                    sum += (p.truncate() * p.w).extend(p.w);
-                }
-            }
-            let coverage = sum.w / (FINER * FINER) as f32;
-            pixels[y * SIDE + x] = if sum.w > 0.0 { (sum.truncate() / sum.w).extend(coverage) } else { Vec4::ZERO };
-        }
-    }
-    View { pixels, right: centre, foot: low.y, size }
-}
-
-/// The share of pixels whose alpha passes `cutoff`.
-fn coverage(pixels: &[Vec4], cutoff: f32) -> f32 {
-    pixels.iter().filter(|p| p.w >= cutoff).count() as f32 / pixels.len().max(1) as f32
-}
-
-/// The atlas of views (columns) of variants (rows), mipmapped so that a
-/// card keeps its coverage as it shrinks (each level's alpha scaled until
-/// as many pixels pass the cut as at the top), transparent pixels filled
-/// with the mean colour so that filtering does not darken the edges.
-fn atlas(views: &[Vec<View>], cutoff: f32) -> Image {
-    let (columns, rows) = (VIEWS, views.len());
-    let (width, height) = (columns * SIDE, rows * SIDE);
-    let mut level = vec![Vec4::ZERO; width * height];
-    for (row, variant) in views.iter().enumerate() {
-        for (column, view) in variant.iter().enumerate() {
-            for y in 0..SIDE {
-                for x in 0..SIDE {
-                    level[(row * SIDE + y) * width + column * SIDE + x] = view.pixels[y * SIDE + x];
-                }
-            }
-        }
-    }
-    let filled: Vec<&Vec4> = level.iter().filter(|p| p.w > 0.0).collect();
-    let mean = filled.iter().map(|p| p.truncate()).sum::<Vec3>() / filled.len().max(1) as f32;
-    for pixel in &mut level {
-        if pixel.w == 0.0 {
-            *pixel = mean.extend(0.0);
-        }
-    }
-    let target = coverage(&level, cutoff);
-    let (mut w, mut h, mut levels) = (width, height, 0);
-    let mut data = Vec::new();
-    loop {
-        for p in &level {
-            let c = Color::linear_rgba(p.x, p.y, p.z, p.w.clamp(0.0, 1.0)).to_srgba().to_u8_array();
-            data.extend_from_slice(&c);
-        }
-        levels += 1;
-        if w == 1 && h == 1 {
-            break;
-        }
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = Vec::with_capacity(nw * nh);
-        for y in 0..nh {
-            for x in 0..nw {
-                let mut sum = Vec4::ZERO;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    sum += level[(2 * y + dy).min(h - 1) * w + (2 * x + dx).min(w - 1)];
-                }
-                next.push(sum / 4.0);
-            }
-        }
-        // Keep the coverage: scale alpha so that as many pass the cut.
-        let (mut lo, mut hi) = (1.0f32, 4.0f32);
-        for _ in 0..16 {
-            let mid = (lo + hi) / 2.0;
-            let scaled: Vec<Vec4> = next.iter().map(|p| p.with_w(p.w * mid)).collect();
-            if coverage(&scaled, cutoff) < target { lo = mid } else { hi = mid }
-        }
-        for p in &mut next {
-            p.w = (p.w * hi).min(1.0);
-        }
-        (level, w, h) = (next, nw, nh);
-    }
-    let size = Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 };
-    let top = data[..width * height * 4].to_vec();
-    let mut image =
-        Image::new(size, TextureDimension::D2, top, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-    image.data = Some(data);
-    image.texture_descriptor.mip_level_count = levels;
+/// The same mask test applies to all materials in a set. Pack each
+/// variant's views together in one row and share the resulting image.
+fn atlas(views: &[Vec<View>], filtered: bool) -> Option<Image> {
+    let tiles: Vec<_> = views.iter().flatten().map(|view| view.pixels.as_slice()).collect();
+    let size = UVec2::splat(SIDE as u32);
+    let mut image = crate::cutout_atlas(&tiles, size, VIEWS, 0.5)?;
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,
@@ -278,17 +96,29 @@ fn atlas(views: &[Vec<View>], cutoff: f32) -> Image {
         anisotropy_clamp: 4,
         ..default()
     });
-    image
+    if filtered && !FilteredCutout.apply_overlapping(&mut image, size) {
+        return None;
+    }
+    Some(image)
 }
 
-/// The cards of every place, each place showing the views of variant
-/// `variant_of(place)`: per view, a card through the trunk facing the
-/// view's direction, both sides, its normals leaning up and out so that it
-/// is lit like a crown rather than a sheet.
-fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVariants>) -> Mesh {
-    let (mut positions, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+/// A card per view through the trunk, with normals leaning up and out on
+/// both sides. A group selects original indices, including for variants.
+fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVariants>, group: Option<&[usize]>) -> Mesh {
+    let count = group.map_or(places.len(), <[usize]>::len);
+    let vertices = count * VIEWS * 8;
+    let mut positions = Vec::with_capacity(vertices);
+    let mut normals = Vec::with_capacity(vertices);
+    let mut uvs = Vec::with_capacity(vertices);
+    let mut indices = if group.is_some() && vertices <= u16::MAX as usize {
+        Indices::U16(Vec::with_capacity(count * VIEWS * 12))
+    } else {
+        Indices::U32(Vec::with_capacity(count * VIEWS * 12))
+    };
     let rows = views.len() as f32;
-    for (i, place) in places.iter().enumerate() {
+    for j in 0..count {
+        let i = group.map_or(j, |g| g[j]);
+        let place = &places[i];
         let row = variants.and_then(|v| v.0.get(i).copied()).unwrap_or(i) % views.len();
         for (k, view) in views[row].iter().enumerate() {
             let (from, right) = axes(k);
@@ -322,29 +152,23 @@ fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVaria
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
+        .with_inserted_indices(indices)
 }
 
-/// The triangles of a mesh, placed, with indices into its original attributes.
-fn triangles_of(mesh: &Mesh, place: Transform, material: usize, out: &mut Vec<Triangle>) {
-    let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
-    let indices: Vec<usize> = match mesh.indices() {
-        Some(indices) => indices.iter().collect(),
-        None => (0..positions.len()).collect(),
-    };
-    for t in indices.as_chunks::<3>().0 {
-        out.push(Triangle {
-            corners: t.map(|i| place.transform_point(Vec3::from(positions[i]))),
-            indices: *t,
-            material,
-        });
-    }
-}
+type WoodRequest<'a> = (
+    Entity,
+    &'a Woods,
+    Option<&'a WoodsVariants>,
+    Option<&'a SpatialBatches>,
+    Has<RenderLayers>,
+    Has<VisibilityRange>,
+    Has<FilteredCutout>,
+);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plant(
     mut commands: Commands,
-    woods: Query<(Entity, &Woods, Option<&WoodsVariants>), Without<Planted>>,
+    woods: Query<WoodRequest, Without<Planted>>,
     server: Res<AssetServer>,
     gltfs: Res<Assets<Gltf>>,
     nodes: Res<Assets<GltfNode>>,
@@ -355,7 +179,7 @@ pub(crate) fn plant(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut waiting: ResMut<crate::Waiting>,
 ) {
-    for (entity, wood, place_variants) in &woods {
+    for (entity, wood, place_variants, budget, layered, ranged, filtered) in &woods {
         if server.load_state(&wood.model).is_failed() {
             warn!("a model did not load: {:?}", server.get_path(&wood.model));
             commands.entity(entity).insert(Planted);
@@ -372,8 +196,7 @@ pub(crate) fn plant(
         let views: Vec<Vec<View>> = variants
             .iter()
             .map(|variant| {
-                let mut colourings = Vec::new();
-                let mut triangles = Vec::new();
+                let mut surfaces = Vec::with_capacity(variant.len());
                 for piece in variant {
                     let Some(mesh) = meshes.get(&piece.mesh) else { continue };
                     let source =
@@ -385,8 +208,11 @@ pub(crate) fn plant(
                             TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm
                         );
                         let (w, h) = (image.width() as usize, image.height() as usize);
-                        let data = image.data.as_ref().filter(|d| readable && d.len() >= w * h * 4)?;
-                        Some((data[..w * h * 4].to_vec(), w, h))
+                        if !readable || w == 0 || h == 0 {
+                            return None;
+                        }
+                        let len = w.checked_mul(h)?.checked_mul(4)?;
+                        Some((image.data.as_ref()?.get(..len)?, w, h))
                     });
                     // An opaque material ignores both texture and vertex alpha.
                     let cut = match standard.alpha_mode {
@@ -394,18 +220,20 @@ pub(crate) fn plant(
                         AlphaMode::Opaque => 0.0,
                         _ => 0.5,
                     };
-                    colourings.push(Colouring {
-                        factor: Vec4::from(standard.base_color.to_linear().to_f32_array()),
-                        texture,
-                        cutoff: cut,
-                        ..Colouring::from_mesh(mesh)
-                    });
-                    triangles_of(mesh, piece.place, colourings.len() - 1, &mut triangles);
+                    let factor = Vec4::from(standard.base_color.to_linear().to_f32_array());
+                    if let Some(surface) = Surface::new(mesh, piece.place, factor, texture, cut) {
+                        surfaces.push(surface);
+                    }
                 }
-                (0..VIEWS).map(|k| draw(&triangles, &colourings, k)).collect()
+                (0..VIEWS).map(|k| draw(&surfaces, k)).collect()
             })
             .collect();
-        let atlas = images.add(atlas(&views, 0.5));
+        let Some(atlas) = atlas(&views, filtered) else {
+            warn!("no usable views for {:?}", server.get_path(&wood.model));
+            commands.entity(entity).insert(Planted);
+            continue;
+        };
+        let atlas = images.add(atlas);
         let material = materials.add(StandardMaterial {
             base_color_texture: Some(atlas),
             alpha_mode: AlphaMode::Mask(0.5),
@@ -414,45 +242,63 @@ pub(crate) fn plant(
             ..default()
         });
         debug!("woods of {:?}: {} trees as cards", server.get_path(&wood.model), wood.places.len());
-        let mesh = meshes.add(cards(&wood.places, &views, place_variants));
-        commands.entity(entity).insert((
-            Planted,
-            Mesh3d(mesh),
-            MeshMaterial3d(material),
-            Transform::IDENTITY,
-            Visibility::Inherited,
-            NotShadowCaster,
-        ));
+        // Layers and per-mesh ranges are not inherited from a parent.
+        let batches = budget.copied().filter(|_| !layered && !ranged);
+        attach(commands.entity(entity), &mut meshes, material, &wood.places, &views, place_variants, batches);
     }
+}
+
+fn attach(
+    mut root: EntityCommands,
+    meshes: &mut Assets<Mesh>,
+    material: Handle<StandardMaterial>,
+    places: &[Transform],
+    views: &[Vec<View>],
+    variants: Option<&WoodsVariants>,
+    batches: Option<SpatialBatches>,
+) {
+    let mut drawable = |group: Option<&[usize]>| {
+        let mesh = meshes.add(cards(places, views, variants, group));
+        (Mesh3d(mesh), MeshMaterial3d(material.clone()), NotShadowCaster)
+    };
+    root.insert(Planted).insert_if_new((Transform::IDENTITY, Visibility::Inherited));
+    if let Some(budget) = batches.filter(|b| b.limit(places.len()) > 1) {
+        let anchors: Vec<_> = places.iter().map(|p| p.translation).collect();
+        let groups = budget.groups(&anchors);
+        if groups.len() > 1 {
+            root.with_children(|parent| {
+                for group in groups {
+                    parent.spawn(drawable(Some(&group)));
+                }
+            });
+            return;
+        }
+    }
+    root.insert(drawable(None));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::mesh::VertexAttributeValues;
 
     /// A cone of `count` small square leaves around the vertical, green.
-    fn tree(count: usize) -> Vec<Triangle> {
-        let mut triangles = Vec::new();
+    fn tree_view(count: usize, k: usize) -> View {
+        let mut positions = Vec::new();
         for n in 0..count {
             let t = n as f32 / count as f32;
             let (angle, height) = (t * 97.0, 1.0 + 4.0 * t);
             let radius = 1.5 * (1.0 - t);
             let at = Vec3::new(angle.cos() * radius, height, angle.sin() * radius);
             let (a, b, c, d) = (at, at + Vec3::X * 0.3, at + Vec3::new(0.3, 0.3, 0.0), at + Vec3::Y * 0.3);
-            triangles.push(Triangle { corners: [a, b, c], indices: [0, 1, 2], material: 0 });
-            triangles.push(Triangle { corners: [a, c, d], indices: [0, 2, 3], material: 0 });
+            positions.extend([a, b, c, a, c, d].map(|v| v.to_array()));
         }
         // The trunk.
-        triangles.push(Triangle {
-            corners: [Vec3::new(-0.1, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.0, 1.2, 0.0)],
-            indices: [0, 1, 2],
-            material: 0,
-        });
-        triangles
-    }
-
-    fn green() -> Vec<Colouring<'static>> {
-        vec![Colouring { factor: Vec4::new(0.1, 0.3, 0.05, 1.0), texture: None, cutoff: 0.5, uvs: None, colours: None }]
+        positions.extend([[-0.1, 0., 0.], [0.1, 0., 0.], [0., 1.2, 0.]]);
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        let green = Vec4::new(0.1, 0.3, 0.05, 1.0);
+        draw(&[Surface::new(&mesh, Transform::IDENTITY, green, None, 0.5).unwrap()], k)
     }
 
     fn patch() -> Mesh {
@@ -466,14 +312,11 @@ mod tests {
     fn a_card_interpolates_indexed_vertex_tint_in_linear_light() {
         let mesh = patch()
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0., 1., 0., 1.], [0., 0., 1., 1.], [1., 0., 0., 1.]]);
-        let mut triangles = Vec::new();
-        triangles_of(&mesh, Transform::IDENTITY, 0, &mut triangles);
-        let layer = Colouring {
-            factor: Vec4::new(0.25, 1.0, 0.5, 1.0),
-            texture: Some((vec![0, 0, 0, 255, 255, 128, 255, 255], 2, 1)),
-            ..Colouring::from_mesh(&mesh)
-        };
-        let view = draw(&triangles, &[layer], 0);
+        let factor = Vec4::new(0.25, 1.0, 0.5, 1.0);
+        let layer =
+            Surface::new(&mesh, Transform::IDENTITY, factor, Some((&[0, 0, 0, 255, 255, 128, 255, 255], 2, 1)), 0.0)
+                .unwrap();
+        let view = draw(&[layer], 0);
         // The four samples of an interior pixel average to its centre.
         let (x, y) = (63, 31);
         let u = (x as f32 + 0.5) / SIDE as f32;
@@ -488,23 +331,17 @@ mod tests {
         let back = patch();
         let front = patch()
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0., 1., 0., 1.], [0., 1., 0., 0.], [0., 1., 0., 0.]]);
-        let mut triangles = Vec::new();
-        triangles_of(&front, Transform::from_translation(Vec3::Z), 0, &mut triangles);
-        triangles_of(&back, Transform::IDENTITY, 1, &mut triangles);
+        let place = Transform::from_translation(Vec3::Z);
         let layers = [
-            Colouring {
-                factor: Vec4::new(1.0, 1.0, 1.0, 0.5),
-                texture: Some((vec![255, 255, 255, 128], 1, 1)),
-                cutoff: 0.2,
-                ..Colouring::from_mesh(&front)
-            },
-            Colouring { factor: Vec4::new(1.0, 0.0, 0.0, 1.0), ..Colouring::from_mesh(&back) },
+            Surface::new(&front, place, Vec4::new(1.0, 1.0, 1.0, 0.5), Some((&[255, 255, 255, 128], 1, 1)), 0.2)
+                .unwrap(),
+            Surface::new(&back, Transform::IDENTITY, Vec4::new(1., 0., 0., 1.), None, 0.0).unwrap(),
         ];
-        let view = draw(&triangles, &layers, 0);
+        let view = draw(&layers, 0);
         // At x = 0.65 the product fails even though each pair would pass.
         assert!(view.pixels[166].abs_diff_eq(Vec4::new(0.55, 0., 0., 1.), 1e-6));
         assert_eq!(view.pixels[224], Vec4::new(0., 1., 0., 1.));
-        let opaque = draw(&triangles[..1], &[Colouring::from_mesh(&front)], 0);
+        let opaque = draw(&[Surface::new(&front, place, Vec4::ONE, None, 0.0).unwrap()], 0);
         assert_eq!(opaque.pixels[0], Vec4::new(0., 1., 0., 1.));
     }
 
@@ -512,18 +349,16 @@ mod tests {
     fn absent_and_white_vertex_tints_match() {
         let plain = patch();
         let white = patch().with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0; 4]; 3]);
-        let mut triangles = Vec::new();
-        triangles_of(&plain, Transform::IDENTITY, 0, &mut triangles);
-        let view = |mesh: &Mesh| draw(&triangles, &[Colouring::from_mesh(mesh)], 0);
+        let view = |mesh: &Mesh| draw(&[Surface::new(mesh, Transform::IDENTITY, Vec4::ONE, None, 0.0).unwrap()], 0);
         assert_eq!(view(&plain).pixels, view(&white).pixels);
     }
 
     #[test]
     fn a_view_is_fitted_to_the_tree_and_covers_it() {
-        let view = draw(&tree(400), &green(), 0);
+        let view = tree_view(400, 0);
         assert!((view.foot - 0.0).abs() < 1e-3, "foot at the ground: {}", view.foot);
         assert!((view.size - 5.3).abs() < 0.05, "fitted to its height: {}", view.size);
-        let covered = coverage(&view.pixels, 0.5);
+        let covered = view.pixels.iter().filter(|p| p.w >= 0.5).count() as f32 / view.pixels.len() as f32;
         assert!((0.08..0.6).contains(&covered), "a crown, not a square nor nothing: {covered}");
         // The bottom row holds the trunk only, where the axis falls: the
         // picture is centred on the tree's box, not on its trunk.
@@ -534,8 +369,8 @@ mod tests {
 
     #[test]
     fn the_atlas_keeps_its_coverage_as_it_shrinks() {
-        let views: Vec<Vec<View>> = vec![(0..VIEWS).map(|k| draw(&tree(400), &green(), k)).collect()];
-        let image = atlas(&views, 0.5);
+        let views: Vec<Vec<View>> = vec![(0..VIEWS).map(|k| tree_view(400, k)).collect()];
+        let image = atlas(&views, false).unwrap();
         let data = image.data.as_ref().unwrap();
         let (w, h) = (VIEWS * SIDE, SIDE);
         let top = data[..w * h * 4].chunks(4).filter(|p| p[3] >= 128).count() as f32 / (w * h) as f32;
@@ -549,10 +384,10 @@ mod tests {
 
     #[test]
     fn cards_cross_on_the_trunk_at_each_place() {
-        let views: Vec<Vec<View>> = vec![(0..VIEWS).map(|k| draw(&tree(100), &green(), k)).collect()];
+        let views: Vec<Vec<View>> = vec![(0..VIEWS).map(|k| tree_view(100, k)).collect()];
         let places =
             [Transform::from_xyz(10.0, 2.0, -5.0), Transform::from_xyz(-3.0, 0.0, 7.0).with_scale(Vec3::splat(2.0))];
-        let mesh = cards(&places, &views, None);
+        let mesh = cards(&places, &views, None, None);
         let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
         assert_eq!(p.len(), places.len() * VIEWS * 2 * 4, "two sides of a card per view");
         assert_eq!(mesh.indices().unwrap().len(), places.len() * VIEWS * 2 * 6);
@@ -564,5 +399,110 @@ mod tests {
         let second = &p[VIEWS * 8..];
         let high = second.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
         assert!((high - 2.0 * views[0][0].size).abs() < 1e-3);
+    }
+
+    fn card_rows() -> Vec<Vec<View>> {
+        (0..3)
+            .map(|row| {
+                (0..VIEWS)
+                    .map(|k| View {
+                        pixels: Vec::new(),
+                        right: k as f32 * 0.1,
+                        foot: row as f32 * 0.2,
+                        size: 2.0 + row as f32,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn grouping_preserves_original_variants_vertices_and_winding() {
+        let views = card_rows();
+        let places = [0., 400., 2., 401., 399., 1.].map(|x| {
+            Transform::from_xyz(x, 2., -1.)
+                .with_rotation(Quat::from_rotation_y(0.7))
+                .with_scale(Vec3::new(0.8, 1.6, 1.3))
+        });
+        let groups = SpatialBatches { target_size: 1, max_groups: 2 }.groups(&places.map(|p| p.translation));
+        assert_eq!(groups, [vec![0, 2, 5], vec![1, 3, 4]]);
+        // A shorter explicit mapping also exercises the original-index fallback.
+        let remap = WoodsVariants(vec![42, 17, 1, 8]);
+        for variants in [None, Some(&remap)] {
+            let all = cards(&places, &views, variants, None);
+            assert!(matches!(all.indices(), Some(Indices::U32(_))));
+            let original: Vec<_> = all.indices().unwrap().iter().collect();
+            for group in &groups {
+                let part = cards(&places, &views, variants, Some(group));
+                assert!(matches!(part.indices(), Some(Indices::U16(_))));
+                for attr in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_UV_0] {
+                    let before = all.attribute(attr).unwrap().get_bytes();
+                    let after = part.attribute(attr).unwrap().get_bytes();
+                    let stride = before.len() / places.len();
+                    assert_eq!(after.len(), stride * group.len());
+                    for (&id, bytes) in group.iter().zip(after.chunks_exact(stride)) {
+                        assert_eq!(bytes, &before[id * stride..(id + 1) * stride]);
+                    }
+                }
+                let remapped = part.indices().unwrap().iter().map(|i| {
+                    let vertices = VIEWS * 8;
+                    group[i / vertices] * vertices + i % vertices
+                });
+                let per_place = VIEWS * 12;
+                let expected = group.iter().flat_map(|&i| original[i * per_place..(i + 1) * per_place].iter().copied());
+                assert!(remapped.eq(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn one_large_group_can_still_require_wide_indices() {
+        let n = u16::MAX as usize / (VIEWS * 8);
+        let places = vec![Transform::IDENTITY; n + 1];
+        let ids: Vec<_> = (0..places.len()).collect();
+        let views = card_rows();
+        let packed = cards(&places, &views, None, Some(&ids[..n]));
+        assert!(matches!(packed.indices(), Some(Indices::U16(_))));
+        let wide = cards(&places, &views, None, Some(&ids));
+        assert!(matches!(wide.indices(), Some(Indices::U32(_))));
+        assert_eq!(wide.indices().unwrap().iter().max(), Some(wide.count_vertices() - 1));
+    }
+
+    #[test]
+    fn one_parent_controls_the_shared_material_and_lifetime_of_all_groups() {
+        let mut world = World::new();
+        let mut meshes = Assets::default();
+        let places = [Vec3::ZERO, Vec3::X, Vec3::Z * 100.].map(Transform::from_translation);
+        let views = card_rows();
+        let material = Handle::default();
+        let budget = SpatialBatches { target_size: 1, max_groups: 2 };
+        let transform = Transform::from_xyz(8., 7., 6.);
+        for batches in [None, Some(budget)] {
+            let root = world.spawn((transform, Visibility::Hidden)).id();
+            attach(world.commands().entity(root), &mut meshes, material.clone(), &places, &views, None, batches);
+            world.flush();
+            assert!(world.get::<Planted>(root).is_some());
+            assert_eq!(world.get::<Transform>(root), Some(&transform));
+            assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
+            let drawables = match batches {
+                None => {
+                    assert!(world.get::<Children>(root).is_none());
+                    vec![root]
+                }
+                Some(_) => {
+                    assert!(world.get::<Mesh3d>(root).is_none());
+                    let children = world.get::<Children>(root).unwrap();
+                    assert_eq!(children.len(), 2);
+                    children.iter().collect()
+                }
+            };
+            for &e in &drawables {
+                assert!(world.get::<NotShadowCaster>(e).is_some());
+                assert!(world.get::<Mesh3d>(e).is_some());
+                assert_eq!(world.get::<MeshMaterial3d<StandardMaterial>>(e).unwrap().id(), material.id());
+            }
+            world.despawn(root);
+            assert!(drawables.iter().all(|&e| world.get_entity(e).is_err()));
+        }
     }
 }

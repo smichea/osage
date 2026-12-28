@@ -36,6 +36,9 @@ PY
     fi
     local flags=(--edition 2024 -C opt-level=3 -L "dependency=$(dirname "$bevy")" -L "dependency=$tmp"
         --extern "bevy=$bevy")
+    rustc --edition 2024 -C opt-level=3 --crate-type rlib --crate-name osage_geometry \
+        crates/osage-geometry/src/lib.rs -o "$tmp/libosage_geometry.rlib"
+    flags+=(--extern "osage_geometry=$tmp/libosage_geometry.rlib")
     rustc "${flags[@]}" --crate-type rlib --crate-name osage_procedural \
         crates/osage-procedural/src/lib.rs -o "$tmp/libosage_procedural.rlib"
     flags+=(--extern "osage_procedural=$tmp/libosage_procedural.rlib")

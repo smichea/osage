@@ -6,6 +6,7 @@
 //! one source can draw different index ranges without another upload.
 
 use crate::IndexedDraw;
+use crate::contracts::{PixelScale, PixelTarget, Retention, retained_threshold};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 /// One complete representation. Keys are local to the caller's resource.
@@ -129,6 +130,12 @@ struct Upgrade {
     previous: usize,
 }
 
+#[derive(Clone, Copy)]
+struct Thresholds {
+    target: PixelTarget,
+    retained: PixelTarget,
+}
+
 /// Reuse storage between draws. No camera or revision history is held here.
 #[derive(Default)]
 pub struct ViewPlanner {
@@ -141,25 +148,19 @@ impl ViewPlanner {
     /// the ceiling. At any threshold every step starting above it is
     /// mandatory. An unaffordable step blocks that placement only.
     pub fn select(&mut self, requests: &[Request<'_>], budget: ViewBudget) -> Result<Plan<'_>, PlanError> {
-        if !budget.target_px.is_finite()
-            || budget.target_px < 0.
-            || !budget.retention.is_finite()
-            || budget.retention < 1.
-        {
-            return Err(PlanError::InvalidBudget);
-        }
+        let target = PixelTarget::new(budget.target_px).ok_or(PlanError::InvalidBudget)?;
+        let retention = Retention::new(budget.retention).ok_or(PlanError::InvalidBudget)?;
+        let thresholds = Thresholds { target, retained: retained_threshold(target, retention) };
         self.choices.clear();
         self.queue.clear();
         let mut triangles = 0usize;
         for (placement, &request) in requests.iter().enumerate() {
-            if request.pixels_per_unit.is_nan() || request.pixels_per_unit < 0. {
-                return Err(PlanError::InvalidProjection { placement });
-            }
+            let scale = PixelScale::new(request.pixels_per_unit).ok_or(PlanError::InvalidProjection { placement })?;
             let levels = request.levels.levels();
             triangles = triangles.checked_add(levels[0].triangles).ok_or(PlanError::TriangleOverflow)?;
             let previous = request.previous.and_then(|key| levels.iter().position(|l| l.key == key)).unwrap_or(0);
-            self.choices.push(choice(levels[0], request.pixels_per_unit));
-            self.schedule(placement, levels, 1, previous, budget);
+            self.choices.push(choice(levels[0], scale.get()));
+            self.schedule(placement, levels, 1, previous, thresholds);
         }
         if triangles > budget.triangles {
             return Err(PlanError::BelowMinimum { triangles });
@@ -173,18 +174,18 @@ impl ViewPlanner {
             let levels = request.levels.levels();
             triangles += step.cost.0;
             self.choices[i] = choice(levels[step.next], request.pixels_per_unit);
-            self.schedule(i, levels, step.next + 1, step.previous, budget);
+            self.schedule(i, levels, step.next + 1, step.previous, thresholds);
         }
         let worst_px = self.choices.iter().map(|c| c.error_px).fold(0., f64::max);
         Ok(Plan { choices: &self.choices, triangles, worst_px })
     }
 
-    fn schedule(&mut self, i: usize, levels: &[Level], next: usize, previous: usize, budget: ViewBudget) {
+    fn schedule(&mut self, i: usize, levels: &[Level], next: usize, previous: usize, thresholds: Thresholds) {
         let Some(level) = levels.get(next) else { return };
         let current = self.choices[i];
         let retained = next <= previous;
-        let threshold = if retained { budget.target_px / budget.retention } else { budget.target_px };
-        if current.error_px > threshold {
+        let threshold = if retained { thresholds.retained } else { thresholds.target };
+        if current.error_px > threshold.get() {
             self.queue.push(Upgrade {
                 // Positive IEEE 754 values, including infinity, sort as unsigned integers.
                 error_bits: current.error_px.to_bits(),

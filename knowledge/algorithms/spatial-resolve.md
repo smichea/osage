@@ -19,7 +19,7 @@ sources:
   - id: limit
     title: FidelityFX FSR 1, EASU neighbourhood limits
     resource: https://github.com/GPUOpen-Effects/FidelityFX-FSR/blob/master/ffx-fsr/ffx_fsr1.h
-generated: { by: "OpenAI/Codex", at: "2026-12-22T16:57:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T13:41:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -97,6 +97,11 @@ The [limited Hermite options](limited-hermite.md) keep the
 same number of reads. They limit tangents before reconstructing
 each axis. The adaptive option can restore some contrast on
 oblique contours.
+The [area option](area-reconstruction.md) integrates limited
+slopes over two overlapping intervals per axis. It uses the
+same four inner texels and four filtered neighbours. It has
+no history and preserves the mean in display codes before
+sampler and output rounding.
 The separate [turn option](turn-resolve.md) retains one
 additional raw source and adds two linear observations when
 reprojecting the preceding view. Its spatial fallback is
@@ -164,8 +169,10 @@ python3 worlds/ville-paris/check-courtyard-motion.py "$BUILT" "$MANIFEST" "$OUT"
 ```
 
 Check unsupported states, fractional pixel ratios, release
-and exception paths. Compare the eleven original filters to a scalar
-reference on a ramp, an impulse, a diagonal and a constant.
+and exception paths. Compare the eleven original filters and
+the area filter to scalar references on a ramp, an impulse,
+a diagonal and a constant. For the latter, intersect each
+source cell with both intervals explicitly.
 Check the reduced source against a resized canvas. Measure
 display, edge and successive-frame errors on the [S6 crossing](https://github.com/smichea/osage/blob/main/design/07-city-scale-quality.md#reconstructing-a-moving-view-d-1076).
 Time the filter separately from the whole scene. Check

@@ -16,13 +16,12 @@
 
 use std::collections::BTreeMap;
 
-pub mod detail;
 mod generator;
-mod indexed;
 mod lineage;
+pub mod prefixes;
 pub use generator::{Generated, Generator, generate_within};
-pub use indexed::{IndexedBatch, IndexedDraw, NestedSurface, indexed_levels};
 pub use lineage::Lineage;
+pub use osage_geometry::{IndexedBatch, IndexedDraw, NestedSurface, detail, indexed_levels};
 
 pub mod sculpt;
 pub use sculpt::Sculpture;

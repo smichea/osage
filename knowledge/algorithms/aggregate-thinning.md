@@ -13,7 +13,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-11"
     title: osage design
-generated: { by: "OpenAI/Codex", at: "2026-12-27T00:09:32Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T12:34:21Z" }
 ---
 
 # Problem
@@ -30,7 +30,7 @@ how much sky the crown hides.
 
 # Method
 
-1. Weld coincident positions across texture seams and join the corners of each triangle with a union–find. Each connected set is a piece.
+1. Assign [piece labels](/algorithms/piece-labels.md) in first-vertex order across texture seams. Share the labels, bounds and seeded values between the two extractions. Start each extraction from the source mesh.
 2. Keep pieces spanning at least 10% of the mesh's longest side intact. Require at least 64 smaller pieces with three or more vertices and nonzero extent. Copies of an unused position cannot contribute to that count (D-1121).
 3. Compare a hash of the piece number and the seed with `k`. Use the same seed at both levels to take nested subsets.
 4. For a selected small piece with box centre `c`, move each position `p` to `c + (p − c)/√k`. Retain normals, texture coordinates, vertex colours and tangents.
@@ -53,7 +53,20 @@ guaranteed for an individual tree.
 
 # Cost
 
-Linear in the mesh's size, once per mesh at load: well under a second for a 700 000-triangle tree in a release build. A fallback reuses the preceding mesh without allocating another. It can cost more triangles per draw than a trunk alone. Measured at T3 on the Iris Xe at 2560×1440, 2026-11-11, the kart circuit's race view: about 127 ms per frame with vertex clustering, 165 ms with levels kept at 20 % and 4 % from 6 % and 25 % of the distance, 126 ms with the levels above ([the render bench](/oracles/render-bench.md)).
+The loader computes the labels once per mesh and scans the vertices
+and triangles for each density. On 28 December 2026 on a Core
+i5-1335U, the [preparation comparison](https://github.com/smichea/osage/blob/main/research/25-aggregate-levels.md)
+found a median 65.4% saving on 19 large two-level aggregates.
+This CPU measurement has no drawing resolution. A fallback reuses
+the preceding mesh. It can cost more triangles per draw than a
+trunk alone.
+
+For the kart race view at T3 settings on Iris Xe at 2560 × 1440 on
+11 November 2026, the [render bench](/oracles/render-bench.md)
+measured about 127 ms per frame with vertex clustering, 165 ms
+with levels kept at 20% and 4% from 6% and 25% of the distance and
+126 ms with the current fractions. Those frame times precede the
+preparation change.
 
 # Failure modes
 

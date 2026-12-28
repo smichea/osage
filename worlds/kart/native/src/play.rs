@@ -422,6 +422,7 @@ fn receive(
                                     cheer: false,
                                 },
                                 Remote(entity),
+                                osage_render::particles::Emitter(entity),
                             ))
                             .id(),
                     );
@@ -471,7 +472,10 @@ fn receive(
                     if pose.color != racer.color || pose.ghost != ghost {
                         let pose = Pose { color: racer.color, ghost, ..*pose };
                         commands.entity(model).despawn();
-                        karts.insert(entity, commands.spawn((pose, Remote(entity))).id());
+                        karts.insert(
+                            entity,
+                            commands.spawn((pose, Remote(entity), osage_render::particles::Emitter(entity))).id(),
+                        );
                     }
                 }
                 WorldEvent::Changed { .. } => {}

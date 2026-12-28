@@ -37,6 +37,17 @@ fn check_view(app: &App, id: Entity, size: UVec2) {
     assert!(matches!(camera.get::<RenderTarget>(), Some(RenderTarget::Image(i)) if i.handle == picture.image));
 }
 
+#[test]
+fn area_plugin_leaves_a_renderer_free_app_on_the_standard_image() {
+    let mut app = rig();
+    app.add_plugins(AreaUpscalingPlugin);
+    app.update();
+    let image = app.world().resource::<Picture>().image.clone();
+    let world = app.world_mut();
+    let node = world.query_filtered::<&ImageNode, With<area::SceneImage>>().single(world).unwrap();
+    assert_eq!(node.image, image);
+}
+
 fn check_aspect(app: &App, id: Entity, size: UVec2) {
     let Projection::Perspective(lens) = app.world().get::<Projection>(id).unwrap() else {
         panic!("expected a perspective camera");

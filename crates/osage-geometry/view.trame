@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Only near-plane projection may request positive infinity.
+type PixelTarget = finite(0)
+type Retention = finite(1)
+type PixelScale = extended(0)
+fn retained_threshold(target: PixelTarget, factor: Retention) -> PixelTarget = target / factor
+
+accept PixelTarget 0
+reject PixelTarget -0.01
+reject PixelTarget inf
+reject PixelTarget nan
+accept Retention 1
+reject Retention 0.99
+reject Retention inf
+accept PixelScale inf
+accept PixelScale 0
+reject PixelScale -inf
+reject PixelScale nan

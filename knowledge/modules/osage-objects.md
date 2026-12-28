@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-objects
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [objects, gltf, geometry, physics, sound]
-generated: { by: "OpenAI/Codex", at: "2026-11-23T12:12:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T21:21:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -38,6 +38,10 @@ On articulated fragment import, the converter can read each sphere's physical ra
 The optional `read_with_source_indices` reader also returns the original glTF node index at each parent-first profile slot. The actor query uses this mapping to link a posed body back to the identified asset even when file order differs from tree traversal order. [Actor and terrain queries](/algorithms/scene-ray-coverage.md)
 
 A visual alternate may declare its maximum local surface deviation in metres. A perspective view can then select a mesh for each eligible node. [Projected mesh error](/algorithms/projected-mesh-error.md)
+
+With the `profile` feature, `VisualSurface::deviation` measures the two-sided [surface deviation](/algorithms/surface-deviation.md) of indexed static meshes during preparation. Use the upper endpoint for selection and inspect the remaining gap before exporting a level.
+
+`VisualSurface::closed_levels` prepares [indexed levels of a closed mesh](/algorithms/closed-levels.md) in the same feature. Each level keeps the original attributes and local frame. Check the number of returned levels before assigning budgets. Open or pinched surfaces require another preparation method.
 
 `ObjectProfile::read` distinguishes an ordinary glTF from a versioned object. `ObjectNode::visual_at` chooses the requested level or its primary mesh. `first_hit` returns the nearest two-sided intersection in metres along a finite segment. The offline converter reads static XML or loose binary resources using an optional local resource tool and emits the same profile. [Converter interface](https://github.com/smichea/osage/blob/main/tools/object-convert/README.md)
 

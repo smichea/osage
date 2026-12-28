@@ -235,6 +235,7 @@ pub struct GroundPlugin;
 impl Plugin for GroundPlugin {
     fn build(&self, app: &mut App) {
         if app.get_sub_app(RenderApp).is_some() {
+            load_shader_library!(app, "value_noise.wesl");
             load_shader_library!(app, "solar_contact.wesl");
         }
         embedded_asset!(app, "ground.wesl");
@@ -247,9 +248,9 @@ pub const HEX_CELLS: f32 = 1.6;
 /// A cell weighing less than this, where a pixel lies, is not sampled.
 pub const SKIP: f32 = 0.03;
 
-/// The shader's hash, in 0..1 (`ground.wesl`'s `hash`, the same steps).
+/// The shader's hash, in 0..1 (`value_noise.wesl`'s `hash`, the same steps).
 pub fn hash(p: Vec2) -> f32 {
-    let q = (p * Vec2::new(0.1031, 0.1030)).fract();
+    let q = (p * Vec2::new(0.1031, 0.1030)).fract_gl();
     let r = q + q.dot(q.yx() + 33.33);
     ((r.x + r.y) * r.x).fract()
 }
@@ -264,14 +265,16 @@ pub fn hex_tiles(uv: Vec2, turn: f32, sharp: f32) -> [(Vec2, f32); 3] {
     // A triangular lattice: its vertices are the hexagons' centres.
     let p = uv * HEX_CELLS;
     let skewed = Vec2::new(p.x - p.y * 0.577_350_3, p.y * 1.154_700_5);
-    let (base, f) = (skewed.floor(), skewed.fract());
+    // WGSL fract subtracts the floor, including on the negative side of zero.
+    let base = skewed.floor();
+    let f = skewed - base;
     let z = 1.0 - f.x - f.y;
     let (weights, corners) = if z > 0.0 {
         (Vec3::new(z, f.y, f.x), [base, base + Vec2::Y, base + Vec2::X])
     } else {
         (Vec3::new(-z, 1.0 - f.y, 1.0 - f.x), [base + Vec2::ONE, base + Vec2::X, base + Vec2::Y])
     };
-    let weights = weights.powf(sharp);
+    let weights = weights.max(Vec3::ZERO).powf(sharp);
     let weights = weights / (weights.x + weights.y + weights.z);
     // A cell that weighs almost nothing is not sampled.
     let weights = Vec3::select(weights.cmplt(Vec3::splat(SKIP)), Vec3::ZERO, weights);
@@ -327,7 +330,7 @@ mod tests {
 
     /// A grain with a feature every repeat: what tiling shows.
     fn grain(uv: Vec2) -> f32 {
-        let f = uv.fract();
+        let f = uv.fract_gl();
         // A bright spot off-centre and a stripe: no symmetry to hide behind.
         let spot = (-((f - Vec2::new(0.3, 0.6)).length_squared() / 0.01)).exp();
         let stripe = (std::f32::consts::TAU * f.x).sin() * 0.3 + (std::f32::consts::TAU * 2.0 * f.y).cos() * 0.2;
@@ -351,6 +354,32 @@ mod tests {
             b2 += b * b;
         }
         product / (a2 * b2).sqrt()
+    }
+
+    #[test]
+    fn signed_positions_use_the_shaders_lattice_cell() {
+        let q = Vec2::new(1.0 - 0.1031, 0.1030);
+        let r = q + q.dot(q.yx() + 33.33);
+        assert_eq!(hash(Vec2::new(-1., 1.)), ((r.x + r.y) * r.x).fract());
+
+        // A quarter-cell left of zero belongs to the interval [-1, 0].
+        let uv = Vec2::new(-0.25 / HEX_CELLS, 0.);
+        let tiles = hex_tiles(uv, 0., 1.);
+        assert_eq!(tiles.map(|(_, w)| w), [0.25, 0., 0.75]);
+        assert_eq!(tiles[0].0, uv + cell(-Vec2::X, 0.).1);
+        assert_eq!(tiles[2].0, uv + cell(Vec2::ZERO, 0.).1);
+    }
+
+    #[test]
+    fn fractional_blending_stays_finite_across_the_origin() {
+        for x in -32..=32 {
+            for y in -32..=32 {
+                let uv = Vec2::new(x as f32, y as f32) / 8.;
+                let tiles = hex_tiles(uv, 1., 2.5);
+                assert!(tiles.iter().all(|(at, w)| at.is_finite() && (0.0..=1.0).contains(w)));
+                assert!((tiles.iter().map(|(_, w)| *w).sum::<f32>() - 1.).abs() < 1e-5);
+            }
+        }
     }
 
     #[test]

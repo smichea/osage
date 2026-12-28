@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-render
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [rendering, tiers, bevy]
-generated: { by: "OpenAI/Codex", at: "2026-12-28T11:36:49Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T20:31:21Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -22,6 +22,7 @@ Let many people improve rendering in parallel: one technique is one plugin, and 
 - **Look:** how a world wants its picture to look (tonemapper, saturation, exposure offset). The engine gives the means; the look is the world's.
 - **Markers:** the application marks its main camera `OsageCamera` and its sun `Sun`; techniques configure what is marked.
 - **Picture:** the image the scene is drawn into before it is shown.
+- **Particle variation** uses [stable sample addresses](/algorithms/particle-variation.md). An `Emitter` identifies the source. Its `at(step)` method selects a logical step. The caller chooses families, outlet numbers, ordinals and presentation budgets.
 
 # Architecture
 
@@ -38,6 +39,9 @@ The [resolution plugin](../techniques/resolution-and-upscaling.md)
 directs a marked camera on the primary window to the scene picture.
 It updates the projection on target changes or a picture resize
 before Bevy computes the view. The interface keeps the full window.
+An optional [area filter](../algorithms/area-reconstruction.md)
+enlarges the opaque picture in the same interface node using
+the current texture alone.
 
 The optional [shared draw consumer](../algorithms/indexed-upload.md)
 uses the current device and a caller-owned tracked pass. It requires
@@ -46,15 +50,24 @@ For [per-placement detail](../algorithms/resident-detail.md), project
 each local `DetailBox` with the actual clip matrix and viewport.
 Keep the visible instance records in order for `draw_choices`.
 
+The [device culling option](../techniques/device-ranges.md) can
+delegate fixed distance levels in a single indirect raster view.
+It requires explicit render-only markers and a budget. Keep CPU
+visibility for picking and other per-view consumers.
+
 # Interfaces
+
+- `ranges::{DeviceRangePlugin, DeviceRange, DeviceRangeBudget}` control optional culling independently of tier.
 
 - `indexed::GpuIndexedBatch` owns vertex and index buffers and the ordered CPU draw descriptors.
 
 - `OsageRenderPlugin`, `Tier`, `Technique`, `Look`, `OsageCamera`, `Sun`.
 - `pace::{FrameTarget, Pace, LADDER, Governor}`: the frame rate wanted, and where the picture is on the ladder. The [governor](../techniques/frame-pacing.md) reacts to a slow median and tests whether reducing quality helps recurring misses. Calling `Governor::suspend` discards the timing history and rolls back an unproven reduction.
 - `resolution::Output` (follow the window, or a fixed size) and `resolution::Picture` (the image and its size).
+- `resolution::AreaUpscalingPlugin` selects the eight-read filter alongside `OsageRenderPlugin`. Omitting `Technique::Upscaling` restores the standard image node.
 - `Tier::budget_ms`, `Tier::bench_resolution`, `Tier::max_height`, `Tier::render_scale`.
 - `ground::{GroundMaterial, Ground}`: a standard material extended for ground that varies, registered at every tier for worlds to use.
+- `osage_render::value_noise` supplies the [material noise](../algorithms/value-noise.md) shader functions registered with the ground plugin.
 - `osage_props::Leaf` selects [light through a leaf](/algorithms/leaf-light.md) on participating scatters. The renderer registers the material on T1–T3. T4 requests `LeafLighting::Standard` at placement to keep both fallback and traced scenes intact.
 
 # Invariants
@@ -74,4 +87,4 @@ The plugins are thin: most of their value is the table of what each tier can aff
 
 # Limits
 
-No global illumination, reflections, weather or upscaler beyond bilinear yet: workstreams R4, R5, R11 and R12 of the [rendering programme](https://github.com/smichea/osage/blob/main/design/03-rendering.md). T3 and T4 settings are not measured yet.
+Global illumination, reflections, weather and temporal upscaling remain open in the [rendering programme](https://github.com/smichea/osage/blob/main/design/03-rendering.md). The optional area filter has no frame-time qualification on the reference tiers.

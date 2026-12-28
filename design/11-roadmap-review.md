@@ -6598,6 +6598,182 @@ The 1080p pass median fell from 1.92 to 1.49 ms while p95 rose from
 of each ceiling. Extra index storage cost 78,000 bytes. Keep this
 optional in the renderer. Full-scene pacing and response remain open.
 
+### Sharing the four values of a material cell, D-1276
+
+28 December 2026. R6 and R13. The [ground comparison](../research/24-ground-programs.md)
+retained the original two pipeline descriptors in the test. The UV
+fragment program went from 6,768 to 6,230 instructions after SPIR-V
+optimisation. On a software adapter 1,048,576 noise samples and 11
+material images matched the original. The CPU texture inspection path
+now agrees with floor-based cell coordinates on both sides of zero.
+In the headless T2 comparison on Iris Xe, opaque time fell by 1.59
+and 0.07 ms in opposite run orders. Mean frame time improved in one
+order and regressed in the other. All four runs missed 16.67 ms.
+Frame 300 failed exact comparison even between baseline repeats.
+The three later captures matched across runs. Keep the shared code
+and leave the frame-time target open.
+
+### Preparing aggregate levels once per mesh, D-1277
+
+28 December 2026. R8 and R13. The [mesh comparison](../research/25-aggregate-levels.md)
+found identical output on 576 imported primitives for two-level and
+single-level requests. On a Core i5-1335U the median time saving for
+two levels on the 19 large aggregates was 65.4%. Peak process memory
+for the largest pine fell from 833.8 to 554.6 MiB. Its two levels
+still took 2.04 seconds. This reduces work on first use. Check actual
+entry and interaction stalls separately.
+
+### Spatial reconstruction under the interface, D-1278
+
+28 December 2026. R11. On the [two S6 turns](../research/26-spatial-reconstruction.md#direct-raster-check)
+the optional area filter reduced RGB RMS against bilinear by
+5.23%, 5.41% and 5.63% at 85%, 65% and 50% internal width.
+All filters used the same directly rendered inputs. The turn
+filter still had the lowest error with usable history. On a
+Vulkan CPU adapter the native material tracked a changing scene
+image within one code of the scalar reference and preserved
+a one-pixel interface mark. Leave defaults unchanged pending
+device costs and full-route timing.
+
+### Discrete frame costs on the published build
+
+28 December 2026. The [L4 receipts](../research/27-frame-costs.md)
+at `672137f` reproduce a T3 mean failure (17.35 ms) and a T4
+mean pass (25.20 ms). Both p95s exceeded their budgets at
+19.93 and 39.27 ms. The two profiles followed the same race and
+camera. They provide earlier native diagnostics for the shared
+renderer. S6 qualification and input latency remain open.
+
+### Device selection in a populated view, D-1280
+
+28 December 2026. R8 and R11. The [visibility study](../research/27-frame-costs.md)
+checks 56,126 synthetic meshes. With 45,325 marked levels the
+guarded option reduced median main-world update time in ten of ten
+paired trials. With 8,192 delegated, five of ten improved. The
+complete Lavapipe software draw took 67.28 ms at median on the
+existing path and 101.75 ms with delegation. An immediate return
+of all levels to CPU visibility was expensive. Keep the CPU path
+as the default. The integration test checks the first frame and a
+repeat, including an edited camera layer mask, a hidden parent,
+a shadowed receiver and a distance overlap. It passed on software
+adapters with and without indirect culling support.
+
+The native 128×72 synthetic comparison on Iris Xe found no stable
+total gain. The median was 33.50 ms on CPU and 33.69 ms guarded.
+All twelve RGB pairs matched. The device option remains off by
+default. This test does not qualify a tier.
+
+### Culling static placements by group, D-1281
+
+28 December 2026. R8. The [static batch study](../research/28-spatial-batches.md)
+replays both directions of the T2 camera path. On the forward
+sequence, the shared planner with target 256 and cap 32 reduces
+mean placements submitted from 20,462 to 8,263. Visible groups
+rise from 3 to 26.37. All placement attributes, triangles and
+atlas levels matched the single-mesh control. This is an optional
+preparation policy. The complete device frame, including the
+extra submissions, remains to be measured.
+
+### Preparing alpha-tested images from tiles, D-1282
+
+28 December 2026. R8. In the [texture comparison](../research/29-alpha-textures.md)
+the three model atlases took 110.32 ms at median in aggregate
+against 359.21 ms for the previous implementation. On pine,
+peak additional storage declined from 18.5 to 5.3 MiB. All mip
+levels matched the original bytes. Dense textures showed much
+smaller gains. This concerns preparation on the CPU.
+
+### Preparing fitted views directly from mesh buffers, D-1283
+
+28 December 2026. R8. The [view comparison](../research/30-indexed-views.md)
+replays thirteen variants. The three tree sets took 2.02 seconds
+of CPU time at median against 4.40 with expanded triangles.
+The peak additional heap fell from 171.97 to 21.33 MB. All 39
+linear pictures and nine output atlases matched. This measures
+one load-time step. Asset decoding, level construction, uploads
+and display latency have separate costs.
+
+### Preserving the area of filtered masks, D-1284
+
+28 December 2026. R8. In the [mask comparison](../research/31-filtered-masks.md)
+the mean area error on 1,170 isolated software renders fell
+from 2.407 to 0.629 percentage points. The number of cases
+invisible at all 16 offsets fell from 79 to 48. Motion error
+increased. On 14 perspective views of overlapping trees,
+disagreement with the high-resolution reference rose from
+0.7656 to 0.7967 points. Keep this option off by default and
+evaluate overdraw and motion alongside coverage.
+
+### Measuring visual levels before a view selects them, D-1285
+
+28 December 2026. R8. The [geometric comparison](../research/32-surface-distance.md)
+reached the requested gap on 26 pairs at both tolerances.
+Median CPU time for twelve model comparisons fell from
+1,304.04 to 530.08 ms against a native single-face control.
+On the bridge, the tighter upper endpoint changed one of
+2,979 placement choices. The 720p view submitted 13,643
+fewer triangles with one extra draw. It changed 41 pixels
+including 17 changes of occupancy. Use the timing as a
+preparation cost and the pixel counts as a separate check.
+
+### Checking spatial batches in the full T2 frame, D-1281
+
+28 December 2026. R8 and R13. In the [full replay](../research/28-spatial-batches.md)
+the grouping plan changed three tree meshes into 65. The
+opaque pass took 0.53 and 2.29 ms longer in the paired orders.
+The direction of the p95 change reversed. Three captures
+matched across all four runs. Frame 300 varied even between
+repetitions of the control. Keep the original grouping by
+default. All four means exceeded 16.67 ms on the busy host.
+
+### Filtering overlapping cards, D-1284
+
+28 December 2026. R8. In [held-out perspective views](../research/31-filtered-masks.md)
+the isolated calibration left gaps through several overlapping
+layers. After raising the calibrated alpha of sampled reductions
+by one eighth, disagreement at 640×360 fell from 0.7600 to
+0.7274 points on Iris Xe and from 0.7552 to 0.7251 on Lavapipe.
+Both colour and its change in motion improved on average. At
+1920×1080 disagreement on Iris Xe fell only from 0.3662 to
+0.3633 points. Keep this option for crossed cards separate
+from the isolated-mask method. The default stays unchanged.
+
+### Stable particle variation, D-1286
+
+28 December 2026. R9. The renderer now lets a caller
+[address each particle](../research/34-particle-variation.md)
+by source, step, effect, outlet and ordinal. In the T2
+diagnostic changing traversal changed 184 of 252 launches
+with the previous stream and none with the new sampler.
+The latter also preserved all 126 remaining launches with
+half the outlets. On frame 300, the permutation changed
+202,751 pixels above one code before and 42 afterwards.
+An unchanged repeat still varies. Admission, cadence and
+blending remain separate concerns.
+
+### Fewer triangles on closed solids, D-1287
+
+28 December 2026. R8. The [closed surface option](../research/33-indexed-reduction.md)
+keeps the original material samples. At the six grid counts
+the mean coverage difference at 384 pixels falls from 2.436%
+to 0.470%. It takes 210,528 additional bytes to keep both
+reduced index lists on the three originals, compared with
+671,552 bytes for separate grid levels. The contract excludes
+open geometry. Of 398 other primitives only twelve were
+closed and eight reached the requested budgets. Measure
+before selecting this preparation method.
+
+### Fewer samples for a distant view, D-1288
+
+28 December 2026. R8. The [prefix table](../research/36-vertex-prefixes.md)
+can now bind independently authored triangle lists to
+the same budgeted generator interface. At the lowest
+setting on the three measured solids, 2,298 of 22,503
+samples suffice. With all three levels resident the
+vertex payload is 1,206,768 bytes versus 1,781,056 for
+independently packed levels. Measure the input vectors,
+remap and upload separately when choosing residency.
+
 ## Parametric human programme — December 2026
 
 The seven-phase [GNM human representation programme](gnm-human-programme.md) extends the existing human module and gaze experiments, with independent acceptance gates. It does not replace the mapped city delivery sequence.

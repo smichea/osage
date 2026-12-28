@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 // Runs inside the browser with a Three r187 renderer. Compare the GPU
-// against the four scalar cubic coefficients, including edge clamping.
+// against scalar cubic coefficients or explicit area integrals at the
+// actual pixel bounds, including edge clamping.
 export async function checkSpatialResolve(modes,renderer) {
   const T=await import('three');
   const {spatialResolve}=await import('/crates/osage-hologram/web/spatial-resolve.mjs');
@@ -47,6 +48,44 @@ export async function checkSpatialResolve(modes,renderer) {
       x=Math.max(0,Math.min(w-1,x));
       y=Math.max(0,Math.min(h-1,y));
       return c===0 ? (x===y || x===7 && y===10 ? 255 : 0) : c===1 ? Math.round(y*255/32) : 96;
+    }
+    // Integrate the two shifted intervals in edge coordinates.
+    // Keep an empty neighbour for the transverse contrast bound.
+    function pieces(n,src,dst) {
+      const start=n*src/dst,end=(n+1)*src/dst,parts=[];
+      const first=Math.floor((start+end-1)/2);
+      const shift=3*Math.min(src,dst-src)/(8*dst);
+      for(const j of [first,first+1]){
+        let mass=0,moment=0;
+        for(const offset of [-shift,shift]){
+          const l=Math.max(start+offset,j)-j-.5,r=Math.max(l,Math.min(end+offset,j+1)-j-.5);
+          mass+=(r-l)/(2*(end-start));
+          moment+=(r*r-l*l)/(4*(end-start));
+        }
+        parts.push({j,mass,moment});
+      }
+      return parts;
+    }
+    function integral(axis,strip,read) {
+      const average=i=>strip.reduce((s,p)=>s+p.mass*read(i,p.j),0);
+      const reach=2*Math.max(...strip.map(p=>Math.abs(p.moment)));
+      let sum=0;
+      for(const {j,moment} of axis){
+        const a=average(j)-average(j-1),b=average(j+1)-average(j);
+        if(a*b<=0)continue;
+        const k=Math.min(Math.abs(a),Math.abs(b));
+        const g=reach*Math.abs(read(j,strip[0].j)-read(j,strip.at(-1).j));
+        sum+=moment*Math.sign(a)*Math.min(Math.abs(a+b)/2,Math.max(k,2*k-g));
+      }
+      return sum;
+    }
+    function area(x,y,c) {
+      const horizontal=pieces(x,w,W),vertical=pieces(y,h,H);
+      let total=0;
+      for(const a of horizontal)for(const b of vertical)
+        total+=a.mass*b.mass*texel(a.j,b.j,c);
+      return total+integral(horizontal,vertical,(i,j)=>texel(i,j,c))
+                  +integral(vertical,horizontal,(j,i)=>texel(i,j,c));
     }
     function hermite(at,t,limited=true) {
       function slope(i){
@@ -113,7 +152,7 @@ export async function checkSpatialResolve(modes,renderer) {
             }
           }
           const limited=Math.max(lo,Math.min(hi,mode==='detail'?1.5*cross-.5*linear:cross));
-          const value=mode==='linear'?linear:mode==='centre'?centre:
+          const value=mode==='area'?area(x,y,c):mode==='linear'?linear:mode==='centre'?centre:
             mode==='cross'||mode==='cubic'?sum/mass:limited;
           const expected=Math.round(Math.max(0,Math.min(255,value)));
           max=Math.max(max,Math.abs(expected-data[4*(y*W+x)+c]));

@@ -14,7 +14,7 @@ sources:
   - id: bevy
     resource: https://docs.rs/bevy/0.20.1/bevy/
     title: Bevy 0.20 documentation
-generated: { by: "OpenAI/Codex", at: "2026-12-26T22:31:51Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T13:41:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -33,7 +33,8 @@ interface node showing the image[^bevy].
 3. Resize at startup and in First. Replace the image contents under the same handle. When a marker or target is added, direct a marked camera on the primary window to the picture. Check cameras that predate the picture in PostStartup. Keep explicit image and secondary window targets.
 4. Before Bevy computes the view in PostUpdate, signal a projection change on target edits and for cameras using a resized picture. Bevy 0.20.1 does not refresh its target information for a target component change alone. The resize event reaches the camera system one frame later.
    Compare the loaded image extent with the camera's physical target size even for explicit image targets. After the camera update the [temporal pass](post-processing.md) sees the resolved size and viewport on this frame.
-5. A second camera draws the interface. Its bottom node stretches the picture to fill the window using bilinear filtering. Text and gauges retain the full window resolution.
+5. A second camera draws the interface. Its bottom node stretches the picture to fill the window using the standard image sampler, normally bilinear. Text and gauges retain the full window resolution.
+6. With `AreaUpscalingPlugin` and upscaling enabled, replace just this image node's drawing component with a UI material. Its [area filter](../algorithms/area-reconstruction.md) integrates a limited slope over each output pixel in linear light. Bind a linear sampler explicitly and invalidate the material binding on the same update as each texture replacement. A renderer-free app keeps the image node.
 
 # Settings per tier
 
@@ -51,10 +52,16 @@ On the Intel Iris Xe (Raptor Lake-P, Mesa 26.2), 1920×1080, 2026-11-10, under l
 The target check visits each marked camera once per update. A resize
 may cause another projection calculation when the asset event arrives.
 The check leaves the projection untouched on a quiet frame.
+The optional material uses four loads and four filtered reads
+for an enlarged pixel. It shares the scene texture and needs
+no extra full-screen pass. Native size and reduction use a
+single filtered read. No tier enables this material by default.
 
 # Limits
 
-Bilinear stretching softens the picture. No sharpening, no temporal upscaling yet.
+Bilinear stretching softens the picture. The optional material
+works on opaque pictures and uses no previous frames. Image
+quality on a software adapter leaves real frame times open.
 The application chooses split viewport rectangles. Changes after the
 camera pass can wait until the next update. At admission an explicit
 primary window is indistinguishable from the default. The application
@@ -69,6 +76,13 @@ with the Bevy camera system and a window entity. They cover the first
 update, resizing a shared or explicit image, lens aspect, two views, separate targets, history resets and the
 full-resolution interface. [The render bench](../oracles/render-bench.md)
 reports both the output size and the size drawn.
+
+Run `cargo test -p osage-render --test area` for the integrated
+mean, bounds and linear ramp. On a Vulkan CPU adapter include
+the ignored software check. It compares a changing sRGB picture
+with explicit double-precision integrals, returns to an earlier
+size, switches to the original sampler and back, and checks a
+one-pixel interface mark throughout.
 
 # Reuse
 

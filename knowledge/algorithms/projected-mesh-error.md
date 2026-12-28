@@ -16,7 +16,7 @@ sources:
   - id: bands
     title: Three.js LOD and hysteresis
     resource: https://threejs.org/docs/pages/LOD.html
-generated: { by: "OpenAI/Codex", at: "2026-12-21T06:48:30Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T19:00:12Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -28,6 +28,8 @@ A fixed switch distance can leave a visible gap on a large screen or keep many u
 # Idea
 
 Give each alternate mesh a bound on its bidirectional surface error from the primary mesh, in local metres. Convert that bound into pixels for the current view.
+
+For static indexed triangles the native [surface deviation](/algorithms/surface-deviation.md) calculation provides this input. Use its upper endpoint and round outwards if the stored error has lower precision.
 
 # Method
 

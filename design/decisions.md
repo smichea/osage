@@ -22458,3 +22458,226 @@ shared choice and the per-instance pixel rule. Check actual ordered
 draws at two buffer sizes on the same recorded inputs. The
 [study](../research/23-view-detail.md) separates planning, storage,
 image differences and elapsed render time.
+
+## D-1276 — Share lattice coordinates in ground noise
+
+28 December 2026. R6 and R13. The [comparison](../research/24-ground-programs.md)
+found up to eight material variants from specialising three UV branches.
+Retain uniform selection and one noise routine for all ground materials.
+Each corner of a lattice cell shares its x and y coordinates with two
+neighbours. Reuse those coordinates and evaluate the existing four
+values in row order before interpolation. Keep the same offsets, seeds,
+weather and filtered octaves. Compare the linked shader and the actual
+samples separately from frame timing.
+
+Make the CPU inspection routine use the shader's floor convention
+on both sides of zero. Compare signed coordinates and fractional
+blend exponents with the shader. The previous truncation could give
+a point outside its cell or a negative base for a fractional power.
+
+## D-1277 — Label connected pieces once for all aggregate levels
+
+28 December 2026. R8 and R13. The existing scatter loader shares
+finished geometry between placements. Within one cold preparation
+both requested densities also share the same source, connectivity,
+piece bounds and seed. Prepare these once and discard the temporary
+labels after extracting the levels. Each extraction still starts
+from the full mesh.
+
+When welding positions and joining triangle corners, link roots to
+the smallest source index. The resulting order lets a single forward
+pass turn the parents into dense piece numbers. An unused vertex can
+affect the number of the next piece. Changing those numbers would
+change the seeded selection. Keep the existing order, seam copies,
+selection thresholds, expansion and handle fallback. Check all
+output bytes and measure preparation separately from drawing in the
+[comparison](../research/25-aggregate-levels.md).
+
+## D-1278 — Integrate limited slopes over overlapping pixels
+
+28 December 2026. R11. Provide the same optional spatial filter for
+the native scene picture and the fixed WebGL canvas. Keep each
+existing default. Draw the interface at output size and preserve
+the camera, timing, geometry decisions and input. The filter uses
+the current opaque image only.
+
+A reduced pixel can represent the average of a small region.
+Integrate a local linear model over each output pixel. Two
+overlapping intervals per axis reduce the dependence on exact
+alignment at half size. Reserve contrast for the perpendicular
+slope before integration to retain the local range and global
+mean together. Work in the values of the sampled texture.
+
+The [comparison](../research/26-spatial-reconstruction.md) covers
+moving lines, oblique contours, a step, a ramp and the same turns
+at three scales. Compare directly rendered inputs separately from
+downsampled images. Eight texture reads per enlarged pixel and
+the cost of the limiter require measurements on the intended
+hardware before changing the default for any tier.
+
+## D-1279 — Isolate indexed geometry and verify numeric contracts
+
+28 December 2026. R8. Keep the existing osage-procedural API and
+re-export its indexed geometry and per-view planner from a small
+standard-library crate. Run the core tests without renderer dependencies.
+Check the distinction between a finite target and a possibly infinite
+projection at ingestion. Generated Rust is reviewed and versioned with
+the contracts. The external compiler is optional for building the engine.
+The [control](../research/geometry-feedback.md) separates edit latency,
+coverage, fault detection and execution time.
+
+## D-1280 — Budget device culling for render-only distance levels
+
+28 December 2026. R8 and R11. Keep CPU visibility by default.
+An application may mark static opaque and masked standard meshes
+that need no CPU visibility result. Use Bevy's indirect culling
+only with compatible raster views and actual device support.
+The renderer owns only the flags it adds. Preserve transforms,
+the distances and overlaps, authored layers and shared timing.
+
+Give the application a target count and a rate of voluntary change.
+Return incompatible meshes before visibility even if that exceeds
+the voluntary rate. The [comparison](../research/27-frame-costs.md)
+records the cost of reclaiming a populated view. A change to view
+layout should drain the target in advance. A CPU-only gain cannot
+justify automatic tier selection.
+
+## D-1281 — Partition static placements before drawing
+
+28 December 2026. R8. Let a caller of `osage-props` trade a
+bounded increase in the number of drawable meshes for tighter
+frustum rejection. The [comparison](../research/28-spatial-batches.md)
+supports a longest-axis binned split with a target batch size and
+a cap. Anchor points guide preparation. Only the complete emitted
+geometry determines culling bounds. Keep indices into the original
+placements and preserve their order within each group.
+
+Use crossed cards as the first consumer. Opt in at planting.
+Share one atlas and material per original set, preserve the
+parent's visibility and lifetime, and keep a single mesh for
+explicit layers or distance ranges. Retain the single-mesh default
+until total costs and image stability are established on devices.
+
+## D-1282 — Build alpha-tested textures from streamed tiles
+
+28 December 2026. R8. Expose `osage_props::cutout_atlas` for one
+or more linear RGBA tiles. Keep the existing coverage comparison,
+rescaling interval, arithmetic order and colour transfer. Emit
+the base level as the first reduction accumulates. Reuse the
+linear buffer and answer the sixteen alpha trials with one order
+statistic per level. Leave sampling policy to the caller.
+
+The [texture study](../research/29-alpha-textures.md) reports
+exact bytes on the three measured models, a large reduction in
+temporary storage and a smaller additional gain from selection
+over streaming alone. This preserves current coverage limitations,
+including atlas mixing and discrete jumps at coarse levels.
+
+## D-1283 — Prepare fitted views directly from mesh buffers
+
+28 December 2026. R8. For the CPU views in `osage-props`, borrow
+the triangle list, attributes and source texture bytes for each
+variant. Project the vertices once per view. For a sparse index
+range use the shorter list of submitted corners. Only complete
+referenced triangles contribute to the fit. Preserve submission
+order, transfer, mask and depth ties. Keep the aligned projection
+buffer for one view at a time.
+
+The [comparison](../research/30-indexed-views.md) rejects strict
+sample-centre bounds after a failure at a rounded edge. Use a
+padded rectangle only where the estimated error fits the margin.
+Check the original arithmetic on all remaining samples. Keep
+the original outward bounds in uncertain cases.
+
+## D-1284 — Estimate filtered coverage per picture
+
+28 December 2026. R8. Offer `FilteredCutout` in `osage-props`
+for alpha-tested RGBA8 images at a fixed half-opacity test.
+Estimate the passing area of each base picture under bilinear
+filtering. Work from uncorrected averages, use a histogram
+on larger reductions and integrate along four lines per cell
+on small ones. Limit sampling to levels with complete pictures
+at least four texels wide and high. Keep all original colour,
+base opacity and shader inputs.
+
+The [comparison](../research/31-filtered-masks.md) finds a
+closer match for the areas of isolated masks. Overlapping cards
+can still reveal more background and increase temporal error.
+Expose the treatment at preparation time and leave the existing
+behaviour as the default. Check spatial error and motion over
+the complete arrangement before enabling a mask treatment.
+
+## D-1285 — Measure two-sided deviation of static visual meshes
+
+28 December 2026. R8. Use `VisualSurface::deviation` in the
+`profile` feature of `osage-objects` to prepare a geometric error
+for an indexed candidate in the original local frame. Return
+both endpoints and the split count. Use the upper endpoint
+even when the gap remains unresolved. Round outwards when
+storing fewer bits. Only matching source faces can be skipped
+outright. Keep them available as target geometry.
+
+The [comparison](../research/32-surface-distance.md) supports
+early rejection, convex mixtures of bounds and a final test
+across a shared edge with a penalty for the separation between
+diagonals. Retain the independent converter and image checks.
+Reaching a geometric threshold does not guarantee colour or
+occupancy stability.
+
+## D-1286 — Address particle samples by source and event
+
+28 December 2026. R9. The renderer offers `particles::Emitter`
+for visual variation. The caller supplies the source seed and
+logical step, then names an effect family, outlet, ordinal
+and channel. Use the existing procedural lineage. Never use a
+pool index or traversal position as the identity of a source
+when requests may be reordered or dropped.
+
+In the [comparison](../research/34-particle-variation.md)
+reordering requests changed the plume despite an identical
+race. Sorting the six sources handled permutation but changed
+103 of the 126 remaining sample sets when one outlet was
+suppressed. Addressing preserved all 126. Admission, cadence,
+integration and transparency remain independent of sampling.
+Existing reference images involving these effects can change.
+Keep controls and candidates on the same sampling scheme.
+
+## D-1287 — Prepare indexed levels for closed visual surfaces
+
+28 December 2026. R8. Use `VisualSurface::closed_levels` in
+`osage-objects` for static surfaces with one oriented cycle
+at each exact position. Contract to existing endpoints.
+Rank the alternatives by local plane error and the change
+in distribution of incident normals. Keep split corner
+indices and check UV winding when supplied. Return only
+the prefix of feasible triangle limits. Measure deviation
+independently before using a level for distance selection.
+
+The [comparison](../research/33-indexed-reduction.md) reaches
+six matched counts without a change of topology. Colour
+error decreases on average at three footprints against
+both the grid and the fixed-vertex attribute control.
+The check on additional assets finds lower median geometric
+error for the library controls. Most facade primitives have
+open edges. Keep this as an offline option. The general
+grid, aggregate levels, history and physical surfaces stay
+unchanged.
+
+## D-1288 — Prepare only the requested vertex prefixes
+
+28 December 2026. R8. Give `osage-procedural` a
+`prefixes::VertexPrefixes` adapter for static or generated
+triangle lists over one immutable set of samples. Take the
+union of raw numbers in first-use order from coarse to
+fine. Reuse the index vectors and bind the result to a
+function of the original sample number. Share a borrowed
+index entry within a batch. Keep persistent identity,
+choice of visible levels and asset history with their
+existing owners.
+
+In the [three-solid comparison](../research/36-vertex-prefixes.md)
+the remap matches meshoptimizer. The lowest view requests
+120,768 of 1,206,768 vertex bytes. The table and caller
+storage are additional. Independently prepared plans
+cannot share their entries. This adapter does not change
+the default renderer or promise a frame time.

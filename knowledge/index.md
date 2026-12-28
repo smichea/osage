@@ -27,6 +27,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [osage-music](modules/osage-music.md) - Music for a world's players: playlists of files, internet radio and its directory (opt-in), a host's playlist shared on the local network and heard at the same point by all; decoded on a thread into a feed the audio output never waits on.
 * [osage-report](modules/osage-report.md) - Crash reports for osage programs: a run's log, panic and start watched in a folder; at the next start, a report of a panic, a start that never finished or renderer errors, cleaned of what identifies the player, sent where the program says once the player agrees — to a relay that files GitHub issues without duplicates.
 * [osage-voice](modules/osage-voice.md) - Players talking to one another as in a conference call: speech in ADPCM frames over UDP to a relay beside the world, each voice queued and mixed, any of them muted; the microphone opened only when the game asks.
+* [osage-geometry](modules/osage-geometry.md) - Share local indices, price draw selections and choose per-view detail without linking a renderer.
 * [osage-procedural](modules/osage-procedural.md) - Generate addressed geometry, fit procedural assets to observations and reproduce seeded materials.
 * [osage-asset-oak](modules/procedural-oak.md) - Rebuild an oak branch or blade at a chosen detail and resolve which parts survive on one timeline.
 * [Addressed geometry](algorithms/addressed-geometry.md) - Derive a part's visual choices from stable parent slots and build its highest affordable detail on demand.
@@ -67,6 +68,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Filtering triangles between samples](algorithms/sample-filter.md) - Skip static triangles whose projected intervals miss the pixel centres of a single-sample target.
 * [Reusing filtered triangles in motion](algorithms/sample-motion.md) - Keep a compact index list while the projected motion of its whole placement stays inside a reserved interval.
 * [Reconstructing a reduced moving view](algorithms/spatial-resolve.md) - Draw into a smaller viewport on a fixed WebGL canvas and limit cubic reconstruction to the four nearest colours.
+* [Reconstructing overlapping pixel areas](algorithms/area-reconstruction.md) - Enlarge a scene using limited slopes and overlapping intervals while preserving each channel's mean before rounding.
 * [Moving resolution from completed GPU work](algorithms/motion-resolution.md) - Select the source size for a moving WebGL view and withdraw reductions with little measured benefit.
 * [Reconstructing a view during a camera turn](algorithms/turn-resolve.md) - Reproject one preceding colour sample grid to recover detail between current samples at a fixed eye.
 * [Measuring detail and resolution on one display](algorithms/resolution-errors.md) - Separate changes to selected geometry from changes to the source grid using paired WebGL readbacks.
@@ -212,6 +214,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 * [Shared indexed draws on the device](algorithms/indexed-upload.md) - Upload nested geometry once and address its local indices from a tracked render pass.
 * [Resident geometry per placement](algorithms/resident-detail.md) - Select ranges for a view under a triangle ceiling while sharing uploaded geometry.
+* [Device culling of render-only levels](techniques/device-ranges.md) - Route selected static meshes through indirect culling under a resident count and a change budget.
+* [Four corners of material noise](algorithms/value-noise.md) - Reuse the two coordinates on each axis for the four values of a lattice cell.
 * [Indexed levels for nested procedural surfaces](algorithms/indexed-levels.md) - Share vertices per visible part and local indices per compatible pattern under byte and triangle limits.
 * [Shared indices across nested surface levels](algorithms/blood-batch.md) - Keep the finest requested vertices per identity and address them with reusable local index patterns.
 * [Projected detail across generators](algorithms/detail-budget.md) - Choose one representation per shared resource under local byte, triangle and texture dimension ceilings.
@@ -333,6 +337,9 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 * [Mipmaps for masked surfaces](algorithms/cutout-mipmaps.md) - Keeps the occupied fraction of a texture close to its full-resolution value at smaller levels.
 * [Visible mesh selection by projected error](algorithms/projected-mesh-error.md) - Chooses a mesh for each placed part with a geometric error bound in pixels.
+* [Surface deviation between visual meshes](algorithms/surface-deviation.md) - Bound both directions of geometric error before choosing a level.
+* [Indexed levels of a closed mesh](algorithms/closed-levels.md) - Keep a solid connected and reuse its vertex attributes across successively smaller triangle lists.
+* [Vertex prefixes for shared levels](algorithms/vertex-prefixes.md) - Produce just the vertex samples needed by a set of views.
 * [First impact of an articulated body on a supported box](algorithms/supported-box-impact.md) - Predicts the incoming contact with a supported box and refines the solve while the joint tree transfers its load.
 * [First impact of a freely translating rigid pair](algorithms/free-pair-impact.md) - Advances a translating capsule or joint tree to its first contact with a free box.
 * [Reusing contact geometry on a sleeping rig](algorithms/resting-contact-witnesses.md) - Preserves published witnesses while Rapier advances sleeping bodies.
@@ -593,6 +600,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Land around a track](algorithms/land-around-a-track.md) - Hills generated from noise that stay flat along a circuit and fade out at the edge of the modelled land, with a knoll and a lake placed in the room the circuit leaves inside its loop.
 * [Sculpted scenery](algorithms/sculpted-scenery.md) - Static scenery built from simple shapes, painted through vertex colours and merged into one mesh per material and patch of land, so that thousands of objects cost a few dozen draws.
 * [Aggregate thinning](algorithms/aggregate-thinning.md) - Choose nested subsets of foliage, enlarge the retained pieces and keep the previous mesh if a crown would disappear.
+* [Connected pieces in source order](algorithms/piece-labels.md) - Label connected mesh pieces across seams and reuse their bounds at several densities.
 * [Light through a leaf](algorithms/leaf-light.md) - Preserve front lighting and shadow both sides of a foliage sheet at either texture budget.
 * [Blended solids](algorithms/blended-solids.md) - Organic shapes — a figure, cloth over limbs — made of round cones, ellipsoids and boxes blended by a signed distance field and meshed by surface nets, painted by the piece nearest each point or by paint volumes.
 * [Grenelle static tree reduction](algorithms/grenelle-tree-reduction.md) - Select a geometry reduction by projected coverage.
@@ -637,8 +645,13 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Grenelle river slopes](algorithms/grenelle-river-slopes.md) - Generate and filter three drifting scales of periodic waves.
 * [Seine rain impacts](algorithms/grenelle-river-impacts.md) - Distort water reflections at actual rain hits.
 * [Grenelle roof refinement](algorithms/grenelle-roofs.md) - Fit sloped surfaces around courtyards.
-* [Tree cards](algorithms/tree-cards.md) - Woods of thousands of trees for a few thousand triangles — each tree drawn as crossed cards showing pictures of the real model, rendered on the processor at load from its own geometry and textures.
-* [Particle pool](algorithms/particle-pool.md) - A fixed pool of camera-facing squares for sparks, smoke and flames, where a particle fades by shrinking so that each kind is drawn in one batch.
+* [Tree cards](algorithms/tree-cards.md) - Woods drawn as crossed cards with side views baked from the original geometry and materials.
+* [Spatial batches](algorithms/spatial-batches.md) - Split static placements into a bounded number of independently culled meshes while preserving original instance indices.
+* [Cutout atlas preparation](algorithms/cutout-atlas.md) - Stream linear tiles into a mip chain and use one selected alpha value to answer repeated coverage tests.
+* [Indexed orthographic views](algorithms/indexed-views.md) - Reuse projected vertices or a shorter list of submitted corners while preserving edge, depth and material tests.
+* [Filtered cutout coverage](algorithms/filtered-cutout.md) - Calibrate lower alpha levels against the visible fraction of each linearly filtered picture.
+* [Particle pool](algorithms/particle-pool.md) - Reuse camera-facing squares and shared materials for sparks, smoke and flames.
+* [Particle variation by address](algorithms/particle-variation.md) - Reproduce visual samples for a particle when sibling emissions are reordered or skipped.
 * [Far sound field](algorithms/far-sound-field.md) - What is far from a cube heard as an ambisonic field made once at its centre and decoded for each listener through virtual loudspeakers turned with the head, in two bands: the far world costs a listener the same for 32 emitters or 1 024.
 * [Measured ears through virtual loudspeakers](algorithms/measured-ears.md) - Headphones through a measured head (SADIE II's KEMAR): each way keeps its own measured time between the ears and is shared among 54 virtual loudspeakers filtered once each, so the cost does not grow with the ways.
 * [Sound faces from meshes](algorithms/sound-faces.md) - The faces sound meets from an object's acoustic and collision meshes: triangles paired into quads, faces of one plane that share a side made one sheet (no edge, a reflection that crosses, one scatter), a tree of boxes over them: a surface sounds and costs the same however finely its mesh is cut.

@@ -99,7 +99,7 @@ struct Source {
 ///
 /// Returns None on unsupported input, overflow, exhausted limits or inconsistent
 /// generator output. All cost checks precede vertex evaluation. No partial
-/// batch escapes on failure. As with [crate::Generator], this is a cooperative
+/// batch escapes on failure. This is a cooperative
 /// contract for trusted assets.
 pub fn indexed_levels<S: NestedSurface>(
     surfaces: &[S],
@@ -194,89 +194,4 @@ pub fn indexed_levels<S: NestedSurface>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-
-    // A flat panel with a point on one edge at level 2. Level 1 is absent.
-    struct Panel<'a> {
-        offset: u32,
-        samples: &'a Cell<usize>,
-        patterns: &'a Cell<usize>,
-        invalid: bool,
-    }
-
-    impl NestedSurface for Panel<'_> {
-        type Vertex = u32;
-        type Topology = (u8, u8);
-
-        fn vertex_count(&self, detail: u8) -> Option<usize> {
-            match detail {
-                0 => Some(3),
-                2 => Some(4),
-                _ => None,
-            }
-        }
-
-        fn topology(&self, source: u8, detail: u8) -> Option<((u8, u8), usize)> {
-            Some(((source, detail), self.vertex_count(detail)? - 2))
-        }
-
-        fn write_vertices(&self, source: u8, mut emit: impl FnMut(u32)) {
-            self.samples.set(self.samples.get() + 1);
-            for v in 0..self.vertex_count(source).unwrap() {
-                emit(self.offset + v as u32);
-            }
-        }
-
-        fn write_triangles(&self, _: u8, detail: u8, mut emit: impl FnMut([u32; 3])) {
-            self.patterns.set(self.patterns.get() + 1);
-            if self.invalid {
-                emit([0, 1, 4]);
-            } else if detail == 0 {
-                emit([0, 1, 2]);
-            } else {
-                emit([0, 1, 3]);
-                emit([0, 3, 2]);
-            }
-        }
-    }
-
-    #[test]
-    fn charge_shared_payload_once_and_every_placement_in_selection_order() {
-        let samples = Cell::new(0);
-        let patterns = Cell::new(0);
-        let surfaces =
-            [10, 20, 30].map(|offset| Panel { offset, samples: &samples, patterns: &patterns, invalid: false });
-        let views = [(2, 0), (0, 2), (2, 2), (0, 0), (0, 0)];
-        let bytes = 5 * 16 + 8 * 4 + 9 * 4;
-        assert!(indexed_levels(&surfaces, &views, bytes - 1, 7).is_none());
-        assert!(indexed_levels(&surfaces, &views, bytes, 6).is_none());
-        assert!(indexed_levels(&surfaces, &[(0, 1), (0, 2)], bytes, 7).is_none());
-        assert!(indexed_levels(&surfaces, &[(3, 0)], bytes, 7).is_none());
-        assert_eq!((samples.get(), patterns.get()), (0, 0));
-
-        let batch = indexed_levels(&surfaces, &views, bytes, 7).unwrap();
-        assert_eq!((samples.get(), patterns.get()), (2, 2));
-        assert_eq!(batch.resident_bytes(), bytes);
-        assert_eq!(batch.triangles(), 7);
-        assert_eq!(batch.draws()[0].first_index, batch.draws()[3].first_index);
-        assert_eq!(batch.draws()[3], batch.draws()[4]);
-        assert_eq!(batch.draw(0), Some((&[30, 31, 32, 33][..], &[0, 1, 2][..])));
-        assert_eq!(batch.draw(1), Some((&[10, 11, 12, 13][..], &[0, 1, 3, 0, 3, 2][..])));
-        assert!(batch.draw(5).is_none());
-        let next = indexed_levels(&surfaces, &[(2, 0)], bytes, 1).unwrap();
-        assert_eq!(next.vertices(), [30, 31, 32]);
-        assert_eq!(indexed_levels(&surfaces, &[], 0, 0).unwrap().resident_bytes(), 0);
-    }
-
-    #[test]
-    fn a_bad_index_cannot_address_an_adjacent_surface() {
-        let samples = Cell::new(0);
-        let patterns = Cell::new(0);
-        let surfaces =
-            [true, false].map(|invalid| Panel { offset: 0, samples: &samples, patterns: &patterns, invalid });
-        assert!(indexed_levels(&surfaces, &[(0, 0), (1, 0)], usize::MAX, usize::MAX).is_none());
-        assert_eq!(samples.get(), 0);
-    }
-}
+mod tests;

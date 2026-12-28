@@ -5139,6 +5139,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "osage-geometry"
+version = "0.1.0"
+
+[[package]]
 name = "osage-grenelle-descent"
 version = "0.1.0"
 dependencies = [
@@ -5469,6 +5473,7 @@ name = "osage-procedural"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "osage-geometry",
 ]
 
 [[package]]

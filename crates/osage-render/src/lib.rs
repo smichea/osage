@@ -13,10 +13,12 @@
 //! | [`sky_light`] | R1 light from the sky | T1–T2 a constant ambient light; T3+ the atmosphere, every frame (a clear day computed once, without an atmosphere) |
 //! | [`shadows`] | R2 shadows | all tiers use cascades in raster mode, optional contact shadows from T3 |
 //! | [`ambient_occlusion`] | R3 ambient occlusion | T3+ |
+//! | [`particles`] | R9 variation per emission | all tiers, keyed by stable source and step |
 //! | [`post`] | R10 post-processing and anti-aliasing | all: HDR, tonemapping, exposure; FXAA T1–T2, bloom T2+; TAA and motion blur T3+ |
 //! | [`resolution`] | R11 resolution and upscaling | all: a picture no taller than the tier allows, stretched to the window; T2 draws 85 % |
 //! | [`pace`] | R11 holding a frame rate | all, when the application names one: fewer pixels, then fewer effects, until frames come at that rate |
 //! | [`ground`] | R6 materials | all: a material for ground that varies in clumps and patches, for worlds to use |
+//! | [`ranges`] | R8 visibility | optional device culling for render-only distance levels |
 //! | [`indexed`] | R8 shared geometry | optional indexed draws for nested procedural surfaces |
 //! | [`osage_props::Leaf`] | R7 foliage | T1–T3, forward light through explicitly selected plant materials |
 //!
@@ -32,7 +34,9 @@ pub mod ground;
 pub mod indexed;
 pub mod pace;
 pub mod panorama;
+pub mod particles;
 pub mod post;
+pub mod ranges;
 #[cfg(feature = "raytracing")]
 pub mod raytracing;
 pub mod resolution;

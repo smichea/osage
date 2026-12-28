@@ -414,7 +414,7 @@ async function start() {
   const rate=query.get('walk-motion-budget');
   const budgetMs=rate==='60'?1000/60:rate==='30'?1000/30:0;
   const reconstruction=query.get('walk-reconstruct')??(budgetMs?'adaptive':null);
-  const resolveMotion=['centre','bounded','linear','cross','cubic','hermite','adaptive','turn'].includes(reconstruction)
+  const resolveMotion=['centre','bounded','linear','cross','cubic','hermite','adaptive','area','turn'].includes(reconstruction)
     ? await import('../../../../crates/osage-hologram/web/spatial-resolve.mjs')
       .then(m=>m.spatialResolve).catch(()=>undefined) : undefined;
   const timeMotion=budgetMs && resolveMotion

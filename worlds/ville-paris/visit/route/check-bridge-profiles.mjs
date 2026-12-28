@@ -727,7 +727,7 @@ for(const [mode,height,control,filter=4,varied=false] of sizes)for(const origina
 if(task==='reconstruct' || task==='viewport'){
   const {checkMovingCanvas}=await import('./check-reconstruction.mjs');
   report.movement=[];
-  for(const method of [null,'bounded','hermite','adaptive','turn']){
+  for(const method of [null,'bounded','hermite','adaptive','area','turn']){
     const row=await checkMovingCanvas(openTab,debug,site,digest,method);
     report.movement.push(row);
     console.log('moving viewport',method,row.turn);

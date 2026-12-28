@@ -15,6 +15,7 @@ import bevy_pbr::render::{
 };
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_render::globals::Globals;
+import osage_render::value_noise::{hash, noise};
 @if(OSAGE_SOLAR_CONTACTS && !PREPASS_PIPELINE)
 import osage_render::solar_contact::solar_visibility;
 
@@ -68,24 +69,6 @@ const HEX_CELLS: f32 = 1.6;
 const TAU: f32 = 6.2831853;
 // A cell weighing less is not sampled (ground.rs: SKIP).
 const SKIP: f32 = 0.03;
-
-fn hash(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(0.1031, 0.1030));
-    let r = q + dot(q, q.yx + 33.33);
-    return fract((r.x + r.y) * r.x);
-}
-
-// Value noise in 0..1, smooth between lattice points.
-fn noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = hash(i);
-    let b = hash(i + vec2<f32>(1.0, 0.0));
-    let c = hash(i + vec2<f32>(0.0, 1.0));
-    let d = hash(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
 
 // The grain at `uv` (repeats) without a tile: the three hexagonal cells
 // around it, each shifted and turned by a hash of its centre, blended by

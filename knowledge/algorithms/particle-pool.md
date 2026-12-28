@@ -1,7 +1,7 @@
 ---
 type: Algorithm
 title: Particle pool
-description: A fixed pool of camera-facing squares for sparks, smoke and flames, where a particle fades by shrinking so that each kind is drawn in one batch.
+description: Reuse camera-facing squares and shared materials for sparks, smoke and flames.
 resource: https://github.com/smichea/osage/blob/main/worlds/kart/native/src/effects.rs
 licence: MIT OR Apache-2.0
 status: draft
@@ -10,49 +10,76 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-09 and 2026-11-10"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T13:30:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T20:31:21Z" }
 ---
+
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
 # Problem
 
-Sparks, smoke and flames need hundreds of short-lived sprites. Creating and destroying objects every frame is slow, and a different colour or opacity per particle prevents the renderer from drawing them together.
+Sparks, smoke and flames need hundreds of short-lived
+sprites. Creating a new entity and material for each one
+increases work during a frame.
 
 # Idea
 
-Create all particles once and reuse them; give each kind one material; express a particle's age only through its size[^own].
+Reuse a fixed set of camera-facing squares. Give each kind
+a shared material and express age through size.[^own]
 
 # Method
 
-1. At start, create a fixed number of squares (640), hidden, and keep their identifiers in a list of idle ones.
-2. **Launch:** take an idle square; set its kind's material, position, velocity, life span, size, growth and gravity; show it.
-3. **Each frame, for each live particle:** subtract the frame's time from its life; if it is over, hide it and return it to the idle list. Otherwise apply gravity and velocity, bounce it on the ground with 35 % of its vertical speed, set its rotation to the camera's, and set its scale to `size · (1 + growth·age) · fade`, where `age` goes from 0 to 1 and `fade = min(1, 8·age) · min(1, 3·(1 − age))`.
-4. **Kinds:** sparks and flames add their light to what is behind them and are brighter than white, so that they glow; smoke and dust are blended, half transparent. A round texture fading to nothing at its edge is shared by all.
-5. **Variety without randomness:** every varying value comes from a hash of a counter, so that a run is repeatable.
-
-Emitters: two sparks per rear tyre and per frame while drifting, in the colour of the charge reached; a puff of smoke every fourth frame; a flame per exhaust and per frame while boosting; dust every other frame off the road. On the photographed circuit, as on a real one, a drifting kart throws no sparks and a boosting one no flames; its tyres leave a faint grey veil instead (every third frame, 9 % opaque, growing to four times its size over about a second): white puffs read as snowballs.
+1. Create 1,200 hidden squares. Keep idle entity identifiers
+   in a stack. Prewarm the material pipelines with tiny
+   squares before using them in a burst.
+2. Use [particle variation by address](/algorithms/particle-variation.md)
+   for each source, positive effect step, family, outlet and
+   particle. Use channels 0 through 2 for spread, 3 for extra
+   variation and 4 for lifetime. Wind uses 2 and 3 for the
+   offsets of the two sides.
+3. On admission, assign the position, velocity, lifetime,
+   size, growth, gravity and material, then show the square.
+   Sparks and flames add light. Smoke and dust blend. The
+   photographed circuit suppresses drift sparks and uses a
+   fainter tyre veil every third frame. Boost still produces
+   flames and exhaust smoke.
+4. Subtract the time step scaled by playback pace. Return
+   expired squares to the stack. Apply gravity, motion and a
+   bounce at 0.04 m with 35% of the incoming vertical speed.
+   Face the nearest camera. Scale by size, linear growth and
+   the fade at both ends of life.
 
 # Invariants
 
-No allocation after start. With no idle square left, a launch does nothing.
+An empty stack drops the launch. The samples for another
+request still depend only on its address. Ghosts emit nothing.
 
 # Cost
 
-A loop over 640 small records per frame, and one draw per kind.
+The update visits the pool once per frame. Materials can be
+shared within each kind. New smoke colours may add materials.
+The camera list is collected per update.
 
 # Failure modes
 
-Fading by opacity needs a material per particle and breaks batching. A random generator breaks the bench's repeatability.
+The set accepted when full can depend on order. Transparency,
+time steps and which camera is nearest can change the image.
 
 # Alternatives
 
-Particles simulated on the GPU scale to millions and belong to the higher tiers.
+A device-side particle system can move integration and
+visibility work onto the GPU.
 
 # Oracle
 
-[The render bench](/oracles/render-bench.md): frame times with karts drifting.
+The consumer test compares a second burst across source,
+order and capacity changes. The [render bench](/oracles/render-bench.md)
+measures the cost of the full scene.
 
 # Reuse
 
-Fade by shrinking, hash a counter: both transfer to any engine.
+Separate the source of variation from the capacity and
+retirement policy. A different particle system can use
+the same sampler.
 
-[^own]: osage design
+[^own]: Osage design

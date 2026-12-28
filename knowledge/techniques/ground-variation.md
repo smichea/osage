@@ -20,7 +20,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-11-11 and 2026-11-12"
     title: osage design
-generated: { by: "OpenAI/Codex", at: "2026-12-26T19:08:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T14:16:42Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -30,6 +30,12 @@ generated: { by: "OpenAI/Codex", at: "2026-12-26T19:08:00Z" }
 A photographed grain of grass repeats every two or three metres. Up close it is convincing; from ten metres its repeats show, and from fifty it blurs to its mean colour and the ground looks painted in one green. Real grass varies at every scale: a clump greener than the next, a drier strip where the soil is thin, a lusher hollow. This material puts that variation back, in world space, over any ground texture[^quilez].
 
 # How
+
+The [material noise library](../algorithms/value-noise.md) computes
+all four corner values together. The CPU's `hash` and `hex_tiles`
+use the same floor convention as the shader on both sides of zero.
+This keeps negative coordinates within their lattice cell before
+raising the weights to the blend exponent.
 
 In the fragment shader, after the standard material has computed its colour from the texture and the vertex colours:
 
@@ -70,6 +76,13 @@ The variation is the same at every tier: a few noise lookups a pixel on the grou
 Measured at T3 on the Iris Xe at 2560×1440, 2026-11-11, the kart circuit: the race view 127 ms per frame before and after the variation, the wide view over the meadows 114 and 113 ms ([the render bench](/oracles/render-bench.md)) — within the noise of the measurement.
 
 Untiled grains and the road's history, the kart bench at T2 (1280×720) on the Iris Xe, 2026-11-12: 16.4 ms a frame before, 18.1 with every ground untiled (+1.7 ms, about 10 %). As the kart circuit sets it: at T2, its road untiled with its history, 16.7 ms before and 17.9 after (+1.2 ms); at T3 (2560×1440), every ground untiled, 112.5 and 116.6 ms (+3.6 %). Measured on a laptop running other work: a few tenths of a millisecond are noise.
+
+In the [T2 test of the shared noise library](https://github.com/smichea/osage/blob/main/research/24-ground-programs.md)
+on 28 December, the Iris Xe rendered 1,632 × 918 at 1,920 × 1,080
+output. Opaque time fell by 1.59 and 0.07 ms in the two run orders.
+Mean frame time moved in opposite directions and all runs missed the
+budget. Three of four captures matched across runs. Frame 300 differed
+even between two baseline runs.
 
 # Limits
 

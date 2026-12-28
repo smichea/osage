@@ -6,64 +6,30 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+mod support;
+
 use bevy::{
-    app::PluginsState,
     camera::{Exposure, RenderTarget},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     diagnostic::FrameCount,
-    gilrs::GilrsPlugin,
     pbr::ContactShadows,
     prelude::*,
-    render::{
-        Render, RenderApp, RenderPlugin, RenderSystems,
-        pipelined_rendering::PipelinedRenderingPlugin,
-        render_resource::{PollType, TextureFormat},
-        renderer::{RenderAdapterInfo, RenderDevice},
-        settings::{Backends, RenderCreation, WgpuSettings},
-        view::screenshot::{Screenshot, ScreenshotCaptured},
-    },
-    window::ExitCondition,
-    winit::WinitPlugin,
+    render::{Render, RenderApp, RenderSystems, render_resource::TextureFormat},
 };
 use osage_render::{
     OsageCamera, Sun, Tier, TracedLight,
     ground::{Ground, GroundMaterial, GroundPlugin},
     shadows::ShadowsPlugin,
 };
-
-#[derive(Default, Resource)]
-struct Readback(Option<Vec<u8>>);
+use support::{capture, draw};
 
 fn software_view() -> App {
-    // Both variables can override the fallback request before device creation.
-    assert!(std::env::var_os("WGPU_ADAPTER_NAME").is_none(), "unset WGPU_ADAPTER_NAME");
-    assert!(!matches!(std::env::var("WGPU_FORCE_FALLBACK_ADAPTER").as_deref(), Ok("" | "0" | "false")));
-    let mut app = App::new();
-    let settings = WgpuSettings { backends: Some(Backends::VULKAN), force_fallback_adapter: true, ..default() };
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
-            .set(RenderPlugin {
-                render_creation: RenderCreation::Automatic(Box::new(settings)),
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<WinitPlugin>()
-            .disable::<GilrsPlugin>()
-            .disable::<PipelinedRenderingPlugin>(),
-    )
-    .insert_resource(Tier::T3)
-    .init_resource::<TracedLight>()
-    .add_plugins((ShadowsPlugin, GroundPlugin))
-    .insert_resource(GlobalAmbientLight { brightness: 2200., ..default() })
-    .init_resource::<Readback>();
-    while app.plugins_state() == PluginsState::Adding {
-        bevy::tasks::tick_global_task_pools_on_main_thread();
-    }
-    app.finish();
-    app.cleanup();
-    let adapter = app.world().resource::<RenderAdapterInfo>();
-    assert_eq!(format!("{:?}", adapter.device_type), "Cpu", "expected a software adapter");
+    let mut app = support::software_view(|app| {
+        app.insert_resource(Tier::T3)
+            .init_resource::<TracedLight>()
+            .add_plugins((ShadowsPlugin, GroundPlugin))
+            .insert_resource(GlobalAmbientLight { brightness: 2200., ..default() });
+    });
     // Keep the depth samples at the same phase across material and view changes.
     app.sub_app_mut(RenderApp).init_resource::<FrameCount>().add_systems(
         Render,
@@ -74,29 +40,12 @@ fn software_view() -> App {
     app
 }
 
-fn draw(app: &mut App) {
-    app.update();
-    app.world().resource::<RenderDevice>().poll(PollType::wait_indefinitely()).unwrap();
-}
-
 fn image(app: &mut App, target: &Handle<Image>, floor: Entity, material: &Handle<GroundMaterial>) -> Vec<u8> {
     app.world_mut().entity_mut(floor).insert(MeshMaterial3d(material.clone()));
     // Let the changed material and camera reach the render world before capture.
     draw(app);
     draw(app);
-    app.world_mut().spawn(Screenshot::image(target.clone())).observe(
-        |shot: On<ScreenshotCaptured>, mut result: ResMut<Readback>| {
-            let rgb = shot.image.clone().try_into_dynamic().unwrap().into_rgb8();
-            result.0 = Some(rgb.into_raw());
-        },
-    );
-    for _ in 0..12 {
-        draw(app);
-        if let Some(rgb) = app.world_mut().resource_mut::<Readback>().0.take() {
-            return rgb;
-        }
-    }
-    panic!("software screenshot did not arrive");
+    capture(app, target)
 }
 
 #[test]

@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-hologram
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, rendering, research, light-field]
-generated: { by: "OpenAI/Codex", at: "2026-12-26T14:53:12Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T13:41:00Z" }
 ---
 
 # Purpose
@@ -142,8 +142,11 @@ filter, in one measurement.
 Two [limited Hermite options](../algorithms/limited-hermite.md)
 reduce brightness variation on moving lines. The adaptive
 option also uses a shared RGB decision on oblique contours.
+The optional [area filter](../algorithms/area-reconstruction.md)
+integrates the colour over overlapping pixels and limits the
+two axes together. Select it with `spatialResolve(renderer,'area')`.
 The [turn filter](../algorithms/turn-resolve.md) can supplement
-it with one preceding raw colour grid when the camera rotates
+adaptive Hermite with one preceding raw colour grid when the camera rotates
 at a fixed eye. Discard history on a direct draw or cut.
 The [display comparison](../algorithms/resolution-errors.md)
 replays smaller inputs on a common grid. It measures selected

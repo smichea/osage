@@ -53,6 +53,12 @@ fn exact_floor_and_overflow_never_return_a_partial_plan() {
 }
 
 #[test]
+fn infinite_pixel_target_is_invalid_even_for_an_empty_view() {
+    let budget = ViewBudget { target_px: f64::INFINITY, ..BUDGET };
+    assert_eq!(ViewPlanner::default().select(&[], budget).unwrap_err(), PlanError::InvalidBudget);
+}
+
+#[test]
 fn projections_near_the_eye_preserve_exact_representations() {
     let l = levels(&[(2, 0.25), (4, 0.125), (6, 0.)]);
     let mut p = ViewPlanner::default();

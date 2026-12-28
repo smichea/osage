@@ -20,13 +20,19 @@
 use std::collections::HashMap;
 
 pub mod carpet;
+mod coverage;
+mod cutout;
 pub mod impostor;
 mod leaf;
 pub mod lod;
+mod spatial;
 
 pub use carpet::Carpet;
+pub use coverage::FilteredCutout;
+pub use cutout::cutout_atlas;
 pub use impostor::{Woods, WoodsVariants};
 pub use leaf::{Leaf, LeafLighting, LeafMaterial, LeafPlugin, LeafShading};
+pub use spatial::SpatialBatches;
 
 use bevy::{
     asset::UntypedAssetId,

@@ -9,7 +9,7 @@
 //!
 //! A fixed pool of small squares that always face the camera. A particle
 //! fades by shrinking, so that all of a kind share one material and are
-//! drawn together. Nothing here is random: the same frames on every run.
+//! drawn together. Each effect samples its own source, outlet and step.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -18,7 +18,10 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use osage_kart_physics::turbo_level;
-use osage_render::OsageCamera;
+use osage_render::{
+    OsageCamera,
+    particles::{Emitter, ParticleSamples},
+};
 
 use crate::{
     karts::{EXHAUSTS, REAR_CONTACTS, ROCKET_NOZZLES},
@@ -81,23 +84,21 @@ pub struct Pool {
     /// The soft dot every particle is, and the smoke colours made so far.
     dot: Handle<Image>,
     tinted: std::collections::HashMap<u32, Handle<StandardMaterial>>,
-    /// Counts what was emitted: the source of this module's variety.
-    emitted: u32,
 }
 
-impl Pool {
-    /// A number in 0..1 that differs for every call, the same on every run.
-    fn vary(&mut self) -> f32 {
-        self.emitted = self.emitted.wrapping_add(1);
-        let mut h = self.emitted.wrapping_mul(0x9E37_79B1);
-        h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA77);
-        ((h ^ (h >> 13)) & 0xffff) as f32 / 65535.0
-    }
-
-    fn spread(&mut self, amount: f32) -> Vec3 {
-        Vec3::new(self.vary() - 0.5, self.vary() - 0.5, self.vary() - 0.5) * 2.0 * amount
-    }
-}
+// Stable effect families. Two effects may share a material but emit
+// independently, as with exhaust smoke and the rocket's trail.
+const SPARK: u32 = 0;
+const TYRE_SMOKE: u32 = 1;
+const FLAME: u32 = 2;
+const EXHAUST: u32 = 3;
+const WIND: u32 = 4;
+const SOOT: u32 = 5;
+const FIRE: u32 = 6;
+const TRAIL: u32 = 7;
+const CANISTER: u32 = 8;
+const SPRAY: u32 = 9;
+const DUST: u32 = 10;
 
 /// A soft round dot: white, fading to nothing at its edge.
 fn dot() -> Image {
@@ -147,7 +148,6 @@ pub fn setup(
         veil: material(LinearRgba::new(0.55, 0.55, 0.57, 0.09), AlphaMode::Blend),
         dot: dot.clone(),
         tinted: default(),
-        emitted: 0,
         idle: {
             let square = meshes.add(Rectangle::new(1.0, 1.0));
             let hidden = || {
@@ -218,35 +218,36 @@ pub fn emit(
     photographed: Option<Res<Photographed>>,
     mut pool: ResMut<Pool>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut frame: Local<u32>,
+    mut frame: Local<u64>,
     rain: Option<Res<crate::rain::Rain>>,
-    karts: Query<(&Pose, &Transform)>,
+    karts: Query<(&Pose, &Transform, &Emitter)>,
     mut particles: Query<
         (&mut Particle, &mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>),
         Without<Pose>,
     >,
 ) {
-    *frame = frame.wrapping_add(1);
     if time.delta_secs() <= 0.0 {
         return;
     }
+    *frame = frame.wrapping_add(1);
     let real = photographed.is_some();
-    let mut launch = |pool: &mut Pool, kind: Kind, at: Vec3, velocity: Vec3| {
+    let mut launch = |pool: &mut Pool, samples: ParticleSamples, kind: Kind, at: Vec3, velocity: Vec3| {
         let Some(entity) = pool.idle.pop() else { return };
         let Ok((mut particle, mut place, mut shown, mut material)) = particles.get_mut(entity) else { return };
+        let life = samples.unit(4);
         let (span, size, growth, gravity, look) = match kind {
-            Kind::Spark(stage) => (0.22 + 0.2 * pool.vary(), 0.16, -0.6, 9.0, pool.sparks[stage].clone()),
-            Kind::Wind => (0.18 + 0.1 * pool.vary(), 0.07, 0.0, 0.0, pool.wind.clone()),
-            Kind::Soot => (0.7 + 0.4 * pool.vary(), 0.3, 2.5, -0.5, pool.soot.clone()),
-            Kind::Smoke if real => (0.9 + 0.5 * pool.vary(), 0.45, 3.2, -0.25, pool.veil.clone()),
-            Kind::Smoke => (0.4 + 0.25 * pool.vary(), 0.3, 1.8, -0.6, pool.smoke.clone()),
-            Kind::Dust => (0.5 + 0.3 * pool.vary(), 0.5, 2.0, -0.3, pool.dust.clone()),
+            Kind::Spark(stage) => (0.22 + 0.2 * life, 0.16, -0.6, 9.0, pool.sparks[stage].clone()),
+            Kind::Wind => (0.18 + 0.1 * life, 0.07, 0.0, 0.0, pool.wind.clone()),
+            Kind::Soot => (0.7 + 0.4 * life, 0.3, 2.5, -0.5, pool.soot.clone()),
+            Kind::Smoke if real => (0.9 + 0.5 * life, 0.45, 3.2, -0.25, pool.veil.clone()),
+            Kind::Smoke => (0.4 + 0.25 * life, 0.3, 1.8, -0.6, pool.smoke.clone()),
+            Kind::Dust => (0.5 + 0.3 * life, 0.5, 2.0, -0.3, pool.dust.clone()),
             // Gone before a chasing camera, 3.4 m behind at speed, gets there.
-            Kind::Spray => (0.1 + 0.06 * pool.vary(), 0.25, 3.0, 3.0, pool.veil.clone()),
-            Kind::Flame => (0.12 + 0.1 * pool.vary(), 0.42, -0.7, 0.0, pool.flame.clone()),
-            Kind::Fire => (0.16 + 0.1 * pool.vary(), 0.6, -1.2, 0.0, pool.flame.clone()),
-            Kind::Exhaust => (0.6 + 0.4 * pool.vary(), 0.25, 2.4, -0.4, pool.smoke.clone()),
-            Kind::Tinted(colour) => (1.6 + 0.8 * pool.vary(), 0.5, 4.0, -0.2, pool.tinted[&colour].clone()),
+            Kind::Spray => (0.1 + 0.06 * life, 0.25, 3.0, 3.0, pool.veil.clone()),
+            Kind::Flame => (0.12 + 0.1 * life, 0.42, -0.7, 0.0, pool.flame.clone()),
+            Kind::Fire => (0.16 + 0.1 * life, 0.6, -1.2, 0.0, pool.flame.clone()),
+            Kind::Exhaust => (0.6 + 0.4 * life, 0.25, 2.4, -0.4, pool.smoke.clone()),
+            Kind::Tinted(colour) => (1.6 + 0.8 * life, 0.5, 4.0, -0.2, pool.tinted[&colour].clone()),
         };
         *particle = Particle { velocity, life: span, span, size, growth, gravity };
         place.translation = at;
@@ -256,59 +257,72 @@ pub fn emit(
     };
 
     // A ghost leaves nothing behind it (D-062).
-    for (pose, place) in karts.iter().filter(|(pose, _)| !pose.ghost) {
+    for (pose, place, emitter) in karts.iter().filter(|(pose, _, _)| !pose.ghost) {
+        let emission = emitter.at(*frame);
+        let particle = |family, outlet: usize, ordinal| emission.particle(family, outlet as u32, ordinal);
         let kart = &pose.kart;
         let (forward, speed) = (place.rotation * Vec3::Z, kart.speed);
         let behind = -forward * speed;
         if kart.drift != 0.0 {
             let stage = turbo_level(kart.charge);
-            for contact in REAR_CONTACTS {
+            for (i, contact) in REAR_CONTACTS.into_iter().enumerate() {
                 let at = place.transform_point(contact);
-                for _ in 0..if real { 0 } else { 2 } {
-                    let fling = behind * 0.25 + Vec3::Y * (1.6 + pool.vary() * 2.2) + pool.spread(2.2);
-                    launch(&mut pool, Kind::Spark(stage), at, fling);
+                for piece in 0..if real { 0 } else { 2 } {
+                    let samples = particle(SPARK, i, piece);
+                    let fling = behind * 0.25 + Vec3::Y * (1.6 + samples.unit(3) * 2.2) + samples.spread(2.2);
+                    launch(&mut pool, samples, Kind::Spark(stage), at, fling);
                 }
                 if frame.is_multiple_of(if real { 3 } else { 4 }) {
-                    let drift_up = Vec3::Y * 0.7 + pool.spread(0.5);
-                    launch(&mut pool, Kind::Smoke, at + Vec3::Y * 0.1, behind * 0.12 + drift_up);
+                    let samples = particle(TYRE_SMOKE, i, 0);
+                    let drift_up = Vec3::Y * 0.7 + samples.spread(0.5);
+                    launch(&mut pool, samples, Kind::Smoke, at + Vec3::Y * 0.1, behind * 0.12 + drift_up);
                 }
             }
         }
         if kart.boost > 0.0 {
-            for exhaust in EXHAUSTS {
+            for (i, exhaust) in EXHAUSTS.into_iter().enumerate() {
                 let at = place.transform_point(exhaust);
-                let jet = -forward * 5.0 + pool.spread(0.6);
-                launch(&mut pool, Kind::Flame, at, forward * speed + jet);
+                let samples = particle(FLAME, i, 0);
+                let jet = -forward * 5.0 + samples.spread(0.6);
+                launch(&mut pool, samples, Kind::Flame, at, forward * speed + jet);
                 if frame.is_multiple_of(2) {
-                    let puff = -forward * 2.0 + Vec3::Y * 0.6 + pool.spread(0.4);
-                    launch(&mut pool, Kind::Exhaust, at, forward * speed * 0.6 + puff);
+                    let samples = particle(EXHAUST, i, 0);
+                    let puff = -forward * 2.0 + Vec3::Y * 0.6 + samples.spread(0.4);
+                    launch(&mut pool, samples, Kind::Exhaust, at, forward * speed * 0.6 + puff);
                 }
             }
         }
         // In a wake, air streams past the sides; a stalled engine coughs.
         if kart.draft > 0.15 {
-            for side in [-1.0, 1.0] {
-                let at =
-                    place.transform_point(Vec3::new(side * (0.9 + 0.3 * pool.vary()), 0.4 + 0.6 * pool.vary(), 1.8));
-                launch(&mut pool, Kind::Wind, at, forward * (speed - 14.0));
+            for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
+                let samples = particle(WIND, i, 0);
+                let at = place.transform_point(Vec3::new(
+                    side * (0.9 + 0.3 * samples.unit(3)),
+                    0.4 + 0.6 * samples.unit(2),
+                    1.8,
+                ));
+                launch(&mut pool, samples, Kind::Wind, at, forward * (speed - 14.0));
             }
         }
         if kart.stall > 0.0 && frame.is_multiple_of(3) {
-            for exhaust in EXHAUSTS {
-                let puff = Vec3::Y * 0.9 - forward * 0.8 + pool.spread(0.4);
-                launch(&mut pool, Kind::Soot, place.transform_point(exhaust), puff);
+            for (i, exhaust) in EXHAUSTS.into_iter().enumerate() {
+                let samples = particle(SOOT, i, 0);
+                let puff = Vec3::Y * 0.9 - forward * 0.8 + samples.spread(0.4);
+                launch(&mut pool, samples, Kind::Soot, place.transform_point(exhaust), puff);
             }
         }
         if kart.rocket > 0.0 {
-            for nozzle in ROCKET_NOZZLES {
+            for (i, nozzle) in ROCKET_NOZZLES.into_iter().enumerate() {
                 let at = place.transform_point(nozzle);
-                for _ in 0..2 {
-                    let jet = -forward * 9.0 + pool.spread(1.0);
-                    launch(&mut pool, Kind::Fire, at, forward * speed + jet);
+                for piece in 0..2 {
+                    let samples = particle(FIRE, i, piece);
+                    let jet = -forward * 9.0 + samples.spread(1.0);
+                    launch(&mut pool, samples, Kind::Fire, at, forward * speed + jet);
                 }
                 // A trail of smoke that hangs where the kart was.
-                let puff = Vec3::Y * 0.4 + pool.spread(0.6);
-                launch(&mut pool, Kind::Exhaust, at - forward * 0.3, puff);
+                let samples = particle(TRAIL, i, 0);
+                let puff = Vec3::Y * 0.4 + samples.spread(0.6);
+                launch(&mut pool, samples, Kind::Exhaust, at - forward * 0.3, puff);
             }
         }
         if let Some(colour) = pose.smoke {
@@ -325,18 +339,26 @@ pub fn emit(
                 pool.tinted.insert(colour, tint);
             }
             // A thick cloud poured from the back, hanging where the kart was.
-            for exhaust in EXHAUSTS {
-                let puff = Vec3::Y * 0.5 + pool.spread(0.9);
-                launch(&mut pool, Kind::Tinted(colour), place.transform_point(exhaust), forward * speed * 0.15 + puff);
+            for (i, exhaust) in EXHAUSTS.into_iter().enumerate() {
+                let samples = particle(CANISTER, i, 0);
+                let puff = Vec3::Y * 0.5 + samples.spread(0.9);
+                launch(
+                    &mut pool,
+                    samples,
+                    Kind::Tinted(colour),
+                    place.transform_point(exhaust),
+                    forward * speed * 0.15 + puff,
+                );
             }
         }
         // On a wet road the rear wheels throw spray, more the faster (D-068).
         let wet = rain.as_ref().map_or(0.0, |rain| rain.wet());
         if wet > 0.3 && speed.abs() > 6.0 {
-            for contact in REAR_CONTACTS {
+            for (i, contact) in REAR_CONTACTS.into_iter().enumerate() {
                 // Up and a little back: kept round the wheels, out of a chasing lens.
-                let throw = behind * 0.12 + Vec3::Y * (0.9 + 0.8 * pool.vary()) + pool.spread(0.5);
-                launch(&mut pool, Kind::Spray, place.transform_point(contact) + Vec3::Y * 0.15, throw * wet);
+                let samples = particle(SPRAY, i, 0);
+                let throw = behind * 0.12 + Vec3::Y * (0.9 + 0.8 * samples.unit(3)) + samples.spread(0.5);
+                launch(&mut pool, samples, Kind::Spray, place.transform_point(contact) + Vec3::Y * 0.15, throw * wet);
             }
         }
         // Dust where a wheel itself bites the grass: two wheels off, two
@@ -346,13 +368,14 @@ pub fn emit(
             && frame.is_multiple_of(2)
         {
             let track = &course.0.track;
-            for contact in REAR_CONTACTS {
+            for (i, contact) in REAR_CONTACTS.into_iter().enumerate() {
                 let at = place.transform_point(contact);
                 if track.ground(track.locate(at.x, at.z).lateral) != osage_kart_physics::Ground::Grass {
                     continue;
                 }
-                let puff = Vec3::Y * 0.8 + pool.spread(0.7);
-                launch(&mut pool, Kind::Dust, at, behind * 0.1 + puff);
+                let samples = particle(DUST, i, 0);
+                let puff = Vec3::Y * 0.8 + samples.spread(0.7);
+                launch(&mut pool, samples, Kind::Dust, at, behind * 0.1 + puff);
             }
         }
     }
@@ -436,5 +459,77 @@ pub fn update(
         let fade = (age * 8.0).min(1.0) * ((1.0 - age) * 3.0).min(1.0);
         place.scale = Vec3::splat(particle.size * (1.0 + particle.growth * age) * fade);
         place.rotation = facing(place.translation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osage_kart_physics::Kart;
+    use std::time::Duration;
+
+    // Two karts can have the same paint. Keep the one at x = 20 and
+    // compare its second burst, after changing the other emitters.
+    fn exhaust(order: &[u64], wind: bool, discard_first: bool) -> Vec<[u32; 8]> {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, emit);
+        for &seed in order {
+            let pose = Pose {
+                kart: Kart { boost: 1.0, draft: if wind { 0.5 } else { 0.0 }, ..default() },
+                color: 2,
+                held: None,
+                smoke: None,
+                trailing: false,
+                guard: 0.0,
+                ghost: false,
+                cheer: false,
+            };
+            let x = if seed == 7 { 20.0 } else { -20.0 };
+            app.world_mut().spawn((pose, Transform::from_xyz(x, 0.0, 0.0), Emitter(seed)));
+        }
+        app.update();
+        let initial = app.world().resource::<Pool>().idle.clone();
+        assert_eq!(initial.len(), POOL);
+        if discard_first {
+            app.update();
+            app.world_mut().resource_mut::<Pool>().idle.clear();
+        }
+        for tick in 1..=2 {
+            app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs_f32(1.0 / 60.0));
+            app.update();
+            if tick == 1 {
+                // Return every slot, even if the first burst was discarded.
+                let world = app.world_mut();
+                for &e in &initial {
+                    *world.get_mut::<Particle>(e).unwrap() = Particle::default();
+                }
+                world.resource_mut::<Pool>().idle.clone_from(&initial);
+            }
+        }
+        let world = app.world_mut();
+        let mut active = Vec::new();
+        for (p, t) in world.query::<(&Particle, &Transform)>().iter(world) {
+            if p.life <= 0.0 || t.translation.x < 10.0 || p.size == 0.07 {
+                continue;
+            }
+            let [x, y, z] = t.translation.to_array();
+            let [dx, dy, dz] = p.velocity.to_array();
+            active.push([x, y, z, dx, dy, dz, p.span, p.size].map(f32::to_bits));
+        }
+        active.sort_unstable();
+        assert_eq!(active.len(), 2 * EXHAUSTS.len());
+        active
+    }
+
+    #[test]
+    fn exhaust_survives_reordering_skips_and_an_exhausted_pool() {
+        let single = exhaust(&[7], false, false);
+        assert_eq!(single, exhaust(&[8, 7], true, false));
+        assert_eq!(single, exhaust(&[7, 8], false, true));
     }
 }

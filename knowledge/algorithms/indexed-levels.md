@@ -2,7 +2,7 @@
 type: Algorithm
 title: Indexed levels for nested procedural surfaces
 description: Share vertices per visible part and local indices per compatible pattern under byte and triangle limits.
-resource: https://github.com/smichea/osage/blob/main/crates/osage-procedural/src/indexed.rs
+resource: https://github.com/smichea/osage/blob/main/crates/osage-geometry/src/indexed.rs
 licence: MIT OR Apache-2.0
 status: draft
 tags: [rendering, procedural, geometry, lod, memory]
@@ -16,7 +16,7 @@ sources:
   - id: indexed
     title: WebGPU indexed draw
     resource: https://www.w3.org/TR/webgpu/#dom-gpurendercommandsmixin-drawindexed
-generated: { by: "OpenAI/Codex", at: "2026-12-28T10:56:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T14:33:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -76,7 +76,7 @@ samples with retaining an indexed range.[^pilot]
 
 # Oracle
 
-Run `cargo test -p osage-procedural -p osage-asset-oak` and the
+Run `cargo test -p osage-geometry -p osage-procedural -p osage-asset-oak` and the
 [ordered-corner comparison](https://github.com/smichea/osage/blob/main/tools/blood-pilot/README.md#check-the-integrated-rust-path).
 Tests cover repeated placements, omitted levels, budgets, invalid
 indices and a surviving blade after a winter cut and replay.

@@ -12,7 +12,7 @@ executor:
   receipt: [name, product, adapter, three, result]
 attester:
   resource: https://github.com/smichea/osage/blob/main/tools/check-render-modules.mjs
-generated: { by: "OpenAI/Codex", at: "2026-12-26T00:48:27Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-28T13:41:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -375,7 +375,13 @@ The synthetic timestamps are 1/60 s apart. This tests the
 choice of samples independently of software execution time.
 Use `turn-trees.profiles.json` for the separate 720p run with
 directional trees, depth-sorted reflections and full sky.
-It saves every direct, Hermite, adaptive and turn image.
+It saves every direct, linear, Hermite, [area](../algorithms/area-reconstruction.md),
+adaptive and turn image at 50%, 65% and 85%. Check the same full
+reference for all three scales. For each turn and scale require
+at least 3% lower pooled RGB RMS for area than for linear, with
+lower edge and motion errors. The spatial check also requires at
+most half the Hermite variation in integrated line brightness
+for three contrasts on aligned and unaligned rows.
 In the viewport check repeat the programmed turn with the
 same filter. Verify that every first draw after a size
 change or release starts without an earlier observation.
