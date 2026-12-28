@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-props
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, gltf, instancing, scenery]
-generated: { by: "claude-code/claude-opus-5-5", at: "2026-11-11T17:00:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-22T01:45:11Z" }
 ---
 
 # Purpose
@@ -41,8 +41,8 @@ A Bevy plugin. Each frame it looks at scatters not yet placed whose model has lo
 - A textured piece without texture coordinates (a trunk of Poly Haven's `fir_tree_01`) is given coordinates wrapped round its vertical axis, rather than drawn white without its texture. Tested.
 - A malformed model (a cycle of nodes, an index out of range) places what it can and never loops.
 - A carpet's window has exactly one instance per cell; moving one cell moves one row of instances; a place is the same at every call, inside its cell, and absent where the ground says nothing grows. Tested.
-- A coarser level has fewer triangles, keeps the mesh's size and unit normals, and never a triangle collapsed to a line or a point; a level that would leave nothing keeps the finer one. Tested.
-- Thinning keeps the share of pieces asked for and their area, leaves large pieces whole, refuses a solid mesh, and gives the same mesh at every run. Tested.
+- A level that would discard the entire crown reuses the previous mesh handle, even if a large trunk survives. A solid mesh still uses clustering.
+- Foliage levels use the same seed. Their selected pieces are nested. The requested fraction describes a sampling probability. An individual crown may retain a different fraction and cover a different area.
 
 # Knowledge
 

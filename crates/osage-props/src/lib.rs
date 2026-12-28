@@ -163,6 +163,15 @@ struct Levels {
     ends: [f32; 2],
 }
 
+impl Levels {
+    fn resolve(self, full: &Handle<Mesh>) -> [Handle<Mesh>; 2] {
+        let [first, second] = self.meshes;
+        let first = first.unwrap_or_else(|| full.clone());
+        let second = second.unwrap_or_else(|| first.clone());
+        [first, second]
+    }
+}
+
 /// Solid things, by clustering: how much of the mesh's size each coarser
 /// level merges, and where each level ends, as a share of the distance a
 /// scatter is seen at.
@@ -390,16 +399,14 @@ fn scatter(
             if !scatter.lods {
                 continue;
             }
-            let Levels { meshes: [first, second], ends } = converted
+            let levels = converted
                 .1
                 .entry(mesh.id())
                 .or_insert_with(|| {
                     let Some(source) = models.get(mesh) else {
                         return Levels { meshes: [None, None], ends: LEVEL_ENDS };
                     };
-                    // One seed for both levels: the pieces the coarser keeps are among those the finer keeps.
-                    let thinned = KEPT.map(|keep| lod::thin(source, keep, 0x05a6e));
-                    let (made, ends) = if thinned.iter().all(Option::is_some) {
+                    let (made, ends) = if let Some(thinned) = lod::foliage_levels(source) {
                         (thinned, THINNED_ENDS)
                     } else {
                         let size = lod::extent(source);
@@ -418,8 +425,8 @@ fn scatter(
                     Levels { meshes: [first.map(|m| models.add(m)), second.map(|m| models.add(m))], ends }
                 })
                 .clone();
-            let first = first.unwrap_or_else(|| mesh.clone());
-            let second = second.unwrap_or_else(|| first.clone());
+            let ends = levels.ends;
+            let [first, second] = levels.resolve(mesh);
             level_meshes.insert((mesh.id(), 1), first);
             level_meshes.insert((mesh.id(), 2), second);
             level_ends.insert(mesh.id(), ends);

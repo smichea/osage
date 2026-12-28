@@ -190,16 +190,39 @@ fn gather(values: &VertexAttributeValues, pick: &[u32]) -> Option<VertexAttribut
 }
 
 /// `mesh` with `keep` of its small pieces, chosen at random by `seed`, each
-/// grown about its centre by `1/√keep` so that their total area stays the
-/// same; large pieces (a trunk) are kept as they are. `None` if the mesh is
-/// not a triangle list with positions, or not an aggregate of many small
-/// pieces — a solid thing, for [`simplify`].
+/// grown about its centre by `1/√keep` to preserve area in expectation.
+/// Large pieces (a trunk) stay whole. Returns `None` for an unsuitable
+/// mesh or if no small triangle survives the selection.
 pub fn thin(mesh: &Mesh, keep: f32, seed: u32) -> Option<Mesh> {
+    try_thin(mesh, keep, seed).ok()
+}
+
+enum ThinFailure {
+    NotAggregate,
+    EmptyCrown,
+}
+
+/// One seed for both levels keeps the coarser pieces among the finer
+/// ones. An empty crown reuses the previous mesh. Only a non-aggregate
+/// goes through the solid-mesh simplifier.
+pub(super) fn foliage_levels(mesh: &Mesh) -> Option<[Option<Mesh>; 2]> {
+    let mut levels = [None, None];
+    for (level, keep) in levels.iter_mut().zip(super::KEPT) {
+        match try_thin(mesh, keep, 0x05a6e) {
+            Ok(thinned) => *level = Some(thinned),
+            Err(ThinFailure::EmptyCrown) => break,
+            Err(ThinFailure::NotAggregate) => return None,
+        }
+    }
+    Some(levels)
+}
+
+fn try_thin(mesh: &Mesh, keep: f32, seed: u32) -> Result<Mesh, ThinFailure> {
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList || !(0.0..1.0).contains(&keep) || keep <= 0.0 {
-        return None;
+        return Err(ThinFailure::NotAggregate);
     }
     let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
-        return None;
+        return Err(ThinFailure::NotAggregate);
     };
     let indices: Vec<u32> = match mesh.indices() {
         Some(indices) => indices.iter().map(|i| i as u32).collect(),
@@ -215,22 +238,26 @@ pub fn thin(mesh: &Mesh, keep: f32, seed: u32) -> Option<Mesh> {
     };
     // For each vertex: dropped, or kept and grown about a centre by a factor.
     let grow = 1.0 / keep.sqrt();
-    let mut fate: Vec<Option<(Vec3, f32)>> = vec![None; positions.len()];
+    let mut fate: Vec<Option<(Vec3, bool)>> = vec![None; positions.len()];
     let mut small = 0;
     for (n, piece) in pieces.iter().enumerate() {
         let (low, high) = bounds(piece);
         let fated = if (high - low).max_element() >= size * SMALL {
-            Some((low, 1.0))
-        } else {
+            Some((low, false))
+        } else if piece.len() >= 3 && low != high {
+            // Welding can group many unused copies of one position.
+            // Only a triangle can join different positions into a piece.
             small += 1;
-            (chance(n, seed) < keep).then_some(((low + high) / 2.0, grow))
+            (chance(n, seed) < keep).then_some(((low + high) / 2.0, true))
+        } else {
+            None
         };
         for &i in piece {
             fate[i as usize] = fated;
         }
     }
     if small < MANY {
-        return None;
+        return Err(ThinFailure::NotAggregate);
     }
 
     // The kept vertices, renumbered in order; the triangles all of whose corners are kept.
@@ -242,15 +269,17 @@ pub fn thin(mesh: &Mesh, keep: f32, seed: u32) -> Option<Mesh> {
             pick.push(i as u32);
         }
     }
-    let kept: Vec<u32> = indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .filter(|t| t.iter().all(|&i| fate[i as usize].is_some()))
-        .flat_map(|t| t.map(|i| renumber[i as usize]))
-        .collect();
-    if kept.is_empty() {
-        return None;
+    let mut kept = Vec::new();
+    let mut has_leaf = false;
+    for &triangle in indices.as_chunks::<3>().0 {
+        // All three vertices belong to the same connected piece.
+        if let Some((_, leaf)) = fate[triangle[0] as usize] {
+            has_leaf |= leaf;
+            kept.extend(triangle.map(|i| renumber[i as usize]));
+        }
+    }
+    if !has_leaf {
+        return Err(ThinFailure::EmptyCrown);
     }
     let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     for (attribute, values) in mesh.attributes() {
@@ -261,13 +290,14 @@ pub fn thin(mesh: &Mesh, keep: f32, seed: u32) -> Option<Mesh> {
     let grown: Vec<[f32; 3]> = pick
         .iter()
         .map(|&i| {
-            let (centre, factor) = fate[i as usize].unwrap_or((Vec3::ZERO, 1.0));
+            let (centre, leaf) = fate[i as usize].unwrap_or((Vec3::ZERO, false));
+            let factor = if leaf { grow } else { 1.0 };
             (centre + (Vec3::from(positions[i as usize]) - centre) * factor).to_array()
         })
         .collect();
     out.insert_attribute(Mesh::ATTRIBUTE_POSITION, grown);
     out.insert_indices(Indices::U32(kept));
-    Some(out)
+    Ok(out)
 }
 
 /// The mesh's size: the longest side of its box.
@@ -351,6 +381,75 @@ mod tests {
         assert!((ratio - 1.0).abs() < 0.15, "the same area: {ratio}");
         assert!((extent(&thinned) - extent(&crown)).abs() < 0.2, "the same size");
         assert_eq!(thin(&crown, 0.2, 7).map(|m| triangles(&m)), Some(triangles(&thinned)), "repeatable");
+    }
+
+    #[test]
+    fn an_empty_distant_crown_reuses_the_finer_mesh_with_or_without_a_trunk() {
+        for trunk in [false, true] {
+            let mut tree = needles(64, 0.05);
+            if trunk {
+                let mut wood = needles(1, 4.0);
+                wood.translate_by(Vec3::NEG_Y);
+                wood.merge(&tree).unwrap();
+                tree = wood;
+            }
+            let made = foliage_levels(&tree).expect("an aggregate");
+            let first = made[0].as_ref().expect("seven leaves");
+            assert_eq!(triangles(first), if trunk { 16 } else { 14 });
+            assert!(made[1].is_none());
+            let mut meshes = Assets::<Mesh>::default();
+            let full = meshes.add(tree);
+            let levels =
+                crate::Levels { meshes: made.map(|m| m.map(|mesh| meshes.add(mesh))), ends: crate::THINNED_ENDS };
+            let [near, far] = levels.resolve(&full);
+            assert_ne!(near, full);
+            assert_eq!(far, near);
+            assert_eq!(meshes.len(), 2);
+        }
+    }
+
+    #[test]
+    fn valid_foliage_levels_still_use_the_seeded_subsets() {
+        let tree = needles(2500, 0.05);
+        let made = foliage_levels(&tree).expect("an aggregate");
+        for (mesh, keep) in made.into_iter().zip(crate::KEPT) {
+            let expected = (0..2500).filter(|&i| chance(i, 0x05a6e) < keep).count();
+            assert_eq!(triangles(&mesh.unwrap()), 2 * expected);
+        }
+    }
+
+    #[test]
+    fn unused_coincident_vertices_cannot_turn_a_solid_into_foliage() {
+        let mut mesh = needles(1, 4.0);
+        let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+            panic!("test mesh positions");
+        };
+        for i in 0..64 {
+            p.extend([[1.0, 0.1, i as f32 * 0.01]; 3]);
+        }
+        assert!(foliage_levels(&mesh).is_none());
+    }
+
+    #[test]
+    fn no_small_triangles_at_the_first_level_keeps_the_source_at_both() {
+        let mut tree = needles(100, 0.05);
+        let Some(VertexAttributeValues::Float32x3(p)) = tree.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+            panic!("test mesh positions");
+        };
+        // Make every selected square a large piece without changing
+        // the order of the pieces or joining any of their corners.
+        for (i, square) in p.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if chance(i, 0x05a6e) < crate::KEPT[0] {
+                square[2][1] = 2.0;
+                square[3][1] = 2.0;
+            }
+        }
+        let made = foliage_levels(&tree).expect("still an aggregate");
+        let mut meshes = Assets::<Mesh>::default();
+        let full = meshes.add(tree);
+        let levels = crate::Levels { meshes: made.map(|m| m.map(|mesh| meshes.add(mesh))), ends: crate::THINNED_ENDS };
+        assert_eq!(levels.resolve(&full), [full.clone(), full]);
+        assert_eq!(meshes.len(), 1);
     }
 
     #[test]
