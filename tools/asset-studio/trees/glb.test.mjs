@@ -252,3 +252,18 @@ for (const [species, blades] of [['birch', 'original'], ['fir', 'two-triangle']]
     }
   });
 }
+
+test('both GLB modes retain a bright custom blade, a separate bark and the resolved DNA', async () => {
+  const band = {distance: 50, share: .03, minRadius: .015, textureMip: 2};
+  const dna = {leaf: 'oak', green: '#ffffff', leafScale: 1.25, bark: 'willow', relief: .5,
+    crown: [.3, .65, .71, .47, .12], secondary: .8, girth: .48};
+  const source = treeLevel('birch', 1253, band, injury, 1, 'two-triangle', dna);
+  for (const mode of ['compact', 'portable']) {
+    const bytes = await treeGLB(source, mode);
+    const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+    assert.equal(scene.children[0].userData.schema, 'osage.tree/2');
+    assert.deepEqual(scene.children[0].userData.dna, dna);
+    verifyWood(source, scene);
+    verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+  }
+});

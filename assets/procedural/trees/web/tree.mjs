@@ -24,15 +24,17 @@ function section({stem, height}, y) {
 export function trunkMap(model, tile, history, year, textureMip = 0) {
   const {height, seed, species} = model;
   return stemSurface(tile, {
-    height, seed, history, year, textureMip, closure: closure[species], foot: species === 'birch' ? .74 : 0,
+    height, seed, history, year, textureMip, closure: closure[species],
+    foot: (model.dna?.bark ?? species) === 'birch' ? .74 : 0,
     radiusAt: y => section(model, y).radius,
   });
 }
 
 // Lay a comb of needles on the fir. Give the broad blades a range of
 // sky-facing orientations. The willow's narrow blades follow its shoots.
-function placement({species, height, spread}) {
-  const green = new Color(habits[species].green);
+function placement({species: habit, height, spread, dna}) {
+  const species = dna?.leaf ?? habit;
+  const green = new Color(dna?.green ?? habits[species].green);
   const x = new Vector3(), y = new Vector3(), z = new Vector3(), size = new Vector3();
   const sky = new Vector3(0, 1, 0), right = new Vector3(1, 0, 0);
   const needle = species === 'fir', pendant = species === 'willow';
@@ -59,12 +61,25 @@ function placement({species, height, spread}) {
     color.copy(green).multiplyScalar(shade * random(.67, 1.17));
     color.r *= random(.78, 1.21);
     color.b *= random(.81, 1.23);
+    // Reserve room for the blade's vertex tint (up to 1.13) so even
+    // very bright user colours remain exportable as glTF COLOR_0.
+    const peak = Math.max(color.r, color.g, color.b);
+    if (dna && peak > .88) color.multiplyScalar(.88 / peak);
   };
 }
 
-export function tree(species, seed, detail = 1, history = [], year = 0) {
+// Use the same physical blade for the workshop, the instanced crown
+// and the area-preserving distant representation.
+export function treeBlade({species, seed, dna}, detail) {
+  const blade = leaf(dna?.leaf ?? species, seed, detail);
+  const scale = dna?.leafScale ?? 1;
+  if (scale !== 1) blade.scale(scale, scale, scale);
+  return blade;
+}
+
+export function tree(species, seed, detail = 1, history = [], year = 0, dna) {
   if (detail !== 0 && detail !== 1) throw new RangeError('Bad tree detail');
-  return assemble(skeleton(species, seed), detail, history, year);
+  return assemble(skeleton(species, seed, dna), detail, history, year);
 }
 
 function checkMode(mode) {
@@ -75,8 +90,8 @@ function treeDemand(entries, camera, {width, height}) {
   if (!Array.isArray(entries)) throw new RangeError('Invalid tree cell');
   const project = barkView(camera, width, height);
   return entries.map(entry => {
-    const {id, species, seed, position} = entry ?? {};
-    const {height, circumference, reach} = stemBounds(species, seed);
+    const {id, species, seed, position, dna} = entry ?? {};
+    const {height, circumference, reach} = stemBounds(species, seed, dna);
     return {id, height, circumference, pixelsPerMetre: project(position, height, reach)};
   });
 }
@@ -97,15 +112,15 @@ export function planTreeCell(entries, camera, {width, height, maxBytes, maxTextu
 
 /** Generate just the selected static level for a distant cell or export.
  * The optional band.textureMip (0..3) reduces the six bark maps. */
-export function treeLevel(species, seed, band, history = [], year = 0, mode = 'two-triangle') {
+export function treeLevel(species, seed, band, history = [], year = 0, mode = 'two-triangle', dna) {
   checkMode(mode);
-  return assemble(skeleton(species, seed), 0, history, year, {band, mode});
+  return assemble(skeleton(species, seed, dna), 0, history, year, {band, mode});
 }
 
 /** A light tree and its more distant representations, all from one skeleton. */
-export function treeLOD(species, seed, bands, history = [], year = 0, mode = 'original') {
+export function treeLOD(species, seed, bands, history = [], year = 0, mode = 'original', dna) {
   checkMode(mode);
-  const model = skeleton(species, seed);
+  const model = skeleton(species, seed, dna);
   const base = assemble(model, 0, history, year);
   const blade = mode === 'two-triangle' ? distantLeaf(base.getObjectByName('foliage').geometry) : undefined;
   return arborLOD(model.axes, base, bands, blade);
@@ -113,35 +128,37 @@ export function treeLOD(species, seed, bands, history = [], year = 0, mode = 'or
 
 /** Runtime view. Add group to the scene and call update(camera) before
  * rendering. Use treeLevel for a static export of a reduced level. */
-export function treeTransition(species, seed, bands, history = [], year = 0, steps = 16) {
-  const model = skeleton(species, seed);
+export function treeTransition(species, seed, bands, history = [], year = 0, steps = 16, dna) {
+  const model = skeleton(species, seed, dna);
   const base = assemble(model, 0, history, year);
   const blade = distantLeaf(base.getObjectByName('foliage').geometry);
   return arborTransition(model.axes, base, bands, blade, steps);
 }
 
 function assemble(model, detail, history, year, single) {
-  const {species, seed} = model;
-  const tile = bark(species, seed, detail ? 512 : lightSize);
+  const {species, seed, dna} = model;
+  const skin = dna?.bark ?? species, relief = dna?.relief ?? 1;
+  const tile = bark(skin, seed, detail ? 512 : lightSize);
   const {textureMip = 0} = single?.band ?? {};
   const chart = trunkMap(model, tile, history, year, textureMip);
   const group = new Group();
   group.name = species;
   group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
+  if (dna) Object.assign(group.userData, {schema: 'osage.tree/2', dna});
   const tint = (colour, a, i) => {
     const r = a.radii[i];
-    if (species === 'birch' && r < .09 && a !== model.stem) {
+    if (skin === 'birch' && r < .09 && a !== model.stem) {
       const t = .072 + .86 * (r / .09) ** 2;
       colour.setRGB(t, .84 * t, .78 * t);
     } else colour.setScalar(a.root ? .55 : 1);
   };
-  const trunk = new Mesh(sweep([model.stem], detail, tint, model.height), material(chart, 1.12));
+  const trunk = new Mesh(sweep([model.stem], detail, tint, model.height), material(chart, 1.12 * relief));
   trunk.name = 'trunk';
   trunk.userData = section(model, 1.8);
   // Three r187 sorts opaque draws by material id. Preserve the same
   // wood-before-leaves ordering at coincident samples in both builders.
-  const woodMaterial = material(barkMip(tile, textureMip), .81);
-  const blade = leaf(species, seed, detail), pose = placement(model);
+  const woodMaterial = material(barkMip(tile, textureMip), .81 * relief);
+  const blade = treeBlade(model, detail), pose = placement(model);
   const level = single && arborLevel(model.axes, {
     band: single.band, blade, detail, pose, tint,
     distantBlade: single.mode === 'two-triangle' ? distantLeaf(blade) : undefined,

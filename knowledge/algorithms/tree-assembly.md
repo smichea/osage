@@ -22,7 +22,7 @@ sources:
   - id: closure
     title: Tree Injuries, Utah State University Extension
     resource: https://extension.usu.edu/forestry/trees-cities-towns/tree-care/tree-injuries
-generated: { by: "OpenAI/Codex", at: "2026-12-27T05:40:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T07:26:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -45,7 +45,9 @@ when assembling the tree. Reuse its meshes while the camera moves.
 1. The source asset supplies a leader and ordered axes with centres,
    radii, stable paths and counts of leaf insertions. The five example
    programs use spreading scaffolds, ascending tiers, light drooping
-   shoots, hanging curtains or whorls around a leader.
+   shoots, hanging curtains or whorls around a leader. An optional
+   [crown profile](tree-crown.md) scales reach by primary height and
+   can select a separate blade and bark.
 2. Use the same centre lines for all budgets. Transport a ring frame
    along each branch. On the stem keep rings horizontal. Duplicate the
    seam vertex for the texture coordinate wrap.
@@ -172,7 +174,9 @@ For a moving camera, [switch whole shoots](tree-transition.md)
 across a distance interval using the same selection plan.
 The [workshop](https://github.com/smichea/osage/tree/main/tools/asset-studio/trees)
 illustrates resource disposal, a fixed scar at 1.8 metres and JSON
-round trips. The event array is a visual input. A world controls its
+round trips. An optional final argument on each builder supplies the
+same profile as the cell entry's `dna` field. The workshop accepts
+version 1 and saves an edited profile with version 2. The event array is a visual input. A world controls its
 own history and acceptance rules.
 
 [^cook]: Cook, Halstead, Planck and Ryu, 2007.

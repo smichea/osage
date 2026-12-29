@@ -1,5 +1,12 @@
 # Knowledge Update Log
 
+## 2026-12-29
+
+* [Crown reach by attachment height](algorithms/tree-crown.md)
+  gives [tree reconstruction](algorithms/tree-assembly.md) five
+  reach controls, independent secondary growth and separate choices
+  for blade and bark across viewing budgets.
+
 ## 2026-12-28
 
 * [Indexed levels](algorithms/indexed-levels.md) in

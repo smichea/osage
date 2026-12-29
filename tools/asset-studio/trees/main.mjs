@@ -4,20 +4,16 @@
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {treeGLB} from '../../../crates/osage-procedural/web/tree-export.mjs';
-import {tree} from '../../../assets/procedural/trees/web/tree.mjs';
+import {tree, treeBlade} from '../../../assets/procedural/trees/web/tree.mjs';
 import {habits} from '../../../assets/procedural/trees/web/habit.mjs';
-import {leaf} from '../../../assets/procedural/trees/web/leaves.mjs';
+import {editor} from './editor.mjs';
+import {validSeed, views, wound, years} from './recipe.mjs';
 
 window.arborReady = false;
 const $ = id => document.getElementById(id);
-const species = ['oak', 'fir', 'beech', 'birch', 'willow'];
-const views = ['tree', 'trunk', 'leaf', 'structure'];
-const years = {intact: 0, wound: 1, healed: 7};
-const wound = {id: 1, year: 1, kind: 'wound', height: 1.8, turn: .5, width: .16, length: .43};
 const state = {schema: 'osage.tree/1', species: 'birch', seed: 1253, detail: matchMedia('(max-width: 850px)').matches ? 0 : 1,
   history: [wound], year: 0, view: 'tree'};
 const number = new Intl.NumberFormat('fr-FR', {maximumFractionDigits: 2});
-const validSeed = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
 const canvas = $('scene');
 
 function message(text, error = false) {
@@ -35,18 +31,7 @@ function download(blob, name) {
 }
 
 function fileName() {
-  return 'osage-' + state.species + '-' + state.seed + '-an' + state.year;
-}
-
-function parseRecipe(text) {
-  const d = JSON.parse(text);
-  if (d?.schema !== state.schema || !species.includes(d.species) || !validSeed(d.seed)
-    || ![0, 1].includes(d.detail) || !views.includes(d.view) || !Object.values(years).includes(d.year)
-    || !Array.isArray(d.history) || d.history.length !== 1
-    || !Object.entries(wound).every(([k, v]) => d.history[0]?.[k] === v)) {
-    throw Error('Unsupported tree recipe');
-  }
-  return {species: d.species, seed: d.seed, detail: d.detail, year: d.year, view: d.view};
+  return 'osage-' + (state.origin ? state.origin.id + '-' : '') + state.species + '-' + state.seed + '-an' + state.year;
 }
 
 function dispose(root) {
@@ -65,9 +50,9 @@ function dispose(root) {
 }
 
 function blade() {
-  const geometry = leaf(state.species, state.seed, 2);
+  const geometry = treeBlade(state, 2);
   const material = new T.MeshStandardMaterial({
-    color: habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
+    color: state.dna?.green ?? habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
   });
   return new T.Mesh(geometry, material);
 }
@@ -117,8 +102,12 @@ function start() {
   let width = 0, height = 0;
 
   function wholeTree() {
-    const {species, seed, detail, year, history} = state;
-    return treeModel ??= tree(species, seed, detail, history, year);
+    if (!treeModel) {
+      const {species, seed, detail, year, history, dna, origin} = state;
+      treeModel = tree(species, seed, detail, history, year, dna);
+      if (origin) treeModel.userData.origin = origin;
+    }
+    return treeModel;
   }
 
   function prepare() {
@@ -171,7 +160,8 @@ function start() {
 
     const metric = single ? number.format(size.y * 100) + ' cm'
       : close ? 'À 1,80 m du sol' : number.format(size.y) + ' m';
-    $('stats').textContent = metric + ' · ' + number.format(triangleCount(model)) + ' triangles';
+    const width = single || close ? '' : ' × ' + number.format(size.x) + ' m';
+    $('stats').textContent = metric + width + ' · ' + number.format(triangleCount(model)) + ' triangles';
     canvas.setAttribute('aria-label', $('title').textContent + ' · ' + $(view).textContent +
       ' · graine ' + seed + ' · ' + metric);
   }
@@ -221,7 +211,7 @@ function start() {
   function update(patch, reset = false) {
     const previous = {...state};
     Object.assign(state, patch);
-    const change = previous.species !== state.species || previous.seed !== state.seed;
+    const change = previous.species !== state.species || previous.seed !== state.seed || previous.dna !== state.dna;
     if (change && leafModel) {
       dispose(leafModel);
       leafModel = null;
@@ -237,6 +227,7 @@ function start() {
     $('export').disabled = true;
     $('glb').disabled = true;
     $('seed').value = state.seed;
+    panel.refresh();
     $('title').textContent = $(state.species).textContent;
     $('history').hidden = state.view !== 'trunk';
     const chosen = [state.species, state.view, 'detail' + state.detail,
@@ -253,7 +244,7 @@ function start() {
   }
 
   controls.addEventListener('change', draw);
-  for (const id of species) $(id).onclick = () => update({species: id});
+  const panel = editor(state, update);
   for (const view of views) $(view).onclick = () => update({view});
   for (const [id, year] of Object.entries(years)) $(id).onclick = () => update({year});
   for (const detail of [0, 1]) $('detail' + detail).onclick = () => update({detail});
@@ -316,10 +307,13 @@ function start() {
     e.target.value = '';
     if (!file) return;
     try {
-      if (file.size > 16384) throw Error('Oversize tree recipe');
-      update(parseRecipe(await file.text()), true);
+      if (file.size > 4 * 1024 ** 2) throw Error('Oversize tree input');
+      const data = JSON.parse(await file.text());
+      if (file.size > 16384 && data?.schema !== 'arboretum-pilot/1' &&
+          data?.schema !== 'osage.tree-library/1') throw Error('Oversize tree recipe');
+      panel.open(data);
     } catch {
-      message('Recette incompatible. Choisissez un fichier JSON créé dans cet atelier.', true);
+      message('Fichier incompatible. Choisissez une recette Osage ou un catalogue ADN au format JSON.', true);
     }
   };
 

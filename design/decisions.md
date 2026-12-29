@@ -22681,3 +22681,22 @@ the remap matches meshoptimizer. The lowest view requests
 storage are additional. Independently prepared plans
 cannot share their entries. This adapter does not change
 the default renderer or promise a frame time.
+
+## D-1289 — Vary crown reach without renumbering branches
+
+29 December 2026. R8. Give the web tree asset a bounded,
+seed-independent profile. Interpolate five factors by primary
+attachment height. Scale each local horizontal offset once, with
+an independent factor from the second branch order onward. Keep
+the leader, vertical habit, root attachments, slot streams and
+the species rule for wound closure. Allow separate choices of
+blade, colour, bark and relief. Pass the same profile to static
+levels, transitions and stem budgeting. An absent profile replays
+version 1.
+
+The [crown study](../research/trees-crown.md) compares a change in
+primary spread with a whole family of shorter branches. Scaling
+blade area with reach also keeps projected gaps closer to the
+reference. Keep this calibration and optional library conversion
+in the workshop. The asset accepts the resulting numbers without
+loading a catalogue or embedding a species database.
