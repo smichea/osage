@@ -16,7 +16,7 @@ sources:
   - id: study
     title: Five controls for the reach of a crown
     resource: https://github.com/smichea/osage/blob/main/research/trees-crown.md
-generated: { by: "OpenAI/Codex", at: "2026-12-29T07:26:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T08:58:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -52,8 +52,10 @@ control and keep all attachment addresses.
 
 # Invariants
 
-The envelope preserves vertical shape, path, seed, knot object identity
-and leaf count. Changing girth also changes root reach and ring radii.
+In version 2 the envelope preserves vertical shape, path, seed, knot
+object identity and leaf count. With [version 3](tree-growth.md), reach
+also contributes to pitch and arch. Changing girth also changes root
+reach and ring radii.
 The same input profile and seed must reach the planner and assembler.
 A caller can omit the profile to replay the original program.
 

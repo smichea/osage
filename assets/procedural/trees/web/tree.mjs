@@ -12,9 +12,16 @@ import {bark} from './bark.mjs';
 const closure = {oak: .082, beech: .11, birch: .125, fir: .078, willow: .14};
 const lightSize = 256;
 
-function section({stem, height}, y) {
+function section({stem, height, dna}, y) {
   const t = Math.min(1, y / height) * (stem.points.length - 1);
-  const i = Math.min(stem.points.length - 2, Math.floor(t)), f = t - i;
+  let i = Math.min(stem.points.length - 2, Math.floor(t)), f = t - i;
+  if (dna?.growth) {
+    // The two runs of leader knots have different spacing. Look up
+    // the actual ring pair at the wound's world height.
+    i = 0;
+    while (i + 2 < stem.points.length && stem.points[i + 1].y < y) ++i;
+    f = (y - stem.points[i].y) / (stem.points[i + 1].y - stem.points[i].y);
+  }
   return {
     focus: stem.points[i].clone().lerp(stem.points[i + 1], f).toArray(),
     radius: stem.radii[i] * (1 - f) + stem.radii[i + 1] * f,
@@ -32,7 +39,7 @@ export function trunkMap(model, tile, history, year, textureMip = 0) {
 
 // Lay a comb of needles on the fir. Give the broad blades a range of
 // sky-facing orientations. The willow's narrow blades follow its shoots.
-function placement({species: habit, height, spread, dna}) {
+function placement({species: habit, height, spread, dna, scale: stature = 1}) {
   const species = dna?.leaf ?? habit;
   const green = new Color(dna?.green ?? habits[species].green);
   const x = new Vector3(), y = new Vector3(), z = new Vector3(), size = new Vector3();
@@ -53,7 +60,7 @@ function placement({species: habit, height, spread, dna}) {
     x.crossVectors(y, Math.abs(y.y) < .99 ? sky : right).normalize();
     x.applyAxisAngle(y, random(-.86, .86));
     z.crossVectors(x, y);
-    const scale = base * random(.72, 1.24);
+    const scale = base * random(.72, 1.24) * stature;
     size.set(scale * (needle ? 2.05 : 1), scale, scale);
     matrix.makeBasis(x, y, z).scale(size).setPosition(origin);
     const exposed = Math.min(1, .56 * origin.y / height + .49 * Math.hypot(origin.x, origin.z) / spread);
@@ -144,7 +151,7 @@ function assemble(model, detail, history, year, single) {
   const group = new Group();
   group.name = species;
   group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
-  if (dna) Object.assign(group.userData, {schema: 'osage.tree/2', dna});
+  if (dna) Object.assign(group.userData, {schema: dna.growth ? 'osage.tree/3' : 'osage.tree/2', dna});
   const tint = (colour, a, i) => {
     const r = a.radii[i];
     if (skin === 'birch' && r < .09 && a !== model.stem) {

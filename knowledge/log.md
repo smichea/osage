@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+* [Tree height and primary branch placement](algorithms/tree-growth.md)
+  gives [tree reconstruction](algorithms/tree-assembly.md) a physical
+  height, an exact primary count and adjustable branch orientation while
+  keeping the bark history in metres.
+
 * [Crown reach by attachment height](algorithms/tree-crown.md)
   gives [tree reconstruction](algorithms/tree-assembly.md) five
   reach controls, independent secondary growth and separate choices

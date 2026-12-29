@@ -7,6 +7,7 @@ import {treeGLB} from '../../../crates/osage-procedural/web/tree-export.mjs';
 import {tree, treeBlade} from '../../../assets/procedural/trees/web/tree.mjs';
 import {habits} from '../../../assets/procedural/trees/web/habit.mjs';
 import {editor} from './editor.mjs';
+import {librarySchemas} from './library.mjs';
 import {validSeed, views, wound, years} from './recipe.mjs';
 
 window.arborReady = false;
@@ -309,8 +310,7 @@ function start() {
     try {
       if (file.size > 4 * 1024 ** 2) throw Error('Oversize tree input');
       const data = JSON.parse(await file.text());
-      if (file.size > 16384 && data?.schema !== 'arboretum-pilot/1' &&
-          data?.schema !== 'osage.tree-library/1') throw Error('Oversize tree recipe');
+      if (file.size > 16384 && !librarySchemas.includes(data?.schema)) throw Error('Oversize tree recipe');
       panel.open(data);
     } catch {
       message('Fichier incompatible. Choisissez une recette Osage ou un catalogue ADN au format JSON.', true);
@@ -340,7 +340,7 @@ function start() {
   });
   new ResizeObserver(resize).observe(canvas);
   resize();
-  update({});
+  panel.start();
 }
 
 try {

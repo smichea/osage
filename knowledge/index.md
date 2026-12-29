@@ -232,6 +232,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 * [Reconstructing a tree and its dated bark](algorithms/tree-assembly.md) - Sweep a stable skeleton, place instanced foliage and project a surface history on one stem.
 * [Crown reach by attachment height](algorithms/tree-crown.md) - Vary five widths and local secondary reach while keeping the parent knots and foliage slots of a seeded tree.
+* [Tree height and primary branch placement](algorithms/tree-growth.md) - Place a specified number of primary branches at real stem knots and fit the woody tip without moving dated marks.
 * [Direct generation of a distant tree](algorithms/tree-level.md) - Evaluate only the retained tubes and blade addresses for a single static level.
 * [Replacing foliage one shoot at a time](algorithms/tree-transition.md) - Stagger attached foliage changes within the nearer level's triangle budget.
 

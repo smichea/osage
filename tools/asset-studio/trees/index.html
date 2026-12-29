@@ -114,6 +114,9 @@ details[open] summary{margin-bottom:10px}
 .dna input[type=color]{height:33px;width:100%;cursor:pointer;padding:2px}
 .dna .choice{grid-template-columns:66px minmax(0,1fr);margin:7px 0}
 .dna .choice select{font-size:13px;padding:6px}
+#growthSliders label{grid-template-columns:74px minmax(0,1fr) 59px}
+#enableGrowth{width:100%;background:#e8efe3}
+#growthInfo{border-left:2px solid #9db9a6;padding-left:9px}
 .explain{margin:8px 0;font-size:12px;color:var(--muted)}
 #wood{border-top:1px solid var(--line);margin-top:5px;padding-top:5px}
 @media(min-width:851px){
@@ -235,18 +238,24 @@ details[open] summary{margin-bottom:10px}
     <button id="go" title="Profil suivant" aria-label="Profil suivant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
    </div>
    <details><summary>Adaptation et sources</summary>
-    <p class="explain">Chaque profil adapte les proportions à un des cinq modèles Osage. La hauteur, les formes de palmes et les fleurs restent approximatives. Le nom désigne la source.</p>
+    <p class="explain">Le nom désigne la source du profil. Les cinq modèles Osage adaptent les proportions. Les palmiers et les fougères restent approximatifs. Les fleurs ne sont pas modélisées.</p>
     <p id="credits"></p>
    </details>
   </section>
   <section class="dna">
    <h2>ADN de l’arbre</h2>
    <div class="row">
-    <button id="fitted" title="Appliquer les proportions inspirées de Tallo">Ajusté</button>
+    <button id="fitted" title="Revenir aux proportions V2 inspirées de Tallo">Ajusté V2</button>
     <button id="compare" disabled>Voir le témoin</button>
     <button id="clearDNA" title="Rétablir les proportions et l’aspect du modèle Osage" disabled>Effacer</button>
    </div>
    <fieldset id="settings">
+    <details id="growthControls" open>
+     <summary>Hauteur et port des branches</summary>
+     <button id="enableGrowth">Activer les réglages V3</button>
+     <div id="growthSliders" hidden></div>
+     <p class="explain" id="growthInfo"></p>
+    </details>
     <details id="shape">
      <summary>Couronne et ramifications</summary>
      <p class="explain">Les cinq largeurs suivent la hauteur de départ des branches sur le tronc. À 100 %, elles reprennent le port original.</p>

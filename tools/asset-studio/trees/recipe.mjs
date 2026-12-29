@@ -10,8 +10,10 @@ export const wound = {id: 1, year: 1, kind: 'wound', height: 1.8, turn: .5, widt
 export const validSeed = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
 
 export function readRecipe(d) {
-  const hasDNA = d?.schema === 'osage.tree/2';
+  const growth = d?.schema === 'osage.tree/3';
+  const hasDNA = growth || d?.schema === 'osage.tree/2';
   if ((!hasDNA && d?.schema !== 'osage.tree/1') || hasDNA !== (d.dna !== undefined)
+    || growth !== (d.dna?.growth !== undefined)
     || (!hasDNA && d.origin !== undefined) || typeof d.species !== 'string' || !Object.hasOwn(habits, d.species)
     || !validSeed(d.seed) || ![0, 1].includes(d.detail) || !views.includes(d.view)
     || !Object.values(years).includes(d.year) || !Array.isArray(d.history) || d.history.length !== 1

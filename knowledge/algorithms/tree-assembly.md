@@ -22,7 +22,7 @@ sources:
   - id: closure
     title: Tree Injuries, Utah State University Extension
     resource: https://extension.usu.edu/forestry/trees-cities-towns/tree-care/tree-injuries
-generated: { by: "OpenAI/Codex", at: "2026-12-29T07:26:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T08:58:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -47,7 +47,9 @@ when assembling the tree. Reuse its meshes while the camera moves.
    programs use spreading scaffolds, ascending tiers, light drooping
    shoots, hanging curtains or whorls around a leader. An optional
    [crown profile](tree-crown.md) scales reach by primary height and
-   can select a separate blade and bark.
+   can select a separate blade and bark. The optional
+   [branching controls](tree-growth.md) also place the first primary,
+   size the skeleton in metres and set the primary count and orientation.
 2. Use the same centre lines for all budgets. Transport a ring frame
    along each branch. On the stem keep rings horizontal. Duplicate the
    seam vertex for the texture coordinate wrap.
@@ -176,8 +178,9 @@ The [workshop](https://github.com/smichea/osage/tree/main/tools/asset-studio/tre
 illustrates resource disposal, a fixed scar at 1.8 metres and JSON
 round trips. An optional final argument on each builder supplies the
 same profile as the cell entry's `dna` field. The workshop accepts
-version 1 and saves an edited profile with version 2. The event array is a visual input. A world controls its
-own history and acceptance rules.
+the original recipe (version 1), a crown profile (version 2) or the
+profile with explicit branching (version 3). The event array is a
+visual input. A world controls its own history and acceptance rules.
 
 [^cook]: Cook, Halstead, Planck and Ryu, 2007.
 [^three]: Three.js LOD distance thresholds and hysteresis.

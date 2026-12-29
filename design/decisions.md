@@ -22700,3 +22700,20 @@ blade area with reach also keeps projected gaps closer to the
 reference. Keep this calibration and optional library conversion
 in the workshop. The asset accepts the resulting numbers without
 loading a catalogue or embedding a species database.
+
+## D-1290 — Place primary branches in metres before baking bark
+
+29 December 2026. R8. Add an optional, complete structural block
+to the web tree profile. Set the first insertion at a fraction of
+the highest woody centre. Use separate knot spacing below and above
+it. Count individual primary branches even in a whorl. Keep local
+variation keyed by slot. Restrict lateral density at high primary
+counts to stay within the existing leaf budget.
+
+Fit the portion above the leader after growing the scaffold.
+Measure bark and dated events on the resulting leader. Keep both
+older programs when the block is absent. The workshop imports
+the seven new controls from the pilot and can remove them to replay
+V2 with the same seed. The [growth comparison](../research/trees-growth.md)
+measures overlap at equal height as well as common scale, because
+resizing alone could hide similar branch patterns.

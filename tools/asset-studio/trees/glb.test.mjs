@@ -267,3 +267,16 @@ test('both GLB modes retain a bright custom blade, a separate bark and the resol
     verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
   }
 });
+
+test('both GLB modes retain a short tree with its own structural controls and dated wound', async () => {
+  const growth = {height: 4, branches: 4, start: .248, lift: .451, droop: .12, twist: .27, bend: .218};
+  const source = tree('beech', 1253, 0, injury, 1, {growth});
+  for (const mode of ['compact', 'portable']) {
+    const bytes = await treeGLB(source, mode);
+    const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+    assert.equal(scene.children[0].userData.schema, 'osage.tree/3');
+    assert.deepEqual(scene.children[0].userData.dna.growth, growth);
+    verifyWood(source, scene);
+    verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+  }
+});

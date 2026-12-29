@@ -14,7 +14,8 @@ const source = {id: 42, name: 'Test tree', botanicalName: 'Example', type: 'Broa
   shape: 'oak', leafSize: .18, barkType: 'smooth', leaf: '#487353',
   irregularity: .45, widths: [.9, 1, .77, .35, .1]};
 const profile = {id: 'tg0042-base', sourceId: 42, form: 'base',
-  dna: {species: source.name, height: 12, radius: .26, spread: .44, lift: .5, droop: .12, bend: .3, forks: 7}};
+  dna: {species: source.name, height: 12, radius: .26, spread: .44, lift: .5, droop: .12,
+    bend: .3, forks: 7, start: .27, branches: 16, twist: .32}};
 const pilot = {schema: 'arboretum-pilot/1', program: 'ProcThreeTree/rules+grow@2.31.0',
   revisions: {treegen: 'c'.repeat(40)}, notices: {mit: 'test', treegen: 'test', tallo: 'test'},
   sources: [source], profiles: [profile]};
@@ -42,10 +43,19 @@ test('pilot batch, single profile and native library agree, including attributio
   assert.equal(native.dna.bark, 'beech');
   assert.equal(native.dna.green, source.leaf);
   assert(native.dna.crown[1] > native.dna.crown[4]);
-  const edited = {...original, schema: 'osage.tree/2', species: native.species, dna: {...native.dna, girth: .6},
+  assert.equal(library.schema, 'osage.tree-library/2');
+  assert.equal(native.dna.growth.branches, 16);
+  const edited = {...original, schema: 'osage.tree/3', species: native.species, dna: {...native.dna, girth: .6},
     origin: provenance(native, library.attribution)};
   assert.deepEqual(copy(readRecipe(copy(edited))), edited);
   assert.equal(edited.origin.attribution.revision, pilot.revisions.treegen);
+  assert.throws(() => readRecipe({...edited, schema: 'osage.tree/2'}));
+  assert.throws(() => readLibrary({...library, schema: 'osage.tree-library/1'}));
+  const old = copy(library);
+  old.schema = 'osage.tree-library/1';
+  delete old.profiles[0].dna.growth;
+  assert.deepEqual(readLibrary(old), old);
+  assert.throws(() => readRecipe({...edited, dna: old.profiles[0].dna}));
   assert(!('seed' in native.dna));
   const noWidths = readLibrary({...header, source: {...source, widths: null}, profile});
   assert.equal(noWidths.profiles[0].dna.crown.length, 5);

@@ -3,7 +3,7 @@
 
 import {dnaLimits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
 
-const schema = 'osage.tree-library/1';
+export const librarySchemas = ['osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
 const types = ['Broadleaf', 'Conifer', 'Flowering', 'Palm', 'Fern'];
 const finite = (x, min, max) => Number.isFinite(x) && x >= min && x <= max;
 const label = (s, max = 96) => typeof s === 'string' && s.trim() && s.length <= max;
@@ -30,7 +30,7 @@ export function provenance(profile, attribution) {
 
 // Mean crown radius / height and stem radius / height in the original
 // fine meshes (seeds 3 and 7). The source height normalises girth.
-// The target keeps its own leader, joints, scars and vertical distances.
+// The target keeps its own joints and scar model. V3 sets the height.
 const ratios = {
   oak: [.6402, .03792], birch: [.2962, .01326], beech: [.4262, .02609],
   fir: [.2898, .02034], willow: [.5832, .04573],
@@ -84,6 +84,8 @@ function adapt({id, sourceId, form, dna: d}, source) {
   const girth = d.radius / d.height / radius;
   const span = (.65 + .035 * d.forks + .16 * d.bend) * (d.height / 12) ** .1 * (1 - .18 * d.droop);
   const dna = treeDNA(species, {
+    growth: {height: d.height, start: d.start, branches: d.branches, lift: d.lift,
+      droop: d.droop, bend: d.bend, twist: d.twist},
     crown, girth: limit('girth', girth <= 1 ? girth : 1 + (girth - 1) / (2 * girth - 1)),
     secondary: limit('secondary', span),
     leaf, leafScale: limit('leafScale', Math.sqrt(source.leafSize / .18)), green: source.leaf,
@@ -96,6 +98,8 @@ function adapt({id, sourceId, form, dna: d}, source) {
 // the complete batch before changing the active tree. No geometry here.
 export function readLibrary(data) {
   const pilot = data.schema === 'arboretum-pilot/1';
+  check(librarySchemas.includes(data.schema));
+  const schema = pilot ? 'osage.tree-library/2' : data.schema;
   const single = pilot && data.profile !== undefined;
   const rows = single ? [data.profile] : data.profiles;
   check(Array.isArray(rows) && rows.length > 0 && rows.length <= 2000);
@@ -108,14 +112,15 @@ export function readLibrary(data) {
       check(Number.isInteger(source.id) && finite(source.id, 0, 9999) && !sources.has(source.id));
       sources.set(source.id, source);
     }
-  } else check(data.schema === schema);
+  }
   const attribution = credits(pilot ? {...data.notices, revision: data.revisions.treegen} : data.attribution);
   const ids = new Set();
   const profiles = rows.map(row => {
     check(!ids.has(row.id) && row.dna !== undefined);
     ids.add(row.id);
-    return pilot ? adapt(row, sources.get(row.sourceId)) :
-      {...identity(row), species: row.species, dna: treeDNA(row.species, row.dna)};
+    if (pilot) return adapt(row, sources.get(row.sourceId));
+    check((schema === 'osage.tree-library/2') === (row.dna?.growth !== undefined));
+    return {...identity(row), species: row.species, dna: treeDNA(row.species, row.dna)};
   });
   return {schema, attribution, profiles};
 }
