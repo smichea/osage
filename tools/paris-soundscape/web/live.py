@@ -21,12 +21,16 @@ only.
 """
 
 import argparse
+from collections import deque
+from contextlib import suppress
 import functools
 import http.server
 import json
+import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -66,6 +70,26 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 Quiet.extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript", ".mjs": "text/javascript"}
 
 
+def stop_browser(process):
+    # A launcher can exit while Chrome's helpers still have the profile
+    # open. Drain the pipe before deleting the directory.
+    def stop(force):
+        if hasattr(os, "killpg"):
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+        elif force:
+            process.kill()
+        else:
+            process.terminate()
+
+    stop(False)
+    try:
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        stop(True)
+        process.communicate(timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=["check", "play"])
@@ -87,21 +111,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="osage-live-") as profile:
         process = subprocess.Popen([browser, *FLAGS, f"--user-data-dir={profile}", url], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
         result = None
+        diagnostics = deque(maxlen=12)
         try:
             for line in process.stderr:
+                diagnostics.append(line.rstrip()[:500])
                 found = MARK.search(line)
                 if found:
                     result = json.loads(found.group(1))
                     break
         finally:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop_browser(process)
     server.shutdown()
     if result is None:
-        sys.exit("the page said nothing")
+        detail = "\n".join(diagnostics) or "No browser diagnostics."
+        sys.exit(f"{browser} exited with status {process.returncode} before reporting PARIS-LIVE.\n{detail}")
     print(json.dumps(result, indent=2))
     if "error" in result:
         sys.exit(1)
