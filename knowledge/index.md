@@ -235,6 +235,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Tree height and primary branch placement](algorithms/tree-growth.md) - Place a specified number of primary branches at real stem knots and fit the woody tip without moving dated marks.
 * [Terminal crowns with addressed fronds](algorithms/tree-fronds.md) - Sweep a single column and attach paired leaflets, pleated fans or two orders of divided foliage to real knots.
 * [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md) - Share insertion slots between leaves and blossoms while keeping leaf fall, flower density and distance selection independent.
+* [A shared forest atlas for distinct tree profiles](algorithms/tree-forest.md) - Project individual crowns into a paged texture and admit complete or reduced geometry under a global screen-space budget.
 * [Direct generation of a distant tree](algorithms/tree-level.md) - Evaluate only the retained tubes and blade addresses for a single static level.
 * [Replacing foliage one shoot at a time](algorithms/tree-transition.md) - Stagger attached foliage changes within the nearer level's triangle budget.
 

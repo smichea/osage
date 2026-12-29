@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+* [A shared forest atlas for distinct tree profiles](algorithms/tree-forest.md)
+  combines projected [trees](algorithms/tree-assembly.md) and bounded
+  mesh residency across species. The workshop measures 2,000 placements.
+
 * [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md)
   add independent leaf fall and blossoms to [tree reconstruction](algorithms/tree-assembly.md),
   [direct levels](algorithms/tree-level.md), [transitions](algorithms/tree-transition.md)

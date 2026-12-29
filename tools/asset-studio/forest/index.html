@@ -1,0 +1,166 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: The osage contributors -->
+<!-- SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:">
+<title>Osage · La forêt des 2 000 arbres</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#163c34;--muted:#526963;--line:#d5ded6;--paper:#fbfbf6;--active:#185747;--pale:#eaf1e4;color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+body,main,aside,fieldset{min-height:0;min-width:0}body,h1,h2,p,fieldset{margin:0}
+body{background:var(--paper);height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr)}
+button,input,select{font:inherit;color:inherit;min-width:0;border:1px solid #bdccc2;border-radius:8px;background:transparent;padding:8px 10px}
+button,select{cursor:pointer}button{font-weight:550;display:flex;align-items:center;justify-content:center;gap:7px;line-height:1.3}
+button:disabled,fieldset:disabled{opacity:.55;cursor:default}
+button:hover:enabled{background:#e5efdf}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,canvas:focus-visible{outline:3px solid #d88a3a;outline-offset:2px}
+button[aria-pressed=true],button.dark{color:white;background:var(--active);border-color:transparent}
+button[aria-pressed=true]:hover:enabled,button.dark:hover:enabled{background:#103f33}
+[hidden]{display:none!important}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+header,.row,.segment,.badge,.tools,.camera,.metric,.toolbar,.stats{display:flex;align-items:center;gap:9px}
+header{background:#123a30;color:#fffcf0;padding:13px clamp(15px,2.1vw,36px);justify-content:space-between}
+header b{font:bold 23px Georgia,serif;letter-spacing:2px}
+header .brand{width:29px;height:29px;color:#bed9ae}
+header .row span{border-left:1px solid #638478;padding-left:17px;margin-left:6px;letter-spacing:.02em;font-size:15px}
+header small{color:#d8e6d5;font-size:12px}
+header button{color:#fffcf0;border-color:#78998b;font-size:13px}header button:hover:enabled{color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(315px,24vw,368px)}
+#stage{min-width:0;min-height:0;position:relative;overflow:hidden;background:linear-gradient(#c3dadc,#e8ead5)}
+canvas{height:100%;width:100%;display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+.toolbar,.tools{position:absolute;left:22px;right:22px;justify-content:space-between;pointer-events:none}
+.toolbar{top:20px}.tools{bottom:19px;align-items:end}.toolbar>*,.tools>*{pointer-events:all}
+.segment,.badge,.camera{background:#fffffaf2;box-shadow:0 2px 9px #0e2e2524;padding:4px;gap:3px;border-radius:11px}
+.segment button,.camera button{border:0;font-size:13px;padding:8px 12px;white-space:nowrap;flex:1}
+.camera button{padding:8px}.badge{gap:7px;padding:11px 14px;font-size:12px;font-weight:600}
+.badge i,.dot{width:8px;height:8px;border-radius:50%;background:#428359}
+.badge i.busy{background:#d17a29}
+#hint{font-size:12px;color:#fff;text-shadow:0 1px 5px #000;max-width:60%;padding:5px 9px;border-radius:7px;background:#082f279e}
+#loading,#progress{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:14px;color:var(--ink);background:#fffffaf7;box-shadow:0 12px 50px #19372940;text-align:center;padding:22px;max-width:88%;width:360px;z-index:2}
+progress{width:90%;height:8px;accent-color:var(--active);display:block;margin:14px auto}
+#cancel{margin:14px auto 0;font-size:12px}
+aside{overflow:auto;border-left:1px solid var(--line);padding:22px clamp(16px,1.8vw,27px);scrollbar-width:thin}
+fieldset{border:0;padding:0}
+h1{font:normal clamp(26px,2.2vw,34px)/1.1 Georgia,serif;letter-spacing:-.7px}
+h2,.kicker{font-size:11px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted);font-weight:680}
+h2{margin-bottom:10px}
+.kicker{margin:0 0 7px}.kicker span{color:#8f4426}
+.stats{color:var(--muted);font-size:13px;margin-top:8px}
+section.group{border-top:1px solid var(--line);margin-top:19px;padding-top:17px}
+#seasons{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+#seasons button{font-size:13px;justify-content:flex-start;padding:8px 10px}
+#seasons i{background:var(--c)}
+#seasons button[aria-pressed=true]{background:var(--pale);color:var(--ink);border-color:#90b39a}
+input,select{width:100%;background:white;font-size:13px}
+#entry{flex:1}#next{padding:9px}#query,.block{margin-bottom:7px}
+.action{display:flex;gap:7px;margin-top:10px}
+.action button{flex:1;font-size:13px;padding:9px 5px;white-space:nowrap}
+.note,#credits,#hardware,.small{font-size:12px;line-height:1.5;color:var(--muted);margin:7px 0 0}
+#identity{min-height:33px;overflow-wrap:anywhere}#identity em{display:block;color:var(--ink);font:italic 16px Georgia}
+#levels{background:#e9ede6;box-shadow:none;padding:3px}
+#levels button{padding:7px 4px;font-size:12px}
+#levels button[aria-pressed=true]{color:var(--ink);background:white;box-shadow:0 1px 5px #0e2e2518}
+.metric{font-variant-numeric:tabular-nums;justify-content:space-between;font-size:13px;padding:3px 0;gap:3px}
+.metric span{color:var(--muted)}.metric b{font-weight:600}
+.numbers{margin-top:10px}#bench,#result{width:100%;margin-top:10px;font-size:13px}
+#hardware{overflow-wrap:anywhere}summary{cursor:pointer}#credits{white-space:pre-wrap;overflow-wrap:anywhere}
+details{margin-top:15px;border-top:1px solid var(--line);padding-top:13px;font-size:12px}
+@media(min-width:851px) and (max-width:1010px){.toolbar{flex-direction:column;align-items:flex-start}}
+@media(max-width:850px){
+ body{height:auto;min-height:100dvh}main{display:flex;flex-direction:column}
+ #stage{height:clamp(355px,55dvh,640px);position:sticky;top:0;z-index:1}
+ aside{overflow:visible;padding:16px;border:0}
+ fieldset{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+ .intro{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+ .kicker{display:none}.stats{margin:0;font-size:12px}
+ section.group{margin:0;min-width:0;padding-top:12px}
+ #metrics,details{grid-column:1/-1}
+ #seasons{grid-template-columns:1fr}#seasons button{padding:10px}
+ #hint,header .row span{display:none}.tools{justify-content:end}.tools,.toolbar{left:10px;right:10px}
+ .toolbar{top:10px}.tools{bottom:10px}.camera button{padding:6px}
+}
+@media(max-width:610px){
+ header{padding:10px 12px}header b{font-size:18px}header .brand{width:23px}header small{display:none}
+ .toolbar{align-items:flex-start;flex-direction:column;gap:7px}.badge{padding:7px 10px;font-size:11px}
+ #views{width:100%}#views button{font-size:12px;padding:7px 3px}
+ fieldset{grid-template-columns:minmax(90px, .75fr) minmax(0,1.25fr);gap:13px}
+ h1{font-size:22px}#seasons button{font-size:12px;padding:9px 6px}
+ #query,select{font-size:12px;padding:8px 6px}#identity em{font-size:14px}
+ .action button{font-size:12px}.action{gap:4px}.action svg{display:none}aside{padding:13px}
+ h2{font-size:10px}#next{padding:7px}.stats{font-size:11px}
+}
+@media(max-width:850px) and (max-height:590px){#stage{position:relative;height:75dvh}}
+</style></head>
+<body>
+<header>
+ <div class="row"><svg class="brand" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 29V9m0 11L8 13m8 3 6-6M11 29h10M12 24a9 9 0 1 1 2-17C18 4 25 3 28 3c4 13-1 20-9 21"/></svg><b>OSAGE</b><span>Forêt expérimentale</span></div>
+ <div class="row"><small>V6 · Graine 1253</small><button id="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Plan de plantation</button></div>
+</header>
+<main>
+ <div id="stage">
+  <canvas id="scene" tabindex="0" aria-label="Forêt en trois dimensions. Faites glisser pour tourner, utilisez la molette pour zoomer."></canvas>
+  <div class="toolbar"><div class="segment" id="views" role="group" aria-label="Caméra">
+    <button id="valley">Vallée</button><button id="stream">Rivière</button><button id="ridge">Cimes</button><button id="map">Plan</button>
+  </div><span class="badge"><i id="led"></i><span id="visible">Calcul de la vue</span></span></div>
+  <div class="tools"><span id="hint">Glisser pour tourner · Molette pour zoomer · Cliquer pour sélectionner</span>
+   <div class="camera" role="group" aria-label="Déplacement">
+    <button id="left" aria-label="Tourner à gauche" title="Tourner à gauche"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg></button>
+    <button id="right" aria-label="Tourner à droite" title="Tourner à droite"><svg viewBox="0 0 24 24"><path d="M21 4v6h-6m6 0a9 9 0 1 0-2 8"/></svg></button>
+    <button id="out" aria-label="Reculer" title="Reculer"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button id="in" aria-label="Approcher" title="Approcher"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+    <button id="home" aria-label="Réinitialiser la caméra" title="Réinitialiser"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/><circle cx="12" cy="12" r="4"/></svg></button>
+   </div>
+  </div>
+  <p id="loading" role="status">Décodage des couronnes…</p>
+  <div id="progress" hidden><b>Mesure du rendu local</b><progress id="bar" max="1"></progress><p id="step" class="note"></p><button id="cancel">Interrompre</button></div>
+ </div>
+ <aside>
+  <fieldset id="settings" disabled>
+   <div class="intro"><div><p class="kicker">Arborétum <span>· V6</span></p><h1>La forêt d’Osage</h1></div><p class="stats" id="totals">2 000 arbres · 848 noms sources</p></div>
+   <section class="group">
+    <h2>Saison</h2>
+    <div id="seasons" role="group" aria-label="Saison">
+     <button id="spring"><i class="dot" style="--c:#df839a"></i>Printemps</button>
+     <button id="summer"><i class="dot" style="--c:#729343"></i>Été</button>
+     <button id="autumn"><i class="dot" style="--c:#dd852d"></i>Automne</button>
+     <button id="winter"><i class="dot" style="--c:#91aec9"></i>Hiver</button>
+    </div>
+    <p class="note" id="bloom"></p>
+   </section>
+   <section class="group">
+    <h2><label for="query">Trouver un arbre</label></h2>
+    <input id="query" type="search" placeholder="Nom, espèce ou identifiant" autocomplete="off">
+    <div class="row"><select id="entry" aria-label="Profil de l’arbre"></select><button id="next" aria-label="Profil suivant" title="Suivant"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
+    <p class="note" id="identity"></p>
+    <div class="action"><button class="dark" id="focus">Centrer</button><button id="dna">ADN ↓</button></div>
+   </section>
+   <section class="group" id="metrics">
+    <h2>Rendu</h2>
+    <div class="segment" id="levels" role="group" aria-label="Niveau de détail">
+     <button id="eco" title="Projections de 32 pixels">Éco</button><button id="atlas" title="Projections de 64 pixels">Atlas</button><button id="mixed" title="Atlas et jusqu’à quatre maillages">Adaptatif</button>
+    </div>
+    <div class="numbers" aria-live="polite">
+     <div class="metric"><span>Proches · moyens · lointains</span><b id="lod">—</b></div>
+     <div class="metric"><span>Triangles des arbres</span><b id="tris">—</b></div>
+     <div class="metric"><span>Appels de dessin</span><b id="calls">—</b></div>
+     <div class="metric"><span>Ressources de scène</span><b id="memory">—</b></div>
+    </div>
+    <button id="bench" class="dark">Mesurer sur cet appareil</button>
+    <p id="hardware" class="note"></p>
+    <button id="result" hidden>Résultats JSON ↓</button>
+   </section>
+   <details><summary>Méthode et sources</summary>
+   <p class="note">Les vues lointaines utilisent trois projections par profil. Le mode adaptatif remplace les plus grandes par leurs maillages 3D. Le nombre dans le champ inclut les arbres masqués par d’autres couronnes. Les racines, la pente et le lit de la rivière sont fixés pour toutes les saisons.</p>
+   <p class="note">Le centrage masque les couronnes devant le spécimen. Les états saisonniers sont ceux des 264 profils à fleurs de la V5. Chaque recette est réutilisable dans l’atelier V5. L’emplacement des arbres forme une collection graphique, sans prétention écologique.</p>
+   <p class="note">Le compteur estime les octets de textures et de géométrie fournis au rendu, hors pilote et tampons d’écran. Le test met les trois modes dans les mêmes vues, attend la fin de chaque dessin et interroge le chronomètre GPU si le navigateur le fournit.</p>
+   <p id="credits"></p></details>
+  </fieldset>
+ </aside>
+</main>
+<script type="application/json" id="data">CATALOGUE_HERE</script>
+<script type="application/octet-stream" id="pixels">ATLAS_HERE</script>
+<script type="text/plain" id="worker">WORKER_HERE</script>
+<script>MAIN_HERE</script>
+</body></html>

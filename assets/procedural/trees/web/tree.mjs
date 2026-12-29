@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-import {Color, Group, Mesh, Vector3} from 'three';
+import {Color, Group, Mesh, MeshStandardMaterial, Vector3} from 'three';
 import {arborLevel, arborLOD, arborTransition, attachCrown, derive, foliage, material, sweep} from '../../../../crates/osage-procedural/web/arbor.mjs';
 import {barkMip, stemSurface} from '../../../../crates/osage-procedural/web/stem-surface.mjs';
 import {barkDetail, barkView, budgetBark} from '../../../../crates/osage-procedural/web/bark-budget.mjs';
@@ -146,12 +146,20 @@ export function treeTransition(species, seed, bands, history = [], year = 0, ste
   return arborTransition(model.axes, base, bands, blade, steps, flowerLayers(model, 0));
 }
 
+// The same light geometry for atlas construction and distant batches.
+// Skip the six unique bark maps when only vertex tints are needed.
+export function treeGeometry(species, seed, dna, band) {
+  return assemble(skeleton(species, seed, dna), 0, [], 0,
+    {plain: true, band, mode: 'two-triangle'});
+}
+
 function assemble(model, detail, history, year, single) {
   const {species, seed, dna} = model;
   const skin = dna?.bark ?? species, relief = dna?.relief ?? 1;
-  const tile = bark(skin, seed, detail ? 512 : lightSize);
+  const plain = single?.plain;
+  const tile = plain ? null : bark(skin, seed, detail ? 512 : lightSize);
   const {textureMip = 0} = single?.band ?? {};
-  const chart = trunkMap(model, tile, history, year, textureMip);
+  const chart = plain ? null : trunkMap(model, tile, history, year, textureMip);
   const group = new Group();
   group.name = species;
   group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
@@ -166,15 +174,16 @@ function assemble(model, detail, history, year, single) {
       colour.setRGB(t, .84 * t, .78 * t);
     } else colour.setScalar(a.root ? .55 : 1);
   };
-  const trunk = new Mesh(sweep([model.stem], detail, tint, model.height), material(chart, 1.12 * relief));
+  const skinMaterial = plain ? new MeshStandardMaterial({vertexColors: true}) : material(chart, 1.12 * relief);
+  const trunk = new Mesh(sweep([model.stem], detail, tint, model.height), skinMaterial);
   trunk.name = 'trunk';
   trunk.userData = section(model, 1.8);
   // Three r187 sorts opaque draws by material id. Preserve the same
   // wood-before-leaves ordering at coincident samples in both builders.
-  const woodMaterial = material(barkMip(tile, textureMip), .81 * relief);
+  const woodMaterial = plain ? skinMaterial : material(barkMip(tile, textureMip), .81 * relief);
   const blade = treeBlade(model, detail);
   const pose = dna?.frond ? frondPlacement(model, detail) : placement(model);
-  const level = single && !single.deferLayers && arborLevel(model.axes, {
+  const level = single && !single.deferLayers && (!plain || single.band) && arborLevel(model.axes, {
     band: single.band, blade, detail, pose, tint,
     distantBlade: single.mode === 'two-triangle' ? distantLeaf(blade) : undefined,
   });

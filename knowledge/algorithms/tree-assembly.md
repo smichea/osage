@@ -22,7 +22,7 @@ sources:
   - id: closure
     title: Tree Injuries, Utah State University Extension
     resource: https://extension.usu.edu/forestry/trees-cities-towns/tree-care/tree-injuries
-generated: { by: "OpenAI/Codex", at: "2026-12-29T11:35:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T15:10:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -176,6 +176,10 @@ for fewer instances or `two-triangle` for more, smaller blades. Call
 Where only one distant group is needed, [generate it directly](tree-level.md)
 to avoid keeping the other branches' vertices and building the full
 set of light instance matrices.
+For a [forest atlas](tree-forest.md), call
+`treeGeometry(species, seed, dna, band)` to omit the six bark maps
+and history. Omit the band for the original light geometry or pass
+a band for the reduced two-triangle blade representation.
 For several static trees, [plan the bark resolutions](bark-budget.md)
 from the seeded stem bounds before generating their skeletons.
 For a moving camera, [switch whole shoots](tree-transition.md)

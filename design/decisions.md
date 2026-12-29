@@ -22753,3 +22753,21 @@ profiles with the same trees in the previous catalogue. Source
 descriptions can be incomplete. Keep inferred forms identifiable in
 the workshop. A season is an explicit visual input, independent of
 the dated bark events. The asset uses only the resolved controls.
+
+## D-1293 — Share a far batch and a global mesh budget across distinct trees
+
+29 December 2026. R7 and R8. Keep the profile index and transform
+stable across tiers. Cache three projections of each light tree and
+use a common array texture for the current season. A camera plan
+allocates a fixed number of full and reduced models to the largest
+visible trees. Retain the projection while a worker builds each
+replacement. Release obsolete results, including those from previous
+seasons. Allow a far-only view with half-sized tiles.
+
+The [forest study](../research/trees-forest.md) measures the trade
+between texture memory, shape loss at small sizes and geometry cost.
+The reusable mechanisms live in osage-procedural. The workshop owns
+the landscape, controls, presentation choices and the specimen view
+that hides intervening crowns. Placement and visual budgets have
+no authority over world state. Texture payload and browser times
+alone cannot establish hardware residency or a playable frame rate.
