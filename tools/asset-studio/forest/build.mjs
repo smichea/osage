@@ -8,9 +8,9 @@ import {gzipSync} from 'node:zlib';
 import {rolldown} from 'rolldown';
 import {catalogue} from './catalogue.mjs';
 
-const [path, dir, target] = process.argv.slice(2);
+const [path, dir, target, layout] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url));
-const {data, pixels} = await catalogue(path, dir);
+const {data, pixels} = await catalogue(path, dir, layout);
 const payload = gzipSync(pixels, {level: 6}).toString('base64');
 const license = await readFile(new URL('../LICENSE',import.meta.resolve('three')), 'utf8');
 async function compile(file) {

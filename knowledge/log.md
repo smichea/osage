@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+* [Continuous handover between tree cards and streamed meshes](algorithms/tree-continuity.md)
+  and [directional canopy exposure](algorithms/canopy-light.md) extend
+  the [shared forest renderer](algorithms/tree-forest.md). The workshop
+  [compares silhouettes across seasons](algorithms/tree-diversity.md)
+  and replays the original stand by ID.
+
 * [A shared forest atlas for distinct tree profiles](algorithms/tree-forest.md)
   combines projected [trees](algorithms/tree-assembly.md) and bounded
   mesh residency across species. The workshop measures 2,000 placements.

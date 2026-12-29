@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 import * as T from 'three';
+import {fadeMaterial} from '../../../crates/osage-procedural/web/forest-transition.mjs';
 import {forestResidency} from '../../../crates/osage-procedural/web/forest.mjs';
 import {seasonalGreen} from '../../../assets/procedural/trees/web/flowers.mjs';
 
@@ -21,7 +22,8 @@ export function specimens(data, season) {
   });
 }
 
-function restore(parts, entry) {
+function restore(parts, entry, modern) {
+  const coverage = {value:1};
   const group = new T.Group();
   group.position.fromArray(entry.position);
   group.rotation.y = entry.yaw;
@@ -32,6 +34,7 @@ function restore(parts, entry) {
     g.setIndex(new T.BufferAttribute(arrays.index,1));
     const material = new T.MeshLambertMaterial({color:arrays.matrix ? 0xffffff : entry.wood,
       side:T.DoubleSide, vertexColors:true});
+    if (modern) fadeMaterial(material,coverage);
     let mesh;
     if (arrays.matrix) {
       mesh = new T.InstancedMesh(g, material, 0);
@@ -45,26 +48,26 @@ function restore(parts, entry) {
     triangles += mesh.count * arrays.index.length / 3;
     bytes += Object.values(arrays).reduce((s,a) => s+a.byteLength,0);
   }
-  return {group, bytes, triangles};
+  return {group, bytes, triangles, coverage};
 }
 
-export function treePool(data, getEntries, invalidate) {
+export function treePool(data, getEntries, invalidate, isModern) {
   const src = document.getElementById('worker').textContent;
   const url = URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
   const worker = new Worker(url);
   URL.revokeObjectURL(url);
   return forestResidency((index,level) => new Promise((resolve,reject) => {
-    const entry = getEntries()[index];
+    const entry = getEntries()[index], modern = isModern();
     worker.onmessage = ({data: {parts, error}}) => {
       if (error) reject(Error(error));
       else {
-        try { resolve(restore(parts,entry)); }
+        try { resolve(restore(parts,entry,modern)); }
         catch (e) { reject(e); }
       }
       invalidate();
     };
     worker.onerror = e => { reject(Error(e.message)); invalidate(); };
-    worker.postMessage({seed:data.seed, species:entry.species, dna:entry.dna, level});
+    worker.postMessage({seed:data.seed, species:entry.species, dna:entry.dna, level, yaw:entry.yaw, modern});
   }), ({group}) => {
     group.removeFromParent();
     for (const m of group.children) {

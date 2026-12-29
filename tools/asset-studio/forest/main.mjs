@@ -3,6 +3,7 @@
 
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {forestTransition} from '../../../crates/osage-procedural/web/forest-transition.mjs';
 import {forestPlan} from '../../../crates/osage-procedural/web/forest.mjs';
 import {forestPages, forestBatch} from '../../../crates/osage-procedural/web/forest-pages.mjs';
 import {provenance} from '../trees/library.mjs';
@@ -69,7 +70,10 @@ async function start() {
   let entries, batch, plan, focused = false, drawing = false, busy = false, cancelled = false;
   let season = 'spring', mode = 'mixed', view = 'valley', stats, lastReport;
   let selected = Math.max(0,profiles.findIndex(p=>p.id === 'tg0006-base'));
-  const pool = treePool(data,()=>entries,invalidate);
+  let modern = true;
+  const pool = treePool(data,()=>entries,invalidate,()=>modern);
+  const transition = forestTransition(pool);
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const names = {eco:'Éco', atlas:'Atlas', mixed:'Adaptatif', map:'Plan', valley:'Vallée',
     stream:'Rivière', ridge:'Cimes', detail:'Spécimen'};
   const hardwareLabel = hardware.software ? 'Rendu logiciel' : hardware.timerExtension ? 'Chronomètre GPU disponible' : 'Chronomètre GPU indisponible';
@@ -77,7 +81,7 @@ async function start() {
   $('totals').textContent = fmt(profiles.length)+' arbres · '+fmt(new Set(profiles.map(p=>p.name)).size)+' noms sources';
   $('credits').textContent = [attribution.treegen,attribution.revision,attribution.tallo,attribution.mit].join('\n\n');
   function rebuild(next, changeSeason = false) {
-    pool.clear();
+    transition.clear();
     if (batch) {
       batch.mesh.removeFromParent();
       batch.dispose();
@@ -89,21 +93,22 @@ async function start() {
       const n = entries.filter(e=>e.dna.bloom?.peak === season).length;
       $('bloom').textContent = n ? fmt(n) + ' arbres en fleurs.' : 'Aucune floraison prévue.';
     }
-    batch = forestBatch(entries,forestPages(pixels,entries,mode === 'eco' ? 32 : 64),uniforms);
+    batch = forestBatch(entries,forestPages(pixels,entries,mode === 'eco' ? 32 : 64),uniforms,modern && mode !== 'eco');
     scene.add(batch.mesh);
+    controlsFor('style',modern ? 'current' : 'classic');
     controlsFor('levels',mode);
     controlsFor('seasons',season);
   }
   function position(next, yaw = 0) {
     view = next;
-    focused = next === 'detail';
+    focused = next === 'detail' || next === 'middle';
     const target = new T.Vector3(), eye = new T.Vector3();
     const fit = Math.max(1,1.24/camera.aspect);
     if (focused) {
       const e = entries[selected], size = Math.max(e.height,2*e.radius/camera.aspect);
       target.fromArray(e.position);
       target.y += e.height*.5;
-      eye.set(-.13,.45,1).normalize().multiplyScalar(size*1.76).add(target);
+      eye.set(-.13,.45,1).normalize().multiplyScalar(size*(view === 'middle' ? 3.35 : 1.76)).add(target);
     } else if (view === 'map') {
       eye.set(0,Math.max(595,758/camera.aspect),.5);
     } else if (view === 'stream') {
@@ -124,9 +129,10 @@ async function start() {
     navigated = false;
     controlsFor('views',view);
     uniforms.fogDensity.value = scene.fog.density = view === 'map' ? .00024 : .00108;
-    $('focus').textContent = focused ? 'Retour' : 'Centrer';
+    $('focus').textContent = view === 'detail' ? 'Retour' : 'Centrer';
+    $('middle').setAttribute('aria-pressed',String(view === 'middle'));
   }
-  function selectVisible() {
+  function selectVisible(now = performance.now()) {
     camera.updateMatrixWorld();
     plan = forestPlan(entries,camera,{height:gl.drawingBufferHeight,
       full:mode === 'mixed' ? 1 : 0, reduced:mode === 'mixed' ? 3 : 0,
@@ -147,15 +153,21 @@ async function start() {
       });
       const keep = new Set(plan.visible);
       for (const i of plan.target.keys()) if (!keep.has(i)) plan.target.delete(i);
+      if (view === 'middle' && mode === 'mixed' && keep.has(selected)) {
+        plan.target = new Map([[selected,1]]);
+      }
     }
-    pool.reconcile(plan.target);
+    transition.update(plan.target,plan.visible,now,busy || !modern || reducedMotion.matches);
   }
   function draw() {
     if (pool.error) throw pool.error;
-    const far = batch.select(plan.visible,pool.active);
-    let bytes = world.bytes + batch.bytes, triangles = 2*far;
-    const lod = [0,0,far];
-    for (const {level, value} of pool.active.values()) {
+    const cards = batch.select(plan.visible,pool.active,camera.position);
+    let bytes = world.bytes + batch.bytes, triangles = 2*cards;
+    const lod = [0,0,plan.visible.length-pool.active.size];
+    const residents = [];
+    for (const [i,{level,value,coverage=1}] of pool.active) {
+      value.coverage.value = coverage;
+      residents.push({id:profiles[i].id,level,coverage});
       if (!value.group.parent) scene.add(value.group);
       bytes += value.bytes;
       triangles += value.triangles;
@@ -163,9 +175,9 @@ async function start() {
     }
     renderer.render(scene,camera);
     const {calls,triangles:sceneTriangles} = renderer.info.render;
-    stats = {visible:plan.visible.length,lod,calls,triangles,sceneTriangles,bytes};
+    stats = {visible:plan.visible.length,lod,calls,triangles,sceneTriangles,bytes,cards,residents};
     $('visible').textContent = fmt(stats.visible)+' arbres dans le champ';
-    $('led').classList.toggle('busy',pool.loading);
+    $('led').classList.toggle('busy',pool.loading || transition.moving);
     $('lod').textContent = lod.map(fmt).join(' · ');
     $('memory').textContent = fmt(bytes/1048576)+' Mio';
     $('calls').textContent = fmt(calls);
@@ -175,14 +187,15 @@ async function start() {
   function invalidate() {
     if (drawing || busy) return;
     drawing = true;
-    requestAnimationFrame(()=>{
+    requestAnimationFrame(now=>{
       drawing = false;
       if (busy) return;
       try {
-        selectVisible();
+        selectVisible(now);
         draw();
         if (!window.forestError) $('loading').hidden = true;
-        window.forestReady = !pool.loading;
+        window.forestReady = !pool.loading && !transition.moving;
+        if (transition.moving) invalidate();
       } catch (e) { fail(e); }
     });
     window.forestReady = false;
@@ -225,7 +238,7 @@ async function start() {
     }
     if (!options.length) $('identity').replaceChildren();
     else identity();
-    $('focus').disabled = $('dna').disabled = !options.length;
+    $('focus').disabled = $('middle').disabled = $('dna').disabled = !options.length;
   }
   function choose(i) {
     selected = i;
@@ -245,7 +258,19 @@ async function start() {
     input.selectedIndex = (input.selectedIndex+1)%input.length;
     choose(Number(input.value));
   };
-  $('focus').onclick = ()=>go(focused?'valley':'detail');
+  $('focus').onclick = ()=>go(view === 'detail'?'valley':'detail');
+  $('middle').onclick = ()=>{
+    if (view !== 'middle' && mode !== 'mixed') rebuild('mixed');
+    go(view === 'middle'?'valley':'middle');
+  };
+  for (const b of $('style').children) b.onclick = ()=>{
+    if (modern === (b.id === 'current')) return;
+    modern = b.id === 'current';
+    $('result').hidden = true;
+    $('hardware').textContent = hardwareLabel + ' · ' + hardware.renderer;
+    rebuild(mode);
+    invalidate();
+  };
   $('dna').onclick = () => {
     const p = profiles[selected], {species,dna} = entries[selected];
     save({schema:dna.bloom ? 'osage.tree/5' : dna.frond ? 'osage.tree/4' : 'osage.tree/3',
@@ -316,6 +341,7 @@ async function start() {
           return !cancelled;
         }});
       if (report) {
+        report.renderVersion = modern ? 7 : 6;
         lastReport=report;
         $('result').hidden=false;
         $('hardware').textContent=hardwareLabel+' · Vallée, temps médian de dessin synchronisé. '+

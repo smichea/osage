@@ -4,13 +4,13 @@
 import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
-import {silhouette} from './coverage.mjs';
+import {silhouette, popcount} from './coverage.mjs';
 import {catalogue} from './catalogue.mjs';
 import {shore, trail} from './valley.mjs';
 import {pageLayout} from '../../../crates/osage-procedural/web/forest-pages.mjs';
 
-const [path, dir, out] = process.argv.slice(2);
-const {data: {library, slots, frames, seed}, pixels} = await catalogue(path, dir);
+const [path, dir, out, layout] = process.argv.slice(2);
+const {data: {library, slots, frames, seed}, pixels} = await catalogue(path, dir, layout);
 const n = slots.length;
 const mask = new Uint32Array(384*n), counts = new Int32Array(n);
 const closest = new Float64Array(n), neighbours = new Uint32Array(n);
@@ -42,11 +42,6 @@ const rows = library.profiles.map((p, i) => {
     radius: f.radius, height: f.height, triangles: f.triangles, bytes: f.bytes,
     distanceFromWater: shore(x,z), trailOffset: Math.abs(x-trail(z))};
 });
-function popcount(x) {
-  x -= (x >>> 1) & 0x55555555;
-  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
-  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
-}
 const similar = [];
 let pairs90 = 0, pairs95 = 0, pairs = 0;
 for (let i=0; i<n; i++) for (let j=0; j<i; j++) {
@@ -94,4 +89,4 @@ const csv = [['id','species','x','y','z','yaw','height','radius','triangles','bu
   ...rows.map(r=>[r.id,r.species,...r.position,r.yaw,r.height,r.radius,r.triangles,r.bytes,r.nearestMetres,r.closestSilhouette,r.overlap])];
 await writeFile(resolve(out,'mesures-2000.csv'),csv.map(r=>r.join(',')).join('\n')+'\n');
 similar.sort((a,b)=>b[2]-a[2]);
-await writeFile(resolve(out,'paires-proches.csv'),'id_a,id_b,overlap\n'+similar.map(r=>r.join(',')).join('\n')+'\n');
+await writeFile(resolve(out,'paires-proches.csv'),['id_a,id_b,overlap',...similar.map(r=>r.join(','))].join('\n')+'\n');

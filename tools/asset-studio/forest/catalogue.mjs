@@ -8,7 +8,21 @@ import {tileSize, views} from '../../../crates/osage-procedural/web/forest-atlas
 import {readLibrary} from '../trees/library.mjs';
 import {valley} from './valley.mjs';
 
-export async function catalogue(path, dir) {
+export function reuseLayout(plan, profiles, frames) {
+  if (!['osage.forest/1','osage.forest-measurements/1'].includes(plan.schema) ||
+      plan.seed !== 1253 || plan.trees?.length !== profiles.length)
+    throw new RangeError('Invalid original stand');
+  const locations = new Map(plan.trees.map(t=>[t.id,t]));
+  return profiles.map(({id},index)=>{
+    const t = locations.get(id);
+    if (!Array.isArray(t?.position) || t.position.length !== 3 ||
+        !t.position.every(Number.isFinite) || !Number.isFinite(t.yaw))
+      throw new RangeError('Missing or invalid location '+id);
+    return {id,index,position:[...t.position],yaw:t.yaw,radius:Math.max(...frames[index].map(f=>f.radius))};
+  });
+}
+
+export async function catalogue(path, dir, layout) {
   const library = readLibrary(JSON.parse(await readFile(path)));
   const {profiles} = library;
   const frames = [], chunks = [];
@@ -26,6 +40,6 @@ export async function catalogue(path, dir) {
     frames.push(row.frames);
     chunks.push(bytes);
   }
-  const slots = valley(profiles, frames);
+  const slots = layout ? reuseLayout(JSON.parse(await readFile(layout)),profiles,frames) : valley(profiles,frames);
   return {data: {library, frames, slots, seed: 1253}, pixels: Buffer.concat(chunks)};
 }

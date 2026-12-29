@@ -79,8 +79,9 @@ function resolve({z, pigment, intensity}, output, offset, view, radius, height, 
 
 /** Return three packed tiles and exact light draw counts for an upright
  * tree in local coordinates. The outer two texels are a transparent guard. */
-export function projectCrown(group) {
-  const bounds = new Box3().setFromObject(group);
+export function projectCrown(group, bounds = new Box3().setFromObject(group)) {
+  if (!bounds.containsBox(new Box3().setFromObject(group)))
+    throw new RangeError('Crown outside shared frame');
   const {min, max} = bounds;
   const height = max.y + Math.max(0, -min.y);
   const bottom = Math.min(0, min.y);

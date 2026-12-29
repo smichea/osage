@@ -16,7 +16,7 @@ sources:
   - id: study
     title: A web forest with distinct procedural trees
     resource: https://github.com/smichea/osage/blob/main/research/trees-forest.md
-generated: { by: "OpenAI/Codex", at: "2026-12-29T15:10:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T22:13:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -62,13 +62,18 @@ prominent real meshes while the distant batch remains drawable.
 6. In the vertex shader choose the overhead tile above about 44
    degrees elevation. Otherwise choose the nearest side about the
    local vertical and reflect the opposite side. Alpha-test the
-   filtered coverage and restore the unassociated colour.
+   filtered coverage and restore the unassociated colour. The
+   [continuous option](tree-continuity.md) tilts one card across
+   directions, blends the sampled projections and gates the
+   replacement by an ordered coverage mask. The worker can add
+   [canopy exposure](canopy-light.md) to the mesh colours.
 
 # Invariants
 
 Order, placement and DNA survive admission and eviction. Only the
 explicit season changes in a flowering profile. A visible ordinal
-belongs to exactly one representation during a successful draw.
+uses a single representation after settling. The two representations
+use complementary sample masks during a handover.
 Models must be upright, indexed and in tree-local coordinates with
 identity child transforms. Distances are in metres.
 
@@ -78,7 +83,7 @@ Baking visits the light triangles, their instances and the pixels
 in each projected bounding box. Store 12,288 bytes per baked state.
 For 2,000 profiles the active texture has 24 layers and costs about
 32 or 128 MiB with mipmaps. Each far instance adds 32 attribute bytes
-and two triangles. Per frame the scan is linear, followed by a sort
+and two triangles. Blending adds eight attribute bytes. Per frame the scan is linear, followed by a sort
 of candidates. A limit on models cannot bound the vertex count of
 an arbitrary custom tree.
 
@@ -109,7 +114,9 @@ to check aggregate counts, memory and elapsed draw times.[^study]
 Supply the placement field and elevation to `plantForest`. Call
 `forestPlan` after updating the camera matrices. Pass the resulting
 target to `forestResidency` and compact `forestBatch` with its active
-map. Clear residency before changing the underlying profiles. The
+map. Clear residency before changing the underlying profiles.
+Pass an optional shared bounding box to `projectCrown` for direct
+comparison of multiple levels in the same frame. The
 [example](https://github.com/smichea/osage/tree/main/tools/asset-studio/forest)
 supplies a terrain, palette, seasonal lookup and worker.
 

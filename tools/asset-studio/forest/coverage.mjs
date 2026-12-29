@@ -22,3 +22,31 @@ export function silhouette(pixels, size) {
   }
   return mask;
 }
+
+export function popcount(x) {
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+export function signature(bytes) {
+  const shape = silhouette(bytes,64);
+  const area = shape.reduce((sum,w)=>sum+popcount(w),0);
+  if (!area) throw new RangeError('Empty tree');
+  return {shape,area};
+}
+
+export function overlap(a,b) {
+  let shared = 0;
+  for (let k=0; k<a.shape.length; k++) shared += popcount(a.shape[k] & b.shape[k]);
+  return shared / (a.area+b.area-shared);
+}
+
+// Greedily cover the most remaining conflicts. Replacements must
+// already have been compared to every other live profile.
+export function conflictLeader(edges, excluded) {
+  const counts = new Map();
+  for (const [a,b] of edges) for (const i of [a,b])
+    if (!excluded.has(i)) counts.set(i,(counts.get(i) ?? 0)+1);
+  return [...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a) || b-a)[0];
+}

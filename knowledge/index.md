@@ -236,6 +236,9 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Terminal crowns with addressed fronds](algorithms/tree-fronds.md) - Sweep a single column and attach paired leaflets, pleated fans or two orders of divided foliage to real knots.
 * [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md) - Share insertion slots between leaves and blossoms while keeping leaf fall, flower density and distance selection independent.
 * [A shared forest atlas for distinct tree profiles](algorithms/tree-forest.md) - Project individual crowns into a paged texture and admit complete or reduced geometry under a global screen-space budget.
+* [Separating similar tree silhouettes across seasons](algorithms/tree-diversity.md) - Find overlapping normalized crown masks and adjust a single control on a deterministic subset of profiles while replaying the original planting.
+* [Continuous handover between tree cards and streamed meshes](algorithms/tree-continuity.md) - Tilt a shared card across view boundaries and use complementary pixel masks to admit or retire real geometry within a fixed resident count.
+* [Directional exposure from canopy insertions](algorithms/canopy-light.md) - Integrate a light-aligned density grid over retained blade and flower origins to tint instanced crowns.
 * [Direct generation of a distant tree](algorithms/tree-level.md) - Evaluate only the retained tubes and blade addresses for a single static level.
 * [Replacing foliage one shoot at a time](algorithms/tree-transition.md) - Stagger attached foliage changes within the nearer level's triangle budget.
 

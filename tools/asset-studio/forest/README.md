@@ -93,3 +93,67 @@ when exporting or redistributing it. See the [tree workshop](../trees/README.md)
 The forest code is original. The shared modules and asset helper
 use MIT OR Apache-2.0. The workshop uses the repository's AGPL
 licence with exceptions. The page includes the Three.js MIT notice.
+
+## Continuous rendering and fixed planting comparison
+
+The V7 page keeps the single-card budget for every fully projected
+tree. Select **Rendu V6** or **Rendu V7** on the same input library
+and camera. This comparison varies only the presentation. Select
+**Mi-distance** to pin the current specimen to its reduced mesh and
+isolate the level for comparison. The projected neighbours remain.
+Click again to return to the valley. The regular adaptive views
+allocate levels according to projected size.
+
+V7 Atlas and Adaptatif blend neighboring side projections near the
+direction boundary. One tilting plane blends the side and overhead
+views across an elevation range. The V7 adaptive path additionally
+increases the blade triangle share from 0.025 to 0.08 and estimates
+directional exposure from nearby insertions. The original upper
+limit of one light and three reduced trees remains. Full bark maps
+are available only in the specimen workshop.
+
+During streaming, the old representation keeps its screen samples
+until the other representation is ready. A resident entering or
+leaving the scene can share a draw with its projection. The number
+of cards can temporarily exceed the number of far trees. The extra
+triangles are charged. The resident counters count trees once. A
+level-to-level swap releases the old slot before loading the new
+mesh. Explicit changes of season, style or tier clear the cache.
+Reduced motion and the settled benchmark skip the temporal ramp.
+Benchmark JSON records the selected render version and per-frame
+card, resident and coverage counts.
+
+### Recreate the V7 catalogue
+
+The optional tooling compares the [shapes](../../../knowledge/algorithms/tree-diversity.md)
+of all profiles at corresponding seasons. Use a V5 source library,
+its V6 cache and the saved V6 plantation. To start from scratch,
+run the earlier bake and measure commands first. Pass the same
+reference planting to every later measurement and build. Using a
+new placement would change the comparison.
+
+```sh
+F=tools/asset-studio/forest
+BASE=../osage-v5-2000.json
+OLD=../work-v6
+PLAN=../plantation-v6.json
+DST=../results
+NEW=../work
+V7="$DST/osage-v7-2000.json"
+node "$F/diversify.mjs" "$BASE" "$OLD" "$NEW" "$DST"
+node "$F/measure.mjs" "$V7" "$NEW" "$DST" "$PLAN"
+node "$F/measure-levels.mjs" "$V7" "$DST/niveaux.json"
+node "$F/check-variations.mjs" "$BASE" "$DST"
+node "$F/build.mjs" "$V7" "$NEW" "$DST/Foret-Osage-V7.html" "$PLAN"
+node --test --test-isolation=none crates/osage-procedural/web/forest*.test.mjs assets/procedural/trees/web/tree-forest.test.mjs tools/asset-studio/forest/*.test.mjs
+```
+
+The library schema and existing per-tree recipe versions are
+unchanged. The ledger contains the changed control per ID, all the
+original spring conflicts and the union of conflicts across seasons.
+The two extra seeds check the original spring conflicts only.
+`measure-levels.mjs` takes up to five evenly spaced base profiles
+from each of nine groups in library order. It retains each source
+profile's default season and projects every alternative inside a
+common bounding box for that profile. See the [continuity study](../../../research/trees-continuity.md)
+for results, remaining artefacts and the software-rendering caveat.

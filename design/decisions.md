@@ -22771,3 +22771,21 @@ the landscape, controls, presentation choices and the specimen view
 that hides intervening crowns. Placement and visual budgets have
 no authority over world state. Texture payload and browser times
 alone cannot establish hardware residency or a playable frame rate.
+
+## D-1294 — Hand off coverage inside the forest residency budget
+
+29 December 2026. R7 and R8. Extend D-1293 with an optional tilted
+card that blends the cached projections. Split matching fragments
+between the card and the mesh using an ordered mask. Return to the
+card before reusing a slot for a different level. Preserve the
+economy path and allow instantaneous replacement for reduced motion.
+The workshop uses denser reduced foliage with a directional exposure
+estimate, retaining the same one plus three model limit. A larger
+blade share increases the cost per model.
+
+The [comparison](../research/trees-continuity.md) distinguishes
+changes to the artist's recipes from changes to the renderer. The
+workshop can edit close silhouettes on a copy of the input library
+and replay a previous planting by identifier. The source catalogue,
+positions and authoritative world data are independent of these
+optional edits. A visual similarity score has no botanical authority.
