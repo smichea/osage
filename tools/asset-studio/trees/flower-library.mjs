@@ -52,7 +52,9 @@ export function floweringLibrary(input, descriptions) {
   return readLibrary({...library, schema: 'osage.tree-library/4', profiles});
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves the module URL through symlinks, while argv can still
+// contain the caller's link. Compare URLs after the same resolution.
+if (process.argv[1] && import.meta.url === import.meta.resolve(pathToFileURL(process.argv[1]).href)) {
   const load = async path => JSON.parse(await readFile(path, 'utf8'));
   const library = floweringLibrary(await load(process.argv[2]), await load(process.argv[3]));
   const flowering = library.profiles.filter(p => p.dna.bloom);
