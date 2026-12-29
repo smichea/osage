@@ -105,14 +105,18 @@ export async function treeGLB(root, mode = 'compact') {
   if (root.children.filter(child => child.name === 'foliage').length > 1)
     throw new TypeError('Export a static tree level instead of a transition view');
   const snapshot = root.clone(false);
-  for (const name of ['trunk', 'branches', 'foliage']) {
+  const names = ['trunk', 'branches', 'foliage'];
+  if (root.children.some(c => c.name === 'flowers')) names.push('flowers');
+  for (const name of names) {
     const part = root.children.find(child => child.name === name);
     if (!part?.isMesh || !part.material.isMeshStandardMaterial || !part.geometry.index)
       throw new TypeError('Missing tree mesh ' + name);
-    if (name !== 'foliage') {
+    if (name === 'trunk' || name === 'branches') {
       snapshot.add(wood(part));
       continue;
     }
+    // A deciduous winter has no leaf accessor. glTF forbids count 0.
+    if (name === 'foliage' && part.isInstancedMesh && part.count === 0 && root.userData.dna?.bloom) continue;
     if (!part.isInstancedMesh || !part.count || part.instanceColor?.count !== part.count
       || part.instanceColor.itemSize !== 3 || part.geometry.attributes.color?.itemSize !== 3)
       throw new TypeError('Expected an instanced crown with RGB tints');

@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+* [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md)
+  add independent leaf fall and blossoms to [tree reconstruction](algorithms/tree-assembly.md),
+  [direct levels](algorithms/tree-level.md), [transitions](algorithms/tree-transition.md)
+  and [tree export](algorithms/tree-export.md).
+
 * [Terminal crowns with addressed fronds](algorithms/tree-fronds.md)
   add palms and tree ferns to [tree reconstruction](algorithms/tree-assembly.md)
   and compare projected area to the 110 pilot references.

@@ -22,7 +22,7 @@ sources:
   - id: closure
     title: Tree Injuries, Utah State University Extension
     resource: https://extension.usu.edu/forestry/trees-cities-towns/tree-care/tree-injuries
-generated: { by: "OpenAI/Codex", at: "2026-12-29T09:28:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T11:35:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -86,6 +86,10 @@ when assembling the tree. Reuse its meshes while the camera moves.
    stem. Copy the original index ranges of the union in sweep order.
    Keep the complete rings of retained axes. Use Three.js distance
    selection with 10% hysteresis on return[^three].
+9. For a [flowering profile](tree-bloom.md), make the final selection
+   from these supported addresses. Leaves can fall while a flower
+   remains on its original shoot. Keep that layer separate from the
+   blade triangle share.
 
 # Invariants
 
@@ -181,8 +185,8 @@ illustrates resource disposal, a fixed scar at 1.8 metres and JSON
 round trips. An optional final argument on each builder supplies the
 same profile as the cell entry's `dna` field. The workshop accepts
 the original recipe (version 1), a crown profile (version 2), explicit
-branching (version 3) or a frond program (version 4). The event array is a
-visual input. A world controls its own history and acceptance rules.
+branching (version 3), a frond program (version 4) or a flowering crown
+(version 5). The event array is a visual input. A world controls its own history and acceptance rules.
 
 [^cook]: Cook, Halstead, Planck and Ryu, 2007.
 [^three]: Three.js LOD distance thresholds and hysteresis.

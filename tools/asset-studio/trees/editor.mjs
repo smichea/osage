@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 import {dnaLimits, habits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
+import {bloomLimits, defaultBloom, seasons} from '../../../assets/procedural/trees/web/bloom.mjs';
 import {defaultGrowth, growthLimits} from '../../../assets/procedural/trees/web/growth.mjs';
 import {frondHabits, frondLimits, terminalLimits, isFrond} from '../../../assets/procedural/trees/web/fronds.mjs';
 import {librarySchemas, provenance, readLibrary} from './library.mjs';
@@ -22,7 +23,7 @@ export function editor(state, update) {
   function apply(dna, origin, species = state.species, detail = state.detail) {
     saved = undefined;
     if (isFrond(species)) dna ??= treeDNA(species);
-    update({species, dna, origin, detail, schema: dna?.frond ? 'osage.tree/4' : dna?.growth ? 'osage.tree/3' : dna ? 'osage.tree/2' : 'osage.tree/1'});
+    update({species, dna, origin, detail, schema: dna?.bloom ? 'osage.tree/5' : dna?.frond ? 'osage.tree/4' : dna?.growth ? 'osage.tree/3' : dna ? 'osage.tree/2' : 'osage.tree/1'});
   }
 
   function edit(patch) {
@@ -34,21 +35,23 @@ export function editor(state, update) {
     const input = document.createElement('input');
     const growth = container === 'growthSliders';
     const frond = container === 'frondSliders';
-    const [min, max] = (growth ? growthLimits : frond ? frondLimits : dnaLimits)[key];
-    const step = key === 'branches' ? 1 : key === 'height' ? .01 : 'any';
-    Object.assign(input, {type: 'range', min, max, step, id: key + (index ?? '')});
+    const bloom = container === 'bloomSliders';
+    const [min, max] = (bloom ? bloomLimits : growth ? growthLimits : frond ? frondLimits : dnaLimits)[key];
+    const step = key === 'petals' || key === 'branches' ? 1 : key === 'height' ? .01 : 'any';
+    Object.assign(input, {type: 'range', min, max, step, id: bloom ? 'bloom-' + key : key + (index ?? '')});
     const name = document.createTextNode(label);
     row.append(name, input, output);
     $(container).append(row);
     input.oninput = () => {
       const x = input.valueAsNumber;
-      output.value = key === 'radius' ? metres.format(x * 100) + ' cm' : key === 'height' ? metres.format(x) + ' m' : key === 'branches' ? String(x)
+      output.value = key === 'radius' ? metres.format(x * 100) + ' cm' : key === 'height' ? metres.format(x) + ' m' : ['branches', 'petals'].includes(key) ? String(x)
         : key === 'twist' ? Math.round((x - .5) * 360) + '°' : percent.format(x);
       input.setAttribute('aria-valuetext', output.value);
     };
     // Update the readout during a drag. Generate geometry on release.
     input.onchange = () => {
-      if (growth) edit({growth: {...current().growth, [key]: input.valueAsNumber}});
+      if (bloom) changeBloom({[key]: input.valueAsNumber});
+      else if (growth) edit({growth: {...current().growth, [key]: input.valueAsNumber}});
       else if (frond) edit({frond: {...current().frond, [key]: input.valueAsNumber}});
       else if (key !== 'crown') edit({[key]: input.valueAsNumber});
       else {
@@ -58,13 +61,13 @@ export function editor(state, update) {
       }
     };
     sliders.push(dna => {
-      if (growth && !dna.growth || frond && !dna.frond) return;
+      if (bloom && !dna.bloom || growth && !dna.growth || frond && !dna.frond) return;
       if (growth) {
         [input.min, input.max] = (dna.frond ? terminalLimits : growthLimits)[key];
         if (key === 'branches') name.data = dna.frond ? 'Frondes' : label;
       }
-      if (!growth && !frond && dna[key] === undefined) return;
-      input.value = growth ? dna.growth[key] : frond ? dna.frond[key] : key === 'crown' ? dna.crown[index] : dna[key];
+      if (!growth && !frond && !bloom && dna[key] === undefined) return;
+      input.value = bloom ? dna.bloom[key] : growth ? dna.growth[key] : frond ? dna.frond[key] : key === 'crown' ? dna.crown[index] : dna[key];
       input.oninput();
     });
   }
@@ -75,6 +78,25 @@ export function editor(state, update) {
   }
   for (const [key, label] of Object.entries({radius: 'Rayon', spread: 'Portée', lean: 'Inclinaison', density: 'Densité'}))
     slider('frondSliders', label, key);
+  for (const [key, label] of Object.entries({density: 'Densité', size: 'Taille', petals: 'Divisions', cover: 'Feuilles'}))
+    slider('bloomSliders', label, key);
+  function changeBloom(patch) {
+    edit({bloom: {...current().bloom, ...patch}});
+  }
+  const fields = {peak: 'peak', form: 'form', pose: 'pose', colour: 'colour', fallColour: 'autumn', habit: 'habit'};
+  for (const [id, key] of Object.entries(fields)) $(id).onchange = e => {
+    const value = e.target.value;
+    changeBloom(key === 'peak' ? {peak: value, season: value} : {[key]: value});
+  };
+  for (const season of seasons) $(season).onclick = () => changeBloom({season});
+  $('enableBloom').onclick = () => {
+    $('bloomControls').open = true;
+    edit({growth: current().growth ?? defaultGrowth(state.species), bloom: defaultBloom});
+  };
+  $('removeBloom').onclick = () => {
+    const {bloom, ...woody} = current();
+    apply(treeDNA(state.species, woody), state.origin);
+  };
   $('columnSkin').onchange = e => edit({bark: e.target.value});
   $('enableGrowth').onclick = () => edit({growth: defaultGrowth(state.species)});
   ['Base', '¼', 'Milieu', '¾', 'Cime'].forEach((label, i) => slider('widths', label, 'crown', i));
@@ -97,10 +119,16 @@ export function editor(state, update) {
   $('fitted').onclick = () => apply(fittedDNA(state.species));
   $('clearDNA').onclick = () => apply();
   $('compare').onclick = () => {
-    if (saved) apply(saved.dna, saved.origin, saved.species);
-    else {
-      saved = {dna: state.dna, origin: state.origin, species: state.species};
-      if (state.dna.frond) {
+    if (saved) {
+      const restore = saved;
+      saved = undefined;
+      update(restore);
+    } else {
+      saved = {dna: state.dna, origin: state.origin, species: state.species, schema: state.schema, view: state.view};
+      if (state.dna.bloom) {
+        const {bloom, ...woody} = state.dna;
+        update({schema: 'osage.tree/3', dna: treeDNA(state.species, woody)});
+      } else if (state.dna.frond) {
         const {v3, ...origin} = state.origin;
         update({species: 'birch', schema: 'osage.tree/3', dna: v3, origin});
       } else if (state.dna.growth) {
@@ -116,7 +144,7 @@ export function editor(state, update) {
 
   function filter() {
     const query = $('query').value.toLowerCase().trim();
-    const matches = library.profiles.filter(p =>
+    const matches = library.profiles.filter(p => (!$('flowerOnly').checked || p.dna.bloom) &&
       [caption(p), p.botanicalName, p.id, $(p.species).textContent, $(p.species).title].some(v => v.toLowerCase().includes(query)));
     const options = matches.map(p => new Option(caption(p), p.id));
     const prompt = new Option(matches.length ? matches.length.toLocaleString('fr-FR') +
@@ -131,12 +159,17 @@ export function editor(state, update) {
   function setLibrary(data) {
     library = readLibrary(data);
     $('catalogue').hidden = false;
+    const count = library.profiles.filter(p => p.dna.bloom).length;
+    $('flowerFilter').hidden = !count || count === library.profiles.length;
+    $('flowerLabel').textContent = 'Arbres à fleurs uniquement (' + count + ')';
+    $('flowerOnly').checked = false;
     $('query').value = '';
     $('credits').textContent = [library.attribution.treegen, library.attribution.revision, library.attribution.tallo,
       library.attribution.mit].join('\n\n');
     filter();
   }
 
+  $('flowerOnly').onchange = filter;
   $('query').oninput = filter;
   $('query').onkeydown = event => {
     if (event.key === 'Enter' && !$('go').disabled) {
@@ -156,6 +189,18 @@ export function editor(state, update) {
   function refresh() {
     const dna = current(), origin = state.origin ?? saved?.origin;
     const g = dna.growth, terminal = !!dna.frond, back = !!saved?.dna.frond;
+    const b = dna.bloom, comparing = !!saved?.dna.bloom;
+    document.body.classList.toggle('blooming', !!b || comparing);
+    $('enableBloom').hidden = terminal || !!b || !!saved;
+    $('bloomControls').hidden = !b;
+    $('seasonRow').hidden = !b || state.view !== 'tree';
+    $('flower').hidden = !b;
+    if (b) {
+      for (const [id, key] of Object.entries(fields)) $(id).value = b[key];
+      const peak = $(b.peak).textContent.toLowerCase();
+      $('bloomNote').textContent = (b.peak === b.season ? 'Pleine floraison. ' : 'Fleurs visibles en sélectionnant « ' + peak + ' ». ') +
+        '« Feuilles » règle la part du feuillage conservée pendant la floraison. Les divisions correspondent aux pétales ou aux éléments d’une grappe.';
+    }
     $('column').hidden = !terminal;
     $('shape').hidden = terminal;
     $('columnSkin').parentElement.hidden = !terminal;
@@ -175,12 +220,14 @@ export function editor(state, update) {
     $('fitted').hidden = !fittedDNA(state.species);
     $('compare').disabled = terminal ? !origin?.v3 : !state.dna && !saved;
     $('clearDNA').textContent = terminal ? 'Réinitialiser' : 'Effacer';
-    $('compare').textContent = back ? 'Revoir V4' : terminal ? 'Voir V3' : saved?.dna.growth ? 'Revoir V3' : saved ? 'Revoir l’ADN' : g ? 'Voir V2' : 'Voir le témoin';
+    $('compare').textContent = comparing ? 'Revoir V5' : b ? 'Voir V4' : back ? 'Revoir V4' : terminal ? 'Voir V3' : saved?.dna.growth ? 'Revoir V3' : saved ? 'Revoir l’ADN' : g ? 'Voir V2' : 'Voir le témoin';
     $('clearDNA').disabled = !state.dna && !saved;
     $('settings').disabled = !!saved;
-    $('edition').textContent = back ? 'Témoin V3' : terminal ? 'ADN V4' : saved?.dna.growth ? 'Témoin V2' : saved ? 'Témoin' :
+    $('edition').textContent = comparing ? 'Témoin V4' : b ? 'ADN V5' : back ? 'Témoin V3' : terminal ? 'ADN V4' : saved?.dna.growth ? 'Témoin V2' : saved ? 'Témoin' :
       g ? 'ADN V3' : state.dna ? 'ADN V2' : 'Original';
-    $('origin').textContent = origin ? caption(origin) + ' · ' + origin.botanicalName +
+    $('origin').textContent = origin && (b || comparing) ? origin.botanicalName + ' · ' + forms[origin.id.split('-')[1]] +
+      (origin.flowerSource === 'inferred' ? ' · Forme estimée' : '') :
+      origin ? caption(origin) + ' · ' + origin.botanicalName +
       (terminal ? ' · Frondes' : ['Palm', 'Fern'].includes(origin.type) ? ' · Port très approximatif' : ' · Adaptation') : '';
     if (library) {
       $('entry').value = origin?.id ?? '';
@@ -191,7 +238,7 @@ export function editor(state, update) {
   function open(data) {
     if (librarySchemas.includes(data?.schema)) {
       setLibrary(data);
-      select(library.profiles[0]);
+      select(library.profiles.find(p => p.dna.bloom) ?? library.profiles[0]);
     } else {
       const parsed = readRecipe(data);
       saved = undefined;
@@ -201,7 +248,9 @@ export function editor(state, update) {
   function start() {
     // The full blade budget can exceed four million triangles on the
     // opening profile. Start light, then respect the user's choice.
-    if (library?.schema === 'osage.tree-library/3') {
+    if (library?.schema === 'osage.tree-library/4') {
+      select(library.profiles.find(p => p.dna.bloom) ?? library.profiles[0], 0);
+    } else if (library?.schema === 'osage.tree-library/3') {
       select(library.profiles.find(p => p.dna.frond) ?? library.profiles[0], 0);
     } else if (library?.schema === 'osage.tree-library/2') select(library.profiles[0], 0);
     else update({});

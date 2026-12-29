@@ -5,20 +5,21 @@ import {habits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
 import {isFrond} from '../../../assets/procedural/trees/web/fronds.mjs';
 import {provenance} from './library.mjs';
 
-export const views = ['tree', 'trunk', 'leaf', 'structure'];
+export const views = ['tree', 'trunk', 'leaf', 'flower', 'structure'];
 export const years = {intact: 0, wound: 1, healed: 7};
 export const wound = {id: 1, year: 1, kind: 'wound', height: 1.8, turn: .5, width: .16, length: .43};
 export const validSeed = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
 
 export function readRecipe(d) {
   const terminal = d?.schema === 'osage.tree/4';
-  const growth = terminal || d?.schema === 'osage.tree/3';
+  const flowering = d?.schema === 'osage.tree/5';
+  const growth = flowering || terminal || d?.schema === 'osage.tree/3';
   const hasDNA = growth || d?.schema === 'osage.tree/2';
   if ((!hasDNA && d?.schema !== 'osage.tree/1') || hasDNA !== (d.dna !== undefined)
     || growth !== (d.dna?.growth !== undefined) || terminal !== (d.dna?.frond !== undefined)
-    || terminal !== isFrond(d.species)
+    || flowering !== (d.dna?.bloom !== undefined) || terminal !== isFrond(d.species)
     || (!hasDNA && d.origin !== undefined) || typeof d.species !== 'string' || (!terminal && !Object.hasOwn(habits, d.species))
-    || !validSeed(d.seed) || ![0, 1].includes(d.detail) || !views.includes(d.view)
+    || (d.view === 'flower' && !flowering) || !validSeed(d.seed) || ![0, 1].includes(d.detail) || !views.includes(d.view)
     || !Object.values(years).includes(d.year) || !Array.isArray(d.history) || d.history.length !== 1
     || !Object.entries(wound).every(([k, v]) => d.history[0]?.[k] === v)) {
     throw Error('Unsupported tree recipe');

@@ -16,7 +16,7 @@ sources:
   - id: order
     title: Three.js r187 opaque render list ordering
     resource: https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLRenderLists.js
-generated: { by: "OpenAI/Codex", at: "2026-12-27T05:40:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T11:35:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -54,6 +54,9 @@ addresses allows the generator to skip work without changing the model.
    [filtered after applying the history](bark-mip.md). Create wood
    materials before the crown material to preserve opaque sort order
    at coincident samples in Three.js r187.[^order]
+5. Return the ordered source slots with the selected blade batch.
+   A [seasonal layer](tree-bloom.md) can then derive visible leaves
+   and blooms using the same ordinals as the resident representation.
 
 # Invariants
 

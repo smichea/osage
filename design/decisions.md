@@ -22736,3 +22736,20 @@ Keep measurements and the V3 comparison in the workshop. The asset
 consumes resolved values and has no dependency on a plant catalogue.
 These three programs approximate single stems. Surface history remains
 an illustrative input unrelated to the biology of wound repair.
+
+## D-1292 — Use the same insertion slots for flowers and seasonal foliage
+
+29 December 2026. R7 and R8. Add an optional flowering layer to a
+woody tree with a growth profile. Select blossoms by stable source
+slot before thinning the leaves. Use a separate choice for each
+leaf's retention. Both layers follow the original distance ordering
+and the retirement phase of their supporting shoots. A bare winter
+therefore needs no substitute foliage or change to the skeleton.
+The leaf share in a distance band still budgets the original blade
+slots. A flowering tree has a separate cap of 4,096 heads.
+
+The [flower study](../research/trees-bloom.md) compares 264 edited
+profiles with the same trees in the previous catalogue. Source
+descriptions can be incomplete. Keep inferred forms identifiable in
+the workshop. A season is an explicit visual input, independent of
+the dated bark events. The asset uses only the resolved controls.

@@ -293,3 +293,27 @@ test('both GLB modes retain a folded fan, its column surface and V4 profile', as
     verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
   }
 });
+
+test('GLB preserves flowering layers and omits empty winter accessors in both modes', async () => {
+  const {defaultBloom} = await import('../../../assets/procedural/trees/web/bloom.mjs');
+  const {defaultGrowth} = await import('../../../assets/procedural/trees/web/growth.mjs');
+  const growth = {...defaultGrowth('birch'), branches: 4, height: 6};
+  for (const season of ['spring', 'winter']) {
+    const bloom = {...defaultBloom, season, colour: '#ffffff'};
+    const root = tree('birch', 1253, 0, injury, 1, {growth, bloom});
+    for (const m of root.children) if (m.isInstancedMesh) m.visible = false;
+    for (const mode of ['compact', 'portable']) {
+      const bytes = await treeGLB(root, mode);
+      const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+      const [loaded] = scene.children;
+      assert.deepEqual(loaded.userData.dna.bloom, bloom);
+      assert.equal(loaded.userData.schema, 'osage.tree/5');
+      assert.equal(loaded.children.length, season === 'spring' ? 4 : 2);
+      for (const name of ['foliage', 'flowers']) {
+        const part = loaded.getObjectByName(name);
+        if (season === 'winter') assert.equal(part, undefined);
+        else verifyCrown(root.getObjectByName(name), part, mode === 'compact');
+      }
+    }
+  }
+});

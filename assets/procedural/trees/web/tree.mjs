@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import {Color, Group, Mesh, Vector3} from 'three';
-import {arborLevel, arborLOD, arborTransition, derive, foliage, material, sweep} from '../../../../crates/osage-procedural/web/arbor.mjs';
+import {arborLevel, arborLOD, arborTransition, attachCrown, derive, foliage, material, sweep} from '../../../../crates/osage-procedural/web/arbor.mjs';
 import {barkMip, stemSurface} from '../../../../crates/osage-procedural/web/stem-surface.mjs';
 import {barkDetail, barkView, budgetBark} from '../../../../crates/osage-procedural/web/bark-budget.mjs';
 import {habits, skeleton, stemBounds} from './habit.mjs';
 import {distantLeaf, leaf} from './leaves.mjs';
 import {bark} from './bark.mjs';
 import {frondBlade, frondPlacement} from './frond-blades.mjs';
+import {flowerLayers, seasonalGreen} from './flowers.mjs';
 import {isFrond} from './fronds.mjs';
 
 const closure = {oak: .082, beech: .11, birch: .125, fir: .078, willow: .14};
@@ -43,7 +44,7 @@ export function trunkMap(model, tile, history, year, textureMip = 0) {
 // sky-facing orientations. The willow's narrow blades follow its shoots.
 function placement({species: habit, height, spread, dna, scale: stature = 1}) {
   const species = dna?.leaf ?? habit;
-  const green = new Color(dna?.green ?? habits[species].green);
+  const green = dna?.bloom ? seasonalGreen(dna) : new Color(dna?.green ?? habits[species].green);
   const x = new Vector3(), y = new Vector3(), z = new Vector3(), size = new Vector3();
   const sky = new Vector3(0, 1, 0), right = new Vector3(1, 0, 0);
   const needle = species === 'fir', pendant = species === 'willow';
@@ -131,18 +132,18 @@ export function treeLevel(species, seed, band, history = [], year = 0, mode = 't
 export function treeLOD(species, seed, bands, history = [], year = 0, mode = 'original', dna) {
   checkMode(mode);
   const model = skeleton(species, seed, dna);
-  const base = assemble(model, 0, history, year);
+  const base = assemble(model, 0, history, year, {deferLayers: true});
   const blade = mode === 'two-triangle' ? distantLeaf(base.getObjectByName('foliage').geometry) : undefined;
-  return arborLOD(model.axes, base, bands, blade);
+  return arborLOD(model.axes, base, bands, blade, flowerLayers(model, 0));
 }
 
 /** Runtime view. Add group to the scene and call update(camera) before
  * rendering. Use treeLevel for a static export of a reduced level. */
 export function treeTransition(species, seed, bands, history = [], year = 0, steps = 16, dna) {
   const model = skeleton(species, seed, dna);
-  const base = assemble(model, 0, history, year);
+  const base = assemble(model, 0, history, year, {deferLayers: true});
   const blade = distantLeaf(base.getObjectByName('foliage').geometry);
-  return arborTransition(model.axes, base, bands, blade, steps);
+  return arborTransition(model.axes, base, bands, blade, steps, flowerLayers(model, 0));
 }
 
 function assemble(model, detail, history, year, single) {
@@ -154,7 +155,7 @@ function assemble(model, detail, history, year, single) {
   const group = new Group();
   group.name = species;
   group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
-  if (dna) Object.assign(group.userData, {schema: dna.frond ? 'osage.tree/4' : dna.growth ? 'osage.tree/3' : 'osage.tree/2', dna});
+  if (dna) Object.assign(group.userData, {schema: dna.bloom ? 'osage.tree/5' : dna.frond ? 'osage.tree/4' : dna.growth ? 'osage.tree/3' : 'osage.tree/2', dna});
   const tint = (colour, a, i) => {
     const r = a.radii[i];
     if (dna?.frond && a !== model.stem) {
@@ -173,7 +174,7 @@ function assemble(model, detail, history, year, single) {
   const woodMaterial = material(barkMip(tile, textureMip), .81 * relief);
   const blade = treeBlade(model, detail);
   const pose = dna?.frond ? frondPlacement(model, detail) : placement(model);
-  const level = single && arborLevel(model.axes, {
+  const level = single && !single.deferLayers && arborLevel(model.axes, {
     band: single.band, blade, detail, pose, tint,
     distantBlade: single.mode === 'two-triangle' ? distantLeaf(blade) : undefined,
   });
@@ -182,9 +183,10 @@ function assemble(model, detail, history, year, single) {
   const branches = new Mesh(level?.wood ?? sweep(model.axes, detail, tint), woodMaterial);
   branches.name = 'branches';
   const crown = level?.crown ?? foliage(model.axes, blade, detail, pose);
-  for (const mesh of [trunk, branches, crown]) {
+  for (const mesh of [trunk, branches]) {
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
+  attachCrown(group, crown, level?.selected, single?.deferLayers ? undefined : flowerLayers(model, detail));
   return group;
 }

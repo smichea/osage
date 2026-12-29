@@ -16,7 +16,7 @@ sources:
   - id: comparison
     title: Comparison and checks of the two tree encodings
     resource: https://github.com/smichea/osage/blob/main/research/trees-glb.md
-generated: { by: "OpenAI/Codex", at: "2026-12-27T05:28:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T11:35:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -37,7 +37,10 @@ for readers that only understand core glTF.
 
 # Method
 
-1. Select the trunk, branches and foliage from one generated group.
+1. Select the trunk, branches, foliage and optional
+   [flowers](tree-bloom.md) from one generated group. Omit empty
+   seasonal foliage because glTF requires positive accessor counts.
+   Process each remaining instance batch independently.
    Reject [transition views](tree-transition.md) containing several
    foliage batches. Each prefix alone could omit part of the crown.
    Include the crown even when hidden for inspection. Keep transforms
@@ -53,7 +56,7 @@ for readers that only understand core glTF.
    zero tint for a black channel. Reject products outside [0, 1].
 4. In compact mode write one blade and a translation, quaternion,
    scale and custom `_COLOR_0` for each copy. Require
-   `EXT_mesh_gpu_instancing`.
+   `EXT_mesh_gpu_instancing` if any batch has instances.
 5. In portable mode transform each vertex by its instance matrix
    and its normal by the normalised inverse transpose. Copy the UV,
    multiply the two colours and offset the triangle indices by the

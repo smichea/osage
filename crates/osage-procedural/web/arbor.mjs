@@ -323,7 +323,7 @@ export function arborLevel(axes, {band, blade, distantBlade, pose, tint, detail 
   return {
     wood: sweep(axes.filter(a => kept.has(a.path)), detail, tint),
     crown: placeBlades(axes, plan.blade, detail, pose, plan.leaves.length, selected),
-    reduction: reduction(band, distantBlade),
+    reduction: reduction(band, distantBlade), selected,
   };
 }
 
@@ -347,13 +347,22 @@ function selectedBlades(crown, blade, selected) {
   return blades;
 }
 
+// A layer builder receives the source blade ordinals in draw order
+// (undefined means identity). Return one or more {mesh, counts} batches.
+// For transitions, remap each input prefix count into the output order.
+// This keeps additional organs on exactly the same retiring subtrees.
+export function attachCrown(group, mesh, order, layers) {
+  if (!layers) group.add(mesh);
+  else for (const part of layers(mesh, order)) group.add(part.mesh);
+}
+
 /** Build nested levels from a fresh group made with sweep and foliage in
  * the same axis order. Distances and minimum retained radii are in metres.
  * A cheaper distant blade must use the same insertion, axes and projected
  * area. Provide indexed triangles, normals, UVs and vertex colours for GLB.
  * The share budgets triangles relative to the original instanced blades.
  * The owner must dispose shared geometry and materials together. */
-export function arborLOD(axes, base, bands, distantBlade) {
+export function arborLOD(axes, base, bands, distantBlade, layers) {
   const {stem, branches, crown, blade, paths, levels} = arborPlan(axes, base, bands, distantBlade);
   const lod = new LOD();
   lod.addLevel(base, 0);
@@ -361,10 +370,15 @@ export function arborLOD(axes, base, bands, distantBlade) {
     const {distance, kept, selected} = level;
     const blades = selectedBlades(crown, blade, selected);
     const group = base.clone(false);
-    group.add(stem.clone(false), supportedWood(branches, paths, kept), blades);
+    group.add(stem.clone(false), supportedWood(branches, paths, kept));
+    attachCrown(group, blades, selected, layers);
     group.userData.reduction = reduction(level, distantBlade);
     group.visible = false;
     lod.addLevel(group, distance, .1);
+  }
+  if (layers) {
+    base.remove(crown);
+    attachCrown(base, crown, undefined, layers);
   }
   return lod;
 }
@@ -384,7 +398,7 @@ function bladePrefixes(plan, level, selected, steps) {
   const cursor = counts.slice(), order = new Uint32Array(selected.length);
   for (const i of selected) order[cursor[rank(i)]++] = i;
   const mesh = selectedBlades(crown, level ? blade : crown.geometry, order);
-  return {mesh, counts};
+  return {mesh, counts, order};
 }
 
 // Count down to the phase where a tube disappears. Keep every ring
@@ -431,9 +445,8 @@ function transitionView(group, wood, crowns, distances, steps) {
     const phase = level * steps + part;
     if (current === phase) return phase;
     wood.mesh.geometry.setDrawRange(0, wood.counts[phase]);
-    for (let i = 0; i < crowns.length; i++) {
-      const {mesh, counts} = crowns[i];
-      mesh.count = i === level ? counts[steps - part] : i === level + 1 ? counts[part] : 0;
+    for (const {mesh, counts, band} of crowns) {
+      mesh.count = band === level ? counts[steps - part] : band === level + 1 ? counts[part] : 0;
       mesh.visible = mesh.count > 0;
     }
     current = phase;
@@ -471,7 +484,7 @@ function transitionView(group, wood, crowns, distances, steps) {
  * call update(camera) before rendering. Optionally wrap the first
  * synchronous render in prepare(render). Export static levels via arborLOD.
  * The view and its source share vertex attributes, textures and materials. */
-export function arborTransition(axes, base, bands, distantBlade, steps = 16) {
+export function arborTransition(axes, base, bands, distantBlade, steps = 16, layers) {
   if (!Number.isInteger(steps) || steps < 2 || steps > 256) throw new RangeError('Invalid tree transition steps');
   const plan = arborPlan(axes, base, bands, distantBlade);
   const {paths, levels, leaves, stem} = plan;
@@ -492,8 +505,14 @@ export function arborTransition(axes, base, bands, distantBlade, steps = 16) {
     axis.rank = root.rank;
   }
   const wood = woodPrefixes(plan, steps);
-  const crowns = [bladePrefixes(plan, 0, Array.from(leaves.keys()), steps)];
-  for (const [i, level] of levels.entries()) crowns.push(bladePrefixes(plan, i + 1, level.selected, steps));
+  const crowns = [];
+  function addBand(band, selected) {
+    const {mesh, counts, order} = bladePrefixes(plan, band, selected, steps);
+    const batches = layers ? layers(mesh, order, counts) : [{mesh, counts}];
+    for (const batch of batches) crowns.push({...batch, band});
+  }
+  addBand(0, Array.from(leaves.keys()));
+  for (const [i, level] of levels.entries()) addBand(i + 1, level.selected);
   const group = base.clone(false);
   group.add(stem.clone(false), wood.mesh);
   for (const {mesh} of crowns) group.add(mesh);

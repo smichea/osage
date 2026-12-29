@@ -110,3 +110,38 @@ test('independent calibration cannot reverse the spread of two terminal variants
   const [base, narrow, broad] = entries.map(p => p.dna.frond.spread);
   assert(base - narrow >= .09999 && broad - base >= .09999 && broad <= .8);
 });
+
+test('flower import preserves identities and separates native heads from inferred forms', async () => {
+  const {floweringLibrary} = await import('./flower-library.mjs');
+  const woody = readLibrary(pilot);
+  const old = {...woody, schema: 'osage.tree-library/3'};
+  const tree = {...woody.profiles[0], type: 'Flowering'};
+  old.profiles = [tree, {...woody.profiles[0], id: 'tg0045-base'}];
+  const row = {...source, density: 1, traits: ['deciduous', 'pink'], tips: '#f48ccb', shape: 'bloom'};
+  const desc = {revision: woody.attribution.revision, rows: [row]};
+  const library = floweringLibrary(old, desc);
+  const [cherry, other] = library.profiles;
+  assert.equal(library.schema, 'osage.tree-library/4');
+  assert.equal(cherry.flowerSource, 'inferred');
+  assert.equal(cherry.dna.bloom.colour, row.tips);
+  assert.deepEqual(other, old.profiles[1]);
+  assert.deepEqual(readLibrary(copy(library)), library);
+  const item = {...original, species: cherry.species, schema: 'osage.tree/5', dna: cherry.dna,
+    view: 'flower', origin: provenance(cherry, library.attribution)};
+  assert.deepEqual(copy(readRecipe(copy(item))), item);
+  for (const bad of [{schema: 'osage.tree/3'}, {species: 'palm'}, {dna: other.dna},
+    {dna: {...item.dna, growth: undefined}}, {dna: {...item.dna, bloom: {}}}])
+    assert.throws(() => readRecipe({...item, ...bad}));
+  assert.throws(() => readRecipe({...original, view: 'flower'}));
+  assert.throws(() => readLibrary({...library, schema: 'osage.tree-library/3'}));
+  assert.throws(() => readLibrary({...library, profiles: [{...cherry, flowerSource: undefined}]}));
+  for (const bad of [{revision: 'a'.repeat(40)}, {rows: [row, row]}, {rows: []},
+    {rows: [{...row, name: 'Another tree'}]}]) assert.throws(() => floweringLibrary(old, {...desc, ...bad}));
+  const known = {...row, head: {kind: 'bell', colour: '#856adc', pose: 'up', per: 1, size: 2},
+    calendar: {day: 162, fall: '#e1c278'}};
+  const {profiles: [bell]} = floweringLibrary(old, {...desc, rows: [known]});
+  assert.equal(bell.flowerSource, 'described');
+  assert.equal(bell.dna.bloom.form, 'bell');
+  assert.equal(bell.dna.bloom.peak, 'summer');
+  assert.equal(bell.dna.bloom.autumn, known.calendar.fall);
+});

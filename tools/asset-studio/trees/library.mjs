@@ -4,7 +4,7 @@
 import {dnaLimits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
 import {isFrond} from '../../../assets/procedural/trees/web/fronds.mjs';
 
-export const librarySchemas = ['osage.tree-library/3', 'osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
+export const librarySchemas = ['osage.tree-library/4', 'osage.tree-library/3', 'osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
 const types = ['Broadleaf', 'Conifer', 'Flowering', 'Palm', 'Fern'];
 const finite = (x, min, max) => Number.isFinite(x) && x >= min && x <= max;
 const label = (s, max = 96) => typeof s === 'string' && s.trim() && s.length <= max;
@@ -19,9 +19,13 @@ function credits({revision, treegen, mit, tallo}) {
   return {revision, treegen, mit, tallo};
 }
 
-function identity({id, name, botanicalName, type}) {
+function identity({id, name, botanicalName, type, flowerSource}) {
   check(typeof id === 'string' && /^tg\d{4}-(base|narrow|broad|q1|q3)$/.test(id) &&
     label(name) && label(botanicalName) && types.includes(type));
+  if (flowerSource !== undefined) {
+    check(type === 'Flowering' && ['described', 'inferred'].includes(flowerSource));
+    return {id, name, botanicalName, type, flowerSource};
+  }
   return {id, name, botanicalName, type};
 }
 
@@ -32,7 +36,7 @@ export function provenance(profile, attribution) {
 }
 
 function reference(dna) {
-  check(dna?.growth);
+  check(dna?.growth && dna.bloom === undefined);
   return treeDNA('birch', dna);
 }
 
@@ -145,8 +149,11 @@ export function readLibrary(data) {
     const terminal = isFrond(row.species);
     check((schema !== 'osage.tree-library/1') === (row.dna?.growth !== undefined));
     check(terminal === (row.dna?.frond !== undefined));
+    const v5 = schema === 'osage.tree-library/4';
+    check((row.dna?.bloom !== undefined) === (v5 && row.type === 'Flowering'));
+    check((row.flowerSource !== undefined) === (row.dna?.bloom !== undefined));
     if (terminal) {
-      check(schema === 'osage.tree-library/3' && row.type === (row.species === 'fern' ? 'Fern' : 'Palm'));
+      check((v5 || schema === 'osage.tree-library/3') && row.type === (row.species === 'fern' ? 'Fern' : 'Palm'));
     } else check(row.v3 === undefined);
     const profile = {...identity(row), species: row.species, dna: treeDNA(row.species, row.dna)};
     if (row.v3 !== undefined) profile.v3 = reference(row.v3);

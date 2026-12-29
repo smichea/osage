@@ -4,6 +4,7 @@
 import {Vector3} from 'three';
 import {axis, choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
 import {frondDNA, frondBounds, frondSkeleton, isFrond} from './fronds.mjs';
+import {bloomProfile} from './bloom.mjs';
 import {growthPlan, growthProfile, knotFraction, sizeSkeleton} from './growth.mjs';
 
 // Version 1, open-grown summer studies in metres. Limits describe these
@@ -39,7 +40,11 @@ export function treeDNA(species, patch = {}) {
   };
   const dna = {...defaults, ...patch};
   if (Object.hasOwn(patch, 'growth')) dna.growth = growthProfile(patch.growth);
-  if (Object.keys(patch).some(k => k !== 'growth' && !Object.hasOwn(defaults, k)) ||
+  if (Object.hasOwn(patch, 'bloom')) {
+    if (!dna.growth) throw new RangeError('Bloom requires a woody growth profile');
+    dna.bloom = bloomProfile(patch.bloom);
+  }
+  if (Object.keys(patch).some(k => !['growth', 'bloom'].includes(k) && !Object.hasOwn(defaults, k)) ||
       !known(dna.leaf) || !known(dna.bark) ||
       typeof dna.green !== 'string' || !/^#[0-9a-f]{6}$/i.test(dna.green) ||
       !Array.isArray(dna.crown) || dna.crown.length !== 5) throw new RangeError('Invalid tree DNA');

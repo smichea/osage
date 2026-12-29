@@ -29,7 +29,7 @@ different years. The **Feuille** view is a high-detail specimen of one blade
 or needle. Camera controls affect the preview only.
 
 * **JSON** retains the versioned workshop recipe, including the preview
-  settings and the example event. **Ouvrir** accepts all four versions,
+  settings and the example event. **Ouvrir** accepts all five versions,
   a native library or the optional pilot described below.
 * **GLB** exports the complete current tree in metres, including its
   bark maps and canopy, even while the preview shows only a leaf or wood.
@@ -146,13 +146,62 @@ or `fern`, and the following controls.
 See the [terminal crown study](../../../research/trees-fronds.md) for
 calibration, the three views per seed, costs and remaining errors.
 
+## Flowering crowns
+
+**Ajouter une floraison** enables V5 on a woody tree. If needed, this
+also activates the habit's default growth block. Choose **Fleur** for a
+magnified specimen even out of season. The four season buttons in
+**Arbre** select a static appearance. Changing **Floraison** sets the
+peak and shows it immediately. **Voir V4** temporarily removes the
+flower layer, restoring the woody V3 program used by that catalogue.
+The V5 recipe stores a complete `bloom` block with its woody `growth`.
+
+```js
+import {defaultBloom} from './assets/procedural/trees/web/bloom.mjs';
+import {defaultGrowth} from './assets/procedural/trees/web/growth.mjs';
+
+const flowering = treeDNA('oak', {
+  growth: defaultGrowth('oak'),
+  bloom: {...defaultBloom, form: 'cup', density: .6, season: 'spring'},
+});
+const spring = tree('oak', 1253, 0, [], 0, flowering);
+```
+
+| Key | Values |
+|---|---|
+| `form` | `open`, `cup`, `bell`, `brush`, `raceme`, `sabre` |
+| `pose` | `out`, `up`, `down` |
+| `petals` | 3–12 integer petal or spray divisions |
+| `density`, `cover` | 0–1 fraction of the head budget and the seasonal leaf cover during bloom |
+| `size` | 0.35–2 relative head size |
+| `colour`, `autumn` | Flower and fall colours in six-digit sRGB hex |
+| `habit` | `deciduous`, `semi`, `evergreen` |
+| `peak`, `season` | `spring`, `summer`, `autumn`, `winter` |
+
+The [flower study](../../../research/trees-bloom.md) describes the
+mapping and assumptions. The optional JSON observations contain a
+matching source revision and `rows`. Each row contains `id`, `name`,
+`shape`, `traits`, `tips`, `density`, an optional `head` with kind,
+pose, colour, size, frequency (`per`), bareness and petal count, and
+an optional `calendar` with day, habit and fall colour. Keep a fitted
+V4 library as the input to preserve its terminal crown controls.
+
+```sh
+node tools/asset-studio/trees/flower-library.mjs osage-v4-2000.json floraisons.json > osage-v5-2000.json
+node tools/asset-studio/trees/check-library.mjs osage-v5-2000.json 1253
+node tools/asset-studio/trees/measure-bloom.mjs osage-v4-2000.json osage-v5-2000.json 1253
+node tools/asset-studio/trees/build.mjs osage-v5-2000.json
+```
+
 ## Optional catalogue
 
 The default build includes no third-party catalogue. Open a local
 `arboretum-pilot/1` file from the ProcThreeTree 2.31.0 pilot (one
 export or the batch), or a converted library. The versions are
-`osage.tree-library/1` (V2), `osage.tree-library/2` (V3) and
-`osage.tree-library/3` (mixed V3 and V4). An embedded V4 catalogue
+`osage.tree-library/1` (V2), `osage.tree-library/2` (V3),
+`osage.tree-library/3` (mixed V3 and V4) and `osage.tree-library/4`
+(mixed V3, V4 and V5). The latter opens on its first flowering entry
+in **Léger** if present. An embedded V4 catalogue
 opens on its first terminal crown in **Léger** if present. A V3
 catalogue opens on its first item. The other builds start on birch.
 Search by source name, botanical name, French habit or identifier.
@@ -177,7 +226,7 @@ material donors. The woody programs transfer seven structural values
 from the pilot. For a terminal crown the pilot start maps to an
 insertion fraction of 0.52 + 0.26 × start. The adapter stores a
 separate V3 control. Existing native libraries keep their structure.
-Flowers and multi-stem growth are outside this asset.
+Flower descriptions need the additional import above. The asset uses one stem.
 
 If reference histograms are available, optionally calibrate the three
 new forms before embedding them. Each ID in the targets file maps to
@@ -191,7 +240,7 @@ node tools/asset-studio/trees/build.mjs osage-v4-2000.json
 ```
 
 The check compares float32 skeletons and verifies attachments, stem
-bounds and leaf counts. For V3 and V4 it also verifies the target height, first
+bounds and leaf counts. From V3 onward it also verifies the target height, first
 insertion and primary count. A repeated skeleton fails that diversity
 check even when different colours would be valid library choices.
 

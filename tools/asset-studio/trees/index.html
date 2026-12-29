@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
 <title>Osage · Atelier des arbres</title>
-<meta name="description" content="Explorez huit modèles en 3D, observez les traces d’une blessure sur un tronc et exportez votre arbre en GLB.">
+<meta name="description" content="Faites fleurir vos arbres en 3D, comparez les saisons et exportez le modèle en GLB.">
 <meta property="og:title" content="Osage · Atelier des arbres">
 <meta property="og:description" content="Une graine, huit modèles et les traces du temps sur l’écorce. Générez votre arbre dans le navigateur.">
 <meta property="og:url" content="https://osage-engine.org/experiments/trees/">
@@ -169,6 +169,52 @@ details[open] summary{margin-bottom:10px}
 @media(max-width:440px){header .brand{display:none}header b{font-size:15px;letter-spacing:1px}
  header{padding:10px 6px}header button{padding:7px 5px}#glbMode{max-width:90px}}
 @media(max-width:390px){.segment button{padding:7px 6px}#history button{padding:7px 4px}}
+
+#seasons{justify-self:center;align-self:center;margin:0 auto 10px}
+#seasons button{flex:1 0 auto;font-size:13px;padding:7px 12px}
+#seasons [aria-pressed=true]{background:var(--ink)}
+#seasons button:before{content:'';flex-shrink:0;width:8px;height:8px;background:var(--tone);border-radius:50%}
+#spring{--tone:#ee98ad}#summer{--tone:#88b95d}#autumn{--tone:#e08e33}#winter{--tone:#abc1cf}
+#seasonRow{display:flex;justify-content:center}
+#flowerFilter{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:9px 0 0}
+#flowerOnly{accent-color:var(--ink);width:15px;height:15px;margin:0}
+#enableBloom{width:100%;margin-bottom:10px}
+#bloomControls[open]{margin-bottom:14px}
+#bloomControls .choice{grid-template-columns:89px minmax(0,1fr)}
+#bloomControls .tints{display:flex;gap:16px}
+#bloomControls .tints label{display:flex;gap:7px;flex:1}
+#bloomSliders label{grid-template-columns:76px minmax(0,1fr) 56px}
+#bloomNote{border-left:2px solid #d88da2;padding-left:9px}
+.blooming #edition{color:#78374d;background:#f8e6e9;border-color:#e8c1ce}
+.blooming .stage{grid-template-rows:auto minmax(0,1fr) auto auto}
+.blooming #catalogue{order:-2;border:0;margin:0;padding:0}
+.blooming .dna{order:-1}
+.blooming #templates{padding-top:16px;border-top:1px solid var(--line);margin-top:16px}
+.blooming .subject h1{font-size:clamp(23px,2.1vw,34px);overflow-wrap:anywhere}
+.blooming #views button{padding:7px 10px}
+.blooming .tools>div:first-child{min-width:0}
+.blooming #stats{line-height:1.55}
+@media(min-width:851px) and (max-width:1210px){
+ .blooming .tools{flex-direction:column;text-align:center}.blooming .subject{justify-content:center}
+}
+@media(max-width:850px){
+ .blooming #templates{margin-top:0;padding-top:0;border:0}
+ .blooming .dna{border-top:1px solid var(--line);padding-top:12px}
+ .blooming #templates h2{display:block}
+}
+@media(max-width:720px){
+ .blooming .tools{flex-direction:column;text-align:center;gap:5px}
+ .blooming .subject{justify-content:center}
+ .blooming #views button,#seasons button{padding:6px 7px;font-size:12px}
+ #seasons{margin-bottom:5px}
+ .blooming #origin{font-size:11px}
+ .blooming .subject h1{font-size:22px}
+}
+@media(max-width:375px){
+ .blooming #views button,#seasons button{font-size:11px;padding:6px 4px;gap:4px}
+ .blooming .caption{padding:0 6px 6px}
+ .blooming .camera button{padding:5px}
+}
 </style>
 </head>
 <body>
@@ -197,7 +243,7 @@ details[open] summary{margin-bottom:10px}
     <p id="origin"></p></div>
    <div class="segment" id="views" role="group" aria-label="Point de vue">
     <button id="tree" aria-pressed="true">Arbre</button><button id="trunk">Tronc</button>
-    <button id="leaf">Feuille</button><button id="structure" title="Voir le bois sans le feuillage">Structure</button>
+    <button id="leaf">Feuille</button><button id="flower" hidden>Fleur</button><button id="structure" title="Voir le bois sans le feuillage">Structure</button>
    </div>
   </div>
   <div class="frame">
@@ -206,6 +252,12 @@ details[open] summary{margin-bottom:10px}
     <button id="intact">Avant</button><button id="wound">Écorçage</button><button id="healed">6 ans après</button>
    </div>
    <p role="status" id="status">Préparation du modèle…</p>
+  </div>
+  <div id="seasonRow" hidden>
+   <div id="seasons" class="segment" role="group" aria-label="Saison affichée">
+    <button id="spring">Printemps</button><button id="summer">Été</button>
+    <button id="autumn">Automne</button><button id="winter">Hiver</button>
+   </div>
   </div>
   <div class="caption">
    <span id="stats" title="Hauteur et largeur du cadre du modèle"></span>
@@ -221,7 +273,7 @@ details[open] summary{margin-bottom:10px}
   </div>
  </section>
  <aside aria-label="Génération">
-  <section>
+  <section id="templates">
    <h2>Modèle Osage</h2>
    <div id="species" role="group" aria-label="Essence">
     <button id="palm" title="Palmier penné"><svg aria-hidden="true" viewBox="0 0 40 40"><path d="M21 13Q10 10 5 23 3 10 16 11 8 7 3 11 8 3 19 9 20 1 32 4 25 5 23 10 37 7 38 20 31 12 23 13 34 14 29 26 26 15 21 13Z"/><path d="M21 12Q24 21 16 36M11 36h12m-5-7 3 1m-1-6 3 1"/></svg>Penné</button>
@@ -240,8 +292,9 @@ details[open] summary{margin-bottom:10px}
    <div class="row"><select id="entry" aria-label="Profil du catalogue"></select>
     <button id="go" title="Profil suivant" aria-label="Profil suivant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
    </div>
+   <label id="flowerFilter" hidden><input type="checkbox" id="flowerOnly"><span id="flowerLabel"></span></label>
    <details><summary>Adaptation et sources</summary>
-    <p class="explain">Le nom désigne la source du profil. Les modèles V4 disposent de palmes pennées, de palmes en éventail ou de frondes de fougère. Chaque adaptation représente une seule tige. Les fleurs ne sont pas modélisées.</p>
+    <p class="explain">Le nom désigne la source du profil. Les modèles V4 disposent de palmes pennées, de palmes en éventail ou de frondes de fougère. Chaque adaptation représente une seule tige. La V5 regroupe les fleurs en six formes stylisées. Les saisons sont des réglages artistiques, sans calendrier local précis.</p>
     <p id="credits"></p>
    </details>
   </section>
@@ -253,6 +306,33 @@ details[open] summary{margin-bottom:10px}
     <button id="clearDNA" title="Rétablir les proportions et l’aspect du modèle Osage" disabled>Effacer</button>
    </div>
    <fieldset id="settings">
+    <button id="enableBloom" hidden>Ajouter une floraison</button>
+    <details id="bloomControls" open hidden>
+     <summary>Floraison et saisons</summary>
+     <label class="choice">Floraison<select id="peak">
+      <option value="spring">Printemps</option><option value="summer">Été</option>
+      <option value="autumn">Automne</option><option value="winter">Hiver</option>
+     </select></label>
+     <label class="choice">Forme<select id="form">
+      <option value="open">Corolle ouverte</option><option value="bell">Trompette</option>
+      <option value="cup">Coupe</option><option value="brush">Goupillon</option>
+      <option value="raceme">Grappe</option><option value="sabre">Sabre</option>
+     </select></label>
+     <div class="tints">
+      <label>Fleurs<input id="colour" type="color"></label>
+      <label>Automne<input id="fallColour" type="color"></label>
+     </div>
+     <div id="bloomSliders"></div>
+     <label class="choice">Orientation<select id="pose">
+      <option value="up">Dressée</option><option value="out">Étalée</option><option value="down">Pendante</option>
+     </select></label>
+     <label class="choice">Feuillage<select id="habit">
+      <option value="deciduous">Caduc</option><option value="semi">Semi-persistant</option>
+      <option value="evergreen">Persistant</option>
+     </select></label>
+     <p class="explain" id="bloomNote"></p>
+     <button id="removeBloom">Retirer la floraison</button>
+    </details>
     <details id="growthControls" open>
      <summary id="growthLabel">Hauteur et port des branches</summary>
      <button id="enableGrowth">Activer les réglages V3</button>
@@ -296,7 +376,7 @@ details[open] summary{margin-bottom:10px}
    </div>
    <p class="note" id="description"></p>
   </section>
-  <p class="tip" id="glbNote" hidden>Sans extension, le GLB contient chaque feuille en géométrie complète. Prévoyez plus de mémoire et un fichier plus lourd.</p>
+  <p class="tip" id="glbNote" hidden>Sans extension, le GLB contient chaque feuille et chaque fleur en géométrie complète. Prévoyez plus de mémoire et un fichier plus lourd.</p>
   <p class="tip" id="hint"><strong>Explorer le modèle</strong>Glissez pour tourner, utilisez la molette pour zoomer et le bouton droit pour déplacer la vue.</p>
  <p class="note sources"><a href="https://osage-engine.org/">Osage</a> · <a href="https://github.com/smichea/osage/tree/SOURCE_REVISION/tools/asset-studio/trees">Code source et licences</a></p>
  </aside>

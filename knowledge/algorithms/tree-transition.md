@@ -16,7 +16,7 @@ sources:
   - id: bevy
     title: Bevy 0.20.1 visibility ranges
     resource: https://docs.rs/bevy_camera/0.20.1/src/bevy_camera/visibility/range.rs.html
-generated: { by: "OpenAI/Codex", at: "2026-12-27T05:17:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T11:35:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -78,7 +78,9 @@ can walk up to the tree depth. For L thresholds the count tables
 contain (L + 1)(S + 1) + LS + 1 unsigned 32-bit entries. An update
 scans at most L thresholds and L + 1 crowns without allocating new
 buffers. At most four opaque draws cover stem, branches and up to
-two disjoint sets of blades in a colour pass. Preparing dormant
+two disjoint sets of blades in a colour pass. With an optional
+[flower layer](tree-bloom.md), allow two additional draws and one
+more prefix table per flowering band. Preparing dormant
 buffers moves their upload to the loading frame.
 
 # Failure modes
