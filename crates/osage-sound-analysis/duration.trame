@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+
+type Frames = finite(0) unit frame
+type Rate = finite(1) unit frame_per_second
+type Seconds = finite(0) unit second
+fn duration(frames: Frames, rate: Rate) -> Seconds = frames / rate
+reject Rate 0
+reject Rate inf
+accept Rate 1
+case duration(0, 1) = 0
+case duration(24000, 48000) = 0.5

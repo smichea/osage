@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+# Keep normal builds independent of Trame. See research/trame-daily.md.
+set -eu
+root=$(CDPATH="" cd -- "$(dirname -- "$0")/.." && pwd)
+tool=${TRAME_EXE:-}
+case "$tool" in
+    /*) ;;
+    */*) tool="$PWD/$tool" ;;
+esac
+cd "$root"
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || :)
+if [ -z "$tool" ]; then
+    if [ -x "$root/../trame/target/release/trame" ]; then
+        tool="$root/../trame/target/release/trame"
+    elif [ -n "$common" ] && [ -x "$common/../../trame/target/release/trame" ]; then
+        tool="$common/../../trame/target/release/trame"
+    else
+        tool=trame
+    fi
+fi
+case $("$tool" --version 2>/dev/null || :) in
+    "trame 2.1."*) ;;
+    *) echo "Trame 2.1 required. Set TRAME_EXE or see research/trame-daily.md." >&2; exit 2 ;;
+esac
+mode=${1:-check}
+if [ "$#" -gt 0 ]; then shift; fi
+case "$mode" in
+    plan|test|graph|index) exec "$tool" "$mode" "$root" "$@" ;;
+    check|status|record|local|quick|certify|qualify|full) ;;
+    *) echo "usage: tools/trame [check|status|record|local|quick|certify|qualify|full] [PACKAGE ...] or plan|test [PATH ...]" >&2; exit 2 ;;
+esac
+
+# Match the lightweight external dependency profile in CI. Keep each
+# workspace package's own optimisation level, in particular audio.
+export TRAME_DEP_OPT="${TRAME_DEP_OPT:-0}"
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
+export TRAME_COVERAGE_WRAPPER="$root/tools/trame-rustc"
+
+# Reuse a single compatible native install when Cargo has already built
+# Jolt locally. oxijolt-sys validates its manifest against the target.
+if [ -z "${JOLTC_LIB_DIR:-}" ]; then
+    for checkout in "$root" "${common:+$common/..}"; do
+        [ -n "$checkout" ] || continue
+        for prefix in "$checkout"/target/release/build/oxijolt-sys-*/out/joltc; do
+            if [ -f "$prefix/oxijolt-sys-manifest.txt" ] && [ -f "$prefix/lib/libJolt.a" ]; then
+                export JOLTC_LIB_DIR="$prefix"
+                break 2
+            fi
+        done
+    done
+fi
+exec "$tool" daily "$root" "$mode" "$@"

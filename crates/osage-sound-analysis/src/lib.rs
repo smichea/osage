@@ -46,6 +46,9 @@
 
 pub mod bands;
 pub mod cues;
+/// Checked frame counts, positive rates and their duration in seconds.
+#[rustfmt::skip]
+pub mod duration;
 pub mod envelope;
 pub mod fft;
 pub mod hash;

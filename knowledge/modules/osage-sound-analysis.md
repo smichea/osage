@@ -53,6 +53,8 @@ Tested against signals whose answer is known (about eighty tests):
 
 # Reuse
 
+Use the [daily contract checks](https://github.com/smichea/osage/blob/main/research/trame-daily.md) for geometry and audio together. The WAV duration divides frames by frames per second in a checked-in Trame module. A zero input rate still becomes one before division.
+
 A small dependency-free toolkit for asserting where a sound is in a binaural file; the conventions (right minus left, every sample counts alike, silence as −180 dB) make tests readable.
 
 # Limits

@@ -155,3 +155,24 @@ async fn call(agent: &Agent, params: &Value) -> Value {
 fn failure(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
+
+#[test]
+fn advertised_tools_have_unique_names_and_declared_required_arguments() {
+    let list = tools();
+    let mut names = std::collections::BTreeSet::new();
+    for tool in list.as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        assert!(names.insert(name), "duplicate tool {name}");
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["type"], "object");
+        let fields = schema["properties"].as_object().unwrap();
+        if let Some(required) = schema.get("required") {
+            for arg in required.as_array().unwrap() {
+                assert!(fields.contains_key(arg.as_str().unwrap()), "{name} requires an unknown argument {arg}");
+            }
+        }
+    }
+    for name in ["world_info", "observe", "move", "send_intent", "set_device"] {
+        assert!(names.contains(name), "missing tool {name}");
+    }
+}

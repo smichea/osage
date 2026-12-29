@@ -668,6 +668,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 ## Oracles
 
+* [Trame workspace checks](oracles/trame-workspace.md) - Compare the Cargo inventory and active tests with a local selection across libraries and executables.
+
 * [Blood procedural parity](oracles/blood-pilot.md) - Check a native and Wasm asset against the production oak and expose any difference in branch arithmetic.
 
 * [Bridge albedo error by distance](oracles/paris-road-codecs.md) - Compare the rendered road against a lossless colour reference.

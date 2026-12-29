@@ -407,3 +407,14 @@ pub fn builtin(uri: &str) -> components::ContentRef {
         ..default()
     }
 }
+
+#[test]
+fn an_overlapping_reservation_cannot_reissue_an_entity_id() {
+    let mut blocks = [41..=42, 42..=43, 61..=62].into_iter();
+    let mut ids = EntityIds::with_durable_reservations([7; 16], move || Ok(blocks.next().unwrap())).unwrap();
+    assert_eq!(ids.try_next_id().unwrap().0, 41);
+    assert_eq!(ids.try_next_id().unwrap().0, 42);
+    assert_eq!(ids.try_next_id().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(ids.try_next_id().unwrap().0, 61);
+    assert_eq!(ids.recovery_namespace(), Some(([7; 16], 40)));
+}

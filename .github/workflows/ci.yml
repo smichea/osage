@@ -12,6 +12,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  trame:
+    name: Trame — all Cargo members and a reference campaign
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: osage
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: smichea/trame
+          ref: ecf4b8a116d837414e28c22b781625890bd8d713 # v2.1.0
+          path: trame
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component llvm-tools-preview && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: trame -> target
+      - run: cargo build --locked --manifest-path trame/Cargo.toml
+      - name: Check contracts, inventory, reference reuse and comparison
+        working-directory: osage
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          sysroot=$(rustc --print sysroot)
+          export PATH="$sysroot/lib/rustlib/$host/bin:$PATH"
+          export TRAME_EXE="$GITHUB_WORKSPACE/trame/target/debug/trame"
+          cargo test --locked --no-run -p osage-geometry -p osage-sound-analysis -p osage-run -p osage-kart-cup
+          python3 tools/check-trame.py --exercise
+
   rust:
     name: Rust — server, SDK, protocol
     runs-on: ubuntu-latest
@@ -21,9 +51,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy -p osage-geometry -p osage-proto -p osage-sdk -p osage-credentials -p osage-server -p osage-agent -p osage-bridge -p osage-kart-physics -p osage-world-kart --all-targets -- -D warnings
-      - run: cargo test -p osage-geometry -p osage-proto -p osage-sdk -p osage-credentials -p osage-server -p osage-agent -p osage-bridge -p osage-kart-physics -p osage-world-kart
+      - run: cargo test -p osage-geometry -p osage-proto -p osage-sdk -p osage-credentials -p osage-server -p osage-agent -p osage-bridge -p osage-kart-physics -p osage-world-kart -p osage-world-module-api
       - run: cargo clippy --locked -p osage-objects -p osage-dynamics --all-features --all-targets -- -D warnings
-      - run: cargo test --locked -p osage-objects -p osage-dynamics --all-features
+      - run: cargo test --locked -p osage-objects -p osage-dynamics -p osage-grenelle-descent -p osage-paris-passage-web --all-features
 
   sound:
     name: Rust — sound engine, its voices and its oracle
@@ -55,7 +85,7 @@ jobs:
       # The live sound engine as a Bevy audio source.
       - run: cargo clippy -p osage-sound --features bevy --all-targets -- -D warnings
       # Unoptimised dependencies here: the tests are light and Bevy builds much faster.
-      - run: cargo test -p osage-kart-native --config 'profile.dev.package."*".opt-level=0'
+      - run: cargo test -p osage-kart-native -p osage-client --config 'profile.dev.package."*".opt-level=0'
 
   knowledge:
     name: Knowledge bundle — OKF and the osage profile

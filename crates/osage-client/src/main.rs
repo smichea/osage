@@ -285,3 +285,13 @@ fn to_bevy(transform: Option<components::Transform>) -> Transform {
         scale: vec3(t.scale, Vec3::ONE),
     }
 }
+
+#[test]
+fn a_partial_replica_keeps_identity_rotation_and_unit_scale() {
+    assert_eq!(to_bevy(None), Transform::default());
+    let replica = components::Transform {
+        translation: Some(osage_sdk::math::Vec3 { x: -1., y: 2., z: 3. }),
+        ..Default::default()
+    };
+    assert_eq!(to_bevy(Some(replica)), Transform::from_xyz(-1., 2., 3.));
+}

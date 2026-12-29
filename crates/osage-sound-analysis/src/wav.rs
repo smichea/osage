@@ -5,6 +5,7 @@
 //! (8, 16, 24 or 32-bit integers, 32 or 64-bit floats), any number of
 //! channels.
 
+use crate::duration::{Frames, Rate, duration};
 use std::{io, path::Path};
 
 /// Sound read from a file: a list of samples per channel, each −1…1.
@@ -22,7 +23,9 @@ impl Audio {
     }
 
     pub fn seconds(&self) -> f64 {
-        self.frames() as f64 / f64::from(self.rate.max(1))
+        let frames = Frames::new(self.frames() as f64).expect("a frame count is finite and non-negative");
+        let rate = Rate::new(f64::from(self.rate.max(1))).expect("the sample rate is positive");
+        duration(frames, rate).get()
     }
 }
 
@@ -118,6 +121,16 @@ pub fn read(path: impl AsRef<Path>) -> io::Result<Audio> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duration_keeps_the_minimum_rate_and_the_original_rounding() {
+        for rate in [0_u32, 1, 44_100, 48_000, u32::MAX] {
+            for n in [0, 1, 173] {
+                let audio = Audio { rate, channels: vec![vec![0.0; n]] };
+                assert_eq!(audio.seconds().to_bits(), (n as f64 / f64::from(rate.max(1))).to_bits());
+            }
+        }
+    }
 
     #[test]
     fn what_is_written_is_read_back() {

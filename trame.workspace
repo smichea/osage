@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+# Cargo metadata supplies every package, including new members and binary targets.
+@workspace
+# Inputs read across package boundaries or by build scripts.
+@input spec/proto
+@input spec/examples/replica-tick-floor.json
+@input worlds/support/animated_app.rs
+@input worlds/paris/world/proto
+@input worlds/paris/world/src/road_vehicle/impact/animation/acoustics.rs
+@input worlds/paris/world/src/road_vehicle/impact/animation/acoustics
+@input worlds/ville-paris/src/object/rooms/path.rs
+@input worlds/ville-paris/src/people/human.rs
+@input worlds/ville-paris/fixtures/furniture/bollard.glb
+@input worlds/ville-paris/visit/door.json
+@input tools/trame-rustc
+# Ignored listening output can contain gigabytes of generated audio.
+@exclude tools/paris-soundscape/out
+
+# Additional numeric contracts, relative to their owning package.
+osage-geometry view.trame src/contracts.rs
+osage-sound-analysis duration.trame src/duration.rs

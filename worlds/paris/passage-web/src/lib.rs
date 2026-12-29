@@ -58,3 +58,30 @@ pub extern "C" fn passage_route(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f6
         })
     })
 }
+
+#[test]
+fn malformed_replacement_withdraws_the_previous_acoustic_route() {
+    let room = |start, end| replica::passage::Cell {
+        origin_m: vec![0.; 3],
+        yaw_deg: 0.,
+        bounds_m: vec![-2., -2., start, 2., 2., end],
+    };
+    let face = vec![-1., -1., 0., 1., -1., 0., 1., 1., 0., -1., 1., 0.];
+    let packet = replica::Passage {
+        door_id: "door".into(),
+        cells: vec![room(-2., 0.), room(0., 2.)],
+        aperture_m: face.clone(),
+        closed_m: face.clone(),
+        open_m: face,
+        transmission: vec![0.5, 0.25, 0.125],
+        exit: None,
+    };
+    INPUT.set(packet.encode_to_vec());
+    assert!(passage_replace(7, false));
+    let route = || passage_route(0., 0., -1., 0., 0., 1.);
+    assert!(!route().is_null());
+    assert_eq!(OUTPUT.with_borrow(|out| *out), [0., 0., -2., 0.5, 0.25, 0.125]);
+    INPUT.set(vec![0x80]);
+    assert!(!passage_replace(7, true));
+    assert!(route().is_null());
+}

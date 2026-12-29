@@ -50,6 +50,8 @@ the near plane. A non-finite target fails even for an empty view.
 
 # Reuse
 
+Use the [daily contract checks](https://github.com/smichea/osage/blob/main/research/trame-daily.md) for geometry and audio together. The same command checks the generated projection contract.
+
 Run `cargo test --frozen -p osage-geometry --lib` for the fast check.
 Run the procedural, asset and renderer tests for the consuming paths.
 

@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+# Cargo invokes this wrapper only for workspace crates. Keep dependencies
+# and non-test artefacts free of instrumentation.
+set -eu
+for arg in "$@"; do
+    if [ "$arg" = --test ]; then
+        exec "$@" -C instrument-coverage
+    fi
+done
+exec "$@"

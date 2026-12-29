@@ -24,6 +24,35 @@ You work for a **responsible person**, who reviews and signs off what you produc
 10. **Current experiences serve only to improve the shared Osage engine.** Identify the reusable engine capability or defect before working on an experience. Use Paris, Kart and the other current experiences only to reproduce, measure or validate that improvement. Implement reusable mechanisms in shared code. Do not pursue standalone experience features, polish or test tooling as ends in themselves. Report the engine benefit and the evidence separately.
 11. **Keep the same experiences playable on less capable hardware.** Scale local animation, rendering and other presentation costs to maintain responsive controls and smooth frame pacing. Preserve the authoritative simulation, gameplay interactions and shared timing across tiers. Check latency and frame pacing on the relevant tiers before claiming that a fallback meets this goal.
 
+## Required Trame workflow for Rust changes
+
+Read [the setup and limits](research/trame-daily.md) before touching Rust,
+contracts, shared inputs or the workspace manifest. Use Trame 2.1 from the
+root of **your own worktree**. Base new worktrees on the current
+`origin/main` unless the task names a different base. Keep the local
+reference in that worktree. Every Cargo member, including binary packages
+and new members, participates.
+
+1. Before editing, run `tools/trame check`, `tools/trame status` and
+   `tools/trame plan path/to/file.rs` with the actual repository-relative
+   paths. Include downstream consumers from the plan in the validation.
+2. On a known-good revision, run `tools/trame record` for a fresh worktree
+   or `tools/trame record PACKAGE ...` for missing references in the plan.
+   Never refresh a reference to make a failing diff pass. If the starting
+   tree is already edited, keep the old reference and let missing entries
+   fall back to Cargo.
+3. After edits, run `tools/trame local` for all members. When iterating on
+   a subset, pass the affected package names explicitly. Before handoff,
+   run `tools/trame certify PACKAGE ...` for the affected members and check
+   the complete Cargo oracles below. Use unfiltered certification when
+   the scope is uncertain. Check a contract change against the committed
+   generated Rust.
+4. Report the scope, selected and total tests, unchanged packages,
+   fallbacks, failures, missed failures and unstable results. Distinguish
+   compilation-only checks from executed tests. If the tool is unavailable
+   or fails, report it and run the complete applicable Cargo checks.
+   Keep the existing feature, integration, documentation and non-Rust checks.
+
 ## Before you say it is done
 
 Run the oracles that cover your change, and report what they printed:
