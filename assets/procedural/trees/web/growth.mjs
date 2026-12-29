@@ -23,12 +23,12 @@ export function defaultGrowth(species) {
 
 // Growth is an explicit version change. Require a complete block so that
 // loading a truncated library cannot silently change branch addresses.
-export function growthProfile(input) {
+export function growthProfile(input, limits = growthLimits) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-      Object.keys(input).some(k => !Object.hasOwn(growthLimits, k)) ||
+      Object.keys(input).some(k => !Object.hasOwn(limits, k)) ||
       !Number.isInteger(input.branches)) throw new RangeError('Invalid tree growth');
   const growth = {};
-  for (const [k, [lo, hi]] of Object.entries(growthLimits)) {
+  for (const [k, [lo, hi]] of Object.entries(limits)) {
     const x = input[k];
     if (!Object.hasOwn(input, k) || !Number.isFinite(x) || x < lo || x > hi)
       throw new RangeError('Invalid tree growth ' + k);

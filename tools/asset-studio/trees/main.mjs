@@ -52,6 +52,12 @@ function dispose(root) {
 
 function blade() {
   const geometry = treeBlade(state, 2);
+  if (state.dna?.frond) {
+    // Show one leaflet, or the whole blade in a fan. Instance length
+    // varies with its address, so label this as a shape study.
+    const width = {palm: .11, fern: .28, fan: 1.12}[state.species];
+    geometry.scale(width, 1, 1);
+  }
   const material = new T.MeshStandardMaterial({
     color: state.dna?.green ?? habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
   });
@@ -159,7 +165,8 @@ function start() {
     sun.shadow.normalBias = lit * .001;
     renderer.shadowMap.needsUpdate = true;
 
-    const metric = single ? number.format(size.y * 100) + ' cm'
+    const metric = single && state.dna?.frond ? 'Forme normalisée'
+      : single ? number.format(size.y * 100) + ' cm'
       : close ? 'À 1,80 m du sol' : number.format(size.y) + ' m';
     const width = single || close ? '' : ' × ' + number.format(size.x) + ' m';
     $('stats').textContent = metric + width + ' · ' + number.format(triangleCount(model)) + ' triangles';
@@ -229,7 +236,9 @@ function start() {
     $('glb').disabled = true;
     $('seed').value = state.seed;
     panel.refresh();
-    $('title').textContent = $(state.species).textContent;
+    $('leaf').textContent = state.species === 'fan' ? 'Éventail' : state.species === 'fern' ? 'Pinnule'
+      : state.species === 'palm' ? 'Foliole' : 'Feuille';
+    $('title').textContent = $(state.species).title || $(state.species).textContent;
     $('history').hidden = state.view !== 'trunk';
     const chosen = [state.species, state.view, 'detail' + state.detail,
       Object.keys(years).find(key => years[key] === state.year)];

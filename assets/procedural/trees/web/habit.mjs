@@ -3,6 +3,7 @@
 
 import {Vector3} from 'three';
 import {axis, choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
+import {frondDNA, frondBounds, frondSkeleton, isFrond} from './fronds.mjs';
 import {growthPlan, growthProfile, knotFraction, sizeSkeleton} from './growth.mjs';
 
 // Version 1, open-grown summer studies in metres. Limits describe these
@@ -27,6 +28,7 @@ export const dnaLimits = Object.freeze({
 // Resolve a partial, seed-independent recipe. No references to caller
 // buffers survive. Reject misspelt controls instead of losing edits.
 export function treeDNA(species, patch = {}) {
+  if (isFrond(species)) return frondDNA(species, patch);
   const known = id => typeof id === 'string' && Object.hasOwn(habits, id);
   if (!known(species) || !patch || typeof patch !== 'object' || Array.isArray(patch))
     throw new RangeError('Invalid tree DNA');
@@ -234,6 +236,7 @@ function dimensions(species, seed, patch) {
 // includes the foot flare. For visibility also allow the lateral swing
 // and the maximum radial relief of sweep() at the foot.
 export function stemBounds(species, seed, patch) {
+  if (isFrond(species)) return frondBounds(species, seed, patch);
   const {profile, height, radius, plan} = dimensions(species, seed, patch);
   const scale = plan?.scale ?? 1;
   const foot = radius * scale * 1.47 * 1.014;
@@ -243,6 +246,7 @@ export function stemBounds(species, seed, patch) {
 
 // The same skeleton drives wood and every foliage budget.
 export function skeleton(species, seed, patch) {
+  if (isFrond(species)) return frondSkeleton(species, seed, patch);
   const {profile, rand, height, radius, spread, dna, plan} = dimensions(species, seed, patch);
   const stem = leader(seed, profile, height, radius, plan);
   const axes = [];

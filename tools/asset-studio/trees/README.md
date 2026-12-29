@@ -4,8 +4,8 @@
 # Tree workshop
 
 This browser experiment tests the reusable geometry, bark, history projection
-and GLB exporter in osage-procedural. The five source assets supply the
-species rules. No scan or texture file is needed to draw a specimen.
+and GLB exporter in osage-procedural. The assets supply five woody habits
+and three terminal crowns. No scan or texture file is needed to draw a specimen.
 The UI is in French. It requires WebGL 2 and runs entirely on the client.
 
 ## Reproduce
@@ -29,7 +29,7 @@ different years. The **Feuille** view is a high-detail specimen of one blade
 or needle. Camera controls affect the preview only.
 
 * **JSON** retains the versioned workshop recipe, including the preview
-  settings and the example event. **Ouvrir** accepts all three versions,
+  settings and the example event. **Ouvrir** accepts all four versions,
   a native library or the optional pilot described below.
 * **GLB** exports the complete current tree in metres, including its
   bark maps and canopy, even while the preview shows only a leaf or wood.
@@ -42,7 +42,7 @@ or needle. Camera controls affect the preview only.
 
 ## Editing an individual tree
 
-The five species buttons reset the profile. **Ajusté V2** loads a proportion
+The five woody models reset the profile. **Ajusté V2** loads a proportion
 study for oak, birch or beech. From V2, **Voir le témoin** temporarily restores
 the original at the same seed. **Revoir l’ADN** returns to the edits.
 Exports always use the currently displayed version. **Effacer** clears
@@ -107,13 +107,54 @@ Seed and branch address determine local variation. Editing a count can
 change attachments. The [growth study](../../../research/trees-growth.md)
 compares light silhouettes at common scale and at equal woody height.
 
+## Terminal crowns
+
+Choose **Penné**, **Éventail** or **Fougère**. Each opens the first
+matching library item, or a built-in example if none is present.
+**Voir V3** loads the former birch profile for a converted item.
+**Revoir V4** restores the edited V4 and keeps the selected seed.
+**Réinitialiser** returns to the standalone example. The isolated leaf
+view shows a normalised leaflet, a fan or a pinnule. Physical lengths
+depend on the address of the blade in the crown.
+
+Use a separate profile for a single column and its terminal fronds.
+The same tree builders, planner, event and export functions apply.
+
+```js
+const example = treeDNA('palm');
+const changed = treeDNA('palm', {
+  ...example, frond: {...example.frond, spread: .38, lean: .08},
+  growth: {...example.growth, branches: 23, droop: .45},
+});
+const palm = tree('palm', 1253, 0, [], 0, changed);
+```
+
+The V4 recipe uses `osage.tree/4`, a species key of `palm`, `fan`
+or `fern`, and the following controls.
+
+* `growth` uses the seven controls above with height limited to 3–40 m
+  and first insertion to 0.48–0.85 of height. The count is the number
+  of fronds. Height targets the highest support centre.
+* `frond` contains radius in metres (0.03–0.95), spread as a fraction
+  of height (0.12–0.8), lean as a fraction of height (0–0.2) and
+  density (0.5–1.8). Density influences leaflet count, pleat count or
+  fern subdivision. Both nested blocks are complete when supplied.
+* `green`, `leafScale` and `relief` use the usual ranges. The stem
+  surface key `bark` accepts `ringed`, `fibrous` or `beech` (smooth).
+  A surface wound is an example of a dated visual event.
+
+See the [terminal crown study](../../../research/trees-fronds.md) for
+calibration, the three views per seed, costs and remaining errors.
+
 ## Optional catalogue
 
 The default build includes no third-party catalogue. Open a local
 `arboretum-pilot/1` file from the ProcThreeTree 2.31.0 pilot (one
-export or the batch), or a converted `osage.tree-library/1` (V2) or
-`osage.tree-library/2` (V3) file. A build with an embedded V3 library
-opens its first profile in **Léger**. Other builds start on the birch.
+export or the batch), or a converted library. The versions are
+`osage.tree-library/1` (V2), `osage.tree-library/2` (V3) and
+`osage.tree-library/3` (mixed V3 and V4). An embedded V4 catalogue
+opens on its first terminal crown in **Léger** if present. A V3
+catalogue opens on its first item. The other builds start on birch.
 Search by source name, botanical name, French habit or identifier.
 Enter chooses the first match. Only the selected profile produces a
 mesh. The file limits are 16 KiB per workshop recipe and 4 MiB or
@@ -121,9 +162,9 @@ mesh. The file limits are 16 KiB per workshop recipe and 4 MiB or
 use the following commands at the repository root.
 
 ```sh
-node tools/asset-studio/trees/convert-library.mjs adn-2000.json > osage-v3-2000.json
-node tools/asset-studio/trees/check-library.mjs osage-v3-2000.json 1253
-node tools/asset-studio/trees/build.mjs osage-v3-2000.json
+node tools/asset-studio/trees/convert-library.mjs adn-2000.json > direct.json
+node tools/asset-studio/trees/check-library.mjs direct.json 1253
+node tools/asset-studio/trees/build.mjs direct.json
 ```
 
 The native library stores a shared attribution block and a list of
@@ -132,11 +173,25 @@ and resolved DNA. The original source ID includes the form suffix.
 Attribution and source labels accompany exports after an edit.
 The adapter normalises relative proportions, blends source reach samples
 with native taper, estimates side shoot length and selects available
-material donors. It now transfers all seven structural values from
-the pilot. Existing native V2 libraries keep their original structure.
-Palms, tree ferns and flowers have no equivalent organs in this asset.
+material donors. The woody programs transfer seven structural values
+from the pilot. For a terminal crown the pilot start maps to an
+insertion fraction of 0.52 + 0.26 × start. The adapter stores a
+separate V3 control. Existing native libraries keep their structure.
+Flowers and multi-stem growth are outside this asset.
+
+If reference histograms are available, optionally calibrate the three
+new forms before embedding them. Each ID in the targets file maps to
+two 256-entry arrays, `rows` and `columns`, of summed foreground counts
+from three projections using seed 1253. Plain conversion skips this step.
+
+```sh
+node tools/asset-studio/trees/fit-fronds.mjs direct.json cibles-1253.json > osage-v4-2000.json
+node tools/asset-studio/trees/check-library.mjs osage-v4-2000.json 1253
+node tools/asset-studio/trees/build.mjs osage-v4-2000.json
+```
+
 The check compares float32 skeletons and verifies attachments, stem
-bounds and leaf counts. For V3 it also verifies the target height, first
+bounds and leaf counts. For V3 and V4 it also verifies the target height, first
 insertion and primary count. A repeated skeleton fails that diversity
 check even when different colours would be valid library choices.
 

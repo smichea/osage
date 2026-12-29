@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+* [Terminal crowns with addressed fronds](algorithms/tree-fronds.md)
+  add palms and tree ferns to [tree reconstruction](algorithms/tree-assembly.md)
+  and compare projected area to the 110 pilot references.
+
 * [Tree height and primary branch placement](algorithms/tree-growth.md)
   gives [tree reconstruction](algorithms/tree-assembly.md) a physical
   height, an exact primary count and adjustable branch orientation while

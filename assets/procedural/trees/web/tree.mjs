@@ -8,6 +8,8 @@ import {barkDetail, barkView, budgetBark} from '../../../../crates/osage-procedu
 import {habits, skeleton, stemBounds} from './habit.mjs';
 import {distantLeaf, leaf} from './leaves.mjs';
 import {bark} from './bark.mjs';
+import {frondBlade, frondPlacement} from './frond-blades.mjs';
+import {isFrond} from './fronds.mjs';
 
 const closure = {oak: .082, beech: .11, birch: .125, fir: .078, willow: .14};
 const lightSize = 256;
@@ -31,7 +33,7 @@ function section({stem, height, dna}, y) {
 export function trunkMap(model, tile, history, year, textureMip = 0) {
   const {height, seed, species} = model;
   return stemSurface(tile, {
-    height, seed, history, year, textureMip, closure: closure[species],
+    height, seed, history, year, textureMip, closure: isFrond(species) ? .05 : closure[species],
     foot: (model.dna?.bark ?? species) === 'birch' ? .74 : 0,
     radiusAt: y => section(model, y).radius,
   });
@@ -78,6 +80,7 @@ function placement({species: habit, height, spread, dna, scale: stature = 1}) {
 // Use the same physical blade for the workshop, the instanced crown
 // and the area-preserving distant representation.
 export function treeBlade({species, seed, dna}, detail) {
+  if (isFrond(species)) return frondBlade(species, seed, detail, dna?.frond?.density);
   const blade = leaf(dna?.leaf ?? species, seed, detail);
   const scale = dna?.leafScale ?? 1;
   if (scale !== 1) blade.scale(scale, scale, scale);
@@ -151,10 +154,13 @@ function assemble(model, detail, history, year, single) {
   const group = new Group();
   group.name = species;
   group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
-  if (dna) Object.assign(group.userData, {schema: dna.growth ? 'osage.tree/3' : 'osage.tree/2', dna});
+  if (dna) Object.assign(group.userData, {schema: dna.frond ? 'osage.tree/4' : dna.growth ? 'osage.tree/3' : 'osage.tree/2', dna});
   const tint = (colour, a, i) => {
     const r = a.radii[i];
-    if (skin === 'birch' && r < .09 && a !== model.stem) {
+    if (dna?.frond && a !== model.stem) {
+      // Green tissue on the supporting ribs, warmer on the oldest row.
+      colour.setRGB(.58, .69 + .31 * a.age, .3);
+    } else if (skin === 'birch' && r < .09 && a !== model.stem) {
       const t = .072 + .86 * (r / .09) ** 2;
       colour.setRGB(t, .84 * t, .78 * t);
     } else colour.setScalar(a.root ? .55 : 1);
@@ -165,7 +171,8 @@ function assemble(model, detail, history, year, single) {
   // Three r187 sorts opaque draws by material id. Preserve the same
   // wood-before-leaves ordering at coincident samples in both builders.
   const woodMaterial = material(barkMip(tile, textureMip), .81 * relief);
-  const blade = treeBlade(model, detail), pose = placement(model);
+  const blade = treeBlade(model, detail);
+  const pose = dna?.frond ? frondPlacement(model, detail) : placement(model);
   const level = single && arborLevel(model.axes, {
     band: single.band, blade, detail, pose, tint,
     distantBlade: single.mode === 'two-triangle' ? distantLeaf(blade) : undefined,

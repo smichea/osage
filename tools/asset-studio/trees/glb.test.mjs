@@ -280,3 +280,16 @@ test('both GLB modes retain a short tree with its own structural controls and da
     verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
   }
 });
+
+test('both GLB modes retain a folded fan, its column surface and V4 profile', async () => {
+  const source = tree('fan', 1253, 0, injury, 1, {green: '#ffffff'});
+  for (const mode of ['compact', 'portable']) {
+    const bytes = await treeGLB(source, mode);
+    verifyContainer(bytes, mode === 'compact');
+    const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+    assert.equal(scene.children[0].userData.schema, 'osage.tree/4');
+    assert.deepEqual(scene.children[0].userData.dna, source.userData.dna);
+    verifyWood(source, scene);
+    verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+  }
+});

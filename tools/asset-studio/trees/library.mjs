@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 import {dnaLimits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
+import {isFrond} from '../../../assets/procedural/trees/web/fronds.mjs';
 
-export const librarySchemas = ['osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
+export const librarySchemas = ['osage.tree-library/3', 'osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
 const types = ['Broadleaf', 'Conifer', 'Flowering', 'Palm', 'Fern'];
 const finite = (x, min, max) => Number.isFinite(x) && x >= min && x <= max;
 const label = (s, max = 96) => typeof s === 'string' && s.trim() && s.length <= max;
@@ -25,7 +26,14 @@ function identity({id, name, botanicalName, type}) {
 }
 
 export function provenance(profile, attribution) {
-  return {...identity(profile), attribution: credits(attribution)};
+  const origin = {...identity(profile), attribution: credits(attribution)};
+  if (profile.v3 !== undefined) origin.v3 = reference(profile.v3);
+  return origin;
+}
+
+function reference(dna) {
+  check(dna?.growth);
+  return treeDNA('birch', dna);
 }
 
 // Mean crown radius / height and stem radius / height in the original
@@ -91,7 +99,22 @@ function adapt({id, sourceId, form, dna: d}, source) {
     leaf, leafScale: limit('leafScale', Math.sqrt(source.leafSize / .18)), green: source.leaf,
     bark, relief: limit('relief', .6 + .8 * source.irregularity),
   });
-  return {...identity({...source, id}), species, dna};
+  const origin = identity({...source, id});
+  if (!['Palm', 'Fern'].includes(source.type)) return {...origin, species, dna};
+
+  // Preserve the exact birch control for the workshop. The asset only
+  // needs the terminal crown, independent of any catalogue or reference.
+  check(source.type === 'Fern' ? shape === 'fern' : ['frond', 'pleated'].includes(shape));
+  const terminal = shape === 'pleated' ? 'fan' : shape === 'fern' ? 'fern' : 'palm';
+  const skin = barkType === 'fibrous' ? 'fibrous' : barkType === 'ringed' ? 'ringed' : 'beech';
+  const start = .52 + .26 * d.start;
+  const resolved = treeDNA(terminal, {
+    growth: {...dna.growth, start: Math.round(start * 1e5) / 1e5},
+    frond: {spread: d.spread, radius: d.radius, lean: d.lean, density: source.density},
+    green: source.leaf, bark: skin, relief: dna.relief,
+    leafScale: limit('leafScale', Math.sqrt(source.leafSize / .27)),
+  });
+  return {...origin, species: terminal, dna: resolved, v3: dna};
 }
 
 // Read a native library, a pilot library, or one pilot export. Validate
@@ -119,8 +142,16 @@ export function readLibrary(data) {
     check(!ids.has(row.id) && row.dna !== undefined);
     ids.add(row.id);
     if (pilot) return adapt(row, sources.get(row.sourceId));
-    check((schema === 'osage.tree-library/2') === (row.dna?.growth !== undefined));
-    return {...identity(row), species: row.species, dna: treeDNA(row.species, row.dna)};
+    const terminal = isFrond(row.species);
+    check((schema !== 'osage.tree-library/1') === (row.dna?.growth !== undefined));
+    check(terminal === (row.dna?.frond !== undefined));
+    if (terminal) {
+      check(schema === 'osage.tree-library/3' && row.type === (row.species === 'fern' ? 'Fern' : 'Palm'));
+    } else check(row.v3 === undefined);
+    const profile = {...identity(row), species: row.species, dna: treeDNA(row.species, row.dna)};
+    if (row.v3 !== undefined) profile.v3 = reference(row.v3);
+    return profile;
   });
-  return {schema, attribution, profiles};
+  const updated = pilot && profiles.some(p => isFrond(p.species));
+  return {schema: updated ? 'osage.tree-library/3' : schema, attribution, profiles};
 }

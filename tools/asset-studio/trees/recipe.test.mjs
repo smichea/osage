@@ -71,3 +71,42 @@ test('import fails on an unsupported program, duplicate or unresolvable profile,
   }
   assert.throws(() => readLibrary({...native, profiles: [{...native.profiles[0], dna: {secondary: 0}}]}));
 });
+
+test('mixed catalogues and V4 recipes preserve the old control and reject inconsistent schemas', () => {
+  const other = {...source, type: 'Palm', shape: 'pleated', barkType: 'ringed', density: 1.2};
+  const row = {...profile, dna: {...profile.dna, lean: .08}};
+  const data = {...pilot, sources: [other], profiles: [row]};
+  const library = readLibrary(data), palm = library.profiles[0];
+  assert.equal(library.schema, 'osage.tree-library/3');
+  assert.equal(palm.species, 'fan');
+  assert.equal(palm.dna.growth.branches, row.dna.branches);
+  assert.equal(palm.dna.frond.spread, row.dna.spread);
+  assert.equal(palm.v3.growth.start, row.dna.start);
+  assert.deepEqual(readLibrary(copy(library)), library);
+  const item = {...original, schema: 'osage.tree/4', species: palm.species, dna: palm.dna,
+    origin: provenance(palm, library.attribution)};
+  assert.deepEqual(copy(readRecipe(copy(item))), item);
+  for (const bad of [{schema: 'osage.tree/3'}, {species: 'birch'}, {dna: palm.v3},
+    {dna: {...palm.dna, growth: undefined}}, {dna: {...palm.dna, frond: undefined}}])
+    assert.throws(() => readRecipe({...item, ...bad}));
+  assert.throws(() => readLibrary({...library, schema: 'osage.tree-library/2'}));
+  assert.throws(() => readLibrary({...library, profiles: [{...palm, type: 'Fern'}]}));
+  assert.throws(() => readLibrary({...library, profiles: [{...palm, v3: palm.dna}]}));
+  assert.throws(() => readLibrary({...data, sources: [{...other, shape: 'oak'}]}));
+  const mixed = {...library, profiles: [palm, {...readLibrary(pilot).profiles[0], id: 'tg0045-base'}]};
+  assert.deepEqual(readLibrary(copy(mixed)), mixed);
+});
+
+test('independent calibration cannot reverse the spread of two terminal variants', async () => {
+  const {preserveSpread} = await import('./frond-variants.mjs');
+  const {treeDNA} = await import('../../../assets/procedural/trees/web/habit.mjs');
+  const d = treeDNA('fan');
+  const entries = ['base', 'narrow', 'broad'].map((form, i) => ({
+    id: 'tg0001-' + form, species: 'fan',
+    dna: treeDNA('fan', {...d, frond: {...d.frond, spread: [.78, .79, .19][i]}}),
+  }));
+  const original = new Map(entries.map(({id}, i) => [id, [.6, .4, .8][i]]));
+  preserveSpread(entries, original);
+  const [base, narrow, broad] = entries.map(p => p.dna.frond.spread);
+  assert(base - narrow >= .09999 && broad - base >= .09999 && broad <= .8);
+});

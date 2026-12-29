@@ -22717,3 +22717,22 @@ the seven new controls from the pilot and can remove them to replay
 V2 with the same seed. The [growth comparison](../research/trees-growth.md)
 measures overlap at equal height as well as common scale, because
 resizing alone could hide similar branch patterns.
+
+## D-1291 — Give terminal crowns their own supporting axes
+
+29 December 2026. R7 and R8. Use a single column and a short sequence
+of actual insertion knots for palm and tree fern assets. Treat a
+petiole, a midrib and a pinna as addressable supports in the same
+geometry and level builders as wood. Keep each fan in one instance.
+Use alternating slots for the divided blades, so taking every third
+slot still samples both sides. A higher order can be omitted only
+when every supported blade is omitted too.
+
+The [terminal crown study](../research/trees-fronds.md) compares
+110 profiles to their procedural references. Its optional fit changes
+only five controls and preserves at least half the relative spread
+difference of a variant from its base in absolute parameter units.
+Keep measurements and the V3 comparison in the workshop. The asset
+consumes resolved values and has no dependency on a plant catalogue.
+These three programs approximate single stems. Surface history remains
+an illustrative input unrelated to the biology of wound repair.
