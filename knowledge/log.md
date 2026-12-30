@@ -2,6 +2,10 @@
 
 ## 2026-12-30
 
+* [Screen demand for forest projections](algorithms/forest-detail.md)
+  extends the [forest planner](algorithms/tree-forest.md) with a
+  bounded cache of sharp views for nearby crowns.
+
 * [Aggregate thinning](/algorithms/aggregate-thinning.md) can take a crown's
   pieces away one by one instead of in two steps, and keeps as much of the sky
   hidden. A `Leaf` beside a scatter of [osage-props](/modules/osage-props.md)

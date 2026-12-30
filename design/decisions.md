@@ -22976,3 +22976,19 @@ at T3's settings, 1280 × 720, takes 87 to 98 ms a frame for 126 to 135,
 and 136 to 143 with a `Leaf` alone: a world should take both together. As
 pictures, the kart's far woods at T2 double its frame, 31 to 67 ms: they
 stay cards. No world takes them yet, and no card but this one was timed.
+
+## D-1323 — Refine complete forest projection triples by screen demand
+
+30 December 2026. R7 and R8. Extend D-1295. For large stands, let
+the client keep a small base for every profile and a fixed pool of
+higher-resolution layers. Assign complete triples by projected
+span, with priority for focus and modest retention. An unresolved
+request continues drawing the original base. The seasonal inputs,
+geometry quotas and placement identities are independent of this
+pool. Keep the static choices available.
+
+The [comparison](../research/trees-projection-cache.md) covers
+256 detail layers and the trade between close and wide views.
+Dirty layers add upload work and a separate batch. Refill gradually
+on hardware. Let software rendering settle in one draw to avoid
+replaying the entire scene for each part of a camera cut.

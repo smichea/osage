@@ -237,6 +237,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md) - Share insertion slots between leaves and blossoms while keeping leaf fall, flower density and distance selection independent.
 * [Fewer branch rings at a bounded centre and taper error](algorithms/branch-rings.md) - Keep the original frames at surviving knots, pin forks and retain every selected organ transform.
 * [Affine streams for instanced foliage](algorithms/forest-foliage.md) - Pack translation into the three linear columns and reconstruct the shader inputs of each blade or flower.
+* [Screen demand for forest projections](algorithms/forest-detail.md) - Keep a base for every visible crown and replace whole triples of higher-resolution views under a fixed layer and upload budget.
 * [Mixed resolutions in a shared forest atlas](algorithms/forest-packing.md) - Store two aligned tile sizes, bound the rotated roof and route single projections to a simpler shader.
 * [A shared forest atlas for distinct tree profiles](algorithms/tree-forest.md) - Project individual crowns into a paged texture and admit complete or reduced geometry under a global screen-space budget.
 * [Separating similar tree silhouettes across seasons](algorithms/tree-diversity.md) - Find overlapping normalized crown masks and adjust a single control on a deterministic subset of profiles while replaying the original planting.

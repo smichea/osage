@@ -58,9 +58,10 @@ export function plantForest(entries, {seed, halfWidth, halfDepth, spacing, field
 
 // A conservative sphere for culling. Project the larger of height
 // and crown diameter, with a small incumbency bonus to limit churn.
-export function forestPlan(entries, camera, {height, full, reduced, active = new Map(), focus = -1}) {
+export function forestPlan(entries, camera, {height, full, reduced, active = new Map(), focus = -1, projected}) {
   if (![full, reduced, height].every(x => Number.isInteger(x) && x >= 0) || !height)
     throw new RangeError('Invalid forest budget');
+  if (projected && projected.length !== entries.length) throw new RangeError('Bad projection buffer');
   const clip = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   const planes = new Frustum().setFromProjectionMatrix(clip);
   const scale = height * camera.projectionMatrix.elements[5] / 2;
@@ -75,6 +76,7 @@ export function forestPlan(entries, camera, {height, full, reduced, active = new
     visible.push(i);
     const depth = camera.isOrthographicCamera ? 1 : Math.max(.01, -centre.applyMatrix4(camera.matrixWorldInverse).z);
     const px = scale * Math.max(h, radius * 2) / depth;
+    if (projected) projected[i] = px;
     const score = px * (active.has(i) ? 1.12 : 1);
     if (score >= 68 || focus === i) candidates.push({i, score: focus === i ? Infinity : score});
   }
