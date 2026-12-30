@@ -108,10 +108,10 @@ pub(crate) fn lay(
 ) {
     for (entity, carpet) in &carpets {
         if !server.is_loaded_with_dependencies(&carpet.model) {
-            if !server.load_state(&carpet.model).is_failed() {
-                waiting.0 += 1;
-            } else {
+            if crate::lost(&server, &carpet.model) {
                 commands.entity(entity).insert(Laid);
+            } else {
+                waiting.0 += 1;
             }
             continue;
         }
@@ -119,6 +119,7 @@ pub(crate) fn lay(
         else {
             continue;
         };
+        let variants = crate::still(variants, &models);
         let looks: Vec<Vec<crate::Look>> = variants
             .iter()
             .map(|pieces| {
@@ -127,8 +128,10 @@ pub(crate) fn lay(
                     .map(|p| {
                         let source =
                             p.material.as_ref().and_then(|m| gltf_materials.get(m)).cloned().unwrap_or_default();
-                        let upright =
-                            models.get(&p.mesh).filter(|_| carpet.lit_as_ground).map(|m| facing_up(m, p.place));
+                        let upright = models
+                            .get(&p.mesh)
+                            .filter(|m| carpet.lit_as_ground && crate::lod::sound(m))
+                            .map(|m| facing_up(m, p.place));
                         let mesh = match upright {
                             Some(upright) => models.add(upright),
                             None => p.mesh.clone(),

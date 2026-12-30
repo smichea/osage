@@ -180,8 +180,7 @@ pub(crate) fn plant(
     mut waiting: ResMut<crate::Waiting>,
 ) {
     for (entity, wood, place_variants, budget, layered, ranged, filtered) in &woods {
-        if server.load_state(&wood.model).is_failed() {
-            warn!("a model did not load: {:?}", server.get_path(&wood.model));
+        if crate::lost(&server, &wood.model) {
             commands.entity(entity).insert(Planted);
             continue;
         }

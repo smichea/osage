@@ -2,6 +2,25 @@
 
 ## 2026-12-30
 
+* [Aggregate thinning](/algorithms/aggregate-thinning.md) can take a crown's
+  pieces away one by one instead of in two steps, and keeps as much of the sky
+  hidden. A `Leaf` beside a scatter of [osage-props](/modules/osage-props.md)
+  asks for it. [Light through a leaf](/algorithms/leaf-light.md) takes one
+  ratio for each colour.
+
+* New: [a crown's own shade](/algorithms/crown-shade.md),
+  [crown pictures](/algorithms/crown-pictures.md) and
+  [from a crown's leaves to its picture](/algorithms/crown-passage.md). A
+  `Pictures` beside a scatter of [osage-props](/modules/osage-props.md) asks
+  for them. The last needs a `Leaf` there too, and a `Leaf` alone has the
+  first.
+
+* Shadows measure their levels of detail from the main camera of
+  [osage-render](/modules/osage-render.md), which now carries Bevy's marker
+  for it. The shadow of a mesh
+  [given to the device](/techniques/device-ranges.md) is chosen from it
+  alone.
+
 * [Mixed forest pages](algorithms/forest-packing.md) reduce texture storage.
   [Branch ring selection](algorithms/branch-rings.md) and
   [affine foliage streams](algorithms/forest-foliage.md) reduce

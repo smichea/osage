@@ -611,9 +611,12 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Timedemo bench](algorithms/timedemo-bench.md) - A benchmark that draws the same frames on every machine by stepping a deterministic simulation once per frame and drawing off screen.
 * [Land around a track](algorithms/land-around-a-track.md) - Hills generated from noise that stay flat along a circuit and fade out at the edge of the modelled land, with a knoll and a lake placed in the room the circuit leaves inside its loop.
 * [Sculpted scenery](algorithms/sculpted-scenery.md) - Static scenery built from simple shapes, painted through vertex colours and merged into one mesh per material and patch of land, so that thousands of objects cost a few dozen draws.
-* [Aggregate thinning](algorithms/aggregate-thinning.md) - Choose nested subsets of foliage, enlarge the retained pieces and keep the previous mesh if a crown would disappear.
+* [Aggregate thinning](algorithms/aggregate-thinning.md) - Draw a crown with fewer, larger leaves as it draws away — in two steps of nested subsets, or piece by piece, so that nothing jumps and as much of the sky stays hidden.
 * [Connected pieces in source order](algorithms/piece-labels.md) - Label connected mesh pieces across seams and reuse their bounds at several densities.
-* [Light through a leaf](algorithms/leaf-light.md) - Preserve front lighting and shadow both sides of a foliage sheet at either texture budget.
+* [Light through a leaf](algorithms/leaf-light.md) - Light a leaf by what the side facing the eye reflects and by what comes through from the other side, with a ratio for each colour, so that a crown against the sun is not black.
+* [A crown's own shade](algorithms/crown-shade.md) - Tell how much of the sun gets to a leaf inside its crown from four numbers in each cell of a small grid, where shadow maps are too coarse to tell one leaf from the next.
+* [Crown pictures](algorithms/crown-pictures.md) - Show a far tree as a picture of itself made at load from 25 sides, that hides as much of the sky and sends as much light as its leaves do, wherever the eye and the sun are.
+* [From a crown's leaves to its picture](algorithms/crown-passage.md) - Change a tree from meshes to a picture of itself while its leaves go one by one, with an opacity that keeps the sky it hides the same all the way.
 * [Blended solids](algorithms/blended-solids.md) - Organic shapes — a figure, cloth over limbs — made of round cones, ellipsoids and boxes blended by a signed distance field and meshed by surface nets, painted by the piece nearest each point or by paint volumes.
 * [Grenelle static tree reduction](algorithms/grenelle-tree-reduction.md) - Select a geometry reduction by projected coverage.
 * [Area-stratified foliage on the Grenelle banks](algorithms/grenelle-leaf-patches.md) - Preserve leaf area under a fixed triangle budget.

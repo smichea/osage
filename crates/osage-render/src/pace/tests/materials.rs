@@ -69,7 +69,7 @@ fn leaves_added_under_pressure_recover_their_normal_map_and_keep_transmission() 
         base_color_texture: Some(base.clone()),
         ..default()
     });
-    let transmission = leaf.base.diffuse_transmission;
+    let transmission = format!("{:?}", leaf.extension);
     let id = app.world_mut().resource_mut::<Assets<LeafMaterial>>().add(leaf);
     for rung in [8, 8, 7, 8, 7] {
         app.world_mut().resource_mut::<Pace>().rung = rung;
@@ -77,7 +77,7 @@ fn leaves_added_under_pressure_recover_their_normal_map_and_keep_transmission() 
         let leaf = app.world().resource::<Assets<LeafMaterial>>().get(&id).unwrap();
         assert_eq!(leaf.base.normal_map_texture.as_ref(), (rung == 7).then_some(&normal));
         assert_eq!(leaf.base.base_color_texture.as_ref(), Some(&base));
-        assert_eq!(leaf.base.diffuse_transmission, transmission);
+        assert_eq!(format!("{:?}", leaf.extension), transmission);
     }
 }
 

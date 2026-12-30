@@ -68,7 +68,7 @@ visibility for picking and other per-view consumers.
 - `Tier::budget_ms`, `Tier::bench_resolution`, `Tier::max_height`, `Tier::render_scale`.
 - `ground::{GroundMaterial, Ground}`: a standard material extended for ground that varies, registered at every tier for worlds to use.
 - `osage_render::value_noise` supplies the [material noise](../algorithms/value-noise.md) shader functions registered with the ground plugin.
-- `osage_props::Leaf` selects [light through a leaf](/algorithms/leaf-light.md) on participating scatters. The renderer registers the material on T1–T3. T4 requests `LeafLighting::Standard` at placement to keep both fallback and traced scenes intact.
+- `osage_props::{Leaf, Pictures}` select [light through a leaf](/algorithms/leaf-light.md) and [pictures of far trees](/algorithms/crown-pictures.md) on participating scatters. On T1–T3 the renderer adds `LeafPlugin`, which registers the materials of both. At T4 or under traced light it requests `LeafLighting::Standard`, which rules both: nothing is prepared for them, and fallback and traced scenes keep standard materials and meshes.
 
 # Invariants
 
@@ -89,4 +89,4 @@ The plugins are thin: most of their value is the table of what each tier can aff
 
 Global illumination, reflections, weather and temporal upscaling remain open in the [rendering programme](https://github.com/smichea/osage/blob/main/design/03-rendering.md). The optional area filter has no frame-time qualification on the reference tiers.
 
-With two marked cameras, as on a split screen, Bevy 0.20.1 measures the shadows of both views from one of them: the first in its order of entities, normally the last spawned. Where Bevy culls on the device, a level that only the other eye sees can lack its shadow.
+With two marked cameras, as on a split screen, Bevy 0.20.1 measures the shadows of both views from one of them: the first in its order of entities, normally the last spawned. In the other view, a crown that [thins piece by piece](/algorithms/aggregate-thinning.md) casts the shadow of another share of its leaves. Where Bevy culls on the device, a level that only the other eye sees can lack its shadow.

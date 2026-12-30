@@ -13,3 +13,6 @@ repository.workspace = true
 
 [dependencies]
 bevy = { workspace = true, features = ["3d", "jpeg"] }
+
+[dev-dependencies]
+bevy = { workspace = true, features = ["png", "experimental_pbr_pcss"] }

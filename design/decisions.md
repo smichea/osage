@@ -22820,3 +22820,159 @@ Crater and meshoptimizer. Keep the primary list on an inconclusive candidate
 when no alternative passes. The [comparison](../research/offline-mesh-selection.md)
 reports thresholds and limitations. Reuse results only for identical graph
 inputs. Revalidate the combined surface when a chosen part changes.
+
+## D-1320 — Thin a crown piece by piece, and give the light let through its colour
+
+30 December 2026. R7 and R8, T3 and below. D-1250 lights both sides of a
+leaf and keeps the meshes. On `tree_small_02`, at twice its size and seen
+up to 500 m, 85% of the leaves still go in one 2 m fade at 20 m. The crown
+then hides 5% too much sky, nearly a third of its outline changes, and
+both meshes cast a whole shadow meanwhile. D-1250 set other levels aside
+because they changed more from frame to frame at 30 m. They do under a low
+sun at one sample a pixel (.080 for .076). Under the temporal antialiasing
+of T3 they do by no more than two runs differ (.018 for .017).
+
+Two fixed steps of
+[stochastic simplification](https://doi.org/10.1145/1276377.1276476) were
+there. [Leaf collapse](https://doi.org/10.2312/egs.20021034) merges leaves
+two by two and
+[Nanite Foliage](https://dev.epicgames.com/documentation/unreal-engine/nanite-foliage)
+turns distant ones into voxels; neither was tried. Let the pieces leave
+one by one with distance, in the vertex shader, at the same pace in every
+part of the crown, the longest first. The others grow by a power found at
+load, to hide as much sky
+([aggregate thinning](../knowledge/algorithms/aggregate-thinning.md)). At
+least as much stays as 24 equal pieces hold: in the kart, a bush of 138
+sprigs that was left with five showed as a few pale strokes.
+Aim for the sky hidden to 3%, no visible change between meshes, and no
+more triangles over the whole distance.
+
+The `Leaf` of D-1250 asks for it and selects leaves as it did: the slot
+given, or the two-sided masks and blends of the source. The rest of the
+plant takes the same material and lets nothing through. It thins too where
+it is many small pieces, as twigs are. `KeepGeometry` (D-1261) comes
+first: no coarser mesh is made for its slots.
+
+D-1265 does the like for generated trees in the browser, a whole shoot at
+a time. An imported model names no shoots: a leaf grows about its centre,
+and its base leaves the twig by about a pixel at 720p, a twig's by 5 to 9.
+
+Replace the neutral ratios of D-1250, .75 and .5, by one for each colour,
+from the spectra in figure 3 of the article that it cites,
+[Majasalmi and Bright, 2019](https://gmd.copernicus.org/articles/12/3923/2019/):
+.93, .93 and .13 for broad leaves, .56, .55 and .36 for needles
+([light through a leaf](../knowledge/algorithms/leaf-light.md)). `Leaf`
+keeps these two sets and takes no other. A light is on one side of a leaf
+or the other, so one solar shadow lookup serves both, where D-1250 kept
+two. The far side has its own shader in place of Bevy's transmission.
+Suns, lamps, spots, rectangular lamps, ambient light, irradiance volumes
+and environment maps shine through a leaf.
+
+Drawn by an Iris Xe, against the sun, the crown hides as much sky as the
+whole mesh at sixteen samples a pixel to .4% from 50 to 22 m, for 5 to 6%
+too much before. By the processor, under a high sun, from 10 to 2 m, it was
+9 to 11% brighter than with the ratio of .75. By calculation the meshes of
+this tree take 233 MB for 148. There are 1.6 times the triangles between 20
+and 50 m, and as many as before over 500 m. From 11 to 18 m the crown is
+thinned where it was drawn whole.
+
+On an Iris Xe the main pass of one such tree near by takes 1.0 to 1.2
+times the standard material's at T2's settings and 1.2 to 1.4 at T3's. A
+grove of 860 takes 1.09 to 1.14 times the time of the two steps. The
+condition of D-1250 stands: measure the tiers before a world takes a
+`Leaf`.
+
+Shadows thin by the point that Bevy measures them from. Left to choose,
+Bevy takes a camera that draws to the window, the interface's
+([Bevy 27204](https://github.com/bevyengine/bevy/issues/27204)).
+`OsageCamera` now requires `ShadowLodOrigin`. This serves every mesh with
+a distance range, those that D-1280 gives to the device above all. With
+two such cameras Bevy takes one for both.
+
+A [patent](https://patents.google.com/patent/US7973789B2/en) on random
+thinning is listed as active until 10 November 2028. Whether it applies
+is not settled.
+
+## D-1321 — Keep with a model the shade that its crown casts on itself
+
+30 December 2026. R7 and R8, T3 and below. Past some ten metres a texel of
+the sun's shadow maps is wider than the gaps between leaves: 18 cm at T2.
+The sun then crosses the crown. At 60 m, with texels of 20 to 27 cm,
+`tree_small_02` sends 1.2 to 1.5 times the light that it does with maps of
+.4 cm. The leaves of D-1250 read the same maps.
+
+Published methods were compared on five models of the library, against
+leaves counted one by one: one density for a tree, one share for each
+place, depths along eight directions, a constant and a vector for each
+place, which was the strongest
+([a crown's own shade](../knowledge/algorithms/crown-shade.md)). Keep a
+logistic function of the sun's direction for each cell of a 32³ grid, four
+bytes each, found at load, with the hot spot of remote sensing. For as
+much memory it divides the error of the strongest by 1.4 to 2 on trees
+where the sun is behind the eye, and changes little elsewhere.
+
+Leaves, the wood that bears them and the pictures of D-1322 read the same
+grid. On a mesh, read it where a texel of the shadow map is wider than
+8 cm, the map alone under 4 cm, and a mix between. On a picture, always
+read it. The light of a crown of meshes is then within 3% of the
+reference's under four suns, on the mean of three turns, drawn by an Iris
+Xe. No shadow lookup is added: the one there is starts further along the
+sun's ray, as far as the crown tells. It goes no further than the near
+plane of the map, beyond which Bevy finds no shade, unless the crown's own
+picture stands beyond it too. The grid is made for the model at rest, and
+long thin hedges are told too much light along their length. In that grove
+it adds no more than 3% to the main pass.
+
+## D-1322 — Draw far crowns as relit pictures, and let their leaves go one by one
+
+30 December 2026. R7, R8 and R11, T3 and below. Past fifty metres a
+thinned tree still draws nearly two hundred thousand triangles, and at one
+sample a pixel it shimmers. The crossed cards of `Woods`, without the
+correction that D-1284 offers, hide 1.21 to 1.40 times the sky that it
+does. With or without it they let no light through.
+
+Draw a model at load from 25 sides, with how far its leaves stand and the
+share of each texel that they hide, never cut. Light it when it is drawn,
+by the closed form for leaves turned every way and by the crown's own
+shade ([crown pictures](../knowledge/algorithms/crown-pictures.md)).
+[Z-fields](https://doi.org/10.1111/j.1467-8659.2012.03016.x) are the
+reference among published methods, with 181 views and 45 MB a model; this
+takes 2.4 MB. A picture is two triangles.
+
+Pictures begin where a texel is as large as a pixel: 51 m with 720 lines
+for `tree_small_02` at twice its size, 76 m with 1,080. Over a tenth of
+that distance the leaves go one by one, in the order in which they thin,
+while the picture comes with an opacity that keeps the sky hidden
+([from leaves to a picture](../knowledge/algorithms/crown-passage.md)).
+Bevy's grid changes fewer pixels a frame (.21 for .24 with 720 lines) but
+shows as a grid, and a change at once shows in one frame.
+
+A scatter opts in with `Pictures`, with or without a `Leaf`. Without one
+the picture comes by Bevy's grid and its leaves let nothing through. A
+picture stands for the whole model, the slots of `KeepGeometry` included.
+This changes D-1261: they stay whole up to the picture and no further, and
+beside a `Leaf` their leaves go one by one while it comes. `LeafPlugin`
+registers the materials of leaves and pictures, and `LeafLighting` rules
+both. At T4 and under traced light, which knows standard materials only,
+nothing is prepared and a scatter keeps its standard materials and meshes.
+D-1280 takes standard materials only, so neither leaves nor pictures can
+be given to the device. Keep the crossed cards for woods that nobody
+walks up to. D-1293 draws far trees of the browser by three views of each,
+for stands where every tree differs; this serves models placed many times.
+
+Drawn by an Iris Xe, a picture 60 m away sends the reference's light to 4%
+on the mean of three turns, under four suns. All the way round it, the sky
+hidden is off by 1.8%, root mean square, and with thinned meshes by 1.9%;
+it was off by 5.1%. When the eye comes 20 cm nearer under a high sun, .4% of its
+pixels change by over 16 levels in 255, for 28% of a thinned mesh's. On
+the way from the leaves to the picture, the sky hidden stays within 4% of
+a straight way from one to the other. Leaves, pictures and shade are
+prepared on background threads, in some 3 s for two million triangles. The
+main thread copies the model, .2 to .3 s, and hands over the meshes.
+
+With pictures the grove takes .72 to .95 of the time of the two steps. In
+a copy of the kart whose trees and bushes have both components, its bench
+at T3's settings, 1280 × 720, takes 87 to 98 ms a frame for 126 to 135,
+and 136 to 143 with a `Leaf` alone: a world should take both together. As
+pictures, the kart's far woods at T2 double its frame, 31 to 67 ms: they
+stay cards. No world takes them yet, and no card but this one was timed.

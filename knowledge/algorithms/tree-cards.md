@@ -19,7 +19,7 @@ sources:
   - id: batches
     resource: https://github.com/smichea/osage/blob/main/research/28-spatial-batches.md
     title: "D-1281 spatial batch comparison, 2026-12-28"
-generated: { by: "OpenAI/Codex", at: "2026-12-28T19:46:38Z" }
+generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-29T13:16:16Z" }
 ---
 
 # Problem
@@ -62,6 +62,8 @@ Original benchmark before vertex tint support. At load, a fraction of a second p
 - A texture the processor cannot read (compressed, or kept only on the GPU) leaves only the material factor and any vertex tint.
 
 # Alternatives
+
+[Crown pictures](/algorithms/crown-pictures.md): one square a tree, 25 sides blended by where the eye is, lit as leaves are and hiding as much of the sky as the tree does; they need a shader of their own, and three textures for each variant of a model: 2.4 MB in all, against 1 MB a variant in the atlas of these cards. Cards serve woods beyond the land that is walked. Pictures serve the trees that one walks up to, whose meshes give way to them. The filtered coverage of step 5 has no part in pictures: it corrects alpha for a test at 0.5, and pictures keep the share that each texel hides without ever cutting it.
 
 Octahedral impostors (many views, chosen per pixel by the view direction; no visible crossing, a larger atlas and a custom shader); billboards turned to the camera (one card, rotating, needing a shader or a per-frame update); rendering the pictures on the GPU (faster, but a render pass to schedule at load).
 

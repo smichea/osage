@@ -21,6 +21,7 @@
 //! | [`ranges`] | R8 visibility | optional device culling for render-only distance levels |
 //! | [`indexed`] | R8 shared geometry | optional indexed draws for nested procedural surfaces |
 //! | [`osage_props::Leaf`] | R7 foliage | T1–T3, forward light through explicitly selected plant materials |
+//! | [`osage_props::Pictures`] | R7 foliage, R8 visibility | T1–T3, a model far off as a picture of itself, for the scatters that ask |
 //!
 //! Each tier's set is what its budget allows on the reference hardware,
 //! measured with the bench (`bench/README.md`); each module says what it
@@ -287,7 +288,9 @@ mod foliage_tests {
                 let forward = tier < Tier::T4 && !traced;
                 for manual_first in [false, true] {
                     let mut app = App::new();
-                    app.add_plugins((MinimalPlugins, AssetPlugin::default())).insert_resource(TracedLight(traced));
+                    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+                        .init_asset::<Shader>()
+                        .insert_resource(TracedLight(traced));
                     if manual_first {
                         app.add_plugins(LeafPlugin);
                     }

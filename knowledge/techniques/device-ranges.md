@@ -96,6 +96,11 @@ may cast a shadow, and the one that is seen may cast none.
 `OsageCamera` carries the marker. Any other camera that uses
 this option beside an interface's needs it too.
 
+Leaves and pictures of [osage-props](../modules/osage-props.md)
+cannot be delegated, nor can the wood of a scatter beside a
+`Leaf`: their materials are not the standard one. They keep CPU
+visibility.
+
 As an alternative, keep all meshes on CPU visibility. For generated content
 with resident index ranges, [choose detail per placement](../algorithms/resident-detail.md)
 before drawing when a triangle ceiling is required.

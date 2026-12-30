@@ -16,7 +16,7 @@ sources:
   - id: comparison
     title: Preparation of aggregate levels
     resource: https://github.com/smichea/osage/blob/main/research/25-aggregate-levels.md
-generated: { by: "OpenAI/Codex", at: "2026-12-28T12:34:42Z" }
+generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-30T04:57:10Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -24,9 +24,12 @@ generated: { by: "OpenAI/Codex", at: "2026-12-28T12:34:42Z" }
 # Problem
 
 Different densities of a mesh use the same connected pieces.
-[Aggregate thinning](/algorithms/aggregate-thinning.md) samples by
-piece number. A change to the numbering changes the result even
-when all triangles and all positions are identical.[^design]
+[Aggregate thinning](/algorithms/aggregate-thinning.md) in two steps
+samples by piece number. A change to the numbering changes the
+result even when all triangles and all positions are identical.[^design]
+Thinning piece by piece takes each piece's centre, area and rank
+from the same labels. There the number only decides between pieces
+that share a place on the curve which orders them.
 
 # Idea
 
@@ -64,6 +67,12 @@ position lookup table is temporary. Drop it before accumulating a
 pair of three-dimensional bounds and a count per component.
 The loader borrows 32-bit indices and expands shorter or implicit
 indices. Each output still needs its own remap and attribute copies.
+
+Thinning piece by piece also keeps a copy of the first index at each
+position, another 32 bits per vertex. With it
+the loader counts the edges that border one triangle only, which tell
+leaves from twigs. In a scatter that serves a warning alone, which
+names what looks like leaves when a `Leaf` selects none.
 
 # Failure modes
 
