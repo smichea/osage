@@ -143,3 +143,31 @@ test('every replacement resolves three complete source tiles with no stale texel
   single.dispose();
   assert.throws(()=>forestPages(pixels,[],'streamed'));
 });
+
+test('both sparse arrays take the pure path with the right frame and keep partial ownership blended',()=>{
+  const entries=Array.from({length:2000},()=>entry);
+  const pixels=new Uint8Array(12288);
+  for (let v=0; v<3; v++) pixels[v*4096+64*16+8*v+4]=81;
+  const pages=forestPages(pixels,entries,'sparse');
+  const batch=forestBatch(entries,pages,{},true);
+  const visible=entries.map((_,i)=>i);
+  const demand={projected:visible.map(()=>64),limit:256};
+  assert.equal(pages.bytes,50331640);
+  for (const [v,eye] of [[0,[0,1,-5]],[1,[5,1,0]],[2,[0,5,0]]]) {
+    assert.equal(batch.select(visible,empty,new Vector3(...eye),demand),2000);
+    assert.equal(batch.single,2000);
+    assert.equal(batch.updates.refined,256);
+    assert.equal(batch.updates.writes,v===0 ? 256 : 0);
+    assert.deepEqual(batch.mesh.children.map(m=>m.geometry.instanceCount),[1744,0,0,256]);
+    for (const m of batch.mesh.children.filter(m=>m.visible)) {
+      const a=m.geometry.attributes.region;
+      assert.deepEqual(Array.from(a.array.subarray(0,4)),[(2*v+.5)/16,3.5/16,(2*v+2.5)/16,5.5/16]);
+    }
+  }
+  batch.select(visible,new Map([[1,{coverage:.5}]]),new Vector3(0,10,0),demand);
+  assert.equal(batch.single,1999);
+  assert.equal(batch.mesh.children[2].geometry.instanceCount,1);
+  batch.select(visible,empty,new Vector3(1,1,1),demand);
+  assert.equal(batch.single,0);
+  batch.dispose();
+});

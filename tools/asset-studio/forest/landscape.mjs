@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 import * as T from 'three';
+import {gridVisibility} from '../../../crates/osage-procedural/web/grid-visibility.mjs';
 import {ground, shore, trail} from './valley.mjs';
 
 const span = 704, side = 1536;
@@ -181,5 +182,6 @@ export function landscape(scene, uniforms) {
     bytes += geometry.index.array.byteLength;
     for (const attr of Object.values(geometry.attributes)) bytes+=attr.array.byteLength;
   }
-  return {bytes, update:(pixels,entries)=>shadeField(pixels,entries,texture)};
+  const terrain = gridVisibility(g,320,320), horizon = gridVisibility(hills,196,196);
+  return {bytes, select(camera) { terrain(camera); horizon(camera); }, update:(pixels,entries)=>shadeField(pixels,entries,texture)};
 }

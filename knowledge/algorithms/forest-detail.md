@@ -112,3 +112,16 @@ when replacing the stand.
 [^distance]: SamG-Coder and contributors, ProcThreeTree 2.31.0, MIT.
 [^array]: Dirty layer uploads and mipmap generation have different costs.
 [^webgl]: Each view is aligned at the three sampled mip levels.
+
+## Optional sparse draws
+
+With `'sparse'` use the same scheduler and two arrays. Apply
+[single-view selection](forest-packing.md) to both arrays. Bound
+the occupied area of each pure view by the centres of its occupied
+four-pixel blocks plus one block of bilinear support. Mirror this
+rectangle when the viewer sees the reverse side. Preserve the
+original UV derivatives by changing the plane and UV together.
+A crossing of view directions or a handover keeps the entire blend
+plane. This path uses up to four card draws. Its additional CPU
+support table holds twelve floats per profile. See the
+[draw study](https://github.com/smichea/osage/blob/main/research/trees-sparse-draw.md).

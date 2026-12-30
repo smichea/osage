@@ -22992,3 +22992,19 @@ The [comparison](../research/trees-projection-cache.md) covers
 Dirty layers add upload work and a separate batch. Refill gradually
 on hardware. Let software rendering settle in one draw to avoid
 replaying the entire scene for each part of a camera cut.
+
+## D-1324 — Bound the visible portions of forest draws
+
+30 December 2026. R7 and R8. Extend D-1323 with an optional sparse
+path. Keep the 256-layer pool. Classify pure views on both arrays
+and clip each pure card to the support of its coarsest filter.
+Keep complete planes for blended views. Permit one more batch
+when both arrays have both kinds. Use eight bounded ownership steps
+and tile-dependent offsets on both sides of each handover. Keep
+reduced motion instantaneous. Use a finer directional extinction
+grid for the single closest mesh.
+
+Cull static indexed ground by rectangular blocks in a separate
+reusable selector. Trade index uploads for fewer submitted triangles
+while retaining the original grid. Compare the same visible trees,
+image dimensions and quotas in the [draw study](../research/trees-sparse-draw.md).

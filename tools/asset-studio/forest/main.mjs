@@ -70,11 +70,11 @@ async function start() {
   let entries, batch, plan, focused = false, drawing = false, busy = false, cancelled = false;
   let season = 'spring', mode = 'mixed', view = 'valley', stats, lastReport;
   let selected = Math.max(0,profiles.findIndex(p=>p.id === 'tg0006-base'));
-  const styles = ['classic','current','budget','streamed'];
+  const styles = ['classic','current','budget','streamed','sparse'];
   const projected = new Float32Array(profiles.length);
-  let version = 9, atlasBytes;
+  let version = 10, atlasBytes;
   const pool = treePool(data,()=>entries,invalidate,()=>version);
-  const transition = forestTransition(pool);
+  let transition = forestTransition(pool,240,8);
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const names = {eco:'Éco', atlas:'Atlas', mixed:'Adaptatif', map:'Plan', valley:'Vallée',
     stream:'Rivière', ridge:'Cimes', detail:'Spécimen'};
@@ -95,7 +95,7 @@ async function start() {
       const n = entries.filter(e=>e.dna.bloom?.peak === season).length;
       $('bloom').textContent = n ? fmt(n) + ' arbres en fleurs.' : 'Aucune floraison prévue.';
     }
-    const pages = forestPages(pixels,entries,mode==='eco' ? 32 : version===9 ? 'streamed' : version===8 ? 'packed' : 64);
+    const pages = forestPages(pixels,entries,mode==='eco' ? 32 : version>=10 ? 'sparse' : version===9 ? 'streamed' : version===8 ? 'packed' : 64);
     atlasBytes = pages.bytes;
     batch = forestBatch(entries,pages,uniforms,version>=7 && mode!=='eco');
     scene.add(batch.mesh);
@@ -140,7 +140,7 @@ async function start() {
     camera.updateMatrixWorld();
     plan = forestPlan(entries,camera,{height:gl.drawingBufferHeight,
       full:mode === 'mixed' ? 1 : 0, reduced:mode === 'mixed' ? 3 : 0,
-      active:pool.active,focus:focused ? selected : -1,projected:version===9 && mode!=='eco' ? projected : undefined});
+      active:pool.active,focus:focused ? selected : -1,projected:version>=9 && mode!=='eco' ? projected : undefined});
     if (focused) {
       // Cut away crowns in front of the selected specimen, at its
       // original world position. Retain the landscape behind it.
@@ -181,13 +181,14 @@ async function start() {
       triangles += value.triangles;
       lod[level]++;
     }
+    world.select(version>=10 && mode!=='eco' ? camera : null);
     renderer.render(scene,camera);
     const {calls,triangles:sceneTriangles} = renderer.info.render;
     stats = {visible:plan.visible.length,lod,calls,triangles,sceneTriangles,bytes,cards,residents,
       atlasBytes,single:batch.single,renderVersion:version,detail:batch.updates};
     $('visible').textContent = fmt(stats.visible)+' arbres dans le champ';
     $('led').classList.toggle('busy',pool.loading || transition.moving || batch.updates.pending>0);
-    $('refinements').hidden = version!==9 || mode==='eco';
+    $('refinements').hidden = version<9 || mode==='eco';
     $('detailCount').textContent = fmt(batch.updates.refined)+' / '+fmt(cards);
     $('lod').textContent = lod.map(fmt).join(' · ');
     $('memory').textContent = fmt(bytes/1048576)+' Mio';
@@ -279,7 +280,9 @@ async function start() {
   for (const b of $('style').children) b.onclick = ()=>{
     const next = styles.indexOf(b.id)+6;
     if (version===next) return;
+    transition.clear();
     version = next;
+    transition = forestTransition(pool,240,version>=10 ? 8 : 4);
     $('result').hidden = true;
     $('hardware').textContent = hardwareLabel + ' · ' + hardware.renderer;
     rebuild(mode);

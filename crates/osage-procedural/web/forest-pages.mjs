@@ -6,7 +6,7 @@ import {
   Group, LinearFilter, LinearMipmapLinearFilter, Mesh, ShaderMaterial,
 } from 'three';
 import {forestDetail} from './forest-detail.mjs';
-import {packedLayout, roofSpan, singleView} from './forest-packing.mjs';
+import {packedLayout, roofSpan, singleView, viewSupport} from './forest-packing.mjs';
 import {tileSize, views} from './forest-atlas.mjs';
 import {coverageGLSL, topWeight} from './forest-transition.mjs';
 
@@ -99,8 +99,10 @@ function streamedLayout(count) {
 }
 
 export function forestPages(pixels, entries, size) {
+  const sparse = size === 'sparse', streamed = sparse || size === 'streamed';
+  const support = sparse ? new Float32Array(entries.length*views*4) : null;
   const layout = size === 'packed' ? packedLayout(entries) :
-    size === 'streamed' ? streamedLayout(entries.length) : undefined;
+    streamed ? streamedLayout(entries.length) : undefined;
   const {width, layers} = layout ? {width:1024,layers:layout.layers} : pageLayout(entries.length, size);
   const spans = layout && new Float32Array(entries.length);
   const rgba = new Uint8Array(width * width * layers * 4);
@@ -114,6 +116,7 @@ export function forestPages(pixels, entries, size) {
     const across = width/edge, depth = across*across;
     if (layout) spans[i] = roofSpan(pixels,e.offset+2*tileSize**2);
     for (let v = 0; v < views; v++) {
+      if (support) viewSupport(pixels,e.offset+v*tileSize**2,support,4*(views*i+v));
       const slot = views*(code<0 ? -1-code : code)+v;
       const layer = Math.floor(slot/depth)+(code<0 ? layout.firstSmall : 0);
       const base = layer*width**2 + Math.floor(slot%depth/across)*edge*width + slot%across*edge;
@@ -121,14 +124,17 @@ export function forestPages(pixels, entries, size) {
     }
   }
   const texture = arrayTexture(rgba,width,layers);
-  const detail = size === 'streamed' && !layout.large ? detailPages(pixels,entries,spans) : null;
+  const detail = streamed && !layout.large ? detailPages(pixels,entries,spans) : null;
   const bytes = pageBytes(width,layers) + (detail?.bytes ?? 0);
-  return {texture, bytes, layout, spans, detail, streamed:size === 'streamed'};
+  return {texture, bytes, layout, spans, detail, streamed, support};
 }
 
 const vertexShader = `
 attribute vec4 anchor;
 attribute vec4 profile;
+#ifdef CROP
+attribute vec4 region;
+#endif
 #ifdef PACKED
 uniform float firstSmall;
 varying float stampScale;
@@ -172,6 +178,10 @@ void main(){
   bool high = look.y > .695;
   bool side = abs(dir.x)>abs(dir.y);
   vec2 uv0 = position.xy;
+  #ifdef CROP
+    uv0 = mix(region.xy,region.zw,uv0);
+    if (!high && (side?dir.x:dir.y)<0.) uv0.x=1.-mix(region.z,region.x,position.x);
+  #endif
   vec3 local;
   #ifdef BLENDED
     high = phase.y>=1.;
@@ -290,7 +300,10 @@ function cards(capacity, pages, atmosphere, blended) {
   const {texture,layout,spans} = pages;
   const anchor = attribute('anchor',4), profile = attribute('profile',4);
   const phase = blended ? attribute('phase',layout ? 3 : 2) : null;
+  const region = !blended && pages.support ? attribute('region',4) : null;
   const defines = {};
+  if (region) defines.CROP = 1;
+  if (pages.support) defines.STRATIFIED = 1;
   if (blended) defines.BLENDED = 1;
   if (layout) defines.PACKED = 1;
   if (pages.cache) defines.DETAIL = 1;
@@ -302,9 +315,16 @@ function cards(capacity, pages, atmosphere, blended) {
   mesh.frustumCulled = false;
   geometry.instanceCount = 0;
   let count = 0;
-  function append(i,x,y,z,e,coverage,orientation) {
+  function append(i,x,y,z,e,coverage,orientation,view) {
     anchor.setXYZW(count,x,y,z,2*e.radius);
     profile.setXYZW(count,e.height,e.yaw,layout ? layout.slots[i] : i,e.variation);
+    if (region) {
+      if (view===undefined) region.setXYZW(count,0,0,1,1);
+      else {
+        const start=12*i+4*view;
+        region.array.set(pages.support.subarray(start,start+4),4*count);
+      }
+    }
     if (phase) {
       if (layout) phase.setXYZ(count,coverage,orientation,spans[i]);
       else phase.setXY(count,coverage,orientation);
@@ -314,7 +334,7 @@ function cards(capacity, pages, atmosphere, blended) {
   function finish() {
     geometry.instanceCount = count;
     mesh.visible = count>0;
-    for (const a of [phase,anchor,profile]) if (count && a) {
+    for (const a of [phase,anchor,profile,region]) if (count && a) {
       if (layout) {
         a.clearUpdateRanges();
         a.addUpdateRange(0,count*a.itemSize);
@@ -333,11 +353,14 @@ export function forestBatch(entries,pages,atmosphere,blended=false) {
   const main = cards(entries.length,pages,atmosphere,blended);
   const fast = blended && pages.layout ? cards(entries.length,pages,atmosphere,false) : null;
   const detail = pages.detail;
-  const near = detail ? cards(detail.texture.image.depth,detail,atmosphere,blended) : null;
+  const refined = detail && pages.support ? {...detail,support:pages.support} : detail;
+  const quick = refined?.support && blended ? cards(detail.texture.image.depth,refined,atmosphere,false) : null;
+  const near = detail ? cards(detail.texture.image.depth,refined,atmosphere,blended) : null;
   const mesh = fast || near ? new Group() : main.mesh;
   if (fast) mesh.add(fast.mesh);
   if (mesh !== main.mesh) mesh.add(main.mesh);
   if (near) mesh.add(near.mesh);
+  if (quick) mesh.add(quick.mesh);
   let updates = {writes:0,pending:0,refined:0};
   function select(visible,active,eye,demand) {
     if (near) {
@@ -354,17 +377,22 @@ export function forestBatch(entries,pages,atmosphere,blended=false) {
       if (coverage===1) continue;
       const e = entries[i], [x,base,z] = e.position;
       const y = base+e.bottom+e.height/2;
-      let list=main, weight=0;
+      let list=main, weight=0, view;
       if (blended) {
         const dx=eye.x-x, dz=eye.z-z;
         const distance=Math.max(.001,Math.hypot(dx,eye.y-y,dz));
         weight = topWeight((eye.y-y)/distance);
         if (fast && singleView(dx,dz,distance,e.yaw,weight,coverage)) list=fast;
       }
-      if (near && detail.cache.slots[i]>=0) list = near;
-      list.append(i,x,y,z,e,coverage,weight);
+      if (near && detail.cache.slots[i]>=0) list = quick && list===fast ? quick : near;
+      if (pages.support && eye && (!blended || list===fast || list===quick)) {
+        const dx=eye.x-x, dz=eye.z-z, c=Math.cos(e.yaw), s=Math.sin(e.yaw);
+        const high=blended ? weight===1 : eye.y-y>.695*Math.hypot(dx,eye.y-y,dz);
+        view=high ? 2 : +(Math.abs(c*dx-s*dz)>Math.abs(s*dx+c*dz));
+      }
+      list.append(i,x,y,z,e,coverage,weight,view);
     }
-    const total = main.finish()+(fast?.finish() ?? 0)+(near?.finish() ?? 0);
+    const total = main.finish()+(fast?.finish() ?? 0)+(near?.finish() ?? 0)+(quick?.finish() ?? 0);
     if (!near && pages.streamed) updates = {writes:0,pending:0,refined:total};
     return total;
   }
@@ -372,10 +400,11 @@ export function forestBatch(entries,pages,atmosphere,blended=false) {
     main.dispose();
     fast?.dispose();
     near?.dispose();
+    quick?.dispose();
     detail?.texture.dispose();
     pages.texture.dispose();
   }
-  return {mesh,select,dispose,bytes:pages.bytes+main.bytes+(fast?.bytes ?? 0)+(near?.bytes ?? 0),
+  return {mesh,select,dispose,bytes:pages.bytes+main.bytes+(fast?.bytes ?? 0)+(near?.bytes ?? 0)+(quick?.bytes ?? 0),
     get updates(){return updates;},
-    get single(){return fast ? fast.mesh.geometry.instanceCount : blended ? 0 : main.mesh.geometry.instanceCount+(near?.mesh.geometry.instanceCount ?? 0);}};
+    get single(){return fast ? fast.mesh.geometry.instanceCount+(quick?.mesh.geometry.instanceCount ?? 0) : blended ? 0 : main.mesh.geometry.instanceCount+(near?.mesh.geometry.instanceCount ?? 0);}};
 }

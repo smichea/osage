@@ -46,3 +46,22 @@ export function singleView(x,z,distance,yaw,top,coverage) {
   const c=Math.cos(yaw), s=Math.sin(yaw);
   return Math.abs(Math.abs(c*x-s*z)-Math.abs(s*x+c*z)) > .2401*distance;
 }
+
+// Conservative support for pure cards. The coarsest allowed samples
+// interpolate between centres of four-pixel blocks, on both arrays.
+export function viewSupport(pixels, offset, target, start) {
+  let left=15, bottom=15, right=0, top=0;
+  for (let i=0; i<4096; i++) {
+    if (!pixels[offset+i]) continue;
+    const x=(i&63)>>2, y=i>>8;
+    left=Math.min(left,x);
+    right=Math.max(right,x);
+    bottom=Math.min(bottom,y);
+    top=Math.max(top,y);
+  }
+  if (right<left) { left=bottom=0; right=top=15; }
+  target[start]=Math.max(0,(left-.5)/16);
+  target[start+1]=Math.max(0,(bottom-.5)/16);
+  target[start+2]=Math.min(1,(right+1.5)/16);
+  target[start+3]=Math.min(1,(top+1.5)/16);
+}

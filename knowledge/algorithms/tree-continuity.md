@@ -107,3 +107,12 @@ Use instant admission for settled benchmarks or reduced motion.
 [^transitions]: SamG-Coder and contributors, MIT, version 2.31.0.
 [^hash]: Three.js documents the trade between coverage and grain.
 [^study]: Matched camera and fixed placement tests for the forest.
+
+## Optional longer handover
+
+The forest adapter accepts a third argument to bound the coverage
+advance per frame by the reciprocal of a step count. The sparse
+renderer selects eight steps and translates each 8 by 8 mask by
+a deterministic integer offset in both shaders. The rank set in
+each tile stays unchanged. The close mesh can integrate canopy
+light on a 32-cubed grid. See [screen demand](forest-detail.md).
