@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Offline mesh validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/object-convert/**"
+      - "crates/osage-objects/**"
+      - "Cargo.toml"
+      - "package*.json"
+      - ".github/workflows/mesh-validation.yml"
+  pull_request:
+    paths:
+      - "tools/object-convert/**"
+      - "crates/osage-objects/**"
+      - "Cargo.toml"
+      - "package*.json"
+      - ".github/workflows/mesh-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  meshes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: osage
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: smichea/trame
+          ref: ecf4b8a116d837414e28c22b781625890bd8d713 # v2.1.0
+          path: trame
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            trame -> target
+            osage/tools/object-convert/mesh-worker -> target
+      - run: cargo build --locked --manifest-path trame/Cargo.toml
+      - name: Validate fixture conversions and actual Trame plans
+        working-directory: osage
+        run: |
+          export TRAME_EXE="$GITHUB_WORKSPACE/trame/target/debug/trame"
+          export RAYON_NUM_THREADS=2
+          npm ci --ignore-scripts --workspaces=false
+          worker=tools/object-convert/mesh-worker/Cargo.toml
+          cargo fmt --manifest-path "$worker" --check
+          cargo build --locked --release --manifest-path "$worker"
+          cargo clippy --locked --release --manifest-path "$worker" --all-targets -- -D warnings
+          cargo test --locked --release --manifest-path "$worker"
+          python3 -m unittest discover -s tools/object-convert -p test_mesh.py

@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: The osage contributors
+# SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
+
+[package]
+name = "osage-mesh-worker"
+version = "0.1.0"
+license-file = "../../../LICENSE-EXCEPTIONS.md"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+
+# Crater requires a newer compiler than the engine. This tool is built independently.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+crater-mesh = { version = "=1.1.0", default-features = false }
+glam = { version = "0.33", default-features = false, features = ["std", "f64"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+osage-objects = { path = "../../../crates/osage-objects", features = ["profile"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+gltf = { version = "1.4.1", default-features = false, features = ["extras", "names"] }
+
+[profile.release]
+opt-level = 2
+lto = "off"
+
+[profile.release.package.crater-mesh]
+opt-level = 1
+codegen-units = 128

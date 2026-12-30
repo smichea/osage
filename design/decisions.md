@@ -22681,3 +22681,18 @@ the remap matches meshoptimizer. The lowest view requests
 storage are additional. Independently prepared plans
 cannot share their entries. This adapter does not change
 the default renderer or promise a frame time.
+
+## D-1289 — Compare visual levels during offline object preparation
+
+30 December 2026. Extend the static [object converter](../tools/object-convert/README.md)
+with explicit diagnosis and automatic generation. Preserve existing
+levels and every non-visual binding. Offer Crater in a separate tool
+workspace because its compiler requirement exceeds the engine minimum.
+There is no new runtime dependency.
+
+Use a shared topology, [distance](../research/32-surface-distance.md)
+and matched-image check for the [closed reducer](../research/33-indexed-reduction.md),
+Crater and meshoptimizer. Keep the primary list on an inconclusive candidate
+when no alternative passes. The [comparison](../research/offline-mesh-selection.md)
+reports thresholds and limitations. Reuse results only for identical graph
+inputs. Revalidate the combined surface when a chosen part changes.
