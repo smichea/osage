@@ -171,3 +171,75 @@ OSAGE_FRAGMENT_CORE=/path/to/CodeWalker.Core.dll python -m unittest discover -s 
 Set `OSAGE_CITY_BIN` to the native city executable to exercise both solvers and verify their two 240-tick traces during the same test suite.
 
 The binary test encodes the original XML into a loose RSC7 version 162 binary, decodes it via the independent assembly, and compares every body, joint, visual index and vertex and the link lookup tables with the XML conversion. The authored XML SHA-256 is `d78aff68963594763145bce0170c1ed3e078057e489b44613c4cd02c61683a63`. The 5,113-byte binary in the qualification environment has SHA-256 `7ca6b17ca24283828377ddd17170277a4b2e8118eaadd4c3fc9827c53c124713`. The GLB records the actual input and decoder digests on every conversion.
+
+## Checking and preparing static visual meshes
+
+The optional CPU worker runs after appearance binding and before the converter
+publishes a GLB. The ordinary converter needs neither Rust nor Trame.
+The separate worker requires Rust 1.93 or later for Crater 1.1.0.
+Automatic generation and the native integration test use Node and the pinned meshoptimizer
+1.1.1 installation. Use a populated Cargo cache for the frozen commands.
+Run these commands from the repository root.
+
+```sh
+worker=tools/object-convert/mesh-worker/Cargo.toml
+cargo build --frozen --release --manifest-path "$worker"
+cargo test --frozen --release --manifest-path "$worker"
+cargo deny --frozen --manifest-path "$worker" check
+python3 -m unittest discover -s tools/object-convert
+python3 tools/object-convert/convert.py --id slab \
+  --drawable tools/object-convert/fixtures/slab.ydr.xml \
+  --mesh-check --report -o target/slab.checked.glb
+```
+
+Set `OSAGE_MESH_WORKER` for a custom Cargo target directory. The worker
+communicates exclusively over standard input and output. No download is part
+of conversion. Use trusted local files and a private writable cache.
+The [mesh workflow](../../.github/workflows/mesh-validation.yml) exercises
+the worker, the native round trip and the converter's Trame selection tests
+on changes to their inputs.
+
+- `--mesh-check` diagnoses the high mesh, authored levels and their material
+  assemblies. Structural faults, internal strict crossings or incomplete
+  diagnosis stop publication. The report separates overlaps and crossings
+  between pieces. Use `--lod-error` as well for distances on authored levels.
+- `--auto-lod` includes the checks and attempts one low level for a static
+  drawable without authored levels. Existing levels always take precedence.
+  The original remains available whenever a primitive has no acceptable
+  reduction. A failed joint check keeps the complete original.
+- `--mesh-max-m 0.001 --mesh-max-mask 0.01 --mesh-max-rmse 0.05` are the
+  defaults. Set them explicitly for a content-specific comparison. The
+  first limit is the upper symmetric distance in local metres. The others
+  bound the changed fraction of the covered pixel union and linear RGB
+  root mean square error. A visible difference may still occur between
+  views. Only opaque and alpha-tested PNG/JPEG base colours are supported
+  for generated levels. An unsupported material retains its original primitive.
+  The CPU views omit specular and normal maps.
+- `--report` includes the per-target geometry, image scores, byte counts
+  and rejection reasons under `meshValidation`. The GLB keeps the source
+  diagnosis and selected result without the trial table. The console-only
+  `meshCache` reports planning, jobs run, reused results and elapsed time.
+  The targets are 90%, 75%, 50% and 20% of the source triangles.
+  The smallest accepted list wins, then the least additional storage and
+  then the lowest upper surface distance. No renderer or gameplay setting
+  is changed.
+- `--mesh-cache DIR` overrides `target/mesh-validation`. Use stable, distinct
+  object IDs and keep this directory private. Set `TRAME_EXE` to Trame 2.1
+  or install it on PATH or in the sibling checkout. Each object has a graph
+  snapshot over its primitive data, settings, material bytes and tool versions.
+  On an edit the planner expands changed resources to dependent primitives.
+  Unknown plans use a full pass. `--no-mesh-cache` bypasses reads and writes.
+  Conversion with identical inputs produces the same GLB in both modes.
+
+This example assumes a local static drawable with no existing visual levels.
+
+```sh
+python3 tools/object-convert/convert.py --id railing --drawable railing.ydr.xml \
+  --auto-lod --mesh-max-m 0.002 --mesh-cache target/rail-cache \
+  --report -o target/railing.glb
+```
+
+The [comparison](../../research/offline-mesh-selection.md) uses local material
+images and geometry from the existing preparation studies. The
+[algorithm card](../../knowledge/algorithms/offline-mesh-selection.md)
+describes the checks, limitations and fallback.

@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-objects
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [objects, gltf, geometry, physics, sound]
-generated: { by: "OpenAI/Codex", at: "2026-12-28T21:21:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-30T01:53:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -28,6 +28,8 @@ An optional articulation carries named bodies, mass and principal moments, shape
 The public profile keeps the roots, ordered children and parent-relative transforms. `node_path` reconstructs a sequence of component IDs. The native viewer attaches drawn meshes to the corresponding entities. Each collider or acoustic binding retains its owner. A group with an authored substitute can replace its descendants independently for vision, contact or sound at a selected level. Articulations can resolve local bone and joint frames against the same tree and reject inconsistent joint endpoints.
 
 # Interfaces
+
+The static converter optionally checks authored meshes and prepares a low level with [offline visual mesh selection](/algorithms/offline-mesh-selection.md).
 
 The fragment converter can recover the same joint endpoints from Z-twist body-to-joint matrices. The principal swing amplitudes follow their corresponding axes of rotation. [Joint frame conversion](/algorithms/articulated-joint-frames.md)
 

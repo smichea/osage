@@ -350,6 +350,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Visible mesh selection by projected error](algorithms/projected-mesh-error.md) - Chooses a mesh for each placed part with a geometric error bound in pixels.
 * [Surface deviation between visual meshes](algorithms/surface-deviation.md) - Bound both directions of geometric error before choosing a level.
 * [Indexed levels of a closed mesh](algorithms/closed-levels.md) - Keep a solid connected and reuse its vertex attributes across successively smaller triangle lists.
+* [Offline visual mesh selection](algorithms/offline-mesh-selection.md) - Validate and compare static mesh alternatives before publishing a GLB.
 * [Vertex prefixes for shared levels](algorithms/vertex-prefixes.md) - Produce just the vertex samples needed by a set of views.
 * [First impact of an articulated body on a supported box](algorithms/supported-box-impact.md) - Predicts the incoming contact with a supported box and refines the solve while the joint tree transfers its load.
 * [First impact of a freely translating rigid pair](algorithms/free-pair-impact.md) - Advances a translating capsule or joint tree to its first contact with a free box.

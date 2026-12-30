@@ -22805,3 +22805,18 @@ path available. The [study](../research/trees-budget.md) compares
 memory, draw times, fixed-camera images and silhouette changes.
 These are client-side decisions independent of the model library,
 file formats and authoritative world state.
+
+## D-1296 — Compare visual levels during offline object preparation
+
+30 December 2026. Extend the static [object converter](../tools/object-convert/README.md)
+with explicit diagnosis and automatic generation. Preserve existing
+levels and every non-visual binding. Offer Crater in a separate tool
+workspace because its compiler requirement exceeds the engine minimum.
+There is no new runtime dependency.
+
+Use a shared topology, [distance](../research/32-surface-distance.md)
+and matched-image check for the [closed reducer](../research/33-indexed-reduction.md),
+Crater and meshoptimizer. Keep the primary list on an inconclusive candidate
+when no alternative passes. The [comparison](../research/offline-mesh-selection.md)
+reports thresholds and limitations. Reuse results only for identical graph
+inputs. Revalidate the combined surface when a chosen part changes.

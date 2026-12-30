@@ -16,6 +16,7 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import mesh as mesh_tools
 from appearance import apply_appearance
 from fragment import read_fragment
 from glb import Glb
@@ -91,7 +92,10 @@ def material_tables(data):
 
 def convert(*, object_id, drawable=None, bounds=None, acoustic_bounds=None,
             acoustic_proxy=False, materials=None, resource_tool=None, fragment=None, fragment_core=None, rig_space=None,
-            lod_error=None, appearance=None, output_path=None, ktx_tool=None, sphere_radius=None, joint_frames=None, swing_envelope=None):
+            lod_error=None, appearance=None, output_path=None, ktx_tool=None, sphere_radius=None, joint_frames=None, swing_envelope=None,
+            mesh_check=False, auto_lod=False, mesh_cache=None, mesh_max_m=.001, mesh_max_mask=.01, mesh_max_rmse=.05):
+    if (mesh_check or auto_lod) and (not drawable or fragment or (mesh_check and auto_lod)):
+        raise ValueError("choose one mesh operation with a static drawable")
     if not object_id or object_id.strip() != object_id or any(ord(c) < 32 or c == "," for c in object_id):
         raise ValueError("object ID must be nonempty, trimmed and usable in a contact trace")
     if fragment and (drawable or bounds or acoustic_bounds or acoustic_proxy):
@@ -191,7 +195,18 @@ def convert(*, object_id, drawable=None, bounds=None, acoustic_bounds=None,
         apply_appearance(appearance, visual_root, glb, report, output_path, ktx_tool)
     if lod_error is not None:
         measure_lods(glb, lod_error, report)
-    glb.doc["asset"]["extras"]["osageImport"] = report
+    embedded = report.copy()
+    if mesh_check or auto_lod:
+        policy = mesh_tools.limits(mesh_max_m, mesh_max_mask, mesh_max_rmse)
+        validation, stats = mesh_tools.prepare(glb, auto_lod, policy, mesh_cache)
+        # Keep the choice and the source diagnosis with the asset. Detailed
+        # comparison tables and machine timings are useful only during preparation.
+        summary = {k: {field: v for field, v in row.items() if field != "trials"}
+                   for k, row in validation["primitives"].items()}
+        embedded["meshValidation"] = {**validation, "primitives": summary}
+        report["meshValidation"] = validation
+        report["meshCache"] = stats
+    glb.doc["asset"]["extras"]["osageImport"] = embedded
     return glb.encode(), report
 
 
@@ -230,7 +245,8 @@ def main():
     ap.add_argument("--resource-tool", type=Path, help="local executable implementing resource dump for loose binary inputs")
     ap.add_argument("--lod-error", nargs="?", type=float, const=0.01, metavar="TOLERANCE_M",
                     help="bound each visual LOD against the primary mesh (default gap 0.01 m)")
-    ap.add_argument("--report", action="store_true", help="also print the import notes embedded in the GLB as JSON")
+    mesh_tools.options(ap)
+    ap.add_argument("--report", action="store_true", help="print import notes and requested mesh diagnostics as JSON")
     ap.add_argument("-o", "--output", type=Path, required=True)
     args = ap.parse_args()
     output = args.output
