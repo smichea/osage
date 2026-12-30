@@ -243,3 +243,5 @@ The [comparison](../../research/offline-mesh-selection.md) uses local material
 images and geometry from the existing preparation studies. The
 [algorithm card](../../knowledge/algorithms/offline-mesh-selection.md)
 describes the checks, limitations and fallback.
+The [scene qualification plan](../../research/mesh-scene-qualification.md)
+lists the remaining GPU, memory and motion checks before changing defaults.

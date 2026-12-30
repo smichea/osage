@@ -6774,6 +6774,17 @@ vertex payload is 1,206,768 bytes versus 1,781,056 for
 independently packed levels. Measure the input vectors,
 remap and upload separately when choosing residency.
 
+### Generated visual levels in a complete scene, D-1296
+
+30 December 2026. R8 and R13. The [offline comparison](../research/offline-mesh-selection.md)
+retained 42,956 of 47,758 triangles at the strict limits. The primary
+geometry remains in the file. Follow the [scene qualification plan](../research/mesh-scene-qualification.md)
+to trace actual draws, compare the cost of loading and switching levels,
+then check memory, responsiveness and motion on S6. Keep generation
+opt-in pending the per-tier results.
+The [30 December survey](../research/open-source-candidates-2026-12-30.md)
+lists six open-source projects and a separate test for each.
+
 ## Parametric human programme — December 2026
 
 The seven-phase [GNM human representation programme](gnm-human-programme.md) extends the existing human module and gaze experiments, with independent acceptance gates. It does not replace the mapped city delivery sequence.
