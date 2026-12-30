@@ -36,3 +36,33 @@ for (const [species,dna,band] of [['birch',flowering('spring')],['birch',floweri
     if (dna.bloom) assert.equal(result.pixels.some(b => b>>6 === 2),dna.bloom.season === 'spring');
   });
 }
+
+test('thinning branch rings keeps leaf, flower and trunk data and the original frame of each ring',()=>{
+  const dna=flowering('spring');
+  const band={distance:30,minRadius:.035,share:.08};
+  const source=treeGeometry('birch',seed,dna,band);
+  const sparse=treeGeometry('birch',seed,dna,{...band,woodError:growth.height/256});
+  assert.deepEqual(sparse.children.map(m=>m.name),source.children.map(m=>m.name));
+  for (const [i,m] of sparse.children.entries()) {
+    const old=source.children[i];
+    assert.deepEqual(m.instanceMatrix?.array,old.instanceMatrix?.array);
+    assert.deepEqual(m.instanceColor?.array,old.instanceColor?.array);
+    const g=m.geometry, full=old.geometry;
+    if (m.name!=='branches') {
+      assert.deepEqual(g.index.array,full.index.array);
+      for (const [name,v] of Object.entries(g.attributes))
+        assert.deepEqual(v.array,full.attributes[name].array);
+      continue;
+    }
+    assert(g.index.count>0 && g.index.count<full.index.count);
+    assert(g.index.array.every(v=>v<g.attributes.position.count));
+    const a=g.attributes.position,b=full.attributes.position;
+    let j=0;
+    for (let k=0;k<a.count;k++,j++) {
+      while (j<b.count && (b.getX(j)!==a.getX(k) || b.getY(j)!==a.getY(k) || b.getZ(j)!==a.getZ(k))) j++;
+      assert(j<b.count);
+      for (const [name,v] of Object.entries(g.attributes))
+        for (let c=0;c<v.itemSize;c++) assert.equal(v.getComponent(k,c),full.attributes[name].getComponent(j,c));
+    }
+  }
+});

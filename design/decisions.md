@@ -22789,3 +22789,19 @@ workshop can edit close silhouettes on a copy of the input library
 and replay a previous planting by identifier. The source catalogue,
 positions and authoritative world data are independent of these
 optional edits. A visual similarity score has no botanical authority.
+
+## D-1295 — Budget branch rings and forest projections separately
+
+30 December 2026. R7 and R8. Extend D-1294. Keep the same leaf
+selection, terminal structures, placements and level quotas. Let a
+plain intermediate mesh omit rings within a centre and taper bound,
+retaining forks and source frames. Send only varying affine matrix
+components for foliage. The textured generator keeps full rings.
+
+Offer a mixed-resolution projection atlas. Move pure views to a
+simpler program and bound the intermediate quad from roof occupancy.
+This can cost a second draw. Keep the uniform styles and the economy
+path available. The [study](../research/trees-budget.md) compares
+memory, draw times, fixed-camera images and silhouette changes.
+These are client-side decisions independent of the model library,
+file formats and authoritative world state.

@@ -157,3 +157,48 @@ from each of nine groups in library order. It retains each source
 profile's default season and projects every alternative inside a
 common bounding box for that profile. See the [continuity study](../../../research/trees-continuity.md)
 for results, remaining artefacts and the software-rendering caveat.
+
+## Rendering the V7 catalogue with the V8 budget
+
+Keep the V7 library, V7 projection cache and a reference planting.
+The last argument to the builder can be either the V6 or V7
+plantation with the same transforms. Run from the repository root
+with the same dependencies as above.
+
+```sh
+F=tools/asset-studio/forest
+LIB=../osage-v7-2000.json
+PLAN=../plantation.json
+mkdir -p ../results
+node "$F/measure-budget.mjs" "$LIB" ../results/budget.json
+node "$F/build.mjs" "$LIB" ../work ../results/Foret-Osage-V8.html "$PLAN"
+node --test --test-isolation=none crates/osage-procedural/web/forest*.test.mjs assets/procedural/trees/web/tree-forest.test.mjs tools/asset-studio/forest/*.test.mjs
+```
+
+**Rendu V8** is the default. **Rendu V7** and **Rendu V6**
+reproduce the previous rendering choices on the same input.
+V8 selects a [mixed atlas](../../../knowledge/algorithms/forest-packing.md)
+in Atlas and Adaptatif. On a 2,000-tree stand the largest 1,024
+tree spans use 64 pixels and the other 976 use 32 pixels. The
+counters show texture cost and the number of cards that use a
+single-view shader. The mixed batch can use one extra draw.
+The simple Éco path keeps the uniform 32-pixel sampler.
+
+V8 retains the V7 leaf budget. It [reduces branch rings](../../../knowledge/algorithms/branch-rings.md)
+at the middle level and sends [affine transforms](../../../knowledge/algorithms/forest-foliage.md)
+for blades and flowers at both mesh levels. The original skeleton
+determines pose, occurrence and tint. The worker applies canopy
+exposure before packing the transforms.
+
+The measurement script compares 45 profiles in the original V7
+frame. The first row uses the V7 middle level, followed by four
+constant height divisors and the V8 policy. It checks all instance
+matrices and colours. Its byte counts cover the arrays sent by the
+worker, excluding unused texture coordinates. See the [experiment](../../../research/trees-budget.md)
+for conditions and limitations.
+
+For paired measurements use the built page with a fixed viewport.
+Under each renderer use **Mesurer sur cet appareil**, wait, and
+save **Résultats JSON** before switching. Repeat in reverse order.
+Each frame includes `atlasBytes`, `single` and `renderVersion`.
+The same test is available as `await forest.run()` in the console.

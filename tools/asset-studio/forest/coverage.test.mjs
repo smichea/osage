@@ -61,3 +61,15 @@ test('reuse the original planting by id after crown or order changes', () => {
   for (const patch of [{trees:[a,a]},{trees:[a]},{seed:2},{trees:[a,{...b,yaw:NaN}]}])
     assert.throws(()=>reuseLayout({...plan,...patch},profiles,frames));
 });
+
+test('forest budgets retain the V7 blade share and keep historical styles available',async ()=>{
+  const {forestBand}=await import('./trees.mjs');
+  const dna={growth:{height:16}};
+  const original={distance:30,share:.025,minRadius:.035};
+  assert.deepEqual(forestBand('oak',dna,6),original);
+  const middle={...original,share:.08};
+  assert.deepEqual(forestBand('oak',dna,7),middle);
+  assert.deepEqual(forestBand('oak',{},8),middle);
+  assert.deepEqual(forestBand('oak',dna,8),{...middle,woodError:16/256});
+  assert.deepEqual(forestBand('fir',dna,8),{...middle,woodError:16/512});
+});

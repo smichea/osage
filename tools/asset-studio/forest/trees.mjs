@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
 import * as T from 'three';
+import {affineFoliage} from '../../../crates/osage-procedural/web/forest-foliage.mjs';
 import {fadeMaterial} from '../../../crates/osage-procedural/web/forest-transition.mjs';
 import {forestResidency} from '../../../crates/osage-procedural/web/forest.mjs';
 import {seasonalGreen} from '../../../assets/procedural/trees/web/flowers.mjs';
@@ -22,6 +23,12 @@ export function specimens(data, season) {
   });
 }
 
+export function forestBand(species,dna,version) {
+  const band = {distance:30, share:version>=7 ? .08 : .025, minRadius:.035};
+  if (version>=8 && dna?.growth) band.woodError = dna.growth.height/(species==='fir' ? 512 : 256);
+  return band;
+}
+
 function restore(parts, entry, modern) {
   const coverage = {value:1};
   const group = new T.Group();
@@ -29,14 +36,17 @@ function restore(parts, entry, modern) {
   group.rotation.y = entry.yaw;
   let bytes = 0, triangles = 0;
   for (const {name, arrays} of parts) {
-    const g = new T.BufferGeometry();
+    const g = arrays.columns ? new T.InstancedBufferGeometry() : new T.BufferGeometry();
     for (const k of ['position','normal','color']) g.setAttribute(k, new T.BufferAttribute(arrays[k],3));
     g.setIndex(new T.BufferAttribute(arrays.index,1));
-    const material = new T.MeshLambertMaterial({color:arrays.matrix ? 0xffffff : entry.wood,
+    const material = new T.MeshLambertMaterial({color:arrays.tint ? 0xffffff : entry.wood,
       side:T.DoubleSide, vertexColors:true});
     if (modern) fadeMaterial(material,coverage);
     let mesh;
-    if (arrays.matrix) {
+    if (arrays.columns) {
+      affineFoliage(g,material,arrays.columns,arrays.tint);
+      mesh = new T.Mesh(g,material);
+    } else if (arrays.matrix) {
       mesh = new T.InstancedMesh(g, material, 0);
       mesh.instanceMatrix = new T.InstancedBufferAttribute(arrays.matrix,16);
       mesh.instanceColor = new T.InstancedBufferAttribute(arrays.tint,3);
@@ -45,29 +55,29 @@ function restore(parts, entry, modern) {
     mesh.name = name;
     mesh.frustumCulled = false;
     group.add(mesh);
-    triangles += mesh.count * arrays.index.length / 3;
+    triangles += (g.instanceCount ?? mesh.count) * arrays.index.length / 3;
     bytes += Object.values(arrays).reduce((s,a) => s+a.byteLength,0);
   }
   return {group, bytes, triangles, coverage};
 }
 
-export function treePool(data, getEntries, invalidate, isModern) {
+export function treePool(data, getEntries, invalidate, getVersion) {
   const src = document.getElementById('worker').textContent;
   const url = URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
   const worker = new Worker(url);
   URL.revokeObjectURL(url);
   return forestResidency((index,level) => new Promise((resolve,reject) => {
-    const entry = getEntries()[index], modern = isModern();
+    const entry = getEntries()[index], version = getVersion();
     worker.onmessage = ({data: {parts, error}}) => {
       if (error) reject(Error(error));
       else {
-        try { resolve(restore(parts,entry,modern)); }
+        try { resolve(restore(parts,entry,version>=7)); }
         catch (e) { reject(e); }
       }
       invalidate();
     };
     worker.onerror = e => { reject(Error(e.message)); invalidate(); };
-    worker.postMessage({seed:data.seed, species:entry.species, dna:entry.dna, level, yaw:entry.yaw, modern});
+    worker.postMessage({seed:data.seed, species:entry.species, dna:entry.dna, level, yaw:entry.yaw, version});
   }), ({group}) => {
     group.removeFromParent();
     for (const m of group.children) {

@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:">
-<title>Osage · La forêt des 2 000 arbres</title>
+<title>Osage · La forêt des 2 000 arbres · V8</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#163c34;--muted:#526963;--line:#d5ded6;--paper:#fbfbf6;--active:#185747;--pale:#eaf1e4;color:var(--ink);font:14px/1.45 system-ui,sans-serif}
@@ -96,7 +96,7 @@ details{margin-top:15px;border-top:1px solid var(--line);padding-top:13px;font-s
 <body>
 <header>
  <div class="row"><svg class="brand" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 29V9m0 11L8 13m8 3 6-6M11 29h10M12 24a9 9 0 1 1 2-17C18 4 25 3 28 3c4 13-1 20-9 21"/></svg><b>OSAGE</b><span>Forêt expérimentale</span></div>
- <div class="row"><small>V7 · Graine 1253</small><button id="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Plan de plantation</button></div>
+ <div class="row"><small>V8 · Graine 1253</small><button id="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Plan de plantation</button></div>
 </header>
 <main>
  <div id="stage">
@@ -118,7 +118,7 @@ details{margin-top:15px;border-top:1px solid var(--line);padding-top:13px;font-s
  </div>
  <aside>
   <fieldset id="settings" disabled>
-   <div class="intro"><div><p class="kicker">Arborétum <span>· V7</span></p><h1>La forêt d’Osage</h1></div><p class="stats" id="totals">2 000 arbres · 848 noms sources</p></div>
+   <div class="intro"><div><p class="kicker">Arborétum <span>· V8</span></p><h1>La forêt d’Osage</h1></div><p class="stats" id="totals">2 000 arbres · 848 noms sources</p></div>
    <section class="group">
     <h2>Saison</h2>
     <div id="seasons" role="group" aria-label="Saison">
@@ -141,6 +141,7 @@ details{margin-top:15px;border-top:1px solid var(--line);padding-top:13px;font-s
     <div class="segment" id="style" role="group" aria-label="Comparer les réglages de rendu sur la même plantation V7">
      <button id="classic" title="Sélection directe et éclairage de la V6">Rendu V6</button>
      <button id="current" title="Transitions, couronnes plus fournies et lumière filtrée">Rendu V7</button>
+     <button id="budget" title="Branches simplifiées et atlas à deux résolutions">Rendu V8</button>
     </div>
     <div class="segment" id="levels" role="group" aria-label="Niveau de détail">
      <button id="eco" title="Projections de 32 pixels">Éco</button><button id="atlas" title="Projections de 64 pixels">Atlas</button><button id="mixed" title="Atlas et jusqu’à quatre maillages">Adaptatif</button>
@@ -149,6 +150,8 @@ details{margin-top:15px;border-top:1px solid var(--line);padding-top:13px;font-s
      <div class="metric"><span>Proches · moyens · lointains</span><b id="lod">—</b></div>
      <div class="metric"><span>Triangles des arbres</span><b id="tris">—</b></div>
      <div class="metric"><span>Appels de dessin</span><b id="calls">—</b></div>
+     <div class="metric"><span>Textures des arbres</span><b id="atlasSize">—</b></div>
+     <div class="metric" title="Projections utilisant le programme à une seule vue"><span>Vues simples</span><b id="taps">—</b></div>
      <div class="metric"><span>Ressources de scène</span><b id="memory">—</b></div>
     </div>
     <button id="bench" class="dark">Mesurer sur cet appareil</button>
@@ -156,7 +159,7 @@ details{margin-top:15px;border-top:1px solid var(--line);padding-top:13px;font-s
     <button id="result" hidden>Résultats JSON ↓</button>
    </section>
    <details><summary>Méthode et sources</summary>
-   <p class="note">Les deux rendus utilisent la plantation V7. Mi-distance isole un arbre avec un maillage réduit. Le rendu V7 augmente le nombre de feuilles, filtre la lumière dans la couronne et adoucit les changements de niveau. Éco garde les projections simples. Les mesures comparent les vues stabilisées.</p>
+   <p class="note">Les trois rendus utilisent la plantation V7. Mi-distance isole un arbre avec un maillage réduit. Le rendu V7 augmente le nombre de feuilles, filtre la lumière dans la couronne et adoucit les changements de niveau. La V8 allège les branches en conservant les feuilles et combine des projections de 32 et 64 pixels. Éco garde les projections simples. Les mesures comparent les vues stabilisées.</p>
    <p class="note">Les vues lointaines utilisent trois projections par profil. Le mode adaptatif remplace les plus grandes par leurs maillages 3D. Le nombre dans le champ inclut les arbres masqués par d’autres couronnes. Les racines, la pente et le lit de la rivière sont fixés pour toutes les saisons.</p>
    <p class="note">Le centrage masque les couronnes devant le spécimen. Les états saisonniers sont ceux des 264 profils à fleurs de la V5. Chaque recette est réutilisable dans l’atelier V5. L’emplacement des arbres forme une collection graphique, sans prétention écologique.</p>
    <p class="note">Le compteur estime les octets de textures et de géométrie fournis au rendu, hors pilote et tampons d’écran. Le test met les trois modes dans les mêmes vues, attend la fin de chaque dessin et interroge le chronomètre GPU si le navigateur le fournit.</p>

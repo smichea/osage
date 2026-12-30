@@ -1,5 +1,12 @@
 # Knowledge Update Log
 
+## 2026-12-30
+
+* [Mixed forest pages](algorithms/forest-packing.md) reduce texture storage.
+  [Branch ring selection](algorithms/branch-rings.md) and
+  [affine foliage streams](algorithms/forest-foliage.md) reduce
+  mesh costs without changing the selected leaf transforms.
+
 ## 2026-12-29
 
 * [Continuous handover between tree cards and streamed meshes](algorithms/tree-continuity.md)

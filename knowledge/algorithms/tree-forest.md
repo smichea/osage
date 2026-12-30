@@ -82,7 +82,8 @@ identity child transforms. Distances are in metres.
 Baking visits the light triangles, their instances and the pixels
 in each projected bounding box. Store 12,288 bytes per baked state.
 For 2,000 profiles the active texture has 24 layers and costs about
-32 or 128 MiB with mipmaps. Each far instance adds 32 attribute bytes
+32 or 128 MiB with mipmaps. The [packed path](forest-packing.md)
+uses 15 layers and 80 MiB. The following counts are for uniform pages. Each far instance adds 32 attribute bytes
 and two triangles. Blending adds eight attribute bytes. Per frame the scan is linear, followed by a sort
 of candidates. A limit on models cannot bound the vertex count of
 an arbitrary custom tree.
@@ -118,7 +119,9 @@ map. Clear residency before changing the underlying profiles.
 Pass an optional shared bounding box to `projectCrown` for direct
 comparison of multiple levels in the same frame. The
 [example](https://github.com/smichea/osage/tree/main/tools/asset-studio/forest)
-supplies a terrain, palette, seasonal lookup and worker.
+supplies a terrain, palette, seasonal lookup and worker. The worker
+can reduce [branch rings](branch-rings.md) before tessellation and
+pack [affine instance streams](forest-foliage.md) for transmission.
 
 [^distance]: SamG-Coder and contributors, ProcThreeTree 2.31.0, MIT.
 [^views]: Sampling additional directions increases storage per tree.

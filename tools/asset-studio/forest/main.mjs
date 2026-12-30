@@ -70,8 +70,9 @@ async function start() {
   let entries, batch, plan, focused = false, drawing = false, busy = false, cancelled = false;
   let season = 'spring', mode = 'mixed', view = 'valley', stats, lastReport;
   let selected = Math.max(0,profiles.findIndex(p=>p.id === 'tg0006-base'));
-  let modern = true;
-  const pool = treePool(data,()=>entries,invalidate,()=>modern);
+  const styles = ['classic','current','budget'];
+  let version = 8, atlasBytes;
+  const pool = treePool(data,()=>entries,invalidate,()=>version);
   const transition = forestTransition(pool);
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const names = {eco:'Éco', atlas:'Atlas', mixed:'Adaptatif', map:'Plan', valley:'Vallée',
@@ -93,9 +94,11 @@ async function start() {
       const n = entries.filter(e=>e.dna.bloom?.peak === season).length;
       $('bloom').textContent = n ? fmt(n) + ' arbres en fleurs.' : 'Aucune floraison prévue.';
     }
-    batch = forestBatch(entries,forestPages(pixels,entries,mode === 'eco' ? 32 : 64),uniforms,modern && mode !== 'eco');
+    const pages = forestPages(pixels,entries,mode==='eco' ? 32 : version===8 ? 'packed' : 64);
+    atlasBytes = pages.bytes;
+    batch = forestBatch(entries,pages,uniforms,version>=7 && mode!=='eco');
     scene.add(batch.mesh);
-    controlsFor('style',modern ? 'current' : 'classic');
+    controlsFor('style',styles[version-6]);
     controlsFor('levels',mode);
     controlsFor('seasons',season);
   }
@@ -157,7 +160,7 @@ async function start() {
         plan.target = new Map([[selected,1]]);
       }
     }
-    transition.update(plan.target,plan.visible,now,busy || !modern || reducedMotion.matches);
+    transition.update(plan.target,plan.visible,now,busy || version===6 || reducedMotion.matches);
   }
   function draw() {
     if (pool.error) throw pool.error;
@@ -175,11 +178,14 @@ async function start() {
     }
     renderer.render(scene,camera);
     const {calls,triangles:sceneTriangles} = renderer.info.render;
-    stats = {visible:plan.visible.length,lod,calls,triangles,sceneTriangles,bytes,cards,residents};
+    stats = {visible:plan.visible.length,lod,calls,triangles,sceneTriangles,bytes,cards,residents,
+      atlasBytes,single:batch.single,renderVersion:version};
     $('visible').textContent = fmt(stats.visible)+' arbres dans le champ';
     $('led').classList.toggle('busy',pool.loading || transition.moving);
     $('lod').textContent = lod.map(fmt).join(' · ');
     $('memory').textContent = fmt(bytes/1048576)+' Mio';
+    $('atlasSize').textContent = fmt(atlasBytes/1048576)+' Mio';
+    $('taps').textContent = fmt(batch.single)+' / '+fmt(cards);
     $('calls').textContent = fmt(calls);
     $('tris').textContent = fmt(triangles);
     return stats;
@@ -264,8 +270,9 @@ async function start() {
     go(view === 'middle'?'valley':'middle');
   };
   for (const b of $('style').children) b.onclick = ()=>{
-    if (modern === (b.id === 'current')) return;
-    modern = b.id === 'current';
+    const next = styles.indexOf(b.id)+6;
+    if (version===next) return;
+    version = next;
     $('result').hidden = true;
     $('hardware').textContent = hardwareLabel + ' · ' + hardware.renderer;
     rebuild(mode);
@@ -341,7 +348,7 @@ async function start() {
           return !cancelled;
         }});
       if (report) {
-        report.renderVersion = modern ? 7 : 6;
+        report.renderVersion = version;
         lastReport=report;
         $('result').hidden=false;
         $('hardware').textContent=hardwareLabel+' · Vallée, temps médian de dessin synchronisé. '+
@@ -368,7 +375,7 @@ async function start() {
   const nextPaint = () => new Promise(resolve=>requestAnimationFrame(resolve));
   $('cancel').onclick=()=>{cancelled=true;};
   $('bench').onclick=()=>run().catch(fail);
-  $('result').onclick=()=>save(lastReport,'osage-mesures-'+lastReport.season+'.json');
+  $('result').onclick=()=>save(lastReport,'osage-mesures-v'+lastReport.renderVersion+'-'+lastReport.season+'.json');
   search();
   resize();
   rebuild(mode,true);

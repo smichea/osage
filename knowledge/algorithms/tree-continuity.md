@@ -71,10 +71,11 @@ uses one representation. No permanent second plane is required.
 
 # Cost
 
-Two extra float attributes per placement, one to three texture
+The uniform version uses two extra float components per placement, one to three texture
 samples per card fragment, and a larger quad near the horizon of the
 top view. Each fading mesh submits one extra card. Geometry upload
-and additional frames can increase latency.
+and additional frames can increase latency. [Mixed-resolution pages](forest-packing.md)
+add a bound on the tilted span and split out pure projections.
 
 # Failure modes
 

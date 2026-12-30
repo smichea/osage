@@ -84,6 +84,10 @@ near a handover. The direct generator still creates the skeleton,
 ranks all slots and evaluates the trunk history. Reducing the branch
 allocation alone can leave textures as the dominant storage cost.
 
+For plain forest geometry an optional [bounded reduction of
+branch rings](branch-rings.md) changes the branch index stream.
+The identical-triangle guarantee above applies with zero ring error.
+
 # Alternatives
 
 First-use [vertex packing](indexed-replacement.md) after selection

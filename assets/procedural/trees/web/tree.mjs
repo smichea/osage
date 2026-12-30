@@ -185,6 +185,7 @@ function assemble(model, detail, history, year, single) {
   const pose = dna?.frond ? frondPlacement(model, detail) : placement(model);
   const level = single && !single.deferLayers && (!plain || single.band) && arborLevel(model.axes, {
     band: single.band, blade, detail, pose, tint,
+    woodError: plain ? single.band.woodError : 0,
     distantBlade: single.mode === 'two-triangle' ? distantLeaf(blade) : undefined,
   });
   if (level) group.userData.reduction = level.reduction;
