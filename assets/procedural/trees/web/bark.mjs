@@ -106,7 +106,30 @@ function furrows({noise,cells,size}, {grid,wood,heart,depth,warp,wear}) {
   };
 }
 
+// Horizontal leaf scars on a palm stem, or the densely packed
+// vertical fibres and petiole bases of a tree fern.
+function column({noise, cells}, fibrous) {
+  const age = noise(4, 8), grain = noise(128, 16), fine = noise(256, 64);
+  const patches = cells(10, 6), shear = noise(8, 4);
+  return (u, v, i, p) => {
+    const field = age(u, v), k = u + .009 * shear(u, v);
+    const fibre = grain(k, v) + .43 * fine(k, v);
+    const turn = 7 * v + .12 * field + .02 * fibre;
+    const seam = Math.exp(-45 * (turn - Math.round(turn)) ** 2);
+    const base = unit(1 - 8 * patches(k, v + .04 * field));
+    const mark = fibrous ? base : seam;
+    const shade = 23 * field + (fibrous ? 37 : 17) * fibre - 57 * mark;
+    p[0] = (fibrous ? 111 : 155) + shade;
+    p[1] = (fibrous ? 83 : 134) + shade;
+    p[2] = (fibrous ? 60 : 110) + shade * .85;
+    p[3] = 1.1 * field + (fibrous ? 2.7 : .68) * fibre - 4.3 * mark;
+    p[4] = .73 + .11 * mark + .08 * fibre;
+  };
+}
+
 const recipes = {
+  ringed: fields => column(fields, false),
+  fibrous: fields => column(fields, true),
   birch,
   beech,
   oak: fields => furrows(fields, {

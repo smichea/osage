@@ -3,6 +3,9 @@
 
 import {Vector3} from 'three';
 import {axis, choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
+import {frondDNA, frondBounds, frondSkeleton, isFrond} from './fronds.mjs';
+import {bloomProfile} from './bloom.mjs';
+import {growthPlan, growthProfile, knotFraction, sizeSkeleton} from './growth.mjs';
 
 // Version 1, open-grown summer studies in metres. Limits describe these
 // particular specimens, not a population survey or a growth simulator.
@@ -19,11 +22,57 @@ const turn = 2 * Math.PI, golden = 2.39996323;
 const V = (x, y, z) => new Vector3(x, y, z);
 const radial = a => V(Math.sin(a), 0, Math.cos(a));
 
+export const dnaLimits = Object.freeze({
+  crown: [.1, 2], secondary: [.25, 2], girth: [.25, 1.5], leafScale: [.4, 2], relief: [.1, 2],
+});
+
+// Resolve a partial, seed-independent recipe. No references to caller
+// buffers survive. Reject misspelt controls instead of losing edits.
+export function treeDNA(species, patch = {}) {
+  if (isFrond(species)) return frondDNA(species, patch);
+  const known = id => typeof id === 'string' && Object.hasOwn(habits, id);
+  if (!known(species) || !patch || typeof patch !== 'object' || Array.isArray(patch))
+    throw new RangeError('Invalid tree DNA');
+  const defaults = {
+    crown: [1, 1, 1, 1, 1], secondary: 1, girth: 1,
+    leaf: species, leafScale: 1, green: '#' + habits[species].green.toString(16).padStart(6, '0'),
+    bark: species, relief: 1,
+  };
+  const dna = {...defaults, ...patch};
+  if (Object.hasOwn(patch, 'growth')) dna.growth = growthProfile(patch.growth);
+  if (Object.hasOwn(patch, 'bloom')) {
+    if (!dna.growth) throw new RangeError('Bloom requires a woody growth profile');
+    dna.bloom = bloomProfile(patch.bloom);
+  }
+  if (Object.keys(patch).some(k => !['growth', 'bloom'].includes(k) && !Object.hasOwn(defaults, k)) ||
+      !known(dna.leaf) || !known(dna.bark) ||
+      typeof dna.green !== 'string' || !/^#[0-9a-f]{6}$/i.test(dna.green) ||
+      !Array.isArray(dna.crown) || dna.crown.length !== 5) throw new RangeError('Invalid tree DNA');
+  for (const [key, [min, max]] of Object.entries(dnaLimits)) {
+    for (const x of key === 'crown' ? dna.crown : [dna[key]]) {
+      if (!Number.isFinite(x) || x < min || x > max) throw new RangeError('Invalid tree DNA ' + key);
+    }
+  }
+  dna.crown = Object.freeze([...dna.crown]);
+  return Object.freeze(dna);
+}
+
+// The first and last primary insertions bracket the five samples.
+// Each family inherits one factor. Apply it to local displacements
+// exactly once at every order, including the lateral wander.
+function widthAt(dna, t) {
+  if (!dna) return 1;
+  const u = 4 * t, i = Math.min(3, Math.floor(u));
+  return dna.crown[i] + (dna.crown[i + 1] - dna.crown[i]) * (u - i);
+}
+
 // Pass through every insertion knot. The lateral wander disappears at
 // both ends. Pendulous shoots bend out before turning down under gravity.
-function limb(parent, knot, slot, angle, reach, rise, bow, radius, steps, wander, count = 0, hang = false) {
+function limb(parent, knot, slot, angle, reach, rise, bow, radius, steps, wander, scale = 1, count = 0, hang = false) {
   const seed = derive(parent.seed, slot), rand = choices(derive(seed, 93));
   const root = parent.points[knot], out = radial(angle), side = radial(angle + Math.PI / 2);
+  out.multiplyScalar(scale);
+  side.multiplyScalar(scale);
   const a = rand(0, turn), b = rand(0, turn);
   const points = [root], radii = [radius * 1.17];
   for (let i = 1; i <= steps; i++) {
@@ -42,16 +91,16 @@ function limb(parent, knot, slot, angle, reach, rise, bow, radius, steps, wander
   return child;
 }
 
-function leader(seed, profile, height, radius) {
+function leader(seed, profile, height, radius, plan) {
   const rand = choices(derive(seed, 8001)), points = [], radii = [];
   const lean = radial(rand(0, turn)), skew = radial(rand(0, turn)), phase = rand(0, turn);
-  const steps = 44;
+  const steps = plan?.last ?? 44;
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps, y = t * height;
+    const t = plan ? knotFraction(plan, i) : i / steps, y = t * height;
     const p = lean.clone().multiplyScalar(t * profile.lean * 1.5)
       .addScaledVector(skew, profile.lean * (.6 * Math.sin(7 * t) + .12 * Math.sin(17 * t)) * Math.sqrt(t));
     p.y = y;
-    const flare = .47 * Math.exp(-3.9 * y);
+    const flare = .47 * Math.exp(-3.9 * y * (plan?.scale ?? 1));
     const taper = (1 - .988 * t) ** .69;
     points.push(p);
     radii.push(radius * (taper + flare) * (1 + .014 * Math.sin(i + phase)));
@@ -59,18 +108,25 @@ function leader(seed, profile, height, radius) {
   return axis(null, 0, 0, seed, points, radii);
 }
 
-function fir(axes, stem, profile, spread, phase) {
-  for (let tier = 0; tier < profile.forks; tier++) {
-    const knot = 3 + 2 * tier;
-    const t = tier / (profile.forks - 1);
-    const n = 5 + derive(stem.seed, tier) % 3;
+function fir(axes, stem, profile, spread, phase, dna, plan) {
+  const growth = dna?.growth, levels = plan?.levels ?? profile.forks;
+  let slotBase = 0;
+  for (let tier = 0; tier < levels; tier++) {
+    const knot = plan ? plan.base + plan.stride * tier : 3 + 2 * tier;
+    const t = tier / (levels - 1);
+    const width = widthAt(dna, t), secondary = width * (dna?.secondary ?? 1);
+    // Distribute a requested number of branches across entire whorls.
+    const n = growth ? Math.ceil((growth.branches - slotBase) / (levels - tier))
+      : 5 + derive(stem.seed, tier) % 3;
     const reach = spread * (1 - .96 * t) ** .86;
     for (let i = 0; i < n; i++) {
-      const slot = tier * 8 + i, rand = choices(derive(stem.seed, slot));
-      const angle = phase + tier * golden + (i + rand(-.14, .14)) * turn / n;
+      const slot = (growth ? slotBase : tier * 8) + i, rand = choices(derive(stem.seed, slot));
+      const angle = phase + tier * golden + (i + rand(-.14, .14)) * turn / n + twist(growth, t);
       const length = reach * rand(.79, 1.1);
-      const b = limb(stem, knot, slot, angle, length, length * rand(-.06, .16) + .24 * t,
-        -length * rand(.03, .14), stem.radii[knot] * .18, 12, length * .05);
+      const rise = length * rand(-.06, .16) + .24 * t;
+      const bow = -length * rand(.03, .14);
+      const b = scaffold(stem, knot, slot, angle, length, rise, bow, stem.radii[knot] * .18,
+        length * .05, width, growth, t);
       axes.push(b);
       // Flat, alternating combs of smaller sprays along each whorl.
       const laterals = 8 + 2 * Math.round(5 * (1 - t));
@@ -79,94 +135,125 @@ function fir(axes, stem, profile, spread, phase) {
         const at = 2 + Math.round(10 * f);
         const dir = angle + side * rand(.6, 1.25);
         const span = (.19 + .56 * (1 - f)) * Math.min(1, length) * rand(.8, 1.4);
-        const s = limb(b, at, j, dir, span, rand(-.14, .14), -.05, b.radii[at] * .47, 5, .04, 13);
+        const s = limb(b, at, j, dir, span, rand(-.14, .14), -.05, b.radii[at] * .47, 5, .04, secondary, 13);
         axes.push(s);
         for (let k = 0; k < 4; k++) {
           const shoot = limb(s, k + 2, k, dir + (k % 2 ? .89 : -.89),
             Math.min(.25, span) * rand(.65, 1.3), rand(-.09, .12), -.025,
-            .0038, 2, .02, profile.leaves);
+            .0038, 2, .02, secondary, profile.leaves);
           axes.push(shoot);
         }
       }
     }
+    slotBase += n;
   }
 }
 
-function broad(axes, stem, species, profile, spread, phase) {
+// Twist turns the crown progressively. Lift sets the pitch, droop
+// lowers the tip and adds an arch. Lateral bend vanishes at both ends.
+const twist = (growth, t) => growth ? (growth.twist - .5) * turn * t : 0;
+
+function scaffold(stem, knot, slot, angle, reach, rise, bow, radius, wander, width, growth, t) {
+  if (growth) {
+    const {lift, droop, bend} = growth;
+    const span = reach * width;
+    rise += span * (.8 * (lift - .5) - .55 * (droop - .15));
+    if (t === 1) rise = Math.max(.18, rise);
+    bow = bow * (.4 + bend) + span * (.35 * droop + .1 * bend);
+    wander = wander * (.25 + 1.5 * bend) + .12 * reach * bend;
+  }
+  return limb(stem, knot, slot, angle, reach, rise, bow, radius, 12, wander, width);
+}
+
+function broad(axes, stem, species, profile, spread, phase, dna, plan) {
   const oak = species === 'oak', droop = species === 'willow', light = species === 'birch';
   const base = droop ? 16 : light ? 12 : oak ? 15 : 10;
-  for (let i = 0; i < profile.forks; i++) {
+  const growth = dna?.growth, branches = growth?.branches ?? profile.forks;
+  const shoots = droop || light ? 4 : 5;
+  // Keep the 180k leaf budget even for 56 primaries. A hanging shoot
+  // has at most round(9.4 * 6.2) leaves. Retain at least two laterals.
+  const cost = branches * 6 * shoots * (droop ? 58 : profile.leaves);
+  const laterals = Math.min(oak ? 8 : 7, Math.floor(180000 / cost));
+  for (let i = 0; i < branches; i++) {
     const rand = choices(derive(stem.seed, i));
-    const t = i / (profile.forks - 1);
-    const knot = base + Math.round((44 - base) * t);
-    const angle = phase + i * golden + rand(-.39, .39);
+    const t = i / (branches - 1);
+    const knot = plan ? plan.base + i * plan.stride : base + Math.round((44 - base) * t);
+    const width = widthAt(dna, plan ? t : (knot - base) / (44 - base));
+    const secondary = width * (dna?.secondary ?? 1);
+    const angle = phase + i * golden + rand(-.39, .39) + twist(growth, t);
     const factor = oak || droop ? 1 - .73 * t ** 2 : Math.max(.09, 1 - t ** 2.5) ** .66;
     const reach = spread * factor * rand(.73, 1.16);
     const rise = droop ? rand(3.2, 4.55) : oak ? rand(.5, 1.95) + t * 1.47
       : light ? rand(1.35, 2.55) - t * t * 1.18 : rand(.45, 1.6) + Math.sin(t * Math.PI) * 1.1;
     const radius = Math.max(profile.radius * .09, stem.radii[knot] * rand(.29, .49));
-    const branch = limb(stem, knot, i, angle, reach, rise, (droop ? .67 : -.28) * rand(.4, 1.2),
-      radius, 12, (oak ? .56 : .25) * rand(.7, 1.2));
+    const branch = scaffold(stem, knot, i, angle, reach, rise, (droop ? .67 : -.28) * rand(.4, 1.2),
+      radius, (oak ? .56 : .25) * rand(.7, 1.2), width, growth, t);
     axes.push(branch);
-    const laterals = oak ? 8 : 7;
     for (let j = 0; j < laterals; j++) {
       const at = 4 + Math.round(8 * j / (laterals - 1));
       const yaw = angle + (j % 2 ? 1 : -1) * rand(.42, 1.53);
       const len = rand(.78, 1.35) * (oak ? 1.52 : light ? .86 : 1.15) * (1 - .37 * t);
       const up = droop ? rand(.46, 1.34) : light ? rand(.05, 1) : rand(.31, 1.45);
       const lateral = limb(branch, at, j, yaw, len, up, light ? .26 : -.04,
-        Math.max(.012, branch.radii[at] * .53), 7, oak ? .29 : .13);
+        Math.max(.012, branch.radii[at] * .53), 7, oak ? .29 : .13, secondary);
       axes.push(lateral);
       for (let k = 0; k < 6; k++) {
         const bearing = yaw + (k % 2 ? -1 : 1) * rand(.54, 1.65);
         const span = rand(.51, 1.13) * (light ? .68 : 1);
         const lift = light ? rand(-.38, .44) : droop ? rand(-.27, .33) : rand(.02, .87);
         const twig = limb(lateral, k + 2, k, bearing, span, lift, light || droop ? .15 : .03,
-          Math.max(.006, lateral.radii[k + 2] * .51), 6, .11);
+          Math.max(.006, lateral.radii[k + 2] * .51), 6, .11, secondary);
         axes.push(twig);
-        const shoots = droop || light ? 4 : 5;
         for (let s = 0; s < shoots; s++) {
           const index = 6 - s;
           const az = bearing + s * golden + rand(-.6, .6);
           const height = twig.points[index].y;
-          const fall = droop ? Math.min(height - rand(.17, 1.25), rand(2.4, 6.2)) : rand(.3, 1.35);
+          let fall = droop ? Math.min(height - rand(.17, 1.25), rand(2.4, 6.2)) : rand(.3, 1.35);
+          if (growth && droop) fall = Math.max(.12, fall);
           const offset = droop ? rand(.15, .55) : light ? rand(.12, .51) : rand(.23, .62);
           const dy = droop || light ? -fall : rand(-.34, .58);
           const count = droop ? Math.round(9.4 * fall) : profile.leaves;
           axes.push(limb(twig, index, s, az, offset, dy, 0, droop ? .006 : .0048,
-            droop ? 9 : 3, droop ? .105 : .051, count, droop || light));
+            droop ? 9 : 3, droop ? .105 : .051, secondary, count, droop || light));
         }
       }
     }
   }
 }
 
-function dimensions(species, seed) {
+function dimensions(species, seed, patch) {
   if (typeof species !== 'string' || !Object.hasOwn(habits, species) ||
       !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
     throw new RangeError('Unknown species or seed');
   }
-  const profile = habits[species], rand = choices(derive(seed, 9945));
-  const height = profile.bole * rand(.9, 1.11);
+  const dna = patch === undefined ? undefined : treeDNA(species, patch);
+  const plan = dna?.growth && growthPlan(species, dna.growth);
+  const base = habits[species], rand = choices(derive(seed, 9945));
+  const profile = dna ? {...base, radius: base.radius * dna.girth} : base;
+  const original = profile.bole * rand(.9, 1.11);
+  const height = plan ? plan.leader / plan.scale : original;
   const radius = profile.radius * rand(.88, 1.14);
   const spread = profile.spread * rand(.87, 1.16);
-  return {profile, rand, height, radius, spread};
+  return {profile, rand, height, radius, spread, dna, plan};
 }
 
 // Bound leader() before growing a single axis. The widest nominal ring
 // includes the foot flare. For visibility also allow the lateral swing
 // and the maximum radial relief of sweep() at the foot.
-export function stemBounds(species, seed) {
-  const {profile, height, radius} = dimensions(species, seed);
-  const foot = radius * 1.47 * 1.014;
-  const reach = profile.lean * (1.5 + .6 + .12) + foot * (1 + (.025 + .17) * 1.36);
-  return {height, circumference: turn * foot, reach};
+export function stemBounds(species, seed, patch) {
+  if (isFrond(species)) return frondBounds(species, seed, patch);
+  const {profile, height, radius, plan} = dimensions(species, seed, patch);
+  const scale = plan?.scale ?? 1;
+  const foot = radius * scale * 1.47 * 1.014;
+  const reach = profile.lean * scale * (1.5 + .6 + .12) + foot * (1 + (.025 + .17) * 1.36);
+  return {height: plan?.leader ?? height, circumference: turn * foot, reach};
 }
 
 // The same skeleton drives wood and every foliage budget.
-export function skeleton(species, seed) {
-  const {profile, rand, height, radius, spread} = dimensions(species, seed);
-  const stem = leader(seed, profile, height, radius);
+export function skeleton(species, seed, patch) {
+  if (isFrond(species)) return frondSkeleton(species, seed, patch);
+  const {profile, rand, height, radius, spread, dna, plan} = dimensions(species, seed, patch);
+  const stem = leader(seed, profile, height, radius, plan);
   const axes = [];
   for (let n = 0; n < 8; n++) {
     const root = limb(stem, 1, 1000 + n, n * golden, radius * rand(2.1, 3.7),
@@ -174,7 +261,12 @@ export function skeleton(species, seed) {
     root.root = true;
     axes.push(root);
   }
-  if (species === 'fir') fir(axes, stem, profile, spread, rand(0, turn));
-  else broad(axes, stem, species, profile, spread, rand(0, turn));
-  return {species, seed, stem, axes, height, spread, radius};
+  if (species === 'fir') fir(axes, stem, profile, spread, rand(0, turn), dna, plan);
+  else broad(axes, stem, species, profile, spread, rand(0, turn), dna, plan);
+  if (plan) {
+    sizeSkeleton(plan, stem, axes);
+    return {species, seed, stem, axes, height: plan.leader, spread: spread * plan.scale,
+      radius: radius * plan.scale, scale: plan.scale, dna};
+  }
+  return {species, seed, stem, axes, height, spread, radius, ...(dna && {dna})};
 }

@@ -4,20 +4,18 @@
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {treeGLB} from '../../../crates/osage-procedural/web/tree-export.mjs';
-import {tree} from '../../../assets/procedural/trees/web/tree.mjs';
+import {tree, treeBlade} from '../../../assets/procedural/trees/web/tree.mjs';
+import {flowerHead, seasonalGreen} from '../../../assets/procedural/trees/web/flowers.mjs';
 import {habits} from '../../../assets/procedural/trees/web/habit.mjs';
-import {leaf} from '../../../assets/procedural/trees/web/leaves.mjs';
+import {editor} from './editor.mjs';
+import {librarySchemas} from './library.mjs';
+import {validSeed, views, wound, years} from './recipe.mjs';
 
 window.arborReady = false;
 const $ = id => document.getElementById(id);
-const species = ['oak', 'fir', 'beech', 'birch', 'willow'];
-const views = ['tree', 'trunk', 'leaf', 'structure'];
-const years = {intact: 0, wound: 1, healed: 7};
-const wound = {id: 1, year: 1, kind: 'wound', height: 1.8, turn: .5, width: .16, length: .43};
 const state = {schema: 'osage.tree/1', species: 'birch', seed: 1253, detail: matchMedia('(max-width: 850px)').matches ? 0 : 1,
   history: [wound], year: 0, view: 'tree'};
 const number = new Intl.NumberFormat('fr-FR', {maximumFractionDigits: 2});
-const validSeed = n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
 const canvas = $('scene');
 
 function message(text, error = false) {
@@ -35,18 +33,8 @@ function download(blob, name) {
 }
 
 function fileName() {
-  return 'osage-' + state.species + '-' + state.seed + '-an' + state.year;
-}
-
-function parseRecipe(text) {
-  const d = JSON.parse(text);
-  if (d?.schema !== state.schema || !species.includes(d.species) || !validSeed(d.seed)
-    || ![0, 1].includes(d.detail) || !views.includes(d.view) || !Object.values(years).includes(d.year)
-    || !Array.isArray(d.history) || d.history.length !== 1
-    || !Object.entries(wound).every(([k, v]) => d.history[0]?.[k] === v)) {
-    throw Error('Unsupported tree recipe');
-  }
-  return {species: d.species, seed: d.seed, detail: d.detail, year: d.year, view: d.view};
+  return 'osage-' + (state.origin ? state.origin.id + '-' : '') + state.species + '-' + state.seed + '-an' + state.year +
+    (state.dna?.bloom ? '-' + state.dna.bloom.season : '');
 }
 
 function dispose(root) {
@@ -64,10 +52,20 @@ function dispose(root) {
   for (const resource of resources) resource.dispose();
 }
 
-function blade() {
-  const geometry = leaf(state.species, state.seed, 2);
+function specimen() {
+  if (state.view === 'flower') {
+    const geometry = flowerHead(state.dna.bloom, 1);
+    return new T.Mesh(geometry, new T.MeshStandardMaterial({roughness: .78, side: T.DoubleSide, vertexColors: true}));
+  }
+  const geometry = treeBlade(state, 2);
+  if (state.dna?.frond) {
+    // Show one leaflet, or the whole blade in a fan. Instance length
+    // varies with its address, so label this as a shape study.
+    const width = {palm: .11, fern: .28, fan: 1.12}[state.species];
+    geometry.scale(width, 1, 1);
+  }
   const material = new T.MeshStandardMaterial({
-    color: habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
+    color: state.dna?.bloom ? seasonalGreen(state.dna) : state.dna?.green ?? habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
   });
   return new T.Mesh(geometry, material);
 }
@@ -117,20 +115,24 @@ function start() {
   let width = 0, height = 0;
 
   function wholeTree() {
-    const {species, seed, detail, year, history} = state;
-    return treeModel ??= tree(species, seed, detail, history, year);
+    if (!treeModel) {
+      const {species, seed, detail, year, history, dna, origin} = state;
+      treeModel = tree(species, seed, detail, history, year, dna);
+      if (origin) treeModel.userData.origin = origin;
+    }
+    return treeModel;
   }
 
   function prepare() {
     const {view, seed} = state;
-    const close = view === 'trunk', single = view === 'leaf';
+    const close = view === 'trunk', single = view === 'leaf' || view === 'flower';
     model?.removeFromParent();
     if (single) {
-      leafModel ??= blade();
+      leafModel ??= specimen();
       model = leafModel;
     } else {
       model = wholeTree();
-      model.getObjectByName('foliage').visible = view === 'tree';
+      for (const mesh of model.children) if (mesh.isInstancedMesh) mesh.visible = view === 'tree' && mesh.count > 0;
     }
     scene.add(model);
     bounds = new T.Box3().setFromObject(model);
@@ -144,9 +146,14 @@ function start() {
     frameHeight = 1.13 * (size.y + .08 * frameWidth);
     controls.maxPolarAngle = Math.PI / 2 - .01;
     if (single) {
-      direction.set(-.16, .08, 1);
-      frameWidth = 1.27 * (size.x + .16 * size.z);
-      frameHeight = 1.21 * (size.y + .08 * size.z);
+      if (view === 'flower') {
+        direction.set(.22, .58, 1);
+        frameWidth = frameHeight = 1.12 * size.length();
+      } else {
+        direction.set(-.16, .08, 1);
+        frameWidth = 1.27 * (size.x + .16 * size.z);
+        frameHeight = 1.21 * (size.y + .08 * size.z);
+      }
       controls.maxPolarAngle = Math.PI - .01;
     } else if (close) {
       const {focus, radius} = model.getObjectByName('trunk').userData;
@@ -169,9 +176,15 @@ function start() {
     sun.shadow.normalBias = lit * .001;
     renderer.shadowMap.needsUpdate = true;
 
-    const metric = single ? number.format(size.y * 100) + ' cm'
+    const metric = view === 'flower' ? 'Forme de la fleur' : single && state.dna?.frond ? 'Forme normalisée'
+      : single ? number.format(size.y * 100) + ' cm'
       : close ? 'À 1,80 m du sol' : number.format(size.y) + ' m';
-    $('stats').textContent = metric + ' · ' + number.format(triangleCount(model)) + ' triangles';
+    const width = single || close ? '' : ' × ' + number.format(size.x) + ' m';
+    $('stats').textContent = metric + width + ' · ' + number.format(triangleCount(model)) + ' triangles';
+    if (view === 'tree' && state.dna?.bloom) {
+      const heads = model.getObjectByName('flowers')?.count ?? 0;
+      $('stats').textContent += ' · ' + number.format(heads) + (heads > 1 ? ' fleurs' : ' fleur');
+    }
     canvas.setAttribute('aria-label', $('title').textContent + ' · ' + $(view).textContent +
       ' · graine ' + seed + ' · ' + metric);
   }
@@ -221,8 +234,9 @@ function start() {
   function update(patch, reset = false) {
     const previous = {...state};
     Object.assign(state, patch);
-    const change = previous.species !== state.species || previous.seed !== state.seed;
-    if (change && leafModel) {
+    if (!state.dna?.bloom && state.view === 'flower') state.view = 'tree';
+    const change = previous.species !== state.species || previous.seed !== state.seed || previous.dna !== state.dna;
+    if ((change || previous.view !== state.view) && leafModel) {
       dispose(leafModel);
       leafModel = null;
     }
@@ -237,15 +251,20 @@ function start() {
     $('export').disabled = true;
     $('glb').disabled = true;
     $('seed').value = state.seed;
-    $('title').textContent = $(state.species).textContent;
+    panel.refresh();
+    $('leaf').textContent = state.species === 'fan' ? 'Éventail' : state.species === 'fern' ? 'Pinnule'
+      : state.species === 'palm' ? 'Foliole' : 'Feuille';
+    $('title').textContent = document.body.classList.contains('blooming') && state.origin
+      ? state.origin.name : $(state.species).title || $(state.species).textContent;
     $('history').hidden = state.view !== 'trunk';
-    const chosen = [state.species, state.view, 'detail' + state.detail,
+    const chosen = [state.species, state.view, state.dna?.bloom?.season, 'detail' + state.detail,
       Object.keys(years).find(key => years[key] === state.year)];
     for (const button of document.querySelectorAll('#species button,.segment button')) {
       button.setAttribute('aria-pressed', String(chosen.includes(button.id)));
     }
-    for (const button of $('quality').children) button.disabled = state.view === 'leaf';
-    $('description').textContent = state.view === 'leaf' ? 'Spécimen isolé au niveau de détail 2.'
+    for (const button of $('quality').children) button.disabled = ['leaf', 'flower'].includes(state.view);
+    $('description').textContent = state.view === 'flower' ? 'Fleur isolée et agrandie, visible en toute saison.'
+      : state.view === 'leaf' ? 'Spécimen isolé au niveau de détail 2.'
       : state.view === 'trunk' ? 'Comparez la même blessure à 1,80 m du sol, de face.'
       : state.detail ? 'Géométrie fine pour observer les branches et l’écorce.' : 'Géométrie allégée pour une exploration plus fluide.';
     message('Préparation du modèle…');
@@ -253,7 +272,7 @@ function start() {
   }
 
   controls.addEventListener('change', draw);
-  for (const id of species) $(id).onclick = () => update({species: id});
+  const panel = editor(state, update);
   for (const view of views) $(view).onclick = () => update({view});
   for (const [id, year] of Object.entries(years)) $(id).onclick = () => update({year});
   for (const detail of [0, 1]) $('detail' + detail).onclick = () => update({detail});
@@ -316,10 +335,12 @@ function start() {
     e.target.value = '';
     if (!file) return;
     try {
-      if (file.size > 16384) throw Error('Oversize tree recipe');
-      update(parseRecipe(await file.text()), true);
+      if (file.size > 4 * 1024 ** 2) throw Error('Oversize tree input');
+      const data = JSON.parse(await file.text());
+      if (file.size > 16384 && !librarySchemas.includes(data?.schema)) throw Error('Oversize tree recipe');
+      panel.open(data);
     } catch {
-      message('Recette incompatible. Choisissez un fichier JSON créé dans cet atelier.', true);
+      message('Fichier incompatible. Choisissez une recette Osage ou un catalogue ADN au format JSON.', true);
     }
   };
 
@@ -346,7 +367,7 @@ function start() {
   });
   new ResizeObserver(resize).observe(canvas);
   resize();
-  update({});
+  panel.start();
 }
 
 try {

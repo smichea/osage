@@ -1,5 +1,43 @@
 # Knowledge Update Log
 
+## 2026-12-30
+
+* [Mixed forest pages](algorithms/forest-packing.md) reduce texture storage.
+  [Branch ring selection](algorithms/branch-rings.md) and
+  [affine foliage streams](algorithms/forest-foliage.md) reduce
+  mesh costs without changing the selected leaf transforms.
+
+## 2026-12-29
+
+* [Continuous handover between tree cards and streamed meshes](algorithms/tree-continuity.md)
+  and [directional canopy exposure](algorithms/canopy-light.md) extend
+  the [shared forest renderer](algorithms/tree-forest.md). The workshop
+  [compares silhouettes across seasons](algorithms/tree-diversity.md)
+  and replays the original stand by ID.
+
+* [A shared forest atlas for distinct tree profiles](algorithms/tree-forest.md)
+  combines projected [trees](algorithms/tree-assembly.md) and bounded
+  mesh residency across species. The workshop measures 2,000 placements.
+
+* [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md)
+  add independent leaf fall and blossoms to [tree reconstruction](algorithms/tree-assembly.md),
+  [direct levels](algorithms/tree-level.md), [transitions](algorithms/tree-transition.md)
+  and [tree export](algorithms/tree-export.md).
+
+* [Terminal crowns with addressed fronds](algorithms/tree-fronds.md)
+  add palms and tree ferns to [tree reconstruction](algorithms/tree-assembly.md)
+  and compare projected area to the 110 pilot references.
+
+* [Tree height and primary branch placement](algorithms/tree-growth.md)
+  gives [tree reconstruction](algorithms/tree-assembly.md) a physical
+  height, an exact primary count and adjustable branch orientation while
+  keeping the bark history in metres.
+
+* [Crown reach by attachment height](algorithms/tree-crown.md)
+  gives [tree reconstruction](algorithms/tree-assembly.md) five
+  reach controls, independent secondary growth and separate choices
+  for blade and bark across viewing budgets.
+
 ## 2026-12-28
 
 * [Indexed levels](algorithms/indexed-levels.md) in

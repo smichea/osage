@@ -252,3 +252,68 @@ for (const [species, blades] of [['birch', 'original'], ['fir', 'two-triangle']]
     }
   });
 }
+
+test('both GLB modes retain a bright custom blade, a separate bark and the resolved DNA', async () => {
+  const band = {distance: 50, share: .03, minRadius: .015, textureMip: 2};
+  const dna = {leaf: 'oak', green: '#ffffff', leafScale: 1.25, bark: 'willow', relief: .5,
+    crown: [.3, .65, .71, .47, .12], secondary: .8, girth: .48};
+  const source = treeLevel('birch', 1253, band, injury, 1, 'two-triangle', dna);
+  for (const mode of ['compact', 'portable']) {
+    const bytes = await treeGLB(source, mode);
+    const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+    assert.equal(scene.children[0].userData.schema, 'osage.tree/2');
+    assert.deepEqual(scene.children[0].userData.dna, dna);
+    verifyWood(source, scene);
+    verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+  }
+});
+
+test('both GLB modes retain a short tree with its own structural controls and dated wound', async () => {
+  const growth = {height: 4, branches: 4, start: .248, lift: .451, droop: .12, twist: .27, bend: .218};
+  const source = tree('beech', 1253, 0, injury, 1, {growth});
+  for (const mode of ['compact', 'portable']) {
+    const bytes = await treeGLB(source, mode);
+    const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+    assert.equal(scene.children[0].userData.schema, 'osage.tree/3');
+    assert.deepEqual(scene.children[0].userData.dna.growth, growth);
+    verifyWood(source, scene);
+    verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+  }
+});
+
+test('both GLB modes retain a folded fan, its column surface and V4 profile', async () => {
+  const source = tree('fan', 1253, 0, injury, 1, {green: '#ffffff'});
+  for (const mode of ['compact', 'portable']) {
+    const bytes = await treeGLB(source, mode);
+    verifyContainer(bytes, mode === 'compact');
+    const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+    assert.equal(scene.children[0].userData.schema, 'osage.tree/4');
+    assert.deepEqual(scene.children[0].userData.dna, source.userData.dna);
+    verifyWood(source, scene);
+    verifyCrown(source.getObjectByName('foliage'), scene.getObjectByName('foliage'), mode === 'compact');
+  }
+});
+
+test('GLB preserves flowering layers and omits empty winter accessors in both modes', async () => {
+  const {defaultBloom} = await import('../../../assets/procedural/trees/web/bloom.mjs');
+  const {defaultGrowth} = await import('../../../assets/procedural/trees/web/growth.mjs');
+  const growth = {...defaultGrowth('birch'), branches: 4, height: 6};
+  for (const season of ['spring', 'winter']) {
+    const bloom = {...defaultBloom, season, colour: '#ffffff'};
+    const root = tree('birch', 1253, 0, injury, 1, {growth, bloom});
+    for (const m of root.children) if (m.isInstancedMesh) m.visible = false;
+    for (const mode of ['compact', 'portable']) {
+      const bytes = await treeGLB(root, mode);
+      const {scene} = await new GLTFLoader().parseAsync(bytes, '');
+      const [loaded] = scene.children;
+      assert.deepEqual(loaded.userData.dna.bloom, bloom);
+      assert.equal(loaded.userData.schema, 'osage.tree/5');
+      assert.equal(loaded.children.length, season === 'spring' ? 4 : 2);
+      for (const name of ['foliage', 'flowers']) {
+        const part = loaded.getObjectByName(name);
+        if (season === 'winter') assert.equal(part, undefined);
+        else verifyCrown(root.getObjectByName(name), part, mode === 'compact');
+      }
+    }
+  }
+});
