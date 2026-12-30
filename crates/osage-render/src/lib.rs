@@ -135,8 +135,11 @@ impl Default for Look {
     }
 }
 
-/// The main 3D camera, which the techniques configure.
+/// The main 3D camera, which the techniques configure. Shadows take the
+/// levels of detail that are seen from it: left to choose, Bevy prefers a
+/// camera that draws to the window, which is the interface's.
 #[derive(Component, Default)]
+#[require(bevy::camera::ShadowLodOrigin)]
 pub struct OsageCamera;
 
 /// The sun: a directional light the techniques configure.
@@ -269,6 +272,13 @@ fn register_foliage(app: &mut App, tier: Tier) {
 mod foliage_tests {
     use super::*;
     use osage_props::{LeafLighting, LeafMaterial, LeafPlugin};
+
+    #[test]
+    fn shadows_take_the_levels_that_the_main_camera_sees() {
+        let mut world = World::new();
+        let camera = world.spawn(OsageCamera).id();
+        assert!(world.get::<bevy::camera::ShadowLodOrigin>(camera).is_some());
+    }
 
     #[test]
     fn foliage_is_available_only_on_the_forward_tiers() {

@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-render
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [rendering, tiers, bevy]
-generated: { by: "OpenAI/Codex", at: "2026-12-28T20:31:21Z" }
+generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-29T13:24:41Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -20,7 +20,7 @@ Let many people improve rendering in parallel: one technique is one plugin, and 
 - **Tier** (`T1`…`T4`): a class of hardware with a frame-time budget and a resolution. T1 old integrated GPUs, T2 current integrated GPUs, T3 discrete GPUs, T4 ray tracing.
 - **Technique:** one way of producing part of the picture. One module, one plugin, settings per tier.
 - **Look:** how a world wants its picture to look (tonemapper, saturation, exposure offset). The engine gives the means; the look is the world's.
-- **Markers:** the application marks its main camera `OsageCamera` and its sun `Sun`; techniques configure what is marked.
+- **Markers:** the application marks its main camera `OsageCamera` and its sun `Sun`; techniques configure what is marked. `OsageCamera` carries Bevy's `ShadowLodOrigin`: shadows take the levels of detail that are seen from it. Left to choose, Bevy 0.20.1 takes a camera that draws to the window, which here is the interface's ([Bevy issue 27204](https://github.com/bevyengine/bevy/issues/27204)).
 - **Picture:** the image the scene is drawn into before it is shown.
 - **Particle variation** uses [stable sample addresses](/algorithms/particle-variation.md). An `Emitter` identifies the source. Its `at(step)` method selects a logical step. The caller chooses families, outlet numbers, ordinals and presentation budgets.
 
@@ -88,3 +88,5 @@ The plugins are thin: most of their value is the table of what each tier can aff
 # Limits
 
 Global illumination, reflections, weather and temporal upscaling remain open in the [rendering programme](https://github.com/smichea/osage/blob/main/design/03-rendering.md). The optional area filter has no frame-time qualification on the reference tiers.
+
+With two marked cameras, as on a split screen, Bevy 0.20.1 measures the shadows of both views from one of them: the first in its order of entities, normally the last spawned. Where Bevy culls on the device, a level that only the other eye sees can lack its shadow.

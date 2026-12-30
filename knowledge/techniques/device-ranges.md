@@ -20,7 +20,10 @@ sources:
   - id: study
     title: Populated view measurements and limits
     resource: https://github.com/smichea/osage/blob/main/research/27-frame-costs.md
-generated: { by: "OpenAI/Codex", at: "2026-12-28T16:19:22Z" }
+  - id: origin
+    title: "Bevy, Directional light shadows resolve VisibilityRange from the wrong camera, 2026-12-25"
+    resource: https://github.com/bevyengine/bevy/issues/27204
+generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-29T13:24:41Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -83,6 +86,16 @@ Bevy can lose a layer after the camera mask changes and shadow
 results can differ with two eyes. The plugin keeps the CPU path
 in both situations.
 
+The shadow of a delegated mesh is chosen from `ShadowLodOrigin`
+alone. For other meshes Bevy 0.20.1 first asks the processor
+which level the eye sees. A delegated one skips that test. In
+shadow views the device measures its distance from the marked
+entity, else from a camera that draws to the window.[^origin]
+Measured from anywhere but the eye, a level that nobody sees
+may cast a shadow, and the one that is seen may cast none.
+`OsageCamera` carries the marker. Any other camera that uses
+this option beside an interface's needs it too.
+
 As an alternative, keep all meshes on CPU visibility. For generated content
 with resident index ranges, [choose detail per placement](../algorithms/resident-detail.md)
 before drawing when a triangle ceiling is required.
@@ -92,9 +105,11 @@ before drawing when a triangle ceiling is required.
 Unit tests exercise budgets, materials, component loss and fallback.
 The ignored `ranges` integration test compares the first and repeated
 readbacks to the CPU route on Vulkan CPU adapters. Include a device
-with culling support and a preprocessing-only device. The
-synthetic native probe compared twelve separate image pairs after
-timing. Every pair matched in RGB.
+with culling support and a preprocessing-only device. The test's
+scene has a second camera, aimed at the window as an interface's
+is. The eye's camera carries `ShadowLodOrigin`. The synthetic
+native probe compared twelve separate image pairs after timing.
+Every pair matched in RGB.
 
 # Reuse
 
@@ -107,3 +122,4 @@ a representative scene before enabling it.
 [^cpu]: The CPU range table also serves other visibility consumers.
 [^indirect]: The device checks the same half-open range.
 [^study]: The main-world results exclude rendering.
+[^origin]: Bevy's issue 27204 tells which point shadows are measured from.

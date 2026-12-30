@@ -19,7 +19,10 @@ use bevy::{
     prelude::*,
     render::{RenderApp, batching::gpu_preprocessing::GpuPreprocessingSupport, render_resource::TextureFormat},
 };
-use osage_render::ranges::{DeviceRange, DeviceRangeBudget, DeviceRangePlugin};
+use osage_render::{
+    OsageCamera,
+    ranges::{DeviceRange, DeviceRangeBudget, DeviceRangePlugin},
+};
 use support::{capture, draw};
 
 const BUDGET: DeviceRangeBudget = DeviceRangeBudget { target: 4, changes: 4 };
@@ -27,6 +30,7 @@ const BUDGET: DeviceRangeBudget = DeviceRangeBudget { target: 4, changes: 4 };
 fn camera(target: &Handle<Image>, distance: f32) -> impl Bundle {
     (
         Camera3d::default(),
+        OsageCamera,
         RenderTarget::Image(target.clone().into()),
         Exposure::SUNLIGHT,
         Tonemapping::None,
@@ -66,6 +70,8 @@ fn device_ranges_preserve_camera_shadows_overlap_and_layers() {
     let target =
         w.resource_mut::<Assets<Image>>().add(Image::new_target_texture(256, 144, TextureFormat::Rgba8UnormSrgb, None));
     let eye = w.spawn(camera(&target, 4.5)).id();
+    // An interface's, which Bevy would measure shadows from.
+    w.spawn(Camera2d);
     let sun = w
         .spawn((
             DirectionalLight { illuminance: 60000., shadow_maps_enabled: true, ..default() },

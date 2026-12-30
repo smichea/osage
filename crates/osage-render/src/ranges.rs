@@ -7,7 +7,10 @@
 //! and its `ViewVisibility` follows inherited visibility. Only opt in
 //! when no gameplay, picking, animation or streaming system needs
 //! per-view CPU visibility for this mesh. The GPU then considers all
-//! delegated instances in each view, including shadow views.
+//! delegated instances in each view, including shadow views. There it
+//! measures distances from Bevy's `ShadowLodOrigin` alone, which
+//! [`OsageCamera`](crate::OsageCamera) carries: from anywhere else, a level
+//! that nobody sees may cast a shadow, and the one that is seen none.
 //!
 //! Use this in a stable raster view with fixed geometry, ranges and
 //! materials. Drain the budget before a planned view change. An
