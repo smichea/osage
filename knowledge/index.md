@@ -232,6 +232,7 @@ What osage knows about its own modules: their architecture, the algorithms and t
 
 * [Reconstructing a tree and its dated bark](algorithms/tree-assembly.md) - Sweep a stable skeleton, place instanced foliage and project a surface history on one stem.
 * [Crown reach by attachment height](algorithms/tree-crown.md) - Vary five widths and local secondary reach while keeping the parent knots and foliage slots of a seeded tree.
+* [Maturity and seasonal tree profiles](algorithms/tree-life.md) - Direct existing branch families into a preferred sector and apply one seasonal calendar without changing their supporting knots.
 * [Tree height and primary branch placement](algorithms/tree-growth.md) - Place a specified number of primary branches at real stem knots and fit the woody tip without moving dated marks.
 * [Terminal crowns with addressed fronds](algorithms/tree-fronds.md) - Sweep a single column and attach paired leaflets, pleated fans or two orders of divided foliage to real knots.
 * [Seasonal flowers on persistent shoot addresses](algorithms/tree-bloom.md) - Share insertion slots between leaves and blossoms while keeping leaf fall, flower density and distance selection independent.

@@ -5,6 +5,7 @@
 // tissue (including leaf ribs), independent of how it will be drawn.
 import {Vector3} from 'three';
 import {axis, choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
+import {lifeProfile, crownSector, stemFactor} from './life.mjs';
 import {growthLimits, growthProfile} from './growth.mjs';
 
 export const frondHabits = {
@@ -31,7 +32,11 @@ export function frondDNA(species, patch = {}) {
     frond: {spread, radius, lean, density: 1}, leafScale: 1, relief: 1, green, bark};
   const dna = {...defaults, ...patch};
   const {frond} = dna;
-  if (Object.keys(patch).some(k => !Object.hasOwn(defaults, k)) || !valid(frond) ||
+  if (Object.hasOwn(patch,'life')) {
+    dna.life = lifeProfile(patch.life);
+    if (dna.life.habit!=='evergreen') throw new RangeError('Terminal crowns retain their blades');
+  }
+  if (Object.keys(patch).some(k => k!=='life' && !Object.hasOwn(defaults, k)) || !valid(frond) ||
       Object.keys(frond).some(k => !Object.hasOwn(frondLimits, k)) ||
       !['ringed', 'fibrous', 'beech'].includes(dna.bark) ||
       typeof dna.green !== 'string' || !/^#[0-9a-f]{6}$/i.test(dna.green) ||
@@ -51,7 +56,8 @@ function dimensions(species, seed, patch) {
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Invalid seed');
   const dna = frondDNA(species, patch);
   const {height: H, start} = dna.growth;
-  const {spread, radius, lean} = dna.frond;
+  const {spread, lean} = dna.frond;
+  const radius = dna.frond.radius * stemFactor(dna.life);
   const first = H * start, height = Math.max(2, first + .055 * H);
   const sway = H * (lean + .009);
   // One predictable flare bound, including the collars at the crown.
@@ -125,9 +131,10 @@ export function frondSkeleton(species, seed, patch) {
     const knot = stem.points.length - branches + i, foot = stem.points[knot];
     const rand = choices(derive(derive(seed, i), 8102));
     const u = i / (branches - 1); // oldest outer fronds first
-    const angle = phase + 2.39996323 * i + u * (twist - .5) * turn + rand(-.15, .15);
+    const sector = crownSector(dna.life, phase + 2.39996323 * i + u * (twist - .5) * turn + rand(-.15, .15), u);
+    const angle = sector.angle;
     const out = radial(angle), side = radial(angle + Math.PI / 2);
-    const reach = spread * rand(.91, 1.1) * (.85 + .15 * Math.sin(Math.PI * u)) * (1 - .83 * u ** 5);
+    const reach = spread * sector.reach * rand(.91, 1.1) * (.85 + .15 * Math.sin(Math.PI * u)) * (1 - .83 * u ** 5);
     const room = H - foot.y;
     const crown = 1 - (1 - u) ** (fan ? 1.52 : fern ? 2.45 : 1.97);
     const fall = Math.min(foot.y * .83, (fan ? H : Math.min(H, spread * 2.45)) * (.13 + .47 * droop) * rand(.82, 1.08));

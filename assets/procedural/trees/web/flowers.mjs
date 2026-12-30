@@ -141,7 +141,7 @@ export function flowerHead({form, petals, colour}, detail) {
   return geometry;
 }
 
-export function seasonalGreen({green, bloom}) {
+export function seasonalGreen({green, life, bloom=life}) {
   const colour = new Color(green);
   if (bloom.season === 'autumn') colour.lerp(new Color(bloom.autumn), bloom.habit === 'evergreen' ? .08 : .93);
   if (bloom.season === 'winter') colour.multiplyScalar(.62);
@@ -180,7 +180,12 @@ function batch(crown, order, counts, mask, geometry, material, name, pose) {
 
 export function flowerLayers({axes, dna}, detail) {
   const bloom = dna?.bloom;
-  if (!bloom) return;
+  if (!bloom) {
+    if (!dna?.life || dna.life.habit==='evergreen' || dna.life.season==='summer') return;
+    const {leaves} = bloomPlan(axes, detail, dna.life);
+    return (crown, order, counts) =>
+      [batch(crown, order, counts, leaves, crown.geometry, crown.material, 'foliage')];
+  }
   const {leaves, heads, seeds} = bloomPlan(axes, detail, bloom);
   const radius = dna.growth.height * .0165 * bloom.size;
   const x = new Vector3(), y = new Vector3(), z = new Vector3(), up = new Vector3(0, 1, 0);

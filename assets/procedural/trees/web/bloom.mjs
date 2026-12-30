@@ -60,7 +60,7 @@ export function bloomPlan(axes, detail, bloom) {
       if (active && slot % 3 === 0) candidates.push(index);
     }
   }
-  const count = Math.round(Math.min(candidates.length, maxHeads) * bloom.density);
+  const count = active ? Math.round(Math.min(candidates.length, maxHeads) * bloom.density) : 0;
   candidates.sort((a, b) => seeds[a] - seeds[b]);
   for (let i = 0; i < count; i++) heads[candidates[i]] = 1;
   return {leaves, heads, seeds};

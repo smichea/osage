@@ -4,6 +4,7 @@
 import {Vector3} from 'three';
 import {axis, choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
 import {frondDNA, frondBounds, frondSkeleton, isFrond} from './fronds.mjs';
+import {lifeProfile, crownSector, stemFactor} from './life.mjs';
 import {bloomProfile} from './bloom.mjs';
 import {growthPlan, growthProfile, knotFraction, sizeSkeleton} from './growth.mjs';
 
@@ -26,6 +27,10 @@ export const dnaLimits = Object.freeze({
   crown: [.1, 2], secondary: [.25, 2], girth: [.25, 1.5], leafScale: [.4, 2], relief: [.1, 2],
 });
 
+// One version tag for workshop recipes, static exports and forest picks.
+export const treeSchema = dna => dna?.life ? 'osage.tree/6' : dna?.bloom ? 'osage.tree/5' :
+  dna?.frond ? 'osage.tree/4' : dna?.growth ? 'osage.tree/3' : dna ? 'osage.tree/2' : 'osage.tree/1';
+
 // Resolve a partial, seed-independent recipe. No references to caller
 // buffers survive. Reject misspelt controls instead of losing edits.
 export function treeDNA(species, patch = {}) {
@@ -44,7 +49,11 @@ export function treeDNA(species, patch = {}) {
     if (!dna.growth) throw new RangeError('Bloom requires a woody growth profile');
     dna.bloom = bloomProfile(patch.bloom);
   }
-  if (Object.keys(patch).some(k => !['growth', 'bloom'].includes(k) && !Object.hasOwn(defaults, k)) ||
+  if (Object.hasOwn(patch,'life')) {
+    if (!dna.growth) throw new RangeError('Life requires a growth profile');
+    dna.life = lifeProfile(patch.life,!!dna.bloom);
+  }
+  if (Object.keys(patch).some(k => !['growth', 'bloom', 'life'].includes(k) && !Object.hasOwn(defaults, k)) ||
       !known(dna.leaf) || !known(dna.bark) ||
       typeof dna.green !== 'string' || !/^#[0-9a-f]{6}$/i.test(dna.green) ||
       !Array.isArray(dna.crown) || dna.crown.length !== 5) throw new RangeError('Invalid tree DNA');
@@ -121,8 +130,9 @@ function fir(axes, stem, profile, spread, phase, dna, plan) {
     const reach = spread * (1 - .96 * t) ** .86;
     for (let i = 0; i < n; i++) {
       const slot = (growth ? slotBase : tier * 8) + i, rand = choices(derive(stem.seed, slot));
-      const angle = phase + tier * golden + (i + rand(-.14, .14)) * turn / n + twist(growth, t);
-      const length = reach * rand(.79, 1.1);
+      const sector = crownSector(dna?.life, phase + tier * golden + (i + rand(-.14, .14)) * turn / n + twist(growth, t), t);
+      const angle = sector.angle;
+      const length = reach * rand(.79, 1.1) * sector.reach;
       const rise = length * rand(-.06, .16) + .24 * t;
       const bow = -length * rand(.03, .14);
       const b = scaffold(stem, knot, slot, angle, length, rise, bow, stem.radii[knot] * .18,
@@ -153,7 +163,7 @@ function fir(axes, stem, profile, spread, phase, dna, plan) {
 // lowers the tip and adds an arch. Lateral bend vanishes at both ends.
 const twist = (growth, t) => growth ? (growth.twist - .5) * turn * t : 0;
 
-function scaffold(stem, knot, slot, angle, reach, rise, bow, radius, wander, width, growth, t) {
+function scaffold(stem, knot, slot, angle, reach, rise, bow, radius, wander, width, growth, t, horizontal = 1) {
   if (growth) {
     const {lift, droop, bend} = growth;
     const span = reach * width;
@@ -162,7 +172,7 @@ function scaffold(stem, knot, slot, angle, reach, rise, bow, radius, wander, wid
     bow = bow * (.4 + bend) + span * (.35 * droop + .1 * bend);
     wander = wander * (.25 + 1.5 * bend) + .12 * reach * bend;
   }
-  return limb(stem, knot, slot, angle, reach, rise, bow, radius, 12, wander, width);
+  return limb(stem, knot, slot, angle, reach * horizontal, rise, bow, radius, 12, wander, width);
 }
 
 function broad(axes, stem, species, profile, spread, phase, dna, plan) {
@@ -180,14 +190,17 @@ function broad(axes, stem, species, profile, spread, phase, dna, plan) {
     const knot = plan ? plan.base + i * plan.stride : base + Math.round((44 - base) * t);
     const width = widthAt(dna, plan ? t : (knot - base) / (44 - base));
     const secondary = width * (dna?.secondary ?? 1);
-    const angle = phase + i * golden + rand(-.39, .39) + twist(growth, t);
+    const sector = crownSector(dna?.life, phase + i * golden + rand(-.39, .39) + twist(growth, t), t);
+    const angle = sector.angle;
     const factor = oak || droop ? 1 - .73 * t ** 2 : Math.max(.09, 1 - t ** 2.5) ** .66;
-    const reach = spread * factor * rand(.73, 1.16);
+    // Willow leaf counts depend on clearance above the ground.
+    // Stretch only its horizontal displacement after solving the arch.
+    const reach = spread * factor * rand(.73, 1.16) * (droop ? 1 : sector.reach);
     const rise = droop ? rand(3.2, 4.55) : oak ? rand(.5, 1.95) + t * 1.47
       : light ? rand(1.35, 2.55) - t * t * 1.18 : rand(.45, 1.6) + Math.sin(t * Math.PI) * 1.1;
     const radius = Math.max(profile.radius * .09, stem.radii[knot] * rand(.29, .49));
     const branch = scaffold(stem, knot, i, angle, reach, rise, (droop ? .67 : -.28) * rand(.4, 1.2),
-      radius, (oak ? .56 : .25) * rand(.7, 1.2), width, growth, t);
+      radius, (oak ? .56 : .25) * rand(.7, 1.2), width, growth, t, droop ? sector.reach : 1);
     axes.push(branch);
     for (let j = 0; j < laterals; j++) {
       const at = 4 + Math.round(8 * j / (laterals - 1));
@@ -229,7 +242,7 @@ function dimensions(species, seed, patch) {
   const dna = patch === undefined ? undefined : treeDNA(species, patch);
   const plan = dna?.growth && growthPlan(species, dna.growth);
   const base = habits[species], rand = choices(derive(seed, 9945));
-  const profile = dna ? {...base, radius: base.radius * dna.girth} : base;
+  const profile = dna ? {...base, radius: base.radius * dna.girth * stemFactor(dna.life)} : base;
   const original = profile.bole * rand(.9, 1.11);
   const height = plan ? plan.leader / plan.scale : original;
   const radius = profile.radius * rand(.88, 1.14);

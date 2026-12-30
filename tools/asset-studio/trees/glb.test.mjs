@@ -317,3 +317,22 @@ test('GLB preserves flowering layers and omits empty winter accessors in both mo
     }
   }
 });
+
+test('both GLB modes preserve tree life controls and omit only dormant foliage',async()=>{
+  const {defaultGrowth}=await import('../../../assets/procedural/trees/web/growth.mjs');
+  const growth={...defaultGrowth('birch'),branches:4,height:6};
+  for (const season of ['autumn','winter']) {
+    const life={maturity:.6,asymmetry:.5,bearing:.4,vigour:.8,season,habit:'deciduous',autumn:'#c54a23'};
+    const source=tree('birch',1253,0,injury,1,{growth,life});
+    for (const mode of ['compact','portable']) {
+      const bytes=await treeGLB(source,mode);
+      const {scene}=await new GLTFLoader().parseAsync(bytes,'');
+      const loaded=scene.children[0];
+      assert.equal(loaded.userData.schema,'osage.tree/6');
+      assert.deepEqual(loaded.userData.dna.life,life);
+      verifyWood(source,scene);
+      if (season==='winter') assert.equal(loaded.getObjectByName('foliage'),undefined);
+      else verifyCrown(source.getObjectByName('foliage'),loaded.getObjectByName('foliage'),mode==='compact');
+    }
+  }
+});

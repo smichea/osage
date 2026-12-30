@@ -5,10 +5,11 @@ import {Color, Group, Mesh, MeshStandardMaterial, Vector3} from 'three';
 import {arborLevel, arborLOD, arborTransition, attachCrown, derive, foliage, material, sweep} from '../../../../crates/osage-procedural/web/arbor.mjs';
 import {barkMip, stemSurface} from '../../../../crates/osage-procedural/web/stem-surface.mjs';
 import {barkDetail, barkView, budgetBark} from '../../../../crates/osage-procedural/web/bark-budget.mjs';
-import {habits, skeleton, stemBounds} from './habit.mjs';
+import {habits, skeleton, stemBounds, treeSchema} from './habit.mjs';
 import {distantLeaf, leaf} from './leaves.mjs';
 import {bark} from './bark.mjs';
 import {frondBlade, frondPlacement} from './frond-blades.mjs';
+import {bladeFactor} from './life.mjs';
 import {flowerLayers, seasonalGreen} from './flowers.mjs';
 import {isFrond} from './fronds.mjs';
 
@@ -44,7 +45,7 @@ export function trunkMap(model, tile, history, year, textureMip = 0) {
 // sky-facing orientations. The willow's narrow blades follow its shoots.
 function placement({species: habit, height, spread, dna, scale: stature = 1}) {
   const species = dna?.leaf ?? habit;
-  const green = dna?.bloom ? seasonalGreen(dna) : new Color(dna?.green ?? habits[species].green);
+  const green = dna?.bloom || dna?.life ? seasonalGreen(dna) : new Color(dna?.green ?? habits[species].green);
   const x = new Vector3(), y = new Vector3(), z = new Vector3(), size = new Vector3();
   const sky = new Vector3(0, 1, 0), right = new Vector3(1, 0, 0);
   const needle = species === 'fir', pendant = species === 'willow';
@@ -83,7 +84,7 @@ function placement({species: habit, height, spread, dna, scale: stature = 1}) {
 export function treeBlade({species, seed, dna}, detail) {
   if (isFrond(species)) return frondBlade(species, seed, detail, dna?.frond?.density);
   const blade = leaf(dna?.leaf ?? species, seed, detail);
-  const scale = dna?.leafScale ?? 1;
+  const scale = (dna?.leafScale ?? 1) * bladeFactor(dna?.life);
   if (scale !== 1) blade.scale(scale, scale, scale);
   return blade;
 }
@@ -162,8 +163,8 @@ function assemble(model, detail, history, year, single) {
   const chart = plain ? null : trunkMap(model, tile, history, year, textureMip);
   const group = new Group();
   group.name = species;
-  group.userData = {schema: 'osage.tree/1', species, seed, detail, year};
-  if (dna) Object.assign(group.userData, {schema: dna.bloom ? 'osage.tree/5' : dna.frond ? 'osage.tree/4' : dna.growth ? 'osage.tree/3' : 'osage.tree/2', dna});
+  group.userData = {schema: treeSchema(dna), species, seed, detail, year};
+  if (dna) group.userData.dna = dna;
   const tint = (colour, a, i) => {
     const r = a.radii[i];
     if (dna?.frond && a !== model.stem) {

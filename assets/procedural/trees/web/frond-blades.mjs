@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import {BufferGeometry, Color, Float32BufferAttribute, Vector3} from 'three';
+import {bladeFactor} from './life.mjs';
+import {seasonalGreen} from './flowers.mjs';
 import {choices, derive} from '../../../../crates/osage-procedural/web/arbor.mjs';
 
 // The local Y axis is the midrib. Unit blades receive their final size
@@ -70,9 +72,9 @@ export function frondBlade(species, seed, detail, density = 1) {
 
 export function frondPlacement({species, dna}, detail) {
   const fan = species === 'fan', fern = species === 'fern';
-  const green = new Color(dna.green), up = new Vector3(0, 1, 0);
+  const green = dna.life ? seasonalGreen(dna) : new Color(dna.green), up = new Vector3(0, 1, 0);
   const x = new Vector3(), y = new Vector3(), z = new Vector3(), scale = new Vector3();
-  const size = dna.leafScale;
+  const size = dna.leafScale * bladeFactor(dna.life);
   return (matrix, color, origin, tangent, rand, j, rib) => {
     let length, width, roll;
     if (fan) {

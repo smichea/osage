@@ -116,7 +116,9 @@ export async function treeGLB(root, mode = 'compact') {
       continue;
     }
     // A deciduous winter has no leaf accessor. glTF forbids count 0.
-    if (name === 'foliage' && part.isInstancedMesh && part.count === 0 && root.userData.dna?.bloom) continue;
+    if (name === 'foliage' && part.isInstancedMesh && part.count === 0 &&
+        (root.userData.dna?.bloom || root.userData.dna?.life?.habit==='deciduous' &&
+          root.userData.dna.life.season==='winter')) continue;
     if (!part.isInstancedMesh || !part.count || part.instanceColor?.count !== part.count
       || part.instanceColor.itemSize !== 3 || part.geometry.attributes.color?.itemSize !== 3)
       throw new TypeError('Expected an instanced crown with RGB tints');

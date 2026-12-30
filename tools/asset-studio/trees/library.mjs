@@ -4,7 +4,7 @@
 import {dnaLimits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
 import {isFrond} from '../../../assets/procedural/trees/web/fronds.mjs';
 
-export const librarySchemas = ['osage.tree-library/4', 'osage.tree-library/3', 'osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
+export const librarySchemas = ['osage.tree-library/5', 'osage.tree-library/4', 'osage.tree-library/3', 'osage.tree-library/1', 'osage.tree-library/2', 'arboretum-pilot/1'];
 const types = ['Broadleaf', 'Conifer', 'Flowering', 'Palm', 'Fern'];
 const finite = (x, min, max) => Number.isFinite(x) && x >= min && x <= max;
 const label = (s, max = 96) => typeof s === 'string' && s.trim() && s.length <= max;
@@ -19,9 +19,13 @@ function credits({revision, treegen, mit, tallo}) {
   return {revision, treegen, mit, tallo};
 }
 
-function identity({id, name, botanicalName, type, flowerSource}) {
+function identity({id, name, botanicalName, type, flowerSource, cycleSource}) {
   check(typeof id === 'string' && /^tg\d{4}-(base|narrow|broad|q1|q3)$/.test(id) &&
     label(name) && label(botanicalName) && types.includes(type));
+  if (cycleSource !== undefined) {
+    check(flowerSource === undefined && type !== 'Flowering' && ['described','inferred'].includes(cycleSource));
+    return {id, name, botanicalName, type, cycleSource};
+  }
   if (flowerSource !== undefined) {
     check(type === 'Flowering' && ['described', 'inferred'].includes(flowerSource));
     return {id, name, botanicalName, type, flowerSource};
@@ -36,7 +40,7 @@ export function provenance(profile, attribution) {
 }
 
 function reference(dna) {
-  check(dna?.growth && dna.bloom === undefined);
+  check(dna?.growth && dna.bloom === undefined && dna.life === undefined);
   return treeDNA('birch', dna);
 }
 
@@ -149,7 +153,10 @@ export function readLibrary(data) {
     const terminal = isFrond(row.species);
     check((schema !== 'osage.tree-library/1') === (row.dna?.growth !== undefined));
     check(terminal === (row.dna?.frond !== undefined));
-    const v5 = schema === 'osage.tree-library/4';
+    const life = schema === 'osage.tree-library/5';
+    check(life === (row.dna?.life !== undefined));
+    check((row.cycleSource !== undefined) === (life && row.type !== 'Flowering'));
+    const v5 = life || schema === 'osage.tree-library/4';
     check((row.dna?.bloom !== undefined) === (v5 && row.type === 'Flowering'));
     check((row.flowerSource !== undefined) === (row.dna?.bloom !== undefined));
     if (terminal) {

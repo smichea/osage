@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:">
-<title>Osage · Atelier des arbres</title>
+<title>Osage · Atelier des arbres · V11</title>
 <meta name="description" content="Faites fleurir vos arbres en 3D, comparez les saisons et exportez le modèle en GLB.">
 <meta property="og:title" content="Osage · Atelier des arbres">
 <meta property="og:description" content="Une graine, huit modèles et les traces du temps sur l’écorce. Générez votre arbre dans le navigateur.">
@@ -114,7 +114,7 @@ details[open] summary{margin-bottom:10px}
 .dna input[type=color]{height:33px;width:100%;cursor:pointer;padding:2px}
 .dna .choice{grid-template-columns:66px minmax(0,1fr);margin:7px 0}
 .dna .choice select{font-size:13px;padding:6px}
-#growthSliders label,#frondSliders label{grid-template-columns:74px minmax(0,1fr) 59px}
+#growthSliders label,#frondSliders label,#lifeSliders label{grid-template-columns:74px minmax(0,1fr) 59px}
 #enableGrowth{width:100%;background:#e8efe3}
 #growthInfo{border-left:2px solid #9db9a6;padding-left:9px}
 .explain{margin:8px 0;font-size:12px;color:var(--muted)}
@@ -178,6 +178,10 @@ details[open] summary{margin-bottom:10px}
 #seasonRow{display:flex;justify-content:center}
 #flowerFilter{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:9px 0 0}
 #flowerOnly{accent-color:var(--ink);width:15px;height:15px;margin:0}
+#enableLife{width:100%;margin-bottom:10px}
+#lifeControls{margin-bottom:12px}
+#lifeControls summary{color:var(--ink)}
+#lifeControls .choice{grid-template-columns:80px minmax(0,1fr)}
 #enableBloom{width:100%;margin-bottom:10px}
 #bloomControls[open]{margin-bottom:14px}
 #bloomControls .choice{grid-template-columns:89px minmax(0,1fr)}
@@ -185,7 +189,7 @@ details[open] summary{margin-bottom:10px}
 #bloomControls .tints label{display:flex;gap:7px;flex:1}
 #bloomSliders label{grid-template-columns:76px minmax(0,1fr) 56px}
 #bloomNote{border-left:2px solid #d88da2;padding-left:9px}
-.blooming #edition{color:#78374d;background:#f8e6e9;border-color:#e8c1ce}
+body.flowering #edition{color:#78374d;background:#f8e6e9;border-color:#e8c1ce}
 .blooming .stage{grid-template-rows:auto minmax(0,1fr) auto auto}
 .blooming #catalogue{order:-2;border:0;margin:0;padding:0}
 .blooming .dna{order:-1}
@@ -294,7 +298,7 @@ details[open] summary{margin-bottom:10px}
    </div>
    <label id="flowerFilter" hidden><input type="checkbox" id="flowerOnly"><span id="flowerLabel"></span></label>
    <details><summary>Adaptation et sources</summary>
-    <p class="explain">Le nom désigne la source du profil. Les modèles V4 disposent de palmes pennées, de palmes en éventail ou de frondes de fougère. Chaque adaptation représente une seule tige. La V5 regroupe les fleurs en six formes stylisées. Les saisons sont des réglages artistiques, sans calendrier local précis.</p>
+    <p class="explain">Le nom désigne la source du profil. Les proportions, la maturité et les saisons sont des choix artistiques. Comparez chaque arbre à sa forme précédente, puis exportez votre variante.</p>
     <p id="credits"></p>
    </details>
   </section>
@@ -306,6 +310,19 @@ details[open] summary{margin-bottom:10px}
     <button id="clearDNA" title="Rétablir les proportions et l’aspect du modèle Osage" disabled>Effacer</button>
    </div>
    <fieldset id="settings">
+    <button id="enableLife" hidden>Activer les traits V11</button>
+    <details id="lifeControls" open hidden>
+     <summary>Port et maturité</summary>
+     <div id="lifeSliders"></div>
+     <div id="lifeCalendar">
+      <label class="choice">Feuillage<select id="lifeHabit">
+       <option value="deciduous">Caduc</option><option value="semi">Semi-persistant</option>
+       <option value="evergreen">Persistant</option>
+      </select></label>
+      <label class="choice">Automne<input id="lifeAutumn" type="color"></label>
+     </div>
+     <p class="explain">La maturité élargit le tronc et la couronne à hauteur constante. Orientez les branches avec l’asymétrie et l’azimut. La vigueur règle la taille du feuillage.</p>
+    </details>
     <button id="enableBloom" hidden>Ajouter une floraison</button>
     <details id="bloomControls" open hidden>
      <summary>Floraison et saisons</summary>
