@@ -2,6 +2,10 @@
 
 ## 2026-12-30
 
+* [Screen demand for forest projections](algorithms/forest-detail.md)
+  extends the [forest planner](algorithms/tree-forest.md) with a
+  bounded cache of sharp views for nearby crowns.
+
 * [Mixed forest pages](algorithms/forest-packing.md) reduce texture storage.
   [Branch ring selection](algorithms/branch-rings.md) and
   [affine foliage streams](algorithms/forest-foliage.md) reduce

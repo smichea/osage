@@ -57,7 +57,8 @@ The ADN button downloads one `osage.tree/3`, `/4` or `/5` recipe that
 can be opened by the tree workshop. All seasons preserve placement.
 Only the 264 profiles with a bloom block respond to season in V5.
 
-Éco and Atlas use only projections, at 32 and 64 pixels respectively.
+Éco and Atlas use only projections. Éco always uses 32 pixels.
+Atlas uses the selected renderer’s page budget.
 Adaptatif uses the larger atlas with at most one original light
 model and three reduced models. They omit the high-detail bark maps.
 All tiers count placements inside a conservative frustum, including
@@ -97,7 +98,7 @@ licence with exceptions. The page includes the Three.js MIT notice.
 ## Continuous rendering and fixed planting comparison
 
 The V7 page keeps the single-card budget for every fully projected
-tree. Select **Rendu V6** or **Rendu V7** on the same input library
+tree. Select **V6** or **V7** on the same input library
 and camera. This comparison varies only the presentation. Select
 **Mi-distance** to pin the current specimen to its reduced mesh and
 isolate the level for comparison. The projected neighbours remain.
@@ -175,7 +176,7 @@ node "$F/build.mjs" "$LIB" ../work ../results/Foret-Osage-V8.html "$PLAN"
 node --test --test-isolation=none crates/osage-procedural/web/forest*.test.mjs assets/procedural/trees/web/tree-forest.test.mjs tools/asset-studio/forest/*.test.mjs
 ```
 
-**Rendu V8** is the default. **Rendu V7** and **Rendu V6**
+**V8** selects the static budget. **V7** and **V6**
 reproduce the previous rendering choices on the same input.
 V8 selects a [mixed atlas](../../../knowledge/algorithms/forest-packing.md)
 in Atlas and Adaptatif. On a 2,000-tree stand the largest 1,024
@@ -202,3 +203,49 @@ Under each renderer use **Mesurer sur cet appareil**, wait, and
 save **Résultats JSON** before switching. Repeat in reverse order.
 Each frame includes `atlasBytes`, `single` and `renderVersion`.
 The same test is available as `await forest.run()` in the console.
+
+## Screen-based detail in V9
+
+**V9** is the default. Reuse the V7 catalogue, baked directory
+and saved plantation. The following commands run from the root of
+the repository. The audit uses the original 2,000-tree stand.
+
+```sh
+F=tools/asset-studio/forest
+LIB=../osage-v7-2000.json
+PLAN=../plantation.json
+mkdir -p ../results
+node "$F/build.mjs" "$LIB" ../work ../results/Foret-Osage-V9.html "$PLAN"
+node "$F/measure-detail.mjs" "$LIB" ../work "$PLAN" ../results/projections.json
+node --test --test-isolation=none crates/osage-procedural/web/forest*.test.mjs assets/procedural/trees/web/tree-forest.test.mjs tools/asset-studio/forest/*.test.mjs
+```
+
+Open the file offline. In **Atlas** search for `tg0006-base` and
+press Enter. Switch between **V8** and **V9** to compare the cherry
+at fixed framing. **V7** is a uniform 64-pixel reference in this
+tier. In **Adaptatif**, the same focus can be replaced by real
+geometry. The V9 worker, recipe formats, lighting, mesh limits,
+placement, seasons and geometry match V8. The only new renderer
+input is the projected span already estimated during culling.
+
+For large stands the [projection cache](../../../knowledge/algorithms/forest-detail.md)
+keeps each base at 32 pixels and up to 256 detailed triples at
+64 pixels. The two arrays together use about 48 MiB for 2,000
+profiles. The extra batch can add one draw. A moving hardware
+view can request up to 32 new triples per draw. Fully resident
+mesh trees do not need a projection. The orange indicator also
+covers unfinished detail uploads. The panel counts refined cards
+among submitted cards. Shader selection is a separate counter.
+The benchmark and the software path refill all selected slots in
+one draw. On a smaller library the renderer keeps the complete
+64-pixel array whenever that fits in the same budget.
+
+The stable benchmark records `detail.writes`, `detail.pending`
+and `detail.refined` alongside the V8 counters. Switching tier,
+renderer or season discards cached detail. Keep the viewport and
+season unchanged to compare versions. Run both orders. The offline
+audit checks the resolved bytes of all three views at both sizes
+for every season. It also exercises the capped refill on a path of
+84 camera poses without GL. Its counts include occluded trees.
+See the [study](../../../research/trees-projection-cache.md)
+for the measurement protocol and trade-offs.

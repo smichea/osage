@@ -16,7 +16,7 @@ sources:
   - id: study
     title: A web forest with distinct procedural trees
     resource: https://github.com/smichea/osage/blob/main/research/trees-forest.md
-generated: { by: "OpenAI/Codex", at: "2026-12-29T22:13:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-30T03:20:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -83,7 +83,9 @@ Baking visits the light triangles, their instances and the pixels
 in each projected bounding box. Store 12,288 bytes per baked state.
 For 2,000 profiles the active texture has 24 layers and costs about
 32 or 128 MiB with mipmaps. The [packed path](forest-packing.md)
-uses 15 layers and 80 MiB. The following counts are for uniform pages. Each far instance adds 32 attribute bytes
+uses 15 layers and 80 MiB. The optional [projection cache](forest-detail.md)
+reserves about 48 MiB for the base and up to 256 detailed triples.
+The following counts are for uniform pages. Each far instance adds 32 attribute bytes
 and two triangles. Blending adds eight attribute bytes. Per frame the scan is linear, followed by a sort
 of candidates. A limit on models cannot bound the vertex count of
 an arbitrary custom tree.
@@ -115,7 +117,9 @@ to check aggregate counts, memory and elapsed draw times.[^study]
 Supply the placement field and elevation to `plantForest`. Call
 `forestPlan` after updating the camera matrices. Pass the resulting
 target to `forestResidency` and compact `forestBatch` with its active
-map. Clear residency before changing the underlying profiles.
+map. For streamed pages pass a reusable projected span buffer to
+the planner and the batch. Draw until the mesh and projection queues
+settle. Clear residency before changing the underlying profiles.
 Pass an optional shared bounding box to `projectCrown` for direct
 comparison of multiple levels in the same frame. The
 [example](https://github.com/smichea/osage/tree/main/tools/asset-studio/forest)

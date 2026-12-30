@@ -22805,3 +22805,19 @@ path available. The [study](../research/trees-budget.md) compares
 memory, draw times, fixed-camera images and silhouette changes.
 These are client-side decisions independent of the model library,
 file formats and authoritative world state.
+
+## D-1296 — Refine complete forest projection triples by screen demand
+
+30 December 2026. R7 and R8. Extend D-1295. For large stands, let
+the client keep a small base for every profile and a fixed pool of
+higher-resolution layers. Assign complete triples by projected
+span, with priority for focus and modest retention. An unresolved
+request continues drawing the original base. The seasonal inputs,
+geometry quotas and placement identities are independent of this
+pool. Keep the static choices available.
+
+The [comparison](../research/trees-projection-cache.md) covers
+256 detail layers and the trade between close and wide views.
+Dirty layers add upload work and a separate batch. Refill gradually
+on hardware. Let software rendering settle in one draw to avoid
+replaying the entire scene for each part of a camera cut.

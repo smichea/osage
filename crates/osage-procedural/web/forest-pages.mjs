@@ -5,6 +5,7 @@ import {
   BufferAttribute, DataArrayTexture, InstancedBufferAttribute, InstancedBufferGeometry,
   Group, LinearFilter, LinearMipmapLinearFilter, Mesh, ShaderMaterial,
 } from 'three';
+import {forestDetail} from './forest-detail.mjs';
 import {packedLayout, roofSpan, singleView} from './forest-packing.mjs';
 import {tileSize, views} from './forest-atlas.mjs';
 import {coverageGLSL, topWeight} from './forest-transition.mjs';
@@ -17,60 +18,112 @@ export function pageLayout(count, size) {
   return {width,layers,bytes:pageBytes(width,layers)};
 }
 
-function pageBytes(width,layers) {
+function pageBytes(width,layers,height=width) {
   let bytes = 0;
-  for (let n = width; n >= 1; n /= 2) bytes += 4 * layers * n * n;
-  return bytes;
+  for (;;) {
+    bytes += 4*layers*width*height;
+    if (width===1 && height===1) return bytes;
+    width = Math.max(1,width>>1);
+    height = Math.max(1,height>>1);
+  }
+}
+
+function arrayTexture(rgba, width, layers, height=width) {
+  const texture = new DataArrayTexture(rgba,width,height,layers);
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function resolvePalette(palette, e) {
+  for (let j = 1; j < 192; j++) {
+    const alpha = ((j >> 4 & 3) + 1) / 4;
+    const light = .28 + (j & 15) / 13;
+    const tint = e.palette[j >> 6];
+    for (let c = 0; c < 3; c++) palette[4*j+c] = Math.round(Math.min(255, tint[c]*light) * alpha);
+    palette[4*j+3] = Math.round(255*alpha);
+  }
 }
 
 // Premultiply before filtering. The half-size mode averages the four
 // resolved colours rather than averaging indices into the palette.
+function writeTile(pixels, offset, palette, rgba, base, width, edge) {
+  const stride = tileSize/edge;
+  for (let y = 0; y < edge; y++) {
+    let p = offset + y*stride*tileSize;
+    let o = (base + y*width)*4;
+    for (let x = 0; x < edge; x++, p += stride, o += 4) {
+      const a = pixels[p]*4;
+      if (stride === 1) {
+        for (let c = 0; c < 4; c++) rgba[o+c] = palette[a+c];
+      } else {
+        const b = pixels[p+1]*4, d = pixels[p+tileSize]*4, f = pixels[p+tileSize+1]*4;
+        for (let c = 0; c < 4; c++) rgba[o+c] = Math.round((palette[a+c]+palette[b+c]+palette[d+c]+palette[f+c])/4);
+      }
+    }
+  }
+}
+
+// Stack the three views in a single layer. Even the smallest WebGL 2
+// implementation supports 256 layers. Only levels 0 through 2 are read.
+const cacheLayers = 256, stripHeight = views*tileSize;
+const cacheBytes = pageBytes(tileSize,cacheLayers,stripHeight);
+function detailPages(pixels, entries, spans) {
+  const rgba = new Uint8Array(tileSize*stripHeight*cacheLayers*4);
+  const texture = arrayTexture(rgba,tileSize,cacheLayers,stripHeight);
+  const palette = new Uint8Array(4*256);
+  const cache = forestDetail(entries.length,cacheLayers,(i,layer)=>{
+    const e = entries[i];
+    resolvePalette(palette,e);
+    for (let v=0; v<views; v++) {
+      const base = (views*layer+v)*tileSize**2;
+      writeTile(pixels,e.offset+v*tileSize**2,palette,rgba,base,tileSize,tileSize);
+    }
+    texture.addLayerUpdate(layer);
+  });
+  return {texture,spans,cache,layout:{slots:cache.slots},bytes:cacheBytes};
+}
+
+function streamedLayout(count) {
+  if (!Number.isInteger(count) || count < 1 || count > 2000) throw new RangeError('Bad atlas size');
+  // Small collections can keep every view at full resolution.
+  const fullLayers = Math.ceil(views*count/pageTiles);
+  const baseLayers = Math.ceil(views*count/(4*pageTiles));
+  const full = pageBytes(1024,fullLayers) <=
+    pageBytes(1024,baseLayers) + cacheBytes;
+  const slots = Int32Array.from({length:count},(_,i)=>full ? i : -1-i);
+  const layers = full ? fullLayers : baseLayers;
+  return {slots,layers,large:full ? count : 0,firstSmall:full ? layers : 0};
+}
+
 export function forestPages(pixels, entries, size) {
-  const layout = size === 'packed' ? packedLayout(entries) : undefined;
+  const layout = size === 'packed' ? packedLayout(entries) :
+    size === 'streamed' ? streamedLayout(entries.length) : undefined;
   const {width, layers} = layout ? {width:1024,layers:layout.layers} : pageLayout(entries.length, size);
-  const bytes = pageBytes(width,layers);
   const spans = layout && new Float32Array(entries.length);
   const rgba = new Uint8Array(width * width * layers * 4);
   const palette = new Uint8Array(4 * 256);
   for (const [i, e] of entries.entries()) {
     if (!Number.isSafeInteger(e.offset) || e.offset < 0 || e.offset + views*tileSize**2 > pixels.length)
       throw new RangeError('Missing tree atlas');
-    for (let j = 1; j < 192; j++) {
-      const alpha = ((j >> 4 & 3) + 1) / 4;
-      const light = .28 + (j & 15) / 13;
-      const tint = e.palette[j >> 6];
-      for (let c = 0; c < 3; c++) palette[4*j+c] = Math.round(Math.min(255, tint[c]*light) * alpha);
-      palette[4*j+3] = Math.round(255*alpha);
-    }
+    resolvePalette(palette,e);
     const code = layout ? layout.slots[i] : i;
     const edge = layout ? (code<0 ? 32 : 64) : size;
-    const across = width/edge, depth = across*across, stride = tileSize/edge;
+    const across = width/edge, depth = across*across;
     if (layout) spans[i] = roofSpan(pixels,e.offset+2*tileSize**2);
     for (let v = 0; v < views; v++) {
       const slot = views*(code<0 ? -1-code : code)+v;
       const layer = Math.floor(slot/depth)+(code<0 ? layout.firstSmall : 0);
       const base = layer*width**2 + Math.floor(slot%depth/across)*edge*width + slot%across*edge;
-      for (let y = 0; y < edge; y++) {
-        let p = e.offset + v*tileSize**2 + y*stride*tileSize;
-        let o = (base + y*width)*4;
-        for (let x = 0; x < edge; x++, p += stride, o += 4) {
-          const a = pixels[p]*4;
-          if (stride === 1) {
-            for (let c = 0; c < 4; c++) rgba[o+c] = palette[a+c];
-          } else {
-            const b = pixels[p+1]*4, d = pixels[p+tileSize]*4, f = pixels[p+tileSize+1]*4;
-            for (let c = 0; c < 4; c++) rgba[o+c] = Math.round((palette[a+c]+palette[b+c]+palette[d+c]+palette[f+c])/4);
-          }
-        }
-      }
+      writeTile(pixels,e.offset+v*tileSize**2,palette,rgba,base,width,edge);
     }
   }
-  const texture = new DataArrayTexture(rgba, width, width, layers);
-  texture.magFilter = LinearFilter;
-  texture.minFilter = LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  return {texture, bytes, layout, spans};
+  const texture = arrayTexture(rgba,width,layers);
+  const detail = size === 'streamed' && !layout.large ? detailPages(pixels,entries,spans) : null;
+  const bytes = pageBytes(width,layers) + (detail?.bytes ?? 0);
+  return {texture, bytes, layout, spans, detail, streamed:size === 'streamed'};
 }
 
 const vertexShader = `
@@ -95,6 +148,9 @@ varying vec3 lookup;
 varying float distanceToEye;
 varying float variation;
 vec3 address(float viewId, vec2 st) {
+  #ifdef DETAIL
+    return vec3(st.x,(viewId+st.y)/3.,profile.z);
+  #else
   float tile=3.*profile.z+viewId;
   #ifdef PACKED
     if (profile.z < 0.) {
@@ -103,6 +159,7 @@ vec3 address(float viewId, vec2 st) {
     }
   #endif
   return vec3((vec2(mod(tile,16.),mod(floor(tile/16.),16.))+st)/16.,floor(tile/256.));
+  #endif
 }
 void main(){
   #ifdef PACKED
@@ -175,7 +232,7 @@ const fragmentShader = `
 varying float stampScale;
 #endif
 uniform highp sampler2DArray forest;
-uniform float edge;
+uniform vec2 pageSize;
 uniform vec3 mist;
 uniform float fogDensity;
 varying vec3 lookup;
@@ -183,14 +240,18 @@ varying float distanceToEye;
 varying float variation;
 void main(){
   vec2 dx = dFdx(lookup.xy), dy = dFdy(lookup.xy);
-  float footprint = max(length(dx),length(dy))*edge;
+  float footprint = max(length(dx*pageSize),length(dy*pageSize));
   #ifdef PACKED
     // Keep the coverage threshold in units of the original 64px
     // projection. A half-size tile permits half the physical gradient.
     footprint *= stampScale;
   #endif
   // Limit the footprint to twice the guard around each tile.
-  float limit = min(1., (edge/256.)/max(.001,footprint));
+  #ifdef PACKED
+    float limit = min(1., 4./max(.001,footprint));
+  #else
+    float limit = min(1., (pageSize.x/256.)/max(.001,footprint));
+  #endif
   #ifdef BLENDED
     vec2 rx=dFdx(overhead.xy), ry=dFdy(overhead.xy);
     if (ownership.x>0. && forestRank(gl_FragCoord.xy)<ownership.x) discard;
@@ -232,8 +293,10 @@ function cards(capacity, pages, atmosphere, blended) {
   const defines = {};
   if (blended) defines.BLENDED = 1;
   if (layout) defines.PACKED = 1;
+  if (pages.cache) defines.DETAIL = 1;
   const material = new ShaderMaterial({vertexShader,fragmentShader,defines,uniforms:{
-    forest:{value:texture}, edge:{value:texture.image.width}, firstSmall:{value:layout?.firstSmall ?? 0}, ...atmosphere,
+    forest:{value:texture}, pageSize:{value:[texture.image.width,texture.image.height]},
+    firstSmall:{value:layout?.firstSmall ?? 0}, ...atmosphere,
   }});
   const mesh = new Mesh(geometry,material);
   mesh.frustumCulled = false;
@@ -269,8 +332,23 @@ function cards(capacity, pages, atmosphere, blended) {
 export function forestBatch(entries,pages,atmosphere,blended=false) {
   const main = cards(entries.length,pages,atmosphere,blended);
   const fast = blended && pages.layout ? cards(entries.length,pages,atmosphere,false) : null;
-  const mesh = fast ? new Group().add(fast.mesh,main.mesh) : main.mesh;
-  function select(visible,active,eye) {
+  const detail = pages.detail;
+  const near = detail ? cards(detail.texture.image.depth,detail,atmosphere,blended) : null;
+  const mesh = fast || near ? new Group() : main.mesh;
+  if (fast) mesh.add(fast.mesh);
+  if (mesh !== main.mesh) mesh.add(main.mesh);
+  if (near) mesh.add(near.mesh);
+  let updates = {writes:0,pending:0,refined:0};
+  function select(visible,active,eye,demand) {
+    if (near) {
+      updates = detail.cache.select(visible,active,demand);
+      if (updates.writes) {
+        const texture = detail.texture;
+        // Submit a cold, complete refill as one contiguous upload.
+        if (texture.layerUpdates.size === texture.image.depth) texture.clearLayerUpdates();
+        texture.needsUpdate = true;
+      }
+    }
     for (const i of visible) {
       const coverage = active.has(i) ? active.get(i).coverage ?? 1 : 0;
       if (coverage===1) continue;
@@ -283,15 +361,21 @@ export function forestBatch(entries,pages,atmosphere,blended=false) {
         weight = topWeight((eye.y-y)/distance);
         if (fast && singleView(dx,dz,distance,e.yaw,weight,coverage)) list=fast;
       }
+      if (near && detail.cache.slots[i]>=0) list = near;
       list.append(i,x,y,z,e,coverage,weight);
     }
-    return main.finish()+(fast?.finish() ?? 0);
+    const total = main.finish()+(fast?.finish() ?? 0)+(near?.finish() ?? 0);
+    if (!near && pages.streamed) updates = {writes:0,pending:0,refined:total};
+    return total;
   }
   function dispose() {
     main.dispose();
     fast?.dispose();
+    near?.dispose();
+    detail?.texture.dispose();
     pages.texture.dispose();
   }
-  return {mesh,select,dispose,bytes:pages.bytes+main.bytes+(fast?.bytes ?? 0),
-    get single(){return fast ? fast.mesh.geometry.instanceCount : blended ? 0 : main.mesh.geometry.instanceCount;}};
+  return {mesh,select,dispose,bytes:pages.bytes+main.bytes+(fast?.bytes ?? 0)+(near?.bytes ?? 0),
+    get updates(){return updates;},
+    get single(){return fast ? fast.mesh.geometry.instanceCount : blended ? 0 : main.mesh.geometry.instanceCount+(near?.mesh.geometry.instanceCount ?? 0);}};
 }
