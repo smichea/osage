@@ -22,7 +22,7 @@ sources:
   - id: closure
     title: Tree Injuries, Utah State University Extension
     resource: https://extension.usu.edu/forestry/trees-cities-towns/tree-care/tree-injuries
-generated: { by: "OpenAI/Codex", at: "2026-12-27T05:40:00Z" }
+generated: { by: "OpenAI/Codex", at: "2026-12-29T15:10:00Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -43,9 +43,15 @@ when assembling the tree. Reuse its meshes while the camera moves.
 # Method
 
 1. The source asset supplies a leader and ordered axes with centres,
-   radii, stable paths and counts of leaf insertions. The five example
+   radii, stable paths and counts of leaf insertions. The five woody
    programs use spreading scaffolds, ascending tiers, light drooping
-   shoots, hanging curtains or whorls around a leader.
+   shoots, hanging curtains or whorls around a leader. An optional
+   [crown profile](tree-crown.md) scales reach by primary height and
+   can select a separate blade and bark. The optional
+   [branching controls](tree-growth.md) also place the first primary,
+   size the skeleton in metres and set the primary count and orientation.
+   [Terminal crowns](tree-fronds.md) use the same parent addresses for
+   petioles and supporting ribs on palms and tree ferns.
 2. Use the same centre lines for all budgets. Transport a ring frame
    along each branch. On the stem keep rings horizontal. Duplicate the
    seam vertex for the texture coordinate wrap.
@@ -80,6 +86,10 @@ when assembling the tree. Reuse its meshes while the camera moves.
    stem. Copy the original index ranges of the union in sweep order.
    Keep the complete rings of retained axes. Use Three.js distance
    selection with 10% hysteresis on return[^three].
+9. For a [flowering profile](tree-bloom.md), make the final selection
+   from these supported addresses. Leaves can fall while a flower
+   remains on its original shoot. Keep that layer separate from the
+   blade triangle share.
 
 # Invariants
 
@@ -166,14 +176,21 @@ for fewer instances or `two-triangle` for more, smaller blades. Call
 Where only one distant group is needed, [generate it directly](tree-level.md)
 to avoid keeping the other branches' vertices and building the full
 set of light instance matrices.
+For a [forest atlas](tree-forest.md), call
+`treeGeometry(species, seed, dna, band)` to omit the six bark maps
+and history. Omit the band for the original light geometry or pass
+a band for the reduced two-triangle blade representation.
 For several static trees, [plan the bark resolutions](bark-budget.md)
 from the seeded stem bounds before generating their skeletons.
 For a moving camera, [switch whole shoots](tree-transition.md)
 across a distance interval using the same selection plan.
 The [workshop](https://github.com/smichea/osage/tree/main/tools/asset-studio/trees)
 illustrates resource disposal, a fixed scar at 1.8 metres and JSON
-round trips. The event array is a visual input. A world controls its
-own history and acceptance rules.
+round trips. An optional final argument on each builder supplies the
+same profile as the cell entry's `dna` field. The workshop accepts
+the original recipe (version 1), a crown profile (version 2), explicit
+branching (version 3), a frond program (version 4) or a flowering crown
+(version 5). The event array is a visual input. A world controls its own history and acceptance rules.
 
 [^cook]: Cook, Halstead, Planck and Ryu, 2007.
 [^three]: Three.js LOD distance thresholds and hysteresis.

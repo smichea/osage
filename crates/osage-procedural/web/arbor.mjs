@@ -6,6 +6,7 @@ import {
   LinearFilter, LinearMipmapLinearFilter, LOD, Matrix4, MeshStandardMaterial, RepeatWrapping,
   SRGBColorSpace, Vector3,
 } from 'three';
+import {branchRings} from './branch-rings.mjs';
 
 // Domain-separated visual choices. Keep slot paths as identities, since
 // this 32-bit mixer can collide. No dependence on global random state.
@@ -57,11 +58,16 @@ function sidesOf(a, detail) {
 // Variable-radius, parallel-transported rings. At each join the two
 // tubes overlap. The unique stem chart has its seam on the back (-Z).
 export function sweep(axes, detail, tint, chartHeight = 0) {
+  return sweepRings(axes,detail,tint,chartHeight);
+}
+
+function sweepRings(axes, detail, tint, chartHeight, rings) {
   const sides = a => chartHeight ? (detail ? 48 : 16) : sidesOf(a, detail);
   let vertices = 0, triangles = 0;
-  for (const a of axes) {
-    vertices += (sides(a) + 1) * a.points.length;
-    triangles += 2 * sides(a) * (a.points.length - 1);
+  for (const [k,a] of axes.entries()) {
+    const count = rings ? rings[k].length : a.points.length;
+    vertices += (sides(a) + 1) * count;
+    triangles += 2 * sides(a) * (count - 1);
   }
   const positions = new Float32Array(3 * vertices), normals = new Float32Array(3 * vertices);
   const colors = new Float32Array(3 * vertices), uvs = new Float32Array(2 * vertices);
@@ -69,7 +75,9 @@ export function sweep(axes, detail, tint, chartHeight = 0) {
   const x = new Vector3(), z = new Vector3(), tangent = new Vector3(), out = new Vector3();
   const point = new Vector3(), colour = new Color();
   let v = 0, k = 0;
-  for (const a of axes) {
+  for (const [index,a] of axes.entries()) {
+    const rows = rings?.[index];
+    let row = 0;
     const n = sides(a), end = a.points.length - 1;
     const random = choices(derive(a.seed, 0x776f6f64));
     const offset = random(), phase = random(0, 6.28);
@@ -90,6 +98,10 @@ export function sweep(axes, detail, tint, chartHeight = 0) {
         x.crossVectors(tangent, z).normalize();
         z.crossVectors(x, tangent).normalize();
       }
+      // Transport through skipped knots to keep the surviving frames
+      // identical. No vertices, indices or tints for a discarded ring.
+      if (rows && rows[row] !== i) continue;
+      row++;
       tint(colour, a, i);
       for (let j = 0; j <= n; j++, v++) {
         const u = j / n, angle = ((j % n) / n - .5) * 2 * Math.PI;
@@ -315,15 +327,17 @@ function reduction({share, minRadius}, distantBlade) {
 /** Generate one independent level from a skeleton. The limit applies
  * to the source slots considered during ranking. The pose and tint
  * callbacks must use the supplied addresses, never invocation order. */
-export function arborLevel(axes, {band, blade, distantBlade, pose, tint, detail = 0, limit = 180000}) {
+export function arborLevel(axes, {band, blade, distantBlade, pose, tint, detail = 0, limit = 180000, woodError = 0}) {
   if (![0, 1].includes(detail) || !Number.isSafeInteger(limit) || limit < 1)
     throw new RangeError('Invalid source detail or slot limit');
   const plan = planLevels(axes, detail, [band], blade, distantBlade, limit);
   const {kept, selected} = plan.levels[0];
+  const supports = axes.filter(a => kept.has(a.path));
+  const rows = woodError === 0 ? undefined : branchRings(supports,woodError);
   return {
-    wood: sweep(axes.filter(a => kept.has(a.path)), detail, tint),
+    wood: sweepRings(supports, detail, tint, 0, rows),
     crown: placeBlades(axes, plan.blade, detail, pose, plan.leaves.length, selected),
-    reduction: reduction(band, distantBlade),
+    reduction: reduction(band, distantBlade), selected,
   };
 }
 
@@ -347,13 +361,22 @@ function selectedBlades(crown, blade, selected) {
   return blades;
 }
 
+// A layer builder receives the source blade ordinals in draw order
+// (undefined means identity). Return one or more {mesh, counts} batches.
+// For transitions, remap each input prefix count into the output order.
+// This keeps additional organs on exactly the same retiring subtrees.
+export function attachCrown(group, mesh, order, layers) {
+  if (!layers) group.add(mesh);
+  else for (const part of layers(mesh, order)) group.add(part.mesh);
+}
+
 /** Build nested levels from a fresh group made with sweep and foliage in
  * the same axis order. Distances and minimum retained radii are in metres.
  * A cheaper distant blade must use the same insertion, axes and projected
  * area. Provide indexed triangles, normals, UVs and vertex colours for GLB.
  * The share budgets triangles relative to the original instanced blades.
  * The owner must dispose shared geometry and materials together. */
-export function arborLOD(axes, base, bands, distantBlade) {
+export function arborLOD(axes, base, bands, distantBlade, layers) {
   const {stem, branches, crown, blade, paths, levels} = arborPlan(axes, base, bands, distantBlade);
   const lod = new LOD();
   lod.addLevel(base, 0);
@@ -361,10 +384,15 @@ export function arborLOD(axes, base, bands, distantBlade) {
     const {distance, kept, selected} = level;
     const blades = selectedBlades(crown, blade, selected);
     const group = base.clone(false);
-    group.add(stem.clone(false), supportedWood(branches, paths, kept), blades);
+    group.add(stem.clone(false), supportedWood(branches, paths, kept));
+    attachCrown(group, blades, selected, layers);
     group.userData.reduction = reduction(level, distantBlade);
     group.visible = false;
     lod.addLevel(group, distance, .1);
+  }
+  if (layers) {
+    base.remove(crown);
+    attachCrown(base, crown, undefined, layers);
   }
   return lod;
 }
@@ -384,7 +412,7 @@ function bladePrefixes(plan, level, selected, steps) {
   const cursor = counts.slice(), order = new Uint32Array(selected.length);
   for (const i of selected) order[cursor[rank(i)]++] = i;
   const mesh = selectedBlades(crown, level ? blade : crown.geometry, order);
-  return {mesh, counts};
+  return {mesh, counts, order};
 }
 
 // Count down to the phase where a tube disappears. Keep every ring
@@ -431,9 +459,8 @@ function transitionView(group, wood, crowns, distances, steps) {
     const phase = level * steps + part;
     if (current === phase) return phase;
     wood.mesh.geometry.setDrawRange(0, wood.counts[phase]);
-    for (let i = 0; i < crowns.length; i++) {
-      const {mesh, counts} = crowns[i];
-      mesh.count = i === level ? counts[steps - part] : i === level + 1 ? counts[part] : 0;
+    for (const {mesh, counts, band} of crowns) {
+      mesh.count = band === level ? counts[steps - part] : band === level + 1 ? counts[part] : 0;
       mesh.visible = mesh.count > 0;
     }
     current = phase;
@@ -471,7 +498,7 @@ function transitionView(group, wood, crowns, distances, steps) {
  * call update(camera) before rendering. Optionally wrap the first
  * synchronous render in prepare(render). Export static levels via arborLOD.
  * The view and its source share vertex attributes, textures and materials. */
-export function arborTransition(axes, base, bands, distantBlade, steps = 16) {
+export function arborTransition(axes, base, bands, distantBlade, steps = 16, layers) {
   if (!Number.isInteger(steps) || steps < 2 || steps > 256) throw new RangeError('Invalid tree transition steps');
   const plan = arborPlan(axes, base, bands, distantBlade);
   const {paths, levels, leaves, stem} = plan;
@@ -492,8 +519,14 @@ export function arborTransition(axes, base, bands, distantBlade, steps = 16) {
     axis.rank = root.rank;
   }
   const wood = woodPrefixes(plan, steps);
-  const crowns = [bladePrefixes(plan, 0, Array.from(leaves.keys()), steps)];
-  for (const [i, level] of levels.entries()) crowns.push(bladePrefixes(plan, i + 1, level.selected, steps));
+  const crowns = [];
+  function addBand(band, selected) {
+    const {mesh, counts, order} = bladePrefixes(plan, band, selected, steps);
+    const batches = layers ? layers(mesh, order, counts) : [{mesh, counts}];
+    for (const batch of batches) crowns.push({...batch, band});
+  }
+  addBand(0, Array.from(leaves.keys()));
+  for (const [i, level] of levels.entries()) addBand(i + 1, level.selected);
   const group = base.clone(false);
   group.add(stem.clone(false), wood.mesh);
   for (const {mesh} of crowns) group.add(mesh);

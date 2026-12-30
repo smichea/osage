@@ -22682,7 +22682,131 @@ storage are additional. Independently prepared plans
 cannot share their entries. This adapter does not change
 the default renderer or promise a frame time.
 
-## D-1289 — Compare visual levels during offline object preparation
+## D-1289 — Vary crown reach without renumbering branches
+
+29 December 2026. R8. Give the web tree asset a bounded,
+seed-independent profile. Interpolate five factors by primary
+attachment height. Scale each local horizontal offset once, with
+an independent factor from the second branch order onward. Keep
+the leader, vertical habit, root attachments, slot streams and
+the species rule for wound closure. Allow separate choices of
+blade, colour, bark and relief. Pass the same profile to static
+levels, transitions and stem budgeting. An absent profile replays
+version 1.
+
+The [crown study](../research/trees-crown.md) compares a change in
+primary spread with a whole family of shorter branches. Scaling
+blade area with reach also keeps projected gaps closer to the
+reference. Keep this calibration and optional library conversion
+in the workshop. The asset accepts the resulting numbers without
+loading a catalogue or embedding a species database.
+
+## D-1290 — Place primary branches in metres before baking bark
+
+29 December 2026. R8. Add an optional, complete structural block
+to the web tree profile. Set the first insertion at a fraction of
+the highest woody centre. Use separate knot spacing below and above
+it. Count individual primary branches even in a whorl. Keep local
+variation keyed by slot. Restrict lateral density at high primary
+counts to stay within the existing leaf budget.
+
+Fit the portion above the leader after growing the scaffold.
+Measure bark and dated events on the resulting leader. Keep both
+older programs when the block is absent. The workshop imports
+the seven new controls from the pilot and can remove them to replay
+V2 with the same seed. The [growth comparison](../research/trees-growth.md)
+measures overlap at equal height as well as common scale, because
+resizing alone could hide similar branch patterns.
+
+## D-1291 — Give terminal crowns their own supporting axes
+
+29 December 2026. R7 and R8. Use a single column and a short sequence
+of actual insertion knots for palm and tree fern assets. Treat a
+petiole, a midrib and a pinna as addressable supports in the same
+geometry and level builders as wood. Keep each fan in one instance.
+Use alternating slots for the divided blades, so taking every third
+slot still samples both sides. A higher order can be omitted only
+when every supported blade is omitted too.
+
+The [terminal crown study](../research/trees-fronds.md) compares
+110 profiles to their procedural references. Its optional fit changes
+only five controls and preserves at least half the relative spread
+difference of a variant from its base in absolute parameter units.
+Keep measurements and the V3 comparison in the workshop. The asset
+consumes resolved values and has no dependency on a plant catalogue.
+These three programs approximate single stems. Surface history remains
+an illustrative input unrelated to the biology of wound repair.
+
+## D-1292 — Use the same insertion slots for flowers and seasonal foliage
+
+29 December 2026. R7 and R8. Add an optional flowering layer to a
+woody tree with a growth profile. Select blossoms by stable source
+slot before thinning the leaves. Use a separate choice for each
+leaf's retention. Both layers follow the original distance ordering
+and the retirement phase of their supporting shoots. A bare winter
+therefore needs no substitute foliage or change to the skeleton.
+The leaf share in a distance band still budgets the original blade
+slots. A flowering tree has a separate cap of 4,096 heads.
+
+The [flower study](../research/trees-bloom.md) compares 264 edited
+profiles with the same trees in the previous catalogue. Source
+descriptions can be incomplete. Keep inferred forms identifiable in
+the workshop. A season is an explicit visual input, independent of
+the dated bark events. The asset uses only the resolved controls.
+
+## D-1293 — Share a far batch and a global mesh budget across distinct trees
+
+29 December 2026. R7 and R8. Keep the profile index and transform
+stable across tiers. Cache three projections of each light tree and
+use a common array texture for the current season. A camera plan
+allocates a fixed number of full and reduced models to the largest
+visible trees. Retain the projection while a worker builds each
+replacement. Release obsolete results, including those from previous
+seasons. Allow a far-only view with half-sized tiles.
+
+The [forest study](../research/trees-forest.md) measures the trade
+between texture memory, shape loss at small sizes and geometry cost.
+The reusable mechanisms live in osage-procedural. The workshop owns
+the landscape, controls, presentation choices and the specimen view
+that hides intervening crowns. Placement and visual budgets have
+no authority over world state. Texture payload and browser times
+alone cannot establish hardware residency or a playable frame rate.
+
+## D-1294 — Hand off coverage inside the forest residency budget
+
+29 December 2026. R7 and R8. Extend D-1293 with an optional tilted
+card that blends the cached projections. Split matching fragments
+between the card and the mesh using an ordered mask. Return to the
+card before reusing a slot for a different level. Preserve the
+economy path and allow instantaneous replacement for reduced motion.
+The workshop uses denser reduced foliage with a directional exposure
+estimate, retaining the same one plus three model limit. A larger
+blade share increases the cost per model.
+
+The [comparison](../research/trees-continuity.md) distinguishes
+changes to the artist's recipes from changes to the renderer. The
+workshop can edit close silhouettes on a copy of the input library
+and replay a previous planting by identifier. The source catalogue,
+positions and authoritative world data are independent of these
+optional edits. A visual similarity score has no botanical authority.
+
+## D-1295 — Budget branch rings and forest projections separately
+
+30 December 2026. R7 and R8. Extend D-1294. Keep the same leaf
+selection, terminal structures, placements and level quotas. Let a
+plain intermediate mesh omit rings within a centre and taper bound,
+retaining forks and source frames. Send only varying affine matrix
+components for foliage. The textured generator keeps full rings.
+
+Offer a mixed-resolution projection atlas. Move pure views to a
+simpler program and bound the intermediate quad from roof occupancy.
+This can cost a second draw. Keep the uniform styles and the economy
+path available. The [study](../research/trees-budget.md) compares
+memory, draw times, fixed-camera images and silhouette changes.
+These are client-side decisions independent of the model library,
+file formats and authoritative world state.
+
+## D-1296 — Compare visual levels during offline object preparation
 
 30 December 2026. Extend the static [object converter](../tools/object-convert/README.md)
 with explicit diagnosis and automatic generation. Preserve existing
