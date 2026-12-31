@@ -29,7 +29,7 @@ export function forestBand(species,dna,version) {
   return band;
 }
 
-function restore(parts, entry, modern) {
+function restore(parts, entry, version) {
   const coverage = {value:1};
   const group = new T.Group();
   group.position.fromArray(entry.position);
@@ -41,7 +41,7 @@ function restore(parts, entry, modern) {
     g.setIndex(new T.BufferAttribute(arrays.index,1));
     const material = new T.MeshLambertMaterial({color:arrays.tint ? 0xffffff : entry.wood,
       side:T.DoubleSide, vertexColors:true});
-    if (modern) fadeMaterial(material,coverage);
+    if (version>=7) fadeMaterial(material,coverage,version>=10);
     let mesh;
     if (arrays.columns) {
       affineFoliage(g,material,arrays.columns,arrays.tint);
@@ -71,7 +71,7 @@ export function treePool(data, getEntries, invalidate, getVersion) {
     worker.onmessage = ({data: {parts, error}}) => {
       if (error) reject(Error(error));
       else {
-        try { resolve(restore(parts,entry,version>=7)); }
+        try { resolve(restore(parts,entry,version)); }
         catch (e) { reject(e); }
       }
       invalidate();

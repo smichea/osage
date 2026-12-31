@@ -249,3 +249,20 @@ for every season. It also exercises the capped refill on a path of
 84 camera poses without GL. Its counts include occluded trees.
 See the [study](../../../research/trees-projection-cache.md)
 for the measurement protocol and trade-offs.
+
+## V10 · Visible portions of the stand
+
+Use the V9 inputs and build command above. The default renderer is
+now V10. Select **V9** for the previous path. At the same 48 MiB
+projection budget the plan can take the single-sample path on both
+arrays. The sparse path trims empty borders of pure cards and
+rejects whole blocks of static terrain. Compare `sceneTriangles`
+for the scene, `triangles` for vegetation, `single` for pure cards
+and `calls` for all draws. The unchanged economy mode retains the
+original terrain. The closest mesh uses a finer light-space grid.
+The card and mesh share a translated rank pattern in each 8 by 8
+tile. Motion reduction skips all eight steps.
+
+Run `node --test --test-isolation=none crates/osage-procedural/web/{forest-detail,forest-transition,grid-visibility}.test.mjs`.
+See the [paired measurements](../../../research/trees-sparse-draw.md)
+for the trade between submissions and updates.

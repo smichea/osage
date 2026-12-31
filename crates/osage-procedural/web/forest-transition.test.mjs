@@ -130,3 +130,16 @@ test('exposure follows the light and preserves blade attachments and original ge
   assert.throws(()=>canopyLight(tree,0,new Vector3()));
   assert.throws(()=>canopyLight(tree,0,sun,0));
 });
+
+test('eight slow steps retain the same replacement and can be skipped for reduced motion',()=>{
+  const active=new Map([[3,{level:1,coverage:0}]]), target=new Map([[3,1]]);
+  const pool={active,reconcile(){}};
+  const fade=forestTransition(pool,240,8);
+  for (let k=0; k<=8; k++) {
+    fade.update(target,[3],k*100);
+    assert.equal(active.get(3).coverage,k/8);
+  }
+  fade.update(new Map(),[3],900,true);
+  assert.equal(active.get(3).coverage,0);
+  for (const steps of [-1,0,.25,65,Infinity]) assert.throws(()=>forestTransition(pool,240,steps));
+});

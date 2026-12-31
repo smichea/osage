@@ -2,6 +2,10 @@
 
 ## 2026-12-30
 
+* [Visibility of indexed terrain tiles](algorithms/grid-visibility.md)
+  keeps one draw for the visible grid. [Forest projections](algorithms/forest-detail.md)
+  can clip pure views in both arrays and spread handover over eight steps.
+
 * [Screen demand for forest projections](algorithms/forest-detail.md)
   extends the [forest planner](algorithms/tree-forest.md) with a
   bounded cache of sharp views for nearby crowns.
