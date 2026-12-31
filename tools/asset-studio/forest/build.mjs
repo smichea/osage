@@ -21,13 +21,16 @@ async function compile(file) {
     return output[0].code.replace(/<\/script/gi,'<\\/script');
   } finally { await bundle.close(); }
 }
+const life = data.library.schema==='osage.tree-library/5';
 const values = {
+  EDITION_HERE: life ? 'V11' : 'V10',
+  COLLECTION_HERE: life ? 'V11' : 'V7',
   CATALOGUE_HERE: JSON.stringify(data).replaceAll('<','\\u003c'),
   ATLAS_HERE: payload,
   WORKER_HERE: await compile('worker.mjs'),
   MAIN_HERE: '/*!\n' + license + '*/\n' + await compile('main.mjs'),
 };
 const page = (await readFile(resolve(here,'index.html'),'utf8')).replace(
-  /CATALOGUE_HERE|ATLAS_HERE|WORKER_HERE|MAIN_HERE/g, key => values[key]);
+  /EDITION_HERE|COLLECTION_HERE|CATALOGUE_HERE|ATLAS_HERE|WORKER_HERE|MAIN_HERE/g, key => values[key]);
 await writeFile(target, page);
 console.log(target, data.slots.length, 'trees,', Buffer.byteLength(page), 'bytes');

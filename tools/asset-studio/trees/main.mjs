@@ -34,7 +34,7 @@ function download(blob, name) {
 
 function fileName() {
   return 'osage-' + (state.origin ? state.origin.id + '-' : '') + state.species + '-' + state.seed + '-an' + state.year +
-    (state.dna?.bloom ? '-' + state.dna.bloom.season : '');
+    (state.dna?.bloom || state.dna?.life ? '-' + (state.dna.bloom ?? state.dna.life).season : '');
 }
 
 function dispose(root) {
@@ -65,7 +65,7 @@ function specimen() {
     geometry.scale(width, 1, 1);
   }
   const material = new T.MeshStandardMaterial({
-    color: state.dna?.bloom ? seasonalGreen(state.dna) : state.dna?.green ?? habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
+    color: state.dna?.bloom || state.dna?.life ? seasonalGreen(state.dna) : state.dna?.green ?? habits[state.species].green, roughness: .75, side: T.DoubleSide, vertexColors: geometry.hasAttribute('color'),
   });
   return new T.Mesh(geometry, material);
 }
@@ -257,7 +257,7 @@ function start() {
     $('title').textContent = document.body.classList.contains('blooming') && state.origin
       ? state.origin.name : $(state.species).title || $(state.species).textContent;
     $('history').hidden = state.view !== 'trunk';
-    const chosen = [state.species, state.view, state.dna?.bloom?.season, 'detail' + state.detail,
+    const chosen = [state.species, state.view, (state.dna?.bloom ?? state.dna?.life)?.season, 'detail' + state.detail,
       Object.keys(years).find(key => years[key] === state.year)];
     for (const button of document.querySelectorAll('#species button,.segment button')) {
       button.setAttribute('aria-pressed', String(chosen.includes(button.id)));

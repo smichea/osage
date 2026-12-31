@@ -6,6 +6,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {forestTransition} from '../../../crates/osage-procedural/web/forest-transition.mjs';
 import {forestPlan} from '../../../crates/osage-procedural/web/forest.mjs';
 import {forestPages, forestBatch} from '../../../crates/osage-procedural/web/forest-pages.mjs';
+import {treeSchema} from '../../../assets/procedural/trees/web/habit.mjs';
 import {provenance} from '../trees/library.mjs';
 import {wound} from '../trees/recipe.mjs';
 import {landscape} from './landscape.mjs';
@@ -236,6 +237,12 @@ async function start() {
     const latin = document.createElement('em');
     latin.textContent = p.botanicalName;
     $('identity').replaceChildren(latin, p.id+' · '+fmt(p.dna.growth.height)+' m');
+    if (p.dna.life) {
+      const label = {evergreen:'persistant',semi:'semi-persistant',deciduous:'caduc'};
+      const habit = (p.dna.bloom ?? p.dna.life).habit;
+      if (p.cycleSource==='inferred') $('identity').append(' · cycle estimé');
+      $('identity').append(' · '+label[habit]+' · maturité '+Math.round(p.dna.life.maturity*100)+' %');
+    }
   }
   function search() {
     const q = $('query').value.toLowerCase().trim();
@@ -290,7 +297,7 @@ async function start() {
   };
   $('dna').onclick = () => {
     const p = profiles[selected], {species,dna} = entries[selected];
-    save({schema:dna.bloom ? 'osage.tree/5' : dna.frond ? 'osage.tree/4' : 'osage.tree/3',
+    save({schema:treeSchema(dna),
       species,seed,detail:0,year:0,history:[wound],view:'tree',dna,origin:provenance(p,attribution)},p.id+'-'+season+'.json');
   };
   $('save').onclick = ()=>save({schema:'osage.forest/1',seed,season,attribution,

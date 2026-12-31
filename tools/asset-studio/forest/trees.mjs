@@ -5,6 +5,7 @@ import * as T from 'three';
 import {affineFoliage} from '../../../crates/osage-procedural/web/forest-foliage.mjs';
 import {fadeMaterial} from '../../../crates/osage-procedural/web/forest-transition.mjs';
 import {forestResidency} from '../../../crates/osage-procedural/web/forest.mjs';
+import {inSeason} from '../../../assets/procedural/trees/web/life.mjs';
 import {seasonalGreen} from '../../../assets/procedural/trees/web/flowers.mjs';
 
 const bark = {birch:0xc9bd9c, oak:0x735640, beech:0x82715b, fir:0x674930,
@@ -13,8 +14,8 @@ const rgb = n => [n >> 16, (n >> 8) & 255, n & 255];
 export function specimens(data, season) {
   return data.library.profiles.map((profile,i) => {
     const d = profile.dna;
-    const dna = d.bloom ? {...d, bloom:{...d.bloom,season}} : d;
-    const green = dna.bloom ? seasonalGreen(dna) : new T.Color(dna.green);
+    const dna = inSeason(d,season);
+    const green = dna.bloom || dna.life ? seasonalGreen(dna) : new T.Color(dna.green);
     const wood = bark[dna.bark];
     const palette = [rgb(wood),rgb(green.getHex()),rgb(new T.Color(dna.bloom?.colour ?? '#ffffff').getHex())];
     const f = data.frames[i].find(v => !v.season || v.season === season);

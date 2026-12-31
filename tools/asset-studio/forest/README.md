@@ -266,3 +266,42 @@ tile. Motion reduction skips all eight steps.
 Run `node --test --test-isolation=none crates/osage-procedural/web/{forest-detail,forest-transition,grid-visibility}.test.mjs`.
 See the [paired measurements](../../../research/trees-sparse-draw.md)
 for the trade between submissions and updates.
+
+## V11 · Seasonal collection on the V10 renderer
+
+Start with the inputs of the [life converter](../trees/README.md).
+Reuse V7 coordinates by identifier. The V11 label identifies the
+collection. Buttons V6 through V10 compare renderers for the very
+same V11 inputs. Use the V10 build and earlier library to compare
+against the original collection.
+
+```sh
+T=tools/asset-studio/trees
+F=tools/asset-studio/forest
+BASE=../osage-v7-2000.json
+PLAN=../plantation-v7.json
+OUT=../results
+LIB=$OUT/osage-v11-2000.json
+mkdir -p "$OUT"
+node "$T/life-library.mjs" "$BASE" ../pilote/adn-2000.json > "$OUT/life.json"
+node "$F/bake.mjs" "$OUT/life.json" ../initial
+node "$F/diversify.mjs" "$OUT/life.json" ../initial ../work "$OUT" osage-v11-2000.json
+node "$T/check-library.mjs" "$LIB" 1253
+node "$F/measure.mjs" "$LIB" ../work "$OUT" "$PLAN"
+node "$F/measure-life.mjs" "$BASE" "$LIB" ../work "$PLAN" "$OUT"
+node "$F/measure-detail.mjs" "$LIB" ../work "$PLAN" "$OUT/projections.json"
+node "$F/build.mjs" "$LIB" ../work "$OUT/Foret-Osage-V11.html" "$PLAN"
+node "$T/build.mjs" "$LIB"
+```
+
+The converter retains the earlier program under the new block. Bake
+all four views of the year for flowering and shedding trees. Evergreen
+non-flowering crowns reuse geometry and resolve colour in each season.
+The offline conflict pass only adjusts a life control. It tries
+bearing, vigour, asymmetry and maturity and checks all seasons before
+accepting. The measurement checks the complete original program,
+all recipes and pairwise overlap of the three local masks in each
+season. It writes spring recipes under `ADN`. Inspect `audit-saisons.json`
+and `variations.json` for residual conflicts. The 48 MiB budget covers
+the GPU projection arrays. The compressed page, decoded seasonal
+sources, meshes, index buffers and driver memory are separate.

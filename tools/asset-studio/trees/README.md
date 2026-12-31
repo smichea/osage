@@ -29,7 +29,7 @@ different years. The **Feuille** view is a high-detail specimen of one blade
 or needle. Camera controls affect the preview only.
 
 * **JSON** retains the versioned workshop recipe, including the preview
-  settings and the example event. **Ouvrir** accepts all five versions,
+  settings and the example event. **Ouvrir** accepts all six versions,
   a native library or the optional pilot described below.
 * **GLB** exports the complete current tree in metres, including its
   bark maps and canopy, even while the preview shows only a leaf or wood.
@@ -200,7 +200,8 @@ The default build includes no third-party catalogue. Open a local
 export or the batch), or a converted library. The versions are
 `osage.tree-library/1` (V2), `osage.tree-library/2` (V3),
 `osage.tree-library/3` (mixed V3 and V4) and `osage.tree-library/4`
-(mixed V3, V4 and V5). The latter opens on its first flowering entry
+(mixed V3, V4 and V5). The V11 collection uses `osage.tree-library/5`
+with `osage.tree/6` recipes. Both flowering library formats open on their first flowering entry
 in **Léger** if present. An embedded V4 catalogue
 opens on its first terminal crown in **Léger** if present. A V3
 catalogue opens on its first item. The other builds start on birch.
@@ -253,3 +254,42 @@ projection window. The measurement rejects clipped triangles.
 See the [engine card](../../../knowledge/algorithms/tree-assembly.md),
 [profile algorithm](../../../knowledge/algorithms/tree-crown.md) and
 [GLB comparison](../../../research/trees-glb.md).
+
+## V11 · Maturity, direction and seasonal foliage
+
+The [life profile](../../../knowledge/algorithms/tree-life.md) is an
+optional block on an existing growth recipe. The JSON recipe is
+`osage.tree/6` and a full collection is `osage.tree-library/5`. Use
+**Activer les traits V11** on a growth recipe or open a V11 entry.
+**Voir V10** removes the additional block for a comparison. **Revoir
+V11** restores the active variant. The wood and leaf views keep the
+same underlying recipe. Exporting a GLB freezes the selected season.
+
+| Field | Interpretation |
+| --- | --- |
+| `maturity` | Artistic development of stem girth and horizontal reach at fixed target height |
+| `asymmetry` | Strength of preferential expansion in one sector |
+| `bearing` | Fraction of a full turn from local +Z towards +X |
+| `vigour` | Blade size at fixed support count |
+
+The four parameters are required numbers between zero and one. When
+there is no bloom block, include `season`, `habit` and `autumn` with
+the same values as in V5. Otherwise use the bloom calendar exclusively.
+Terminal crowns retain their blades. Adding or removing a bloom in the
+editor transfers the calendar. Wound history retains its own timeline.
+
+Use the attributed V7 library and the original pilot with matching
+revision, numeric identifiers, types and names. The converter keeps
+the V7 calibrations and all head provenance. Each non-flowering
+profile records `cycleSource` as `described` for an explicit habit
+tag or `inferred` for an artistic default. The fallback gives
+unclassified broadleaves partial winter cover, and treats terminal
+forms and conifers as evergreen. These are illustrations. See the
+[stand instructions](../forest/README.md) for calibration and exports.
+
+```sh
+T=tools/asset-studio/trees
+node "$T/life-library.mjs" ../osage-v7-2000.json ../pilote/adn-2000.json > ../life.json
+node "$T/check-library.mjs" ../life.json 1253
+node "$T/build.mjs" ../life.json
+```

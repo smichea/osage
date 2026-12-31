@@ -2,6 +2,10 @@
 
 ## 2026-12-30
 
+* [Maturity and seasonal tree profiles](algorithms/tree-life.md) add
+  directional growth, stable foliage loss and one editable calendar
+  across woody, flowering and terminal crowns.
+
 * [Visibility of indexed terrain tiles](algorithms/grid-visibility.md)
   keeps one draw for the visible grid. [Forest projections](algorithms/forest-detail.md)
   can clip pure views in both arrays and spread handover over eight steps.

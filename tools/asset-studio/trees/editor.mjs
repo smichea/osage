@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: The osage contributors
 // SPDX-License-Identifier: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 
-import {dnaLimits, habits, treeDNA} from '../../../assets/procedural/trees/web/habit.mjs';
+import {dnaLimits, habits, treeDNA, treeSchema} from '../../../assets/procedural/trees/web/habit.mjs';
+import {lifeLimits} from '../../../assets/procedural/trees/web/life.mjs';
 import {bloomLimits, defaultBloom, seasons} from '../../../assets/procedural/trees/web/bloom.mjs';
 import {defaultGrowth, growthLimits} from '../../../assets/procedural/trees/web/growth.mjs';
 import {frondHabits, frondLimits, terminalLimits, isFrond} from '../../../assets/procedural/trees/web/fronds.mjs';
@@ -23,7 +24,7 @@ export function editor(state, update) {
   function apply(dna, origin, species = state.species, detail = state.detail) {
     saved = undefined;
     if (isFrond(species)) dna ??= treeDNA(species);
-    update({species, dna, origin, detail, schema: dna?.bloom ? 'osage.tree/5' : dna?.frond ? 'osage.tree/4' : dna?.growth ? 'osage.tree/3' : dna ? 'osage.tree/2' : 'osage.tree/1'});
+    update({species, dna, origin, detail, schema: treeSchema(dna)});
   }
 
   function edit(patch) {
@@ -35,8 +36,9 @@ export function editor(state, update) {
     const input = document.createElement('input');
     const growth = container === 'growthSliders';
     const frond = container === 'frondSliders';
+    const life = container === 'lifeSliders';
     const bloom = container === 'bloomSliders';
-    const [min, max] = (bloom ? bloomLimits : growth ? growthLimits : frond ? frondLimits : dnaLimits)[key];
+    const [min, max] = (life ? lifeLimits : bloom ? bloomLimits : growth ? growthLimits : frond ? frondLimits : dnaLimits)[key];
     const step = key === 'petals' || key === 'branches' ? 1 : key === 'height' ? .01 : 'any';
     Object.assign(input, {type: 'range', min, max, step, id: bloom ? 'bloom-' + key : key + (index ?? '')});
     const name = document.createTextNode(label);
@@ -45,12 +47,13 @@ export function editor(state, update) {
     input.oninput = () => {
       const x = input.valueAsNumber;
       output.value = key === 'radius' ? metres.format(x * 100) + ' cm' : key === 'height' ? metres.format(x) + ' m' : ['branches', 'petals'].includes(key) ? String(x)
-        : key === 'twist' ? Math.round((x - .5) * 360) + '°' : percent.format(x);
+        : key === 'bearing' ? Math.round(360 * x) + '°' : key === 'twist' ? Math.round((x - .5) * 360) + '°' : percent.format(x);
       input.setAttribute('aria-valuetext', output.value);
     };
     // Update the readout during a drag. Generate geometry on release.
     input.onchange = () => {
-      if (bloom) changeBloom({[key]: input.valueAsNumber});
+      if (life) edit({life: {...current().life, [key]: input.valueAsNumber}});
+      else if (bloom) changeBloom({[key]: input.valueAsNumber});
       else if (growth) edit({growth: {...current().growth, [key]: input.valueAsNumber}});
       else if (frond) edit({frond: {...current().frond, [key]: input.valueAsNumber}});
       else if (key !== 'crown') edit({[key]: input.valueAsNumber});
@@ -61,13 +64,13 @@ export function editor(state, update) {
       }
     };
     sliders.push(dna => {
-      if (bloom && !dna.bloom || growth && !dna.growth || frond && !dna.frond) return;
+      if (life && !dna.life || bloom && !dna.bloom || growth && !dna.growth || frond && !dna.frond) return;
       if (growth) {
         [input.min, input.max] = (dna.frond ? terminalLimits : growthLimits)[key];
         if (key === 'branches') name.data = dna.frond ? 'Frondes' : label;
       }
-      if (!growth && !frond && !bloom && dna[key] === undefined) return;
-      input.value = bloom ? dna.bloom[key] : growth ? dna.growth[key] : frond ? dna.frond[key] : key === 'crown' ? dna.crown[index] : dna[key];
+      if (!life && !growth && !frond && !bloom && dna[key] === undefined) return;
+      input.value = life ? dna.life[key] : bloom ? dna.bloom[key] : growth ? dna.growth[key] : frond ? dna.frond[key] : key === 'crown' ? dna.crown[index] : dna[key];
       input.oninput();
     });
   }
@@ -80,6 +83,17 @@ export function editor(state, update) {
     slider('frondSliders', label, key);
   for (const [key, label] of Object.entries({density: 'Densité', size: 'Taille', petals: 'Divisions', cover: 'Feuilles'}))
     slider('bloomSliders', label, key);
+  for (const [key,label] of Object.entries({maturity:'Maturité',asymmetry:'Asymétrie',bearing:'Azimut',vigour:'Vigueur'}))
+    slider('lifeSliders',label,key);
+  $('enableLife').onclick = () => {
+    const dna = current(), life = {maturity:.5, asymmetry:.5, bearing:.25, vigour:.5};
+    if (!dna.bloom) Object.assign(life,{season:'spring',autumn:'#cc7026',
+      habit:dna.frond || state.species==='fir' ? 'evergreen' : 'deciduous'});
+    $('lifeControls').open = true;
+    edit({life});
+  };
+  $('lifeHabit').onchange = e => edit({life:{...current().life,habit:e.target.value}});
+  $('lifeAutumn').onchange = e => edit({life:{...current().life,autumn:e.target.value}});
   function changeBloom(patch) {
     edit({bloom: {...current().bloom, ...patch}});
   }
@@ -88,13 +102,22 @@ export function editor(state, update) {
     const value = e.target.value;
     changeBloom(key === 'peak' ? {peak: value, season: value} : {[key]: value});
   };
-  for (const season of seasons) $(season).onclick = () => changeBloom({season});
+  for (const season of seasons) $(season).onclick = () => {
+    if (saved) return;
+    if (current().bloom) changeBloom({season});
+    else if (current().life) edit({life:{...current().life,season}});
+  };
   $('enableBloom').onclick = () => {
     $('bloomControls').open = true;
-    edit({growth: current().growth ?? defaultGrowth(state.species), bloom: defaultBloom});
+    const dna = current();
+    if (dna.life) {
+      const {season,habit,autumn,...life} = dna.life;
+      edit({life,bloom:{...defaultBloom,season,habit,autumn,peak:season}});
+    } else edit({growth: dna.growth ?? defaultGrowth(state.species), bloom: defaultBloom});
   };
   $('removeBloom').onclick = () => {
     const {bloom, ...woody} = current();
+    if (woody.life) woody.life = {...woody.life,season:bloom.season,habit:bloom.habit,autumn:bloom.autumn};
     apply(treeDNA(state.species, woody), state.origin);
   };
   $('columnSkin').onchange = e => edit({bark: e.target.value});
@@ -125,7 +148,10 @@ export function editor(state, update) {
       update(restore);
     } else {
       saved = {dna: state.dna, origin: state.origin, species: state.species, schema: state.schema, view: state.view};
-      if (state.dna.bloom) {
+      if (state.dna.life) {
+        const {life,...previous} = state.dna;
+        update({schema:treeSchema(previous), dna:treeDNA(state.species,previous)});
+      } else if (state.dna.bloom) {
         const {bloom, ...woody} = state.dna;
         update({schema: 'osage.tree/3', dna: treeDNA(state.species, woody)});
       } else if (state.dna.frond) {
@@ -190,10 +216,20 @@ export function editor(state, update) {
     const dna = current(), origin = state.origin ?? saved?.origin;
     const g = dna.growth, terminal = !!dna.frond, back = !!saved?.dna.frond;
     const b = dna.bloom, comparing = !!saved?.dna.bloom;
-    document.body.classList.toggle('blooming', !!b || comparing);
+    const life = dna.life, previous = !!saved?.dna.life;
+    document.body.classList.toggle('blooming', !!b || comparing || !!life || previous);
+    document.body.classList.toggle('flowering', !!b || comparing);
+    $('enableLife').hidden = !!life || !g || !!saved;
+    $('lifeControls').hidden = !life;
+    $('lifeCalendar').hidden = !!b || !life;
+    if (life && !b) {
+      $('lifeHabit').value = life.habit;
+      $('lifeHabit').disabled = terminal;
+      $('lifeAutumn').value = life.autumn;
+    }
     $('enableBloom').hidden = terminal || !!b || !!saved;
     $('bloomControls').hidden = !b;
-    $('seasonRow').hidden = !b || state.view !== 'tree';
+    $('seasonRow').hidden = (!b && !life) || !!saved || state.view !== 'tree';
     $('flower').hidden = !b;
     if (b) {
       for (const [id, key] of Object.entries(fields)) $(id).value = b[key];
@@ -218,17 +254,18 @@ export function editor(state, update) {
     $('skin').value = dna.bark;
     $('green').value = dna.green;
     $('fitted').hidden = !fittedDNA(state.species);
-    $('compare').disabled = terminal ? !origin?.v3 : !state.dna && !saved;
+    $('compare').disabled = life || previous ? false : terminal ? !origin?.v3 : !state.dna && !saved;
     $('clearDNA').textContent = terminal ? 'Réinitialiser' : 'Effacer';
-    $('compare').textContent = comparing ? 'Revoir V5' : b ? 'Voir V4' : back ? 'Revoir V4' : terminal ? 'Voir V3' : saved?.dna.growth ? 'Revoir V3' : saved ? 'Revoir l’ADN' : g ? 'Voir V2' : 'Voir le témoin';
+    $('compare').textContent = previous ? 'Revoir V11' : life ? 'Voir V10' : comparing ? 'Revoir V5' : b ? 'Voir V4' : back ? 'Revoir V4' : terminal ? 'Voir V3' : saved?.dna.growth ? 'Revoir V3' : saved ? 'Revoir l’ADN' : g ? 'Voir V2' : 'Voir le témoin';
     $('clearDNA').disabled = !state.dna && !saved;
     $('settings').disabled = !!saved;
-    $('edition').textContent = comparing ? 'Témoin V4' : b ? 'ADN V5' : back ? 'Témoin V3' : terminal ? 'ADN V4' : saved?.dna.growth ? 'Témoin V2' : saved ? 'Témoin' :
+    $('edition').textContent = previous ? 'Témoin' : life ? 'ADN V11' : comparing ? 'Témoin V4' : b ? 'ADN V5' : back ? 'Témoin V3' : terminal ? 'ADN V4' : saved?.dna.growth ? 'Témoin V2' : saved ? 'Témoin' :
       g ? 'ADN V3' : state.dna ? 'ADN V2' : 'Original';
     $('origin').textContent = origin && (b || comparing) ? origin.botanicalName + ' · ' + forms[origin.id.split('-')[1]] +
       (origin.flowerSource === 'inferred' ? ' · Forme estimée' : '') :
       origin ? caption(origin) + ' · ' + origin.botanicalName +
       (terminal ? ' · Frondes' : ['Palm', 'Fern'].includes(origin.type) ? ' · Port très approximatif' : ' · Adaptation') : '';
+    if (life && origin?.cycleSource==='inferred') $('origin').append(' · Cycle estimé');
     if (library) {
       $('entry').value = origin?.id ?? '';
       if ($('entry').selectedIndex < 0) $('entry').selectedIndex = 0;
@@ -248,7 +285,7 @@ export function editor(state, update) {
   function start() {
     // The full blade budget can exceed four million triangles on the
     // opening profile. Start light, then respect the user's choice.
-    if (library?.schema === 'osage.tree-library/4') {
+    if (library?.schema === 'osage.tree-library/5' || library?.schema === 'osage.tree-library/4') {
       select(library.profiles.find(p => p.dna.bloom) ?? library.profiles[0], 0);
     } else if (library?.schema === 'osage.tree-library/3') {
       select(library.profiles.find(p => p.dna.frond) ?? library.profiles[0], 0);

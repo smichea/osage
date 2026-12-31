@@ -23008,3 +23008,20 @@ Cull static indexed ground by rectangular blocks in a separate
 reusable selector. Trade index uploads for fewer submitted triangles
 while retaining the original grid. Compare the same visible trees,
 image dimensions and quotas in the [draw study](../research/trees-sparse-draw.md).
+
+## D-1325 — Give a crown an optional maturity, preferred sector and leaf calendar
+
+30 December 2026. R7 and R8. Extend the woody and terminal programs
+with an opt-in life block. Set the primary family's angle and reach
+before building descendants. Preserve knots and seed addresses.
+For pendulous shoots solve the vertical clearance independently of
+horizontal extension. Keep the bark timeline and growth target
+independent of artistic maturity.
+
+Use a single calendar per recipe. Reuse flowering calendars and the
+existing address-based blade mask. Keep every terminal crown evergreen.
+Resolve known leaf habits from matching ProcThreeTree observations and
+label inferred choices. Only change the optional traits during the
+[seasonal silhouette check](../research/trees-character.md). Removing
+the new block recovers the earlier geometry program. The versioned
+recipe is independent of the rendering path selected for the stand.

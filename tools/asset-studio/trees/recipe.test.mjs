@@ -145,3 +145,31 @@ test('flower import preserves identities and separates native heads from inferre
   assert.equal(bell.dna.bloom.peak, 'summer');
   assert.equal(bell.dna.bloom.autumn, known.calendar.fall);
 });
+
+test('life controls follow profile ids and calendar evidence across reorderings and schema checks',async()=>{
+  const {lifeLibrary}=await import('./life-library.mjs');
+  const old=readLibrary(pilot);
+  old.schema='osage.tree-library/4';
+  old.profiles.push({...old.profiles[0],id:'tg0042-broad'});
+  const traits={...pilot,sources:[{...source,traits:['evergreen','irregular']}]};
+  const next=lifeLibrary(old,traits);
+  const [a,b]=next.profiles;
+  assert.equal(next.schema,'osage.tree-library/5');
+  assert.deepEqual(readLibrary(copy(next)),next);
+  assert.deepEqual(lifeLibrary({...old,profiles:old.profiles.toReversed()},traits).profiles,[b,a]);
+  assert.equal(a.cycleSource,'described');
+  assert.equal(a.dna.life.habit,'evergreen');
+  assert.notDeepEqual(a.dna.life,b.dna.life);
+  const item={...original,schema:'osage.tree/6',species:a.species,dna:a.dna,origin:provenance(a,next.attribution)};
+  assert.deepEqual(readRecipe(copy(item)),item);
+  for (const bad of [{schema:'osage.tree/3'},{dna:old.profiles[0].dna},{view:'flower'}])
+    assert.throws(()=>readRecipe({...item,...bad}));
+  assert.throws(()=>readLibrary({...next,schema:old.schema}));
+  assert.throws(()=>readLibrary({...next,profiles:[{...a,cycleSource:undefined}]}));
+  for (const bad of [{sources:[]},{sources:[source,source]},{revisions:{}},
+    {sources:[{...source,name:'Wrong name',traits:[]}]}])
+    assert.throws(()=>lifeLibrary(old,{...traits,...bad}));
+  const other=lifeLibrary(old,{...pilot,sources:[{...source,traits:[]}]});
+  assert.equal(other.profiles[0].cycleSource,'inferred');
+  assert.equal(other.profiles[0].dna.life.habit,'semi');
+});

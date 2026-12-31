@@ -39,7 +39,8 @@ for readers that only understand core glTF.
 
 1. Select the trunk, branches, foliage and optional
    [flowers](tree-bloom.md) from one generated group. Omit empty
-   seasonal foliage because glTF requires positive accessor counts.
+   seasonal foliage from flowering or [seasonal](tree-life.md) trees
+   because glTF requires positive accessor counts.
    Process each remaining instance batch independently.
    Reject [transition views](tree-transition.md) containing several
    foliage batches. Each prefix alone could omit part of the crown.
