@@ -20,8 +20,8 @@ use bevy::{
     post_process::motion_blur::MotionBlurPlugin,
     prelude::*,
     render::{
-        RenderPlugin,
-        render_resource::{PollType, TextureFormat, TextureUsages},
+        RenderApp, RenderPlugin,
+        render_resource::{CachedPipelineState, PipelineCache, PollType, TextureFormat, TextureUsages},
         renderer::{RenderAdapterInfo, RenderDevice},
         settings::{Backends, RenderCreation, WgpuFeatures, WgpuSettings},
         view::screenshot::{Screenshot, ScreenshotCaptured},
@@ -131,12 +131,25 @@ pub fn shoot(app: &mut App, target: &Handle<Image>) -> Image {
 /// The same of what `step` moves: it is told how many frames there are to come
 /// before the one that is kept.
 pub fn shoot_moving(app: &mut App, target: &Handle<Image>, mut step: impl FnMut(&mut World, u32)) -> Image {
-    // Noise follows the frame's number: two pictures of the same are the same.
+    // Even synchronous compilation can be waiting for shader assets. Hold
+    // the first pose until this scene's pipelines are ready. A black frame
+    // is a valid result, so never let the picture decide when to shoot.
     app.insert_resource(FrameCount(0));
-    for to_come in [2, 1] {
-        step(app.world_mut(), to_come);
+    step(app.world_mut(), 2);
+    for attempt in 1..=12 {
         draw(app);
+        let cache = app.sub_app(RenderApp).world().resource::<PipelineCache>();
+        let pending = cache.pipelines().find(|p| !matches!(p.state, CachedPipelineState::Ok(_)));
+        if pending.is_none() && cache.pipelines().next().is_some() {
+            break;
+        }
+        assert!(attempt < 12, "software pipelines not ready after 12 frames: {:?}", pending.map(|p| &p.state));
     }
+    // Noise follows the frame number. Keep the same previous pose and
+    // capture frame even when shader loading took several updates.
+    app.insert_resource(FrameCount(1));
+    step(app.world_mut(), 1);
+    draw(app);
     step(app.world_mut(), 0);
     app.world_mut()
         .spawn(Screenshot::image(target.clone()))

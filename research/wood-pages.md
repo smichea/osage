@@ -402,3 +402,119 @@ all 36 pipelines were ready. The leaf picture then had 1,252 black
 pixels. Synchronous compilation alone cannot guarantee that shader
 assets have arrived. Treat the lighting check as intermittent until
 the test waits for pipeline readiness before requesting the picture.
+
+## Wait for the first software scene
+
+Hold pose 2 in the shared test support and check the cached states
+after each draw. In Bevy 0.20.1, a missing shader or import can be
+requeued during `PipelineCache::process_queue`. The waiting list can
+also contain a pipeline that just finished. Require a nonempty cache
+whose states are all `Ok` within twelve draws. Then render poses 1
+and 0 with their original frame numbers. Read the image once. No
+colour or pixel threshold enters the readiness check.
+
+In a local test build we queued one extra compute pipeline and
+withheld its shader. The check failed after twelve updates, before
+asking for the picture. Providing the shader before update seven
+made it ready on update eight. All twelve regions then matched.
+The blurred regions retained 227, 250, 377 and 295 changed pixels.
+
+For a cold run select the SwiftShader Vulkan ICD alone with
+`VK_DRIVER_FILES`, `WGPU_BACKEND=vulkan`, `WGPU_ADAPTER_NAME=swiftshader`
+and `WGPU_FORCE_FALLBACK_ADAPTER=1`. Use an empty cache directory.
+Run `cargo test -p osage-props --test leaf_light -- --ignored --test-threads=1 --nocapture`
+or invoke the corresponding test binary from `crates/osage-props`.
+Two package runs passed all four tests (214 and 202 seconds).
+The first wrapper checked file hashes from the package directory
+after test completion and failed. The repeat checked from the
+workspace root and passed. In the full workspace build, the four
+integration and three library tests passed in 224 and 873 seconds
+respectively. Two transient warnings about a missing shader import
+during startup resolved before capture. Repeated initialization of
+the process logger still emits diagnostics. These opt-in runs are
+separate from the 2,298 active Cargo tests. The wait runs only in test support. The game's
+render loop is unchanged.
+
+## Where the Paddock stand loses light
+
+Use the frame 900 windows above. The shorter headless lap with
+`--frames 929 --film 300,900,600` reproduced that frame byte for
+byte with the standard and instrumented clients. The instrumented
+runs below share race `5c175d4601ed8e62`, camera `5c365a4668fea76c`
+and the same frame 900 projection and sun. The extra controls are
+local diagnostic builds. Their frame times do not measure game cost.
+
+On the wood groups only, vary `WoodsCoverage::shadows` and add or
+remove `NotShadowReceiver` on the visible planes independently.
+Retain all other shadow receivers. The road mean stays between
+47.90 and 47.95. The stand means are display luma out of 255.
+
+| Trees cast | Planes receive | Stand mean | Below 10 |
+| --- | --- | ---: | ---: |
+| Yes | Yes | 4.47 | 97.29% |
+| No | Yes | 28.80 | 6.33% |
+| Yes | No | 21.49 | 21.82% |
+| No | No | 28.80 | 6.33% |
+
+Enabling the casters darkens this window by 24.33 with reception
+on the planes and 7.31 without. The difference of 17.02 accounts
+for about 70% of that effect. This includes trees shading each other.
+It cannot isolate a single tree's self-shadow or infer a physical
+transmittance from display values.
+
+For a geometry control, project the eight corners of each tree's
+world-aligned box enclosing its three cards. Keep boxes in front of
+the camera that intersect the stand window. There is a gap between
+90 and 140 m in the distance from the eye to these trees' roots.
+Select all 110 closer than 90 m out of the 20,462 placements. The
+selection includes 68 pines and 42 firs. Remove their cards and
+casters, preserving the original variant indices on every remaining
+tree. Draw the source models of the removed cards at the original
+transforms, using the original placement index modulo three. These
+are the scaled saplings used for the cards.
+
+Use `Scatter` with full geometry, no distance limit, and the
+ordinary opaque conversion for materials marked as blended.
+Activate the selected geometry at frame 886 and remove it after
+the capture. Verify all 110 variant indices and 262 parts containing
+30,565,287 source triangles. Compare against a separate run with
+those cards removed and no replacement. Across the 59,200 pixels
+in the window, 59,194 differ from this empty control by at least 12
+on one channel in the regular or full-geometry run. In a smaller
+check within 60 m, 17 trees affect 10,370 pixels by the same rule.
+
+| Visible stand | Which trees cast | Mean | Below 10 | RGB error vs full geometry |
+| --- | --- | ---: | ---: | ---: |
+| Full geometry | All | 5.93 | 92.01% | 0.00 |
+| Full geometry | Only the 110 | 5.94 | 91.96% | 0.01 |
+| Full geometry | Only the other trees | 20.34 | 39.80% | 12.18 |
+| Full geometry | None | 20.37 | 39.65% | 12.20 |
+| Planes | All | 4.47 | 97.29% | 1.95 |
+| Planes without reception | All | 21.49 | 21.82% | 13.27 |
+| Planes | None | 28.80 | 6.33% | 19.43 |
+
+Here RGB error is mean absolute error per channel over the whole
+window. At this pose, the dark region comes mainly from shadows
+cast by the near stand itself. Suppressing reception makes the
+planes substantially less faithful to the source geometry. Despite
+the small mean error, their dark area remains too large. Compare
+sky light, transmission and ground contact separately before
+making a general change to shadows.
+
+A separate material control kept all casters and the same 110
+trees. At frame 344, preload the trees under hidden parents with
+`Leaf::NEEDLE.on_material(1)`. Reveal them at frame 886. All 262
+parts with a `LeafMaterial` were hidden before the change and
+visible by frame 900. The source material lists and selection
+rule give 110 twig parts in slot 1 and 152 solid parts. The latter
+use `Leaf::wood` with zero transmission. At frame 900 the stand
+mean rose from 5.93 to 10.07 and the fraction below 10 fell
+from 92.01% to 56.88%. RGB error against the ordinary models
+was 3.20. The road mean changed by less than 0.01.
+
+The needle material also changes the way the two sides are lit.
+This comparison measures the combined effect of the material
+and its preparation. It does not isolate transmission alone.
+Neither the 110 models nor this material override enter the
+shipping scene. Compare the cheaper planes against both geometry
+controls in other lighting before choosing a production setting.
