@@ -23025,3 +23025,13 @@ label inferred choices. Only change the optional traits during the
 [seasonal silhouette check](../research/trees-character.md). Removing
 the new block recovers the earlier geometry program. The versioned
 recipe is independent of the rendering path selected for the stand.
+
+## D-1326 — Play an editable Museeka take through an existing emitter
+
+Use [bounded recipes](../knowledge/algorithms/sound-recipes.md) to prepare
+mono takes on scene setup. Reuse the scene's emitter paths, movement,
+propagation and near/far split. Performance messages carry note, intensity
+and playback speed without mutating the scene or requiring a physics
+contact. Keep a recipe optional so unbound emitters run their own voice.
+The [comparison](../research/sound-recipes.md) describes the trade between
+cached playback and continuous physical synthesis.

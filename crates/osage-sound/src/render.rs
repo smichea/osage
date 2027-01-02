@@ -57,6 +57,21 @@ impl Hearing {
         self.drive_at(node, pose, at);
     }
 
+    /// Attach a recipe to both renderers so crossing the near boundary keeps its phase.
+    pub fn bind_recipe(&mut self, name: &str, recipe: crate::recipe::Recipe) -> Option<usize> {
+        if let Some((far, ..)) = &mut self.far {
+            far.bind_recipe(name, recipe.clone())?;
+        }
+        self.near.bind_recipe(name, recipe)
+    }
+
+    pub fn perform(&mut self, index: usize, command: crate::recipe::Command) -> bool {
+        if let Some((far, ..)) = &mut self.far {
+            far.perform(index, command);
+        }
+        self.near.perform(index, command)
+    }
+
     /// A contact a solver reports, in both parts ([`Engine::strike_told`]).
     pub fn strike_told(&mut self, struck: Struck) {
         if let Some((far, ..)) = &mut self.far {

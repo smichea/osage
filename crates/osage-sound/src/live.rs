@@ -55,6 +55,8 @@ pub const CHANNELS: u16 = 2;
 enum Order {
     Pose { node: usize, pose: Pose, sent: Instant },
     Strike(Struck),
+    Bind(String, crate::recipe::Recipe, Sender<Option<usize>>),
+    Perform(usize, crate::recipe::Command),
 }
 
 /// A block made, as the output reads it.
@@ -132,6 +134,12 @@ impl Live {
                                 told = Some(told.map_or(sent, |earlier: Instant| earlier.min(sent)));
                             }
                             Ok(Order::Strike(struck)) => engine.strike_told(struck),
+                            Ok(Order::Bind(name, recipe, reply)) => {
+                                let _ = reply.send(engine.bind_recipe(&name, recipe));
+                            }
+                            Ok(Order::Perform(index, command)) => {
+                                engine.perform(index, command);
+                            }
                             Err(TryRecvError::Empty) => break,
                             Err(TryRecvError::Disconnected) => return,
                         }
@@ -165,6 +173,18 @@ impl Live {
     /// ([`crate::engine::Engine::strike_told`]).
     pub fn strike(&self, struck: Struck) {
         let _ = self.orders.send(Order::Strike(struck));
+    }
+
+    /// Queue preparation without blocking on the audio output. Poll the reply
+    /// with try_recv while the feed is running. None means an unknown emitter.
+    pub fn bind_recipe(&self, name: String, recipe: crate::recipe::Recipe) -> Receiver<Option<usize>> {
+        let (send, receive) = bounded(1);
+        let _ = self.orders.send(Order::Bind(name, recipe, send));
+        receive
+    }
+
+    pub fn perform(&self, index: usize, command: crate::recipe::Command) {
+        let _ = self.orders.send(Order::Perform(index, command));
     }
 
     /// What the audio output reads.

@@ -41,6 +41,7 @@ pub mod hrir;
 pub mod live;
 pub mod objects;
 pub mod pool;
+pub mod recipe;
 pub mod render;
 pub mod scene;
 pub mod space;

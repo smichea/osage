@@ -143,6 +143,32 @@ pub extern "C" fn sound_drive(
     });
 }
 
+/// The shared text buffer holds the emitter path followed by the recipe.
+#[unsafe(no_mangle)]
+pub extern "C" fn sound_bind(path_bytes: usize) -> i32 {
+    let input = text(usize::MAX);
+    let Some((name, json)) = input.split_at_checked(path_bytes) else { return -1 };
+    let Ok(recipe) = osage_sound::recipe::Recipe::from_json(json) else { return -1 };
+    PLAYING.with_borrow_mut(|p| p.as_mut().and_then(|p| p.engine.bind_recipe(name, recipe)).map_or(-1, |i| i as i32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sound_perform(index: usize, action: u32, note: u32, level: f32, speed: f32) -> bool {
+    use osage_sound::recipe::Command;
+    if note > 127 {
+        return false;
+    }
+    let note = note as u8;
+    let command = match action {
+        0 => Command::Play { note, level, speed },
+        1 => Command::Control { level, speed },
+        2 => Command::Release(note),
+        3 => Command::Stop,
+        _ => return false,
+    };
+    PLAYING.with_borrow_mut(|p| p.as_mut().is_some_and(|p| p.engine.perform(index, command)))
+}
+
 /// The next block: 128 samples of the left ear, then 128 of the right, at
 /// the address returned (null if no scene is open).
 #[unsafe(no_mangle)]
@@ -194,6 +220,52 @@ mod tests {
         // SAFETY: `sound_text` made room for exactly these bytes.
         unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), at, text.len()) };
         text.len()
+    }
+
+    #[test]
+    fn a_recipe_on_a_moving_node_can_be_triggered_on_both_interfaces() {
+        use osage_sound::{
+            live::Live,
+            recipe::{Command, Recipe},
+        };
+        let path = "world / car : horn";
+        let json = r#"{"format":"museeka/1","name":"Horn","category":"signal","mode":"loop","seconds":0.25,
+            "seed":17,"cutoff":8000,"echo":0,"variation":0,
+            "layers":[{"kind":"bar","hz":330,"gain":0.7,"color":0.7,"attack":0.001,"decay":0.4}]}"#;
+        let silent = SCENE.replace(r#""hz": 700"#, r#""level": 0"#);
+        write(&silent);
+        assert_eq!(sound_open(1, 1, 0.), 1);
+        write(&format!("{path}{json}"));
+        assert_eq!(sound_bind(1), -1);
+        let handle = sound_bind(path.len());
+        assert!(handle >= 0);
+        assert!(!sound_perform(handle as usize, 0, 60, f32::NAN, 1.));
+        assert!(sound_perform(handle as usize, 0, 60, 0.8, 1.));
+        let mut peak = 0f32;
+        for _ in 0..100 {
+            sound_render();
+            PLAYING.with_borrow(|p| {
+                for &x in &p.as_ref().unwrap().out {
+                    peak = peak.max(x.abs())
+                }
+            });
+        }
+        assert!(peak > 0.0001);
+        let scene = Scene::from_json(&silent).unwrap();
+        let live = Live::start(scene, Options::default(), &[], 2);
+        let mut feed = live.feed().listen();
+        let reply = live.bind_recipe(path.into(), Recipe::from_json(json).unwrap());
+        for _ in 0..4 {
+            assert!(feed.next_block().iter().all(|&x| x == 0.));
+        }
+        let index = reply.try_recv().unwrap().unwrap();
+        live.perform(index, Command::Play { note: 60, level: 0.8, speed: 1. });
+        assert!((0..100).any(|_| feed.next_block().iter().any(|s| s.abs() > 0.0001)));
+        live.perform(index, Command::Stop);
+        for _ in 0..400 {
+            feed.next_block();
+        }
+        assert!(feed.next_block().iter().all(|s| s.abs() < 0.0001));
     }
 
     #[test]
