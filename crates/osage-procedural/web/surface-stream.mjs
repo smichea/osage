@@ -134,6 +134,8 @@ function clampMip(renderer, maps, floor) {
  * On every change, including the ones with the same maps, set bumpScale
  * to the material's full height times current.reliefScale.
  * The anisotropy limit applies to every uploaded plane in this pool.
+ * Pass advance({admitFixed}) to gate fixed uploads. It receives the texel
+ * bytes just before initTexture; only true admits. Refused maps stay pending.
  */
 export function surfaceStream(renderer, {
   maxSize = 512, detailed = true, maxBytes = Infinity, fadeFrames = 6, holdFrames = 24, protectBases=true,
@@ -154,6 +156,8 @@ export function surfaceStream(renderer, {
   let edge;
   let reserved = 0;
   let worker, job, ready, closed = false, stable = 0;
+  // One update at a time. Maps pinned during a scan wait for the next.
+  let advancing = false, pins = 0;
 
   function stop() {
     clearTimeout(job?.timer);
@@ -395,7 +399,7 @@ export function surfaceStream(renderer, {
         reserved+bytes+minFreeBytes>maxBytes) throw new RangeError('Fixed texture exceeds budget');
     if(preparation && (preparation.input?.data!==data || typeof preparation.accept!=='function'))
       throw new TypeError('Expected a preview for this reservation');
-    const item = {bytes,preparation};
+    const item = {bytes,preparation,serial:++pins};
     item.handle = {get current() { return item.current; }};
     function removeFixed() {
       if(job?.preview===item || (!job && entries.size===0 && fixed.size===1))stop();
@@ -411,21 +415,38 @@ export function surfaceStream(renderer, {
     return item.handle;
   }
 
-  function uploadFixed() {
+  function uploadFixed(admit) {
     if (ready?.colourReady) return false;
+    const last=pins;
+    // During a scan callbacks can release resident textures, but only
+    // advance can upload one. A single count safely bounds the pass.
+    let held;
     for (const [texture,item] of fixed) {
+      // Later pins are all at the end of the map.
+      if (item.serial>last) break;
       if (item.current || item.preparation) continue;
-      // Reclaim under the previous ceiling. Even when demand changes
-      // again, one complete half-width replacement must still fit.
-      let overlap=0;
-      for (const entry of entries.values()) if (entry.size>64)
-        overlap=Math.max(overlap,surfaceBytes(entry.size/2,detailed,packed));
-      if (usage().textureBytes+item.bytes+overlap>maxBytes) return false;
+      if (limited && held===undefined) {
+        // Reclaim under the previous ceiling. Even when demand changes
+        // again, one complete half-width replacement must still fit.
+        let overlap=0;
+        for (const entry of entries.values()) if (entry.size>64)
+          overlap=Math.max(overlap,surfaceBytes(entry.size/2,detailed,packed));
+        held=usage().textureBytes+overlap;
+      }
+      if (limited && held+item.bytes>maxBytes) return false;
+      if (admit) {
+        let admitted = false;
+        try { admitted = admit(item.bytes)===true; }
+        catch (error) { onError(error); }
+        // The predicate may have disposed this texture or the pool.
+        if (!admitted || fixed.get(texture)!==item) continue;
+      }
       try {
         renderer.initTexture(texture);
-        item.current=texture;
+        if (fixed.get(texture)===item) item.current=texture;
       } catch (error) {
-        texture.dispose();
+        // The same texture may already hold a new reservation. Keep it.
+        if (fixed.get(texture)===item) texture.dispose();
         onError(error);
       }
       return true;
@@ -454,6 +475,8 @@ export function surfaceStream(renderer, {
       // Upload one plane per frame. Never bind a mixture of the new colour
       // and the old height. The old pair stays current until both are ready.
       renderer.initTexture(ready.colourReady ? maps.relief : maps.map);
+      // The upload may have released the entry or disposed the pool.
+      if (ready?.maps!==maps) return false;
       if (maps.relief && maps.relief!==maps.map && !ready.colourReady) {
         ready.colourReady = true;
         return false;
@@ -534,37 +557,47 @@ export function surfaceStream(renderer, {
       for (const item of fixed.values()) if (!item.current) return true;
       return false;
     },
-    advance({maxGrowthSize=maxSize}={}) {
-      if(![64,128,256,512].includes(maxGrowthSize))throw new RangeError('Invalid growth size');
-      const growth=Math.min(maxSize,maxGrowthSize);
-      let changed = false;
-      for (const entry of entries.values()) update(entry,growth);
-      if (limited) {
-        stable = Math.min(holdFrames,stable+1);
-        const free=maxBytes-reserved;
-        if (free<entries.size*baseBytes && free>=baseBytes) {
-          const slots=Math.floor(free/baseBytes);
-          if (edge?.slots!==slots) edge={slots};
-        } else edge=undefined;
-        budgetSurfaces(entries.values(),free,maxSize,detailed,stable===holdFrames,protectBases,packed,edge);
+    advance(options={}) {
+      if (advancing) return false;
+      advancing = true;
+      try {
+        // Even a getter on options can try to advance this pool.
+        const {maxGrowthSize=maxSize,admitFixed}=options;
+        if (![64,128,256,512].includes(maxGrowthSize)) throw new RangeError('Invalid growth size');
+        if (admitFixed!==undefined && typeof admitFixed!=='function')
+          throw new RangeError('Invalid upload admission');
+        const growth=Math.min(maxSize,maxGrowthSize);
+        let changed = false;
+        for (const entry of entries.values()) update(entry,growth);
+        if (limited) {
+          stable = Math.min(holdFrames,stable+1);
+          const free=maxBytes-reserved;
+          if (free<entries.size*baseBytes && free>=baseBytes) {
+            const slots=Math.floor(free/baseBytes);
+            if (edge?.slots!==slots) edge={slots};
+          } else edge=undefined;
+          budgetSurfaces(entries.values(),free,maxSize,detailed,stable===holdFrames,protectBases,packed,edge);
+        }
+        if (job?.entry && !keepRequest(job,growth)) {
+          if (job.levels) job = undefined;
+          else stop();
+        }
+        for (const entry of entries.values()) {
+          if (entry.size && (!entry.target || (entry.failed && entry.target<entry.size))) {
+            evict(entry);
+            changed = true;
+          } else changed = transition(entry) || changed;
+        }
+        const uploaded = uploadFixed(admitFixed);
+        if (!uploaded) {
+          schedule(true);
+          if (ready) changed = apply(growth) || changed;
+        }
+        schedule();
+        return changed || uploaded;
+      } finally {
+        advancing = false;
       }
-      if (job?.entry && !keepRequest(job,growth)) {
-        if (job.levels) job = undefined;
-        else stop();
-      }
-      for (const entry of entries.values()) {
-        if (entry.size && (!entry.target || (entry.failed && entry.target<entry.size))) {
-          evict(entry);
-          changed = true;
-        } else changed = transition(entry) || changed;
-      }
-      const uploaded = uploadFixed();
-      if (!uploaded) {
-        schedule(true);
-        if (ready) changed = apply(growth) || changed;
-      }
-      schedule();
-      return changed || uploaded;
     },
     dispose() {
       closed = true;

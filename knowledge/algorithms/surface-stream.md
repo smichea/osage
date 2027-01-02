@@ -22,7 +22,7 @@ sources:
   - id: motion
     resource: https://cesium.com/learn/cesiumjs/ref-doc/Cesium3DTileset.html#foveatedTimeDelay
     title: Delaying requests in a moving view
-generated: { by: "OpenAI/Codex", at: "2026-12-26T01:59:04Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T02:45:37Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -136,6 +136,21 @@ and replan before uploading. Keep one upload slot per update for
 the whole pool. The [static lighting](box-pages.md) can arrive
 after a view already has fine material textures.
 
+An optional `advance({admitFixed})` asks for permission to submit
+a prepared fixed map. The pool checks its own memory limit first.
+Just before `initTexture` it offers the byte count recorded at
+`pin`. Only a literal `true` admits the map. A refusal keeps it
+pending and allows a smaller map later in the queue to pass.
+An exception goes to `onError` and counts as a refusal. The pool
+retains one fixed upload slot per update. The predicate applies
+only to this call and leaves generated surface planes alone.
+
+During an update a nested `advance()` on the same pool returns
+`false`. Each new reservation gets a sequence number. Stop at
+the first reservation made during the scan, even if the predicate
+removed and reinserted the same map. Recheck ownership after
+admission and after submission to avoid publishing a disposed map.
+
 A [room preview](surface-preview.md) can reserve its single map
 before the serial worker fills it. Let a pending job finish,
 then give the preview the next free worker slot. Keep other
@@ -176,6 +191,13 @@ same replacement needs 1,747,624 nominal texture bytes. The two
 roles share an upload, a mip floor and one disposal.
 Frequent changes cost more uploads than one fixed allocation.
 
+The fixed upload scan visits the pending maps in insertion order.
+With a finite ceiling it measures resident textures and the largest
+replacement once, at the first ready map. The work is linear in
+the fixed maps and material entries, apart from callbacks. With
+an unlimited ceiling the scan skips both measurements. A memory
+refusal stops the scan. A caller refusal lets a later map try.
+
 # Failure modes
 
 The projection assumes rigid or orthogonally scaled transforms in
@@ -204,7 +226,42 @@ resolution independently repeats work on the coarse levels.
 GPU feedback can measure actual sampled mips. The current bound
 requires no feedback buffer. See [D-1043](https://github.com/smichea/osage/blob/main/design/decisions.md#d-1043--refine-shared-procedural-textures-on-demand).
 
+For fixed uploads, compare with the serial pool at `4d65dc10`
+using Three.js 0.187.0[^three] (2 January 2027). Retaining coarse
+levels[^wicked] helps when changing detail. A pinned preview has
+one level, so its whole padded image must fit. The existing pool
+limits residency and sends at most one fixed map per update. Two
+pools can still submit two images in one frame. The target is zero
+fixed submissions over a shared byte allowance, while a smaller
+map that fits can still pass. Keep automatic order when the caller
+supplies no allowance. Measure submissions and fallback visibility
+separately from frame time.
+
+Compare a scan that totals resident bytes before each offer with
+a single snapshot at the first offer. The former sees a release
+immediately but visits every resident for every refusal. The latter
+targets linear work even if the caller refuses every map. It may
+defer use of newly freed space by one update. It is safe only if
+the same pool cannot upload or grow another resident during a scan.
+
 # Oracle
+
+Run `node --test crates/osage-procedural/web/surface-admission.test.mjs`.
+Offer a padded 800-byte preview with 799 bytes available. Its tint
+must stay usable without submitting the texture. With 800 bytes,
+check one submission, including when the callback tries to advance
+the same pool. Also check two pools sharing one allowance, errors,
+cancellation and automatic order when no predicate is supplied.
+
+The 25 admission tests passed on 2 January 2027. For a local
+stress check, pin 4,096 eight-byte maps with a 32,768-byte
+ceiling. Refuse every offer and check that there are no uploads.
+An earlier implementation that recounted the pool before each
+offer took 100.66 ms per update. The single count took 1.15 ms
+(Node 26.12.0, medians of 11 alternating pairs after three warm
+updates each on the i5-1335U). This compares two versions of
+the admission feature under concurrent work. It measures CPU
+scan time with a mock renderer. It does not measure gameplay.
 
 Run `node --test crates/osage-procedural/web/surface-stream.test.mjs`.
 On 25 December 2026 the Node 26.12.0 worker and upload simulation
@@ -316,6 +373,20 @@ disposes any remaining pinned maps on shutdown. A
 map disposal. Its transition can outlast the pool's last upload.
 Dispose the pool on exit. The [river bank](river-masonry.md) shows
 the lifecycle for a single shared wall finish.
+
+For a shared upload allowance, pass the same `admitFixed(bytes)`
+function to every participating pool each frame. Deduct the cost
+when returning `true` and reset the allowance at the next frame.
+With 31 bytes left, a 32-byte map waits while an 8-byte map can
+upload. A map larger than every allowance stays pending. A plain
+`advance()` restores automatic uploads.
+
+Admission reserves the cost of an attempt. A cancelled or failed
+upload gives no refund. A renderer error disposes that reservation
+and consumes the update's upload slot. Check the handle to know
+whether a texture became current. The charge counts texel data
+including padding. Driver memory, bus traffic and frame time need
+separate measurements.
 
 [^wicked]: [Wicked Engine texture streaming](https://wickedengine.net/category/devblog/2024/06/02/texture-streaming/index.html).
 [^webgl]: [WebGL texture parameters](https://developer.mozilla.org/en-US/docs/Web/API/WebGLRenderingContext/texParameter).
