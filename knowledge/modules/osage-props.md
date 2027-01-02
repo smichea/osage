@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-props
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, gltf, instancing, scenery]
-generated: { by: "OpenAI/Codex", at: "2027-01-02T04:06:15Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T12:32:50Z" }
 ---
 
 # Purpose
@@ -93,6 +93,8 @@ Three components may stand beside a `Scatter`. `Leaf::BROAD` or `Leaf::NEEDLE` s
 - Used by [osage-kart-roadside](/modules/kart-roadside.md). No world puts a `Leaf` or `Pictures` beside a scatter yet.
 - Oracles:
   - The crate's tests: node composition, variants at the origin, broken models, what is shared, what stays whole.
+  - `repeated_pieces_share_mesh_and_image_entries` checks that repeated pieces keep their places and share the same entries. Only pictures require the normal texture in this fixture.
+  - Run `cargo test --release -p osage-props --lib shared_tree_copy_cost -- --ignored --nocapture` alone to time the synchronous copy of a two-million-triangle mesh and two textures. Compare the first sample with subsequent allocations. The measurement excludes scene setup, background preparation, frame timing and release of the copy.
   - Its seven drawn tests, ignored unless asked for, since they need the driver that draws with the processor (SwiftShader, named by `VK_DRIVER_FILES`). Four are in `leaf_light` (`cargo test -p osage-props --test leaf_light -- --ignored`): [what they check](/algorithms/leaf-light.md#oracle) is the light on both sides of a sheet, each kind of light against the standard material, sheets that a skeleton or morph targets move, and thinning in every pass. Three are in the crate (`cargo test -p osage-props --lib -- --ignored`): a leaf takes [the shade that its crown tells](/algorithms/crown-shade.md#oracle), a crown keeps that shade where a cascade of the shadow map starts or ends, and [a picture](/algorithms/crown-pictures.md#oracle) shows each part where the meshes do.
   - Its example `crown`: one tree against the sun, from 50 m to 2 m, compared with the whole mesh. It draws with the processor or, told `hardware`, with a graphics card, which `timed=200` then times pass by pass. `sky=map cascades=4` gives the light of T3, `sky=air` Bevy's atmosphere and `smooth` the antialiasing of T3. `shadows=300` has the levels of detail of shadows measured from a point 300 m away in place of the eye. It stops at a shader that does not compile.
   - [The render bench](/oracles/render-bench.md).

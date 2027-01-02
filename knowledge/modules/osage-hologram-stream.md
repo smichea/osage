@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-hologram-strea
 licence: MIT OR Apache-2.0
 status: draft
 tags: [streaming, holograms, compression, av1]
-generated: { by: "OpenAI/Codex", at: "2027-01-02T07:26:32Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T12:32:50Z" }
 ---
 
 # Purpose
@@ -25,7 +25,7 @@ Send a hologram's views from the server that keeps them to the client that draws
 
 # Interfaces
 
-`Client::get_checked` shares the `get` parser, bounding lines to 8 KiB, the complete response head to 32 KiB and fields to 128. It checks status, framing, optional expected size and allowance before fallible allocation and exact reading into one buffer. Only stale reused connections qualify for one retry before response bytes arrive. Buffered reads may prefetch bytes. Same-server declarations cannot authenticate content or independently bound allocation. Caller adoption, verification and decoded limits remain separate work.
+`Client::get_checked` shares the `get` parser, bounding lines to 8 KiB, the complete response head to 32 KiB and fields to 128. It checks status, framing, optional expected size and allowance before fallible allocation and exact reading into one buffer. Only stale reused connections qualify for one retry before response bytes arrive. Buffered reads may prefetch bytes. Same-server declarations cannot authenticate content or independently bound allocation. The streaming reader checks available per-file declarations. The directional page reader also supplies independent allowances and checks decoded dimensions. Neither transport check establishes the identity of a file.
 
 `light::{Light, Drawn, encode, decode, Quality, encode_radiance, decode_radiance, encode_distance, decode_distance}` (`Quality` 22 by default, D-140; `Light::half` a light at half its size, `Light::from_drawn` a decoded light back to floats; `light-pack [--again] [--half] [--tiles[=CRF]]` packs again what is packed and the probes at half their size; D-141: `Quality::intra` makes every frame a key frame that decodes alone, `Light::tiles` cuts a light into tiles, `light-pack --tiles` packs each probe inside a cube as 16 × 8 tiles of 256 pixels at quality 16, `decode_tiles` decodes some of them, `Drawn::joined` puts them back together and `Drawn::doubled` makes a half whole), `decode::planes_of` (some frames of a file of key frames), `decode::{planes, Planes}` (`Planes::rgb_as` makes each pixel's colour into what the caller packs as it converts: a light's radiance straight into 10 bits a band), `Series`, `Block`, `Tiling` (`views`, `blocks`, `block_of`, `blocks_of`), `Grid` (`from_steps`, `direction`), `views_within`, `Packed`, `depth_to_grey`, `grey_to_depth`; `ivf::{frames, write}`; `decode::{block, depths, Picture}`; `encode::{block, pad, Quality}` (needs ffmpeg with libsvtav1 and libaom); `http::{serve, Client, Need}`; the programs `hologram-pack`, `hologram-serve` and `light-pack`.
 

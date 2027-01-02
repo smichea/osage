@@ -570,7 +570,16 @@ fn seen(parts: &[sides::Part], pictured: bool, shelves: &Shelves, stock: &mut St
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use bevy::{asset::RenderAssetUsages, mesh::Indices, mesh::PrimitiveTopology};
+    use std::hint::black_box;
+
+    use bevy::{
+        asset::RenderAssetUsages,
+        mesh::Indices,
+        mesh::PrimitiveTopology,
+        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    };
+
+    use crate::{Pictures, Scatter};
 
     use super::*;
 
@@ -761,5 +770,150 @@ pub(crate) mod tests {
         let whole = ids.map(|id| made.meshes[&id].foliage.as_ref().and_then(|foliage| foliage.whole.clone()));
         assert!(whole[0].as_ref().is_some_and(|copy| told(copy.id())), "and to a copy of the other");
         assert!(whole[1].is_none() && whole[2].is_none());
+    }
+
+    /// One mesh and one material, shared by all the pieces of two variants.
+    struct SharedTree {
+        models: Assets<Mesh>,
+        images: Assets<Image>,
+        sources: Assets<GltfMaterial>,
+        material: Handle<GltfMaterial>,
+        mesh: AssetId<Mesh>,
+        colour: AssetId<Image>,
+        normal: AssetId<Image>,
+        variants: Vec<Vec<Piece>>,
+        scatter: Scatter,
+        leaf: Leaf,
+        pictures: Pictures,
+    }
+
+    impl SharedTree {
+        fn new(sheets: u32, texture_side: u32, pieces: usize) -> Self {
+            let (mut models, mut images) = (Assets::<Mesh>::default(), Assets::<Image>::default());
+            let mut sources = Assets::<GltfMaterial>::default();
+            let mesh = leaves(sheets);
+            let vertices = mesh.count_vertices();
+            let mesh = models.add(
+                mesh.with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; vertices])
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; vertices])
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; vertices]),
+            );
+            let size = Extent3d { width: texture_side, height: texture_side, depth_or_array_layers: 1 };
+            let mut texture = || {
+                images.add(Image::new_fill(
+                    size,
+                    TextureDimension::D2,
+                    &[128, 128, 255, 255],
+                    TextureFormat::Rgba8Unorm,
+                    RenderAssetUsages::default(),
+                ))
+            };
+            let (colour, normal) = (texture(), texture());
+            let material = sources.add(GltfMaterial {
+                base_color_texture: Some(colour.clone()),
+                normal_map_texture: Some(normal.clone()),
+                metallic: 0.0,
+                alpha_mode: AlphaMode::Mask(0.5),
+                double_sided: true,
+                ..default()
+            });
+            let piece = |i: usize| Piece {
+                mesh: mesh.clone(),
+                material: Some(material.clone()),
+                place: Transform::from_xyz(i as f32, 0.0, 0.0),
+            };
+            let variants: Vec<Vec<Piece>> = (0..2).map(|_| (0..pieces).map(piece).collect()).collect();
+            let scatter = Scatter {
+                model: Handle::default(),
+                places: vec![Transform::IDENTITY],
+                using: Use::Variants,
+                within: Some(500.0),
+                shadows: true,
+                lods: true,
+                tint: None,
+                opaque: false,
+                lit_as_ground: false,
+            };
+            Self {
+                mesh: mesh.id(),
+                colour: colour.id(),
+                normal: normal.id(),
+                models,
+                images,
+                sources,
+                material,
+                variants,
+                scatter,
+                leaf: Leaf::BROAD,
+                pictures: Pictures::default(),
+            }
+        }
+
+        fn asked(&self) -> Asked<'_> {
+            let beside = (Some(&self.leaf), None, Some(&self.pictures));
+            Asked::new(&self.scatter, beside, true, std::slice::from_ref(&self.material), &self.sources)
+        }
+    }
+
+    #[test]
+    fn repeated_pieces_share_mesh_and_image_entries() {
+        let tree = SharedTree::new(8, 4, 3);
+        let copy = Copy::of(&tree.variants, &tree.asked(), &HashMap::new(), &tree.models, &tree.images);
+
+        assert_eq!((copy.meshes.len(), copy.materials.len(), copy.images.len()), (1, 1, 2));
+        assert_eq!(copy.variants.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3]);
+        for (copied, original) in copy.variants.iter().flatten().zip(tree.variants.iter().flatten()) {
+            assert_eq!(*copied, (tree.mesh, Some(tree.material.id()), original.place));
+        }
+
+        let mut leaves_only = tree.asked();
+        leaves_only.pictured = None;
+        let leaves = Copy::of(&tree.variants, &leaves_only, &HashMap::new(), &tree.models, &tree.images);
+        assert_eq!(leaves.images.len(), 1);
+        assert!(leaves.images.contains_key(&tree.colour));
+
+        let (original, copied) = (tree.models.get(tree.mesh).unwrap(), &copy.meshes[&tree.mesh]);
+        let positions = |mesh: &Mesh| {
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(VertexAttributeValues::as_float3).unwrap().to_vec()
+        };
+        assert_eq!(positions(copied), positions(original));
+        let indices = |mesh: &Mesh| mesh.indices().unwrap().iter().collect::<Vec<_>>();
+        assert_eq!(indices(copied), indices(original));
+        for id in [tree.colour, tree.normal] {
+            let (original, copied) = (tree.images.get(id).unwrap(), &copy.images[&id]);
+            assert_eq!(copied.data, original.data);
+        }
+    }
+
+    #[test]
+    #[ignore = "measurement: run alone, in release, with --nocapture"]
+    fn shared_tree_copy_cost() {
+        const SAMPLES: usize = 5;
+        // Two million triangles and two 1K textures without mips.
+        let tree = SharedTree::new(1_000_000, 1024, 32);
+        let (asked, stepped) = (tree.asked(), HashMap::new());
+        let mut times = [std::time::Duration::ZERO; SAMPLES];
+        for (sample, time) in times.iter_mut().enumerate() {
+            let start = Instant::now();
+            let copy = black_box(Copy::of(
+                black_box(tree.variants.as_slice()),
+                black_box(&asked),
+                black_box(&stepped),
+                black_box(&tree.models),
+                black_box(&tree.images),
+            ));
+            *time = start.elapsed();
+
+            assert_eq!((copy.meshes.len(), copy.images.len()), (1, 2));
+            let mesh = &copy.meshes[&tree.mesh];
+            let bytes = mesh.get_vertex_buffer_size()
+                + mesh.get_index_buffer_bytes().map_or(0, <[u8]>::len)
+                + copy.images.values().map(|image| image.data.as_ref().map_or(0, Vec::len)).sum::<usize>();
+            println!("sample {sample}: {:?}, {bytes} payload bytes", *time);
+            // One copy alive at a time; its release is not timed.
+            drop(copy);
+        }
+        times.sort_unstable();
+        println!("min {:?}, median {:?}, max {:?}", times[0], times[SAMPLES / 2], times[SAMPLES - 1]);
     }
 }

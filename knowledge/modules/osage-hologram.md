@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-hologram
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, rendering, research, light-field]
-generated: { by: "OpenAI/Codex", at: "2027-01-02T09:28:10Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T12:32:50Z" }
 ---
 
 # Purpose
@@ -30,8 +30,8 @@ Test the idea of texturing objects with how they look from every viewing angle â
   Reuse is private to a live index and ends
   at eviction, a change of level or scene teardown. A cancelled block can
   retain whole responses in unused cache space. Recheck every resumed
-  block before use. The original `Hologram` and
-  `Streamed` paths keep their existing behaviour.
+  block before use. The `Streamed` reader uses its own per-source
+  request and recovery state, separate from this cache.
 
 # Architecture
 
@@ -73,6 +73,45 @@ prepares a shared fallback triplet once per batch even if many
 layers need it.
 
 # Interfaces
+
+### Block recovery in `Streamed`
+
+Each new source or change of server or path gets a fresh generation
+before the request for `stream.json`. Ignore stale metadata, demand
+and block replies. The old stream stops making requests. Its images
+can stand in while the new source opens. Demand queries carry increasing
+numbers within one generation. After a reply is used, ignore replies
+with that number or lower. A failed query carries no demand and does
+not supersede an earlier one.
+
+A failed dispatch or fetch needs a new demand issued after the failure.
+Wait at least one, two and then four demand periods (0.25 seconds each).
+A block has at most four attempts per generation. Never reissue a
+delivered or outstanding block. Slow replies can span several periods.
+The reader keeps a token and the source location per entity, two
+counters per stream and a small entry per admitted block. Exhaustion
+can leave the fallback visible. A failed metadata request has no retry.
+A disconnected queue cannot revive itself. A worker that exits without
+replying leaves an outstanding block. Removing and restoring the same
+source within one frame is observed at the next metadata check.
+Replacing a drawn stand-in with a different shape needs separate work.
+
+For each block file `Client::get_checked` compares the response length
+with its entry in `stream.json` when available. A mismatch rejects the
+whole block before allocating that file's body or explicitly reading it.
+Header buffering may prefetch some bytes. Missing entries supply no
+length expectation. Neither this path nor its unchanged metadata and
+demand requests supply an independent ceiling. The same origin supplies
+both lengths. Equal lengths cannot prove identity, bound total memory
+or limit decoded output. The separate [delivery guard](/algorithms/verified-delivery.md)
+would require trusted evidence and an admission budget.
+
+Run `cargo test -p osage-hologram recovery` for query reordering,
+retries, late metadata and block replies, closed queues and exhaustion.
+These tests exercise the state machine. Image installation, GPU
+completion and frame timing need their own observations.
+
+### Other interfaces
 
 [Directional foliage](../algorithms/foliage-views.md) exposes
 `prepareFoliage` for cancellable indexed projections and
