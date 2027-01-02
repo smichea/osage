@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-render
 licence: LicenseRef-osage-AGPL-3.0-or-later-with-exceptions
 status: draft
 tags: [rendering, tiers, bevy]
-generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-29T13:24:41Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T12:32:50Z" }
 ---
 <!-- SPDX-FileCopyrightText: The osage contributors -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
@@ -56,6 +56,17 @@ It requires explicit render-only markers and a budget. Keep CPU
 visibility for picking and other per-view consumers.
 
 # Interfaces
+
+- [Replay identity](/algorithms/replay-identity.md) compares verified
+  workloads. [Frame events](/algorithms/frame-events.md) attribute
+  visible effects to input only with presentation evidence. The Paris
+  walk trace uses `RunClock` for local observation times.
+- [Reservations](/algorithms/visual-reservations.md) account for
+  preparation memory. [Verified delivery](/algorithms/verified-delivery.md)
+  gates decoding. [Publication](/algorithms/visual-publication.md) and
+  [upload acknowledgements](/algorithms/upload-acknowledgements.md)
+  separate a submitted upload from a drawable replacement. These are
+  opt-in interfaces. A renderer must still supply completion feedback.
 
 - `ranges::{DeviceRangePlugin, DeviceRange, DeviceRangeBudget}` control optional culling independently of tier.
 

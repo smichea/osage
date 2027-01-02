@@ -563,6 +563,12 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Replaying ordered walking service slots](algorithms/walk-service-slots.md) - Bound contiguous gateway coverage and replay both service slots per regional tick.
 * [Presenting the first steps after a walking drain](algorithms/walk-restart-view.md) - Pace visible movement while keeping the sender unchanged.
 * [Displaying a confirmed walking prefix through a turn](algorithms/walk-turn-prefix.md) - Compare stationary contact and free reversals.
+* [Verifying paired replay identities](algorithms/replay-identity.md) - Compare verified workloads and authoritative outcomes across presentation tiers.
+* [Attributing presented frames to input](algorithms/frame-events.md) - Correlate player input with reported visible effects while preserving gaps.
+* [Reserving visual preparation memory](algorithms/visual-reservations.md) - Bound concurrent preparation bytes and share compatible work.
+* [Publishing visual replacements between frames](algorithms/visual-publication.md) - Keep the current drawable while a replacement waits for upload.
+* [Verifying visual input before decoding](algorithms/verified-delivery.md) - Bound decoding and deliver only to surviving observers.
+* [Acknowledging submitted visual uploads](algorithms/upload-acknowledgements.md) - Keep queued progress separate from completed uploads.
 * [Measuring page activity between walking frames](algorithms/walk-frame-gaps.md) - Locate prediction work and replay observed timer opportunities.
 * [Bounding event totals under one clock offset](algorithms/clock-window-totals.md) - Sweep shared clock offsets to count events and outstanding promises.
 * [Pairing browser and compositor clock intervals](algorithms/paired-clock-cells.md) - Bound stage counts under a shared compositor correction.

@@ -31,6 +31,7 @@ pub mod ambient_occlusion;
 #[cfg(feature = "raytracing")]
 pub mod denoise;
 pub mod detail;
+pub mod frame_events;
 pub mod ground;
 pub mod indexed;
 pub mod pace;
@@ -40,10 +41,15 @@ pub mod post;
 pub mod ranges;
 #[cfg(feature = "raytracing")]
 pub mod raytracing;
+pub mod replay_identity;
 pub mod resolution;
 pub mod shadows;
 pub mod sky;
 pub mod sky_light;
+pub mod upload_acknowledgements;
+pub mod verified_delivery;
+pub mod visual_publication;
+pub mod visual_reservations;
 
 use std::{fmt, str::FromStr};
 
