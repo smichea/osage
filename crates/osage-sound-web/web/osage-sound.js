@@ -55,6 +55,21 @@ export class Sound {
     this.wasm.sound_drive(node, x, y, z, qx, qy, qz, qw, vx, vy, vz);
   }
 
+  /** Prepare during scene setup. The path includes the emitter id. */
+  bind(path, recipe) {
+    const json = typeof recipe === 'string' ? recipe : JSON.stringify(recipe);
+    this.write(path + json);
+    const index = this.wasm.sound_bind(utf8(path).length);
+    if (index < 0) throw new Error('Unknown emitter or invalid recipe: ' + path);
+    return index;
+  }
+
+  perform(index, action, {note = 60, level = 1, speed = 1} = {}) {
+    const code = ['play', 'control', 'release', 'stop'].indexOf(action);
+    if (code < 0 || !Number.isInteger(index) || index < 0 || !Number.isInteger(note) || note < 0 || note > 127) return false;
+    return Boolean(this.wasm.sound_perform(index, code, note, level, speed));
+  }
+
   /** The next block into `left` and `right` (Float32Arrays of 128). */
   render(left, right) {
     const at = this.wasm.sound_render();

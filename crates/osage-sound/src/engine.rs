@@ -384,6 +384,7 @@ struct Source {
     /// The scene's emitter, if it is one.
     emitter: Option<usize>,
     voice: Box<dyn Voice>,
+    recipe: Option<Box<crate::recipe::Player>>,
     /// The sound it made, kept for as long as it can take to arrive.
     ring: Vec<f32>,
     /// The straight way first, then one for each face.
@@ -1210,6 +1211,7 @@ impl Engine {
             let ring = ((emitter.max_distance / SOUND * RATE as f64) as usize + 4 * BLOCK).next_power_of_two();
             let seed = seed_for(scene.seed, &name);
             sources.push(Source {
+                recipe: None,
                 voice: voice_for(&emitter.voice, seed, &emitter.params, emitter.recorded.as_ref(), &scene.clips, true),
                 // What is heard from nowhere is near wherever it is.
                 heard: options.hears(&name) && !(part == Part::Far && emitter.reach != Reach::Positional),
@@ -1255,6 +1257,7 @@ impl Engine {
         }
         for slot in 0..options.quality.contacts {
             sources.push(Source {
+                recipe: None,
                 voice: osage_sound_voices::make("impact", 1, &Default::default()).expect("the impact voice exists"),
                 turn: slot as u64,
                 // Named, and heard or not, when it is struck: by what was struck and what struck it.
@@ -1388,6 +1391,18 @@ impl Engine {
             options,
             sources,
         }
+    }
+
+    /// Bind a prepared take by the stable scene path, e.g. "world / car : horn".
+    /// The handle is valid for this engine until the scene is replaced.
+    pub fn bind_recipe(&mut self, name: &str, recipe: crate::recipe::Recipe) -> Option<usize> {
+        let i = self.sources.iter().take(self.scene.emitters.len()).position(|s| s.name == name)?;
+        self.sources[i].recipe = Some(Box::new(crate::recipe::Player::new(recipe)));
+        Some(i)
+    }
+
+    pub fn perform(&mut self, index: usize, command: crate::recipe::Command) -> bool {
+        self.sources.get_mut(index).and_then(|s| s.recipe.as_mut()).is_some_and(|p| p.command(command))
     }
 
     pub fn scene(&self) -> &Scene {
@@ -2542,6 +2557,10 @@ fn voice_and_carry(source: &mut Source, mix: &mut Mix, ctx: &Carrying) {
     // heard of it later is what it then still makes.
     let ringing = source.emitter.is_none() && source.heard && ctx.block <= source.until;
     if !(wanted || global || ringing) {
+        // Keep a transient on its timeline when the listener moves out of range.
+        if let Some(player) = &mut source.recipe {
+            player.render(&mut mix.made);
+        }
         if !source.asleep {
             // Asleep: its line is silence, so that nothing old is read when it wakes.
             source.ring.fill(0.0);
@@ -2565,7 +2584,11 @@ fn voice_and_carry(source: &mut Source, mix: &mut Mix, ctx: &Carrying) {
         top: source.highest,
     };
     let made = &mut mix.made;
-    source.voice.render(&drive, made);
+    if let Some(player) = &mut source.recipe {
+        player.render(made);
+    } else {
+        source.voice.render(&drive, made);
+    }
     mix.voices += 1;
     if source.emitter.is_none() {
         source.last = made.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));

@@ -11,7 +11,7 @@ generated: { by: "OpenAI/Codex", at: "2026-12-19T05:13:02Z" }
 
 # Purpose
 
-Play [osage-sound](/modules/osage-sound.md) in a browser client (issue #16): the same engine, the same scene, the same samples as natively, heard as the player moves. The voices are generators, so nothing but the scene is fetched for sound.
+Play [osage-sound](/modules/osage-sound.md) in a browser client (issue #16): the same engine, the same scene, the same samples as natively, heard as the player moves. A scene can use generators alone. The host can also supply optional [sound recipes](../algorithms/sound-recipes.md).
 
 # Concepts
 
@@ -46,6 +46,51 @@ The road worklet uses remote_car_with_wall for a separate [scrape control](../al
 # Interfaces
 
 The exported functions above; `osage_sound_web::open(scene, quality, listening, start)` for Rust callers; `Sound` and `QUALITIES` in `web/osage-sound.js`; the processor `osage-sound` (options `module`, `scene`, `quality`, `headphones`, `start`; port messages `drive`, `node`, `cost`).
+
+## Play a Museeka recipe
+
+For a world without a scene, use the helper in
+`crates/osage-sound-web/web/recipes.js`. It supplies a scene with one
+positional emitter per name. Pass JSON objects or strings and a compiled
+WebAssembly.Module, then send commands from the world loop.
+
+```js
+import { openSounds } from "./recipes.js";
+const sounds = await openSounds(context, module, { motor, bell });
+sounds.move("motor", [-2, 0, -1]);
+sounds.play("motor", { level: 0.5, speed: 1 });
+sounds.control("motor", { level: 0.8, speed: 1.5 });
+sounds.play("bell", { note: 60 });
+```
+
+Call `sounds.listen(position, rotation, velocity)` for the listener and
+`sounds.move(name, position, velocity)` for sources. Position is in metres,
+rotation is a quaternion in x,y,z,w order and velocity is in metres per
+second. Call `sounds.close()` at teardown. The caller owns the context.
+
+For a world with its own scene, reserve a silent positional emitter on an object, for example
+`{"id":"body","voice":"tone","params":{"level":0}}`. The path below
+includes its node hierarchy and the emitter identifier. Load the JSON
+as text or as a parsed object before creating the worklet.
+
+```js
+const path = "room / bell : body";
+const recipes = { [path]: await fetch("bell.museeka.json").then(r => r.json()) };
+const node = new AudioWorkletNode(context, "osage-sound", {
+  numberOfInputs: 0, outputChannelCount: [2],
+  processorOptions: { module, scene, recipes }
+});
+node.connect(context.destination);
+const send = (action, params) => node.port.postMessage({ perform: [path, action, params] });
+send("play", { note: 60, level: 0.8, speed: 1 });
+```
+
+Later send `control` with both level (0 to 1) and speed (0.25 to 3),
+`release` with a MIDI note, or `stop` to release all notes. Use
+`drive` as usual to move the node. An unknown path or invalid recipe
+fails setup. Invalid commands produce an error message. Outside the
+worklet, use `Sound.bind(path, recipe)` and `Sound.perform(index, action, params)`.
+The underlying WASM calls are `sound_bind` and `sound_perform`.
 
 ## Event-driven footfalls on the Paris walk
 

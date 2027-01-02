@@ -15,6 +15,8 @@ Hear a scene as the object tree has it: what each node sounds like, what sound m
 
 # Concepts
 
+- **[Recipe](../algorithms/sound-recipes.md)**: prepare a Museeka take with `Recipe::from_json` and pass it to `Engine::bind_recipe` or `Hearing::bind_recipe` by emitter path. Send `Command::Play`, `Control`, `Release` or `Stop` to `perform` with the returned index. For threaded playback, `Live::bind_recipe` returns a receiver. Poll it as the feed plays, then use `Live::perform`.
+
 - **Tree:** nodes, each with an identifier, a parent and a placement relative to it — the object format's tree. A source is named by its node's path and placed by a position local to that node: when a parent moves or turns, its sound follows.
 - **Emitter:** what a node sounds like by itself — a voice (a generator from [osage-sound-voices](/modules/osage-sound-voices.md)) and its parameters, a position in the node, a gain, a reach (`maxDistanceM`), and optionally a load from other emitters (a viaduct span loaded by the bogies on it). `positional`, or `global` (straight into the ears, panned).
 - **Surface:** a flat face of four corners (or three) with an acoustic material (for each of three bands, the share it absorbs, lets through, mirrors and scatters) and a collision material. It may reflect, hide, and be struck. Written by hand in a scene, or taken from the triangles of an object's `acoustic[]` and `collision[]` meshes ([sound faces from meshes](/algorithms/sound-faces.md)); faces of one plane that share a side are one sheet.

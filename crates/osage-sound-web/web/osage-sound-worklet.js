@@ -22,6 +22,10 @@ class OsageSound extends AudioWorkletProcessor {
     super();
     const { module, scene, quality, headphones, start } = options.processorOptions;
     this.sound = new Sound(module, scene, { quality, headphones, start });
+    this.handles = new Map();
+    for (const [path, recipe] of Object.entries(options.processorOptions.recipes ?? {})) {
+      this.handles.set(path, this.sound.bind(path, recipe));
+    }
     // What each block costs, on the best clock the worklet has: a block
     // over its budget (128 frames at the context's rate) is one the output
     // may have had to do without.
@@ -32,14 +36,22 @@ class OsageSound extends AudioWorkletProcessor {
     // certain only when it reads a millisecond more.
     this.over = this.budget + (globalThis.performance ? 0 : 1);
     this.port.onmessage = ({ data }) => {
+      if (data.close) this.closed = true;
       if (data.drive) this.sound.drive(...data.drive);
       if (data.node) this.port.postMessage({ node: data.node, index: this.sound.node(data.node) });
+      if (data.perform) {
+        const [path, action, params] = data.perform;
+        if (!this.sound.perform(this.handles.get(path), action, params)) {
+          this.port.postMessage({ error: 'Invalid sound command', path });
+        }
+      }
       if (data.cost) this.port.postMessage({ cost: { ...this.cost, budget: this.budget } });
     };
     this.port.postMessage({ ready: true, listener: this.sound.listener() });
   }
 
   process(_inputs, outputs) {
+    if (this.closed) return false;
     const [left, right] = outputs[0];
     const began = this.clock();
     this.sound.render(left, right);
