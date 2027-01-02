@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-hologram
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, rendering, research, light-field]
-generated: { by: "OpenAI/Codex", at: "2026-12-28T13:41:00Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T09:28:10Z" }
 ---
 
 # Purpose
@@ -18,7 +18,44 @@ Test the idea of texturing objects with how they look from every viewing angle �
 - **Grid:** the viewing directions an object is photographed from, azimuths and elevations, its front facing +Z.
 - **Path:** the views' order as a video: along a row of azimuths, back along the next, each view a step of angle from the last.
 
+- **Directional pages** give a fixed plot a bounded alternative to
+  the full source cache. [Selection and handoff](/algorithms/wood-standins.md)
+  covers `pages::Collection`, `Paged`, `PageBudget` and the separate
+  render-phase acknowledgement. Gate `pages::Refine` while the
+  camera has no real view yet. Set the allowance for encoded blocks
+  independently of resident textures. `PageBudget::level_width`
+  selects a preferred [packed resolution](/modules/osage-hologram-stream.md)
+  before reading images. A centre direction outside the half-step
+  edge margin (at most three degrees) keeps the base visible.
+  Reuse is private to a live index and ends
+  at eviction, a change of level or scene teardown. A cancelled block can
+  retain whole responses in unused cache space. Recheck every resumed
+  block before use. The original `Hologram` and
+  `Streamed` paths keep their existing behaviour.
+
 # Architecture
+
+## Reproducible framing
+
+For the same plot and placements, the framing run and the image run
+must agree on the centre and radius within 1 mm. A grid change may
+affect aspect. Compare against the union of all transformed primitive
+boxes, including a plot entirely on one side of the origin.
+The original `Update` pass sampled the first available boxes when
+`osage_props::Waiting` reached zero. A multi-model plot measured
+57.70 m and 54.28 m on different runs. The count tracks loading,
+while commands and propagation have their own schedules.
+
+Use Bevy 0.20.1's `Last` schedule after the scatter commands,
+`TransformSystems::Propagate` and `VisibilitySystems::CalculateBounds`
+in `PostUpdate`. An extra fixed delay cannot establish readiness.
+Validate each nonempty scatter and take the boxes, colour, depth,
+albedo and normals from the same placed children. Exclude the tiny
+pipeline warm-up meshes. The extra check is linear in the number
+of parts, once per bake. Keep this check for an explicit crop.
+An incomplete scene must fail before producing a framing.
+
+## Views and display
 
 `hologram-bake OUT [MODEL] [SIZE] [X,Y,Z,R]` loads a model of the asset manifest through [osage-props](/modules/osage-props.md), off screen, and photographs it orthographically — the framing the same in every view — from every direction of the grid (`HOLOGRAM_GRID` for another), under one fixed sun, one PNG per view named by its row and column. `tools/hologram-measure.py` then compares, at several qualities, the views stored one by one (JPEG, WebP) with the views as one video along the angle (H.265, AV1) and in random order, by PSNR and SSIM.
 
@@ -187,6 +224,13 @@ recover contrast lost when switching from encoded interpolation.
 Install on a source before cloning, forward callbacks with
 their receiver and detach in reverse order. See the [daylight
 checks](/oracles/surface-budgets.md#daylight-materials).
+
+When a lit masked march hits foliage, use the rotated surface point
+in world space for shadow sampling. Only the directional page variant
+also uses the projected hit for the fragment depth test against opaque
+geometry. A miss keeps the proxy depth. The box remains a coverage proxy.
+It never serves as a caster. The page path keeps the simpler geometry
+available while the images or the GPU pipeline are missing.
 
 # Invariants
 

@@ -71,8 +71,9 @@ use anyhow::{Context, Result, bail};
 use bevy::audio::AudioPlugin;
 use bevy::{
     DefaultPlugins,
-    app::{App, PluginGroup, ScheduleRunnerPlugin},
+    app::{App, PluginGroup, ScheduleRunnerPlugin, Update},
     asset::AssetPlugin,
+    prelude::IntoScheduleConfigs,
     render::RenderPlugin,
     window::{ExitCondition, PresentMode, Window, WindowPlugin, WindowResolution},
     winit::WinitPlugin,
@@ -278,10 +279,19 @@ fn main() -> Result<()> {
         boundary_woods::load(&mut app, std::path::Path::new(&dir))?;
     }
     app.add_plugins(osage_hologram::HologramPlugin);
-    // The woods' chunks streamed from a hologram server (D-134), if named.
-    if std::env::var_os(woods_holograms::SERVER).is_some() {
-        app.add_plugins(osage_hologram::stream::StreamPlugin);
+    // Page limits cover all directional stand-ins in this client.
+    use osage_hologram::pages::{PageBudget, Refine};
+    // The bench briefly has a camera before it can look at the world.
+    app.configure_sets(Update, Refine.run_if(bench::moving));
+    if tier <= Tier::T2 {
+        app.insert_resource(osage_props::WoodShadowBudget { bytes_per_wood: 48 << 20 });
     }
+    app.insert_resource(match tier {
+        Tier::T1 => PageBudget { plots: 0, resident_bytes: 0, retained_bytes: 0, level_width: 0 },
+        Tier::T2 => PageBudget::default(),
+        Tier::T3 => PageBudget { plots: 6, resident_bytes: 576 << 20, retained_bytes: 72 << 20, level_width: 1024 },
+        Tier::T4 => PageBudget { plots: 8, resident_bytes: 896 << 20, retained_bytes: 96 << 20, level_width: 2048 },
+    });
     if let Some(viewpoint) = viewpoint {
         app.insert_resource(viewpoint);
     }

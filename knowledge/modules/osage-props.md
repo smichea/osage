@@ -6,7 +6,7 @@ resource: https://github.com/smichea/osage/tree/main/crates/osage-props
 licence: MIT OR Apache-2.0
 status: draft
 tags: [content, gltf, instancing, scenery]
-generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-30T04:06:07Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T04:06:15Z" }
 ---
 
 # Purpose
@@ -24,6 +24,8 @@ Put a model of the asset manifest (a glTF file) at hundreds or thousands of plac
 - **Level:** on each mesh and each picture placed, its number among those that show the same mesh at that place, from near to far, and how many they are, the picture included.
 - **Waiting:** the number of scatters, carpets and woods whose model is still loading, and of scatters being made ready.
 - **Carpet:** a model laid around the camera in a grid of cells and moved with it, where the world says it grows: grass as seen up close.
+- **WoodsCoverage** groups original placements by an optional replacement entity. Enable its shadow flag to keep the casters even when the replacement supplies colour. A renderer places `WoodReady` on the replacement with the identity of the prepared child. [Camera and sun handoff](/algorithms/wood-standins.md).
+- **WoodShadowBudget** optionally limits extra positions and indices per stand for [opaque shadow strips](/algorithms/wood-shadow-strips.md). Without a usable budget, a shadowed stand retains its alpha-tested cards.
 - **Woods:** a model at many places always far from the camera, drawn as crossed cards showing pictures of it ([tree cards](/algorithms/tree-cards.md)); the number of trees is logged at `debug`.
 - **Cutout atlases** prepare [alpha-tested textures](/algorithms/cutout-atlas.md) from linear tiles at load. Both a single image and a complete grid are supported.
 - **Filtered coverage** is an [optional correction](/algorithms/filtered-cutout.md) for lower alpha levels in RGBA8 pictures tested at 0.5. Call `FilteredCutout.apply(&mut image, tile_size)` for individual pictures before upload. The `apply_overlapping` variant adds opacity for layered masks. Attach `FilteredCutout` to `Woods` before planting to select this variant. Check the effect in motion as well as the visible area.

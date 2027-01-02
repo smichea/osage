@@ -77,6 +77,8 @@ What osage knows about its own modules: their architecture, the algorithms and t
 * [Directional foliage views](algorithms/foliage-views.md) - Project a leaning upright mesh around a ring and draw one surface per placement in the direct view and mirror.
 * [Foliage atlas budgets](algorithms/foliage-budget.md) - Share a texture and worker allowance while protecting the remaining models of a known serial list.
 * [Replacing colour geometry under a fixed shadow](algorithms/shadow-replacement.md) - Share a caster layer across independently retired replacements.
+* [Directional pages and persistent tree shadows](algorithms/wood-standins.md) - Select a bounded group of directions and keep tree shadows through colour handoffs.
+* [Opaque strips for tree shadows](algorithms/wood-shadow-strips.md) - Replace a covered stand's alpha-tested casters with bounded depth geometry built from the actual tree atlas.
 * [Native hologram view windows](algorithms/hologram-window.md) - Select the neighbouring directions for every point of a stand-in and replace the texture arrays as the eye moves.
 * [Raster bounds for a planar reflection](algorithms/reflection-window.md) - Restrict a mirror to the texels a finite horizontal surface can sample as its waves move.
 * [Visibility of a finite mirror receiver](algorithms/receiver-visibility.md) - Reject an off-screen water surface before its material schedules the reflected view.

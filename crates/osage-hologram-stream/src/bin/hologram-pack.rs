@@ -3,7 +3,16 @@
 
 //! Packs a baked hologram into blocks to stream (D-134):
 //!
-//!     hologram-pack HOLOGRAM OUT [ROWSxCOLUMNS] [CRF]
+//!     hologram-pack [--precise-depth] HOLOGRAM OUT [ROWSxCOLUMNS] [CRF]
+//!     hologram-pack [--precise-depth] --level PACK NEW_DIRECTORY FACTOR
+//!
+//! For surfaces used in shadow lookups, --precise-depth requires a new
+//! directory and checks exact 12-bit depth after decoding and masking.
+//! It costs additional bytes and cannot repair a lossy input.
+//!
+//! The second form produces a smaller independent lit level from a
+//! trusted pack. Use 2, 4 or 8. Install it under the plot as wWIDTH
+//! and append level=WIDTH to the plot line in chunks.txt.
 //!
 //! HOLOGRAM is a folder written by `hologram-bake` (its `hologram.json` and
 //! its pictures, `view-rRR-cCC.png` and the others); OUT receives one IVF
@@ -55,7 +64,30 @@ struct Tally {
 }
 
 fn main() -> anyhow::Result<()> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let mut quality = Quality::default();
+    if args.next_if(|s| s == "--precise-depth").is_some() {
+        quality.depth = 0;
+    }
+    if args.peek().map(String::as_str) == Some("--level") {
+        let usage = "hologram-pack --level PACK NEW_DIRECTORY FACTOR";
+        let input = PathBuf::from(args.nth(1).context(usage)?);
+        let dest = PathBuf::from(args.next().context(usage)?);
+        let factor = args.next().context(usage)?.parse()?;
+        if args.next().is_some() {
+            bail!(usage)
+        }
+        quality.preset = 10;
+        let level = osage_hologram_stream::level::pack(&input, &dest, factor, quality)?;
+        println!(
+            "level={} height={} files={} bytes={}",
+            level.size[0],
+            level.size[1],
+            level.bytes.len(),
+            level.bytes.values().sum::<u64>()
+        );
+        return Ok(());
+    }
     let usage = "hologram-pack HOLOGRAM OUT [ROWSxCOLUMNS] [CRF]";
     let hologram = PathBuf::from(args.next().context(usage)?);
     let out = PathBuf::from(args.next().context(usage)?);
@@ -66,10 +98,12 @@ fn main() -> anyhow::Result<()> {
         }
         None => Tiling::default(),
     };
-    let quality = match args.next() {
-        Some(crf) => Quality { colour: crf.parse()?, ..Quality::default() },
-        None => Quality::default(),
-    };
+    if let Some(crf) = args.next() {
+        quality.colour = crf.parse()?;
+    }
+    if args.next().is_some() || tiling.rows == 0 || tiling.columns == 0 {
+        bail!(usage)
+    }
     // A hologram baked before `hologram.json` was written: its grid from
     // HOLOGRAM_GRID ("AZ_FROM,AZ_TO,AZ_STEP,EL_FROM,EL_TO,EL_STEP"), its
     // framing left for whoever draws it.
@@ -90,7 +124,11 @@ fn main() -> anyhow::Result<()> {
     if !series.contains(&Series::Depth) {
         bail!("{}: no depth pictures", hologram.display());
     }
-    std::fs::create_dir_all(&out)?;
+    if quality.depth == 0 {
+        std::fs::create_dir(&out).context("precise output must be a new directory")?;
+    } else {
+        std::fs::create_dir_all(&out)?;
+    }
     let size = picture(&hologram.join(series[0].picture(0, 0)))?;
     let blocks: Vec<Block> = tiling.blocks(rows, columns).collect();
     println!(
@@ -144,6 +182,9 @@ fn main() -> anyhow::Result<()> {
                             };
                             if back.len() != originals.len() {
                                 bail!("{file}: {} pictures back of {}", back.len(), originals.len());
+                            }
+                            if kind == Series::Depth && quality.depth == 0 {
+                                encode::verify_depth(&originals, &back).with_context(|| format!("checking {file}"))?;
                             }
                             let mut tallies = tallies.lock().unwrap();
                             let tally = tallies.entry(kind).or_default();

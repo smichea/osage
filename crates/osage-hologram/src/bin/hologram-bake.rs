@@ -44,6 +44,9 @@ const FACADE: &str = "polyhaven/modular_urban_apartments_facade/modular_urban_ap
 /// before the program ends (for the pictures to be written).
 const SETTLE: u32 = 4;
 const WIND_DOWN: u32 = 60;
+/// The other three passes use layers 1..=3. Leave the pipeline warm-up
+/// meshes at their default layer, outside all four photographs.
+const COLOUR: usize = 4;
 
 #[derive(Resource)]
 struct Bake {
@@ -131,23 +134,43 @@ fn main() -> anyhow::Result<()> {
         None => grid,
     };
     let given_aspect = std::env::var("HOLOGRAM_ASPECT").ok().and_then(|a| a.parse::<f32>().ok());
-    let stands = scene.as_ref().map_or([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], |scene| scene.at);
-    let path = grid.path();
     let plugins = DefaultPlugins
         .build()
         .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
         .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
         .set(AssetPlugin { file_path: root.to_string_lossy().into_owned(), ..default() })
         .disable::<WinitPlugin>();
-    App::new()
+    let exit = App::new()
         .add_plugins(plugins)
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .add_plugins((osage_props::PropsPlugin, DepthPlugin))
-        .insert_resource(Bake {
+        .insert_resource(Bake::new(out, size, grid, framed, given_aspect, scene.as_ref()))
+        .insert_resource(SceneFile(scene))
+        .insert_resource(ModelPath(model))
+        .add_systems(Startup, setup)
+        .add_systems(Update, photograph)
+        // Scatter runs in Update, then transforms and bounds in PostUpdate.
+        // The first photograph can use the twins on the following frame.
+        .add_systems(Last, measure)
+        .run();
+    anyhow::ensure!(!exit.is_error(), "hologram-bake: incomplete scene");
+    Ok(())
+}
+
+impl Bake {
+    fn new(
+        out: PathBuf,
+        size: u32,
+        grid: Grid,
+        framed: Option<(Vec3, f32)>,
+        given_aspect: Option<f32>,
+        scene: Option<&Scene>,
+    ) -> Self {
+        Self {
             out,
             size,
+            path: grid.path(),
             grid,
-            path,
             at: 0,
             frames: 0,
             bounds: framed,
@@ -163,15 +186,10 @@ fn main() -> anyhow::Result<()> {
             normal_camera: None,
             aspect: given_aspect.unwrap_or(1.0),
             fit_aspect: given_aspect.is_none() && scene.is_some(),
-            stands,
+            stands: scene.map_or([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], |scene| scene.at),
             targets_made: false,
-        })
-        .insert_resource(SceneFile(scene))
-        .insert_resource(ModelPath(model))
-        .add_systems(Startup, setup)
-        .add_systems(Update, (measure, photograph).chain())
-        .run();
-    Ok(())
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -280,6 +298,7 @@ fn setup(mut commands: Commands, server: Res<AssetServer>, model: Res<ModelPath>
             ..default()
         },
         Transform::from_xyz(-0.6, 1.0, 0.8).looking_at(Vec3::ZERO, Vec3::Y),
+        RenderLayers::layer(COLOUR),
     ));
 }
 
@@ -311,14 +330,36 @@ fn measure(
     mut commands: Commands,
     mut bake: ResMut<Bake>,
     waiting: Res<osage_props::Waiting>,
-    meshes: Query<(&Aabb, &GlobalTransform)>,
-    drawn: Query<(&Mesh3d, &GlobalTransform, &MeshMaterial3d<StandardMaterial>)>,
+    scatters: Query<(&osage_props::Scatter, Option<&Children>)>,
+    drawn: Query<
+        (Entity, &Aabb, &GlobalTransform, &Mesh3d, &MeshMaterial3d<StandardMaterial>),
+        With<osage_props::Level>,
+    >,
+    mut exit: MessageWriter<AppExit>,
     mut depth_materials: ResMut<Assets<DepthMaterial>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut normal_materials: ResMut<Assets<NormalMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    if bake.loaded || waiting.0 > 0 || meshes.is_empty() {
+    if bake.loaded || waiting.0 > 0 {
+        return;
+    }
+    // Waiting also drops to zero on a failed asset. Require every
+    // nonempty scatter to have its placed parts, even for an explicit
+    // crop. Every part must supply both its box and its material.
+    for (scatter, children) in &scatters {
+        if !scatter.places.is_empty()
+            && children
+                .is_none_or(|parts| parts.len() < scatter.places.len() || parts.iter().any(|id| !drawn.contains(id)))
+        {
+            error!(model = ?scatter.model.path(), "hologram-bake: missing parts");
+            exit.write(AppExit::error());
+            return;
+        }
+    }
+    if drawn.is_empty() || drawn.iter().any(|(.., material)| !standard.contains(material.id())) {
+        error!("hologram-bake: no geometry or missing material");
+        exit.write(AppExit::error());
         return;
     }
     bake.loaded = true;
@@ -328,7 +369,8 @@ fn measure(
     // Per material of the model: its depth and normal twins, cutting leaves
     // out of their cards by its texture's alpha, as the model does.
     let mut twins: std::collections::HashMap<_, (Handle<DepthMaterial>, Handle<NormalMaterial>)> = Default::default();
-    for (mesh, at, material) in &drawn {
+    for (entity, _, at, mesh, material) in &drawn {
+        commands.entity(entity).insert(RenderLayers::layer(COLOUR));
         let place = at.compute_transform();
         let (depth, normals) = twins
             .entry(material.0.id())
@@ -366,7 +408,7 @@ fn measure(
         return;
     }
     let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
-    for (aabb, at) in &meshes {
+    for (_, aabb, at, ..) in &drawn {
         for corner in 0..8 {
             let c = Vec3::from(aabb.center);
             let h = Vec3::from(aabb.half_extents);
@@ -531,6 +573,7 @@ fn photograph(
                     Camera3d::default(),
                     Camera { clear_color: ClearColorConfig::Custom(background()), ..default() },
                     RenderTarget::Image(bake.target.clone().into()),
+                    RenderLayers::layer(COLOUR),
                     Projection::Orthographic(projection),
                     place,
                 ))
@@ -570,5 +613,118 @@ fn photograph(
             bake.at += 1;
             bake.frames = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene() -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_plugins(TransformPlugin)
+            .init_resource::<Assets<DepthMaterial>>()
+            .init_resource::<Assets<NormalMaterial>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(osage_props::Waiting(1))
+            .insert_resource(Bake::new(PathBuf::new(), 8, Grid::facade(), None, None, None))
+            .add_systems(Last, measure);
+        let world = app.world_mut();
+        let mut model = |x| {
+            world
+                .spawn((
+                    Transform::from_xyz(x, 1., 40.),
+                    osage_props::Scatter {
+                        model: Handle::default(),
+                        places: vec![Transform::from_xyz(1., 0., 0.)],
+                        using: osage_props::Use::Whole,
+                        within: None,
+                        shadows: true,
+                        lods: false,
+                        tint: None,
+                        opaque: true,
+                        lit_as_ground: false,
+                    },
+                ))
+                .id()
+        };
+        let first = model(9.);
+        let last = model(19.);
+        // A pipeline warm-up has the same mesh and material components
+        // as a real placement. Even its tiny box would expand this plot.
+        let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+        let material = materials.add(StandardMaterial::default());
+        let warm = world
+            .spawn((
+                Mesh3d::default(),
+                MeshMaterial3d(material.clone()),
+                Transform::from_scale(Vec3::splat(1e-4)),
+                Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE),
+            ))
+            .id();
+        world.spawn((
+            ChildOf(first),
+            osage_props::Level { index: 0, of: 1 },
+            Transform::from_xyz(1., 0., 0.),
+            Mesh3d::default(),
+            MeshMaterial3d(material),
+            Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE),
+        ));
+        (app, last, warm)
+    }
+
+    #[test]
+    fn last_model_and_its_parent_transform_reach_every_pass_without_warmups() {
+        let (mut app, last, warm) = scene();
+        app.update();
+        assert!(!app.world().resource::<Bake>().loaded);
+        assert!(app.should_exit().is_none());
+        app.add_systems(
+            Update,
+            move |mut commands: Commands,
+                  mut waiting: ResMut<osage_props::Waiting>,
+                  mut materials: ResMut<Assets<StandardMaterial>>| {
+                if waiting.0 > 0 {
+                    waiting.0 = 0;
+                    commands.spawn((
+                        ChildOf(last),
+                        osage_props::Level { index: 0, of: 1 },
+                        Transform::from_xyz(1., 0., 0.),
+                        Mesh3d::default(),
+                        MeshMaterial3d(materials.add(StandardMaterial::default())),
+                        Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE),
+                    ));
+                }
+            },
+        );
+        app.update();
+        assert!(app.should_exit().is_none());
+        let bake = app.world().resource::<Bake>();
+        assert!(bake.loaded && bake.targets_made);
+        assert_eq!(bake.bounds, Some((Vec3::new(15., 1., 40.), 38f32.sqrt())));
+        assert!(app.world().get::<RenderLayers>(warm).is_none());
+        app.update();
+        let world = app.world_mut();
+        for layer in 1..=COLOUR {
+            let mut meshes = world.query::<(&GlobalTransform, &RenderLayers)>();
+            let mut positions: Vec<_> = meshes
+                .iter(world)
+                .filter(|(_, layers)| layers.intersects(&RenderLayers::layer(layer)))
+                .map(|(at, _)| at.translation().x)
+                .collect();
+            positions.sort_by(f32::total_cmp);
+            assert_eq!(positions, [10., 20.]);
+        }
+    }
+
+    #[test]
+    fn a_lost_model_does_not_silently_bake_a_partial_scene_even_in_a_crop() {
+        let (mut app, _, _) = scene();
+        app.world_mut().resource_mut::<osage_props::Waiting>().0 = 0;
+        app.world_mut().resource_mut::<Bake>().bounds = Some((Vec3::ZERO, 100.));
+        app.update();
+        assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
+        assert!(!app.world().resource::<Bake>().targets_made);
     }
 }

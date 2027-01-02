@@ -14,9 +14,11 @@
 //! of time away.
 
 mod footprint;
+pub mod pages;
 pub mod stream;
 #[cfg(test)]
 mod window_tests;
+mod wood_phase;
 
 use std::{
     f32::consts::PI,
@@ -28,9 +30,10 @@ use std::{
 
 use bevy::{
     asset::embedded_asset,
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
     shader::ShaderRef,
 };
 
@@ -268,6 +271,8 @@ pub struct HologramPlugin;
 impl Plugin for HologramPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "hologram.wesl");
+        pages::install(app);
+        wood_phase::install(app);
         app.add_plugins(MaterialPlugin::<HologramMaterial>::default())
             .init_resource::<Stacks>()
             .init_resource::<LayerWrites>()
@@ -286,6 +291,7 @@ pub type HologramMaterial = ExtendedMaterial<StandardMaterial, Views>;
 
 /// The views, as a texture array, and where they were taken from.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[bind_group_data(ViewKey)]
 pub struct Views {
     /// First azimuth, azimuth step, first elevation, elevation step, degrees.
     #[uniform(100)]
@@ -309,7 +315,8 @@ pub struct Views {
     /// Each view's normals (see [`NormalMaterial`]), for a lit hologram.
     #[texture(107, dimension = "2d_array")]
     pub normals: Option<Handle<Image>>,
-    /// The views' height to width.
+    /// Height to width, depth mask flag and a directional page flag.
+    /// The fourth lane is spare.
     #[uniform(108)]
     pub framing: Vec4,
     /// The window of views the arrays hold: first column, first row,
@@ -318,9 +325,38 @@ pub struct Views {
     pub window: Vec4,
 }
 
+/// Request fragment depth only for a lit, masked directional page.
+/// Existing holograms and flat pictures keep their usual early depth test.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct ViewKey {
+    page_depth: bool,
+}
+
+impl From<&Views> for ViewKey {
+    fn from(views: &Views) -> Self {
+        Self {
+            page_depth: views.framing.z > 0.5 && views.framing.y > 0.5 && views.shape.z > 0.5 && views.shape.w > 0.5,
+        }
+    }
+}
+
 impl MaterialExtension for Views {
     fn fragment_shader() -> ShaderRef {
         "embedded://osage_hologram/hologram.wesl".into()
+    }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.page_depth
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("OSAGE_PAGE_DEPTH".into());
+        }
+        Ok(())
     }
 }
 
@@ -727,29 +763,8 @@ pub(crate) fn reduce(factor: usize, view: &Image, depth: &Image, normal: &Image)
         return None;
     }
     let (dv, dd, dn) = (view.data.as_ref()?, depth.data.as_ref()?, normal.data.as_ref()?);
+    let [v, d, n] = osage_hologram_stream::level::planes(factor, [w, h], [dv, dd, dn])?;
     let (sw, sh) = (w / factor, h / factor);
-    let (mut v, mut d, mut n) = (vec![0u8; sw * sh * 4], vec![0u8; sw * sh * 4], vec![0u8; sw * sh * 4]);
-    for y in 0..sh {
-        for x in 0..sw {
-            // The texel of the square nearest the camera, or its first.
-            let mut best = ((y * factor) * w + x * factor) * 4;
-            let mut nearest = -1i32;
-            for dy in 0..factor {
-                let row = ((y * factor + dy) * w + x * factor) * 4;
-                for dx in 0..factor {
-                    let i = row + dx * 4;
-                    let near = if dd[i + 2] > 127 { dd[i] as i32 * 256 + dd[i + 1] as i32 } else { -1 };
-                    if near > nearest {
-                        (nearest, best) = (near, i);
-                    }
-                }
-            }
-            let o = (y * sw + x) * 4;
-            v[o..o + 4].copy_from_slice(&dv[best..best + 4]);
-            d[o..o + 4].copy_from_slice(&dd[best..best + 4]);
-            n[o..o + 4].copy_from_slice(&dn[best..best + 4]);
-        }
-    }
     let small = |data: Vec<u8>, like: &Image| {
         Image::new(
             bevy::render::render_resource::Extent3d { width: sw as u32, height: sh as u32, depth_or_array_layers: 1 },
