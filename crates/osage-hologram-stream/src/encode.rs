@@ -8,7 +8,7 @@
 //! - Colours (as seen, or without light): SVT-AV1, 10-bit 4:2:0, BT.709.
 //! - Normals: libaom, 10-bit 4:4:4 RGB (the identity matrix): their three
 //!   components are worth the same, none may be halved as chroma is.
-//! - Depths: libaom, 12-bit grey, lossy, the ground padded.
+//! - Depths: libaom, 12-bit grey, lossy by default, the ground padded.
 //! - Masks (where the object is): libaom, 8-bit grey at its finest
 //!   quantizer, nearly lossless; a picture of two values costs little.
 
@@ -28,7 +28,8 @@ pub struct Quality {
     pub colour: u8,
     /// Constant quality of normals.
     pub normal: u8,
-    /// Constant quality of depths.
+    /// Constant quality of depths. Request zero for surface reconstruction
+    /// and check the decoded block with [`verify_depth`].
     pub depth: u8,
     /// SVT-AV1's preset (0 slowest and best, 13 fastest).
     pub preset: u8,
@@ -38,6 +39,31 @@ impl Default for Quality {
     fn default() -> Self {
         Self { colour: 30, normal: 24, depth: 16, preset: 6 }
     }
+}
+
+/// Check the decoded depth with its coverage mask applied. A high-precision
+/// pack must reproduce every covered 12-bit sample exactly. Invisible
+/// background values are padding. The 16-bit source still incurs rounding.
+pub fn verify_depth(source: &[Picture], decoded: &[Picture]) -> anyhow::Result<()> {
+    ensure!(!source.is_empty() && source.len() == decoded.len(), "depth frame count");
+    for (frame, (a, b)) in source.iter().zip(decoded).enumerate() {
+        let size = (a.width as usize).checked_mul(a.height as usize).and_then(|n| n.checked_mul(4));
+        ensure!(
+            !a.rgba.is_empty()
+                && Some(a.rgba.len()) == size
+                && (a.width, a.height, a.rgba.len()) == (b.width, b.height, b.rgba.len()),
+            "depth frame {frame} size"
+        );
+        for (i, (&raw, actual)) in a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0).enumerate() {
+            let covered = raw[2] > 127;
+            ensure!(covered == (actual[2] > 127), "depth frame {frame} coverage changed at texel {i}");
+            if covered {
+                let expected = crate::grey_to_depth(depth_to_grey(raw), true);
+                ensure!(expected[..2] == actual[..2], "depth frame {frame} sample changed at texel {i}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fills what lies around the object (`mask`: where it is) with the
@@ -202,8 +228,11 @@ pub fn block(series: Series, pictures: &[Picture], quality: Quality) -> anyhow::
     };
     args.extend(["-s", &size, "-r", "30", "-i", "pipe:0"].map(String::from));
     args.extend(codec);
-    // One whole picture, at the start; the rest small turns from it.
-    args.extend(["-g", "9999", "-f", "ivf", "pipe:1"].map(String::from));
+    // Inter prediction at CRF zero still changed some 12-bit samples
+    // on reduced depth grids. Code those views independently and verify
+    // the result. Other series can reuse the previous view as usual.
+    let group = if series == Series::Depth && quality.depth == 0 { "1" } else { "9999" };
+    args.extend(["-g", group, "-f", "ivf", "pipe:1"].map(String::from));
     let mut ffmpeg = Command::new("ffmpeg")
         .args(&args)
         .stdin(Stdio::piped())
@@ -227,6 +256,48 @@ pub fn block(series: Series, pictures: &[Picture], quality: Quality) -> anyhow::
 mod tests {
     use super::*;
     use crate::decode;
+
+    #[test]
+    fn precise_depth_accepts_rounding_only_and_checks_the_mask_and_frame_size() {
+        let source = [Picture { width: 2, height: 1, rgba: vec![1, 45, 255, 255, 2, 14, 0, 255] }];
+        let mut back = source.clone();
+        let first = crate::grey_to_depth(depth_to_grey([1, 45, 255, 255]), true);
+        back[0].rgba[..4].copy_from_slice(&first);
+        back[0].rgba[4..6].fill(0);
+        verify_depth(&source, &back).unwrap();
+        assert!(verify_depth(&source, &[]).is_err());
+        assert!(verify_depth(&[], &[]).is_err());
+        for i in [0, 1, 2, 6] {
+            let mut wrong = back.clone();
+            wrong[0].rgba[i] ^= 255;
+            assert!(verify_depth(&source, &wrong).is_err());
+        }
+        back[0].height += 1;
+        assert!(verify_depth(&source, &back).is_err());
+        assert!(verify_depth(&back, &back).is_err());
+    }
+
+    #[test]
+    fn precise_depth_survives_the_real_codec_beside_gaps() {
+        if !ffmpeg() {
+            return;
+        }
+        let mut rgba = Vec::new();
+        for depth in 0..=u16::MAX {
+            let [a, b] = depth.to_be_bytes();
+            rgba.extend([a, b, 255, 255]);
+        }
+        let full = Picture { width: 256, height: 256, rgba };
+        let mut holes = full.clone();
+        for texel in holes.rgba.as_chunks_mut::<4>().0.iter_mut().step_by(3) {
+            texel[2] = 0;
+        }
+        let source = [full, holes];
+        let quality = Quality { depth: 0, ..Default::default() };
+        let depth = block(Series::Depth, &source, quality).unwrap();
+        let mask = block(Series::Mask, &source, quality).unwrap();
+        verify_depth(&source, &decode::depths(&depth, &mask).unwrap()).unwrap();
+    }
 
     fn ffmpeg() -> bool {
         Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).status().is_ok_and(|s| s.success())

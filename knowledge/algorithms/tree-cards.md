@@ -19,7 +19,7 @@ sources:
   - id: batches
     resource: https://github.com/smichea/osage/blob/main/research/28-spatial-batches.md
     title: "D-1281 spatial batch comparison, 2026-12-28"
-generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-29T13:16:16Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T04:06:15Z" }
 ---
 
 # Problem
@@ -38,7 +38,7 @@ Draw a tree that is always far as a picture of itself. Crossed cards — flat qu
 4. **Average.** Resolve each 2 × 2 footprint into one texel. Weight colour by coverage and use that coverage for alpha.
 5. **Atlas.** Pass views as columns and variants as rows to the [cutout atlas builder](/algorithms/cutout-atlas.md). Fill transparent pixels with the mean colour to reduce dark fringes. Halve the dimensions and rescale alpha by bisection at each level to approach the top level's coverage.[^castano] The discrete counts at small levels can miss the target.
    Optional [filtered cutout coverage](/algorithms/filtered-cutout.md) rebuilds lower alpha levels per picture after the atlas is complete. The crossed cards use `apply_overlapping` to increase the calibrated alpha by one eighth on each sampled reduction. For these 256² views the last sampled level is 6. The material still tests at 0.5.
-6. **Cards.** For each place and view, put a quad through the trunk, facing the view direction. Its size and texture coordinates select that variant's view. Wind each face counter-clockwise from its own side. Normals lean up and out from the trunk. Test alpha at 0.5 and cast no shadow.
+6. **Cards.** For each place and view, put a quad through the trunk, facing the view direction. Its size and texture coordinates select that variant's view. Wind each face counter-clockwise from its own side. Normals lean up and out from the trunk. Test alpha at 0.5. Shadow casting defaults to off. With [directional replacements](wood-standins.md), opt into casting and preserve the card silhouettes or their [opaque approximation](wood-shadow-strips.md) while a ready plot takes over camera colour.
 7. **Batches.** By default the entire set shares one mesh. Optional [spatial batches](/algorithms/spatial-batches.md) keep each placement intact. Look up the original variant index before selecting an atlas row. Meshes share the same atlas and material.
 
 The Kart meadow reconstruction on 28 December 2026 has 20,462 placements outside the 35 m clearance, or 245,544 triangles. The [comparison](https://github.com/smichea/osage/blob/main/research/28-spatial-batches.md) gives the generator inputs and the limits of this reconstruction.[^batches]
@@ -58,7 +58,7 @@ Original benchmark before vertex tint support. At load, a fraction of a second p
 - Restoring the passing area of a small mask can increase the variation in visible pixel count during sideways motion. The filtered correction is off by default.
 - Up close, a card is a card: woods must stay far from every camera (here, from the track).
 - Seen from above, cards thin to lines: fine from a kart, not from a helicopter. A view from above would be a fourth card, lying flat.
-- The lighting is the card's, not the leaves': no self-shadowing beyond the baked darkening.
+- Card normals cannot reproduce the lighting of individual leaves. With casting off, the crown has only its baked internal darkening. With casting on, the crossed planes also shadow each other. Dense overlapping stands can become very dark even at noon. Compare [the two types of caster](wood-shadow-strips.md) with the same placement, camera and sun before choosing a representation.
 - A texture the processor cannot read (compressed, or kept only on the GPU) leaves only the material factor and any vertex tint.
 
 # Alternatives

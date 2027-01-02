@@ -11,7 +11,8 @@
 
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
-    forward_io::{VertexOutput, FragmentOutput},
+    forward_io::VertexOutput,
+    view_transformations::position_world_to_clip,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     mesh_view_bindings::view,
 };
@@ -39,7 +40,8 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var normals: texture_2d_array<f32>;
 // x: the views' height to width (their camera framed 2r wide, 2r·x high);
 // y: 1 where the object is told by the depth pictures (views baked on
-// black), 0 by the magenta ground of the views.
+// black), 0 by the magenta ground of the views. z: enable the directional page
+// material specialization on the CPU. w: spare.
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var<uniform> framing: vec4<f32>;
 // The window of views on the GPU (issue #8): first column, first row,
 // columns, rows of the grid that the arrays hold; z 0: the whole grid. A
@@ -214,6 +216,11 @@ fn seen(column: f32, row: f32, p: vec3<f32>) -> Seen {
     return out;
 }
 
+struct FragmentOutput {
+    @location(0) color: vec4<f32>,
+    @if(OSAGE_PAGE_DEPTH) @builtin(frag_depth) depth: f32,
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -243,11 +250,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         hit = march(round(fa), round(fe), q, ray);
     }
     let found = hit.w > 0.5;
+    // Avoid running four iterative depth searches when the march already
+    // found the same point for every view. A miss carries the proxy point.
     let depthy = shape.z > 0.5 && !found;
-    let s00 = seen(c0, r0, select(select(q, settle(c0, r0, q, ray), depthy), hit.xyz, found));
-    let s10 = seen(c1, r0, select(select(q, settle(c1, r0, q, ray), depthy), hit.xyz, found));
-    let s01 = seen(c0, r1, select(select(q, settle(c0, r1, q, ray), depthy), hit.xyz, found));
-    let s11 = seen(c1, r1, select(select(q, settle(c1, r1, q, ray), depthy), hit.xyz, found));
+
+    var p00 = hit.xyz;
+    var p10 = hit.xyz;
+    var p01 = hit.xyz;
+    var p11 = hit.xyz;
+    if (depthy) {
+        p00 = settle(c0, r0, q, ray);
+        p10 = settle(c1, r0, q, ray);
+        p01 = settle(c0, r1, q, ray);
+        p11 = settle(c1, r1, q, ray);
+    }
+    let s00 = seen(c0, r0, p00);
+    let s10 = seen(c1, r0, p10);
+    let s01 = seen(c0, r1, p01);
+    let s11 = seen(c1, r1, p11);
     let w00 = (1.0 - wa) * (1.0 - we) * s00.colour.a;
     let w10 = wa * (1.0 - we) * s10.colour.a;
     let w01 = (1.0 - wa) * we * s01.colour.a;
@@ -274,14 +294,45 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (shape.w > 0.5) {
         // Lit here: the views' colour is the surface's own, their normals
         // turned from the object's frame into the world's.
-        let n = normalize(s00.normal * w00 + s10.normal * w10 + s01.normal * w01 + s11.normal * w11);
+        let sum = s00.normal * w00 + s10.normal * w10 + s01.normal * w01 + s11.normal * w11;
+        let n = normalize(select(vec3<f32>(0.0, 1.0, 0.0), sum, dot(sum, sum) > 1e-12));
         let c = turn.x;
         let s = turn.y;
         let world = normalize(vec3<f32>(c * n.x + s * n.z, n.y, -s * n.x + c * n.z));
         pbr_input.N = world;
         pbr_input.world_normal = world;
+        // Use the same surface as the albedo and normal for the sun
+        // lookup and view direction. A missed ray has no such point.
+        if (found && shape.z > 0.5 && framing.y > 0.5) {
+            let h = hit.xyz;
+            let surface = frame.xyz + vec3<f32>(c * h.x + s * h.z, h.y, -s * h.x + c * h.z);
+            let to_eye = view.world_position.xyz - surface;
+            pbr_input.world_position = vec4<f32>(surface, 1.0);
+            if (!pbr_input.is_orthographic && dot(to_eye, to_eye) > 1e-12) {
+                pbr_input.V = normalize(to_eye);
+            }
+        }
+        // Each sample faced its capture camera. The interpolated
+        // normal may face away from the actual viewer at a grazing cut.
+        @if(OSAGE_PAGE_DEPTH) if (dot(world, pbr_input.V) < 0.0) {
+            pbr_input.N = -world;
+            pbr_input.world_normal = -world;
+        }
     }
     var out: FragmentOutput;
+    @if(OSAGE_PAGE_DEPTH) {
+        // A box in front of the terrain can contain a surface behind it.
+        // Compare the hit to opaque geometry. Retain the proxy depth on
+        // a miss. Blend ordering between stands is still per entity.
+        out.depth = in.position.z;
+        if (found) {
+            let clip = position_world_to_clip(pbr_input.world_position.xyz);
+            if (clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w) {
+                discard;
+            }
+            out.depth = clip.z / clip.w;
+        }
+    }
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;

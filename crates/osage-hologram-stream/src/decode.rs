@@ -35,10 +35,14 @@ pub struct Picture {
 
 /// The depth texels of a block, from its depth and mask blocks' files.
 pub fn depths(depth: &[u8], mask: &[u8]) -> anyhow::Result<Vec<Picture>> {
-    let mut depths = block(depth, Series::Depth)?;
-    let masks = block(mask, Series::Mask)?;
+    masked(block(depth, Series::Depth)?, block(mask, Series::Mask)?)
+}
+
+/// Apply a separately decoded coverage mask to a complete depth series.
+pub fn masked(mut depths: Vec<Picture>, masks: Vec<Picture>) -> anyhow::Result<Vec<Picture>> {
     ensure!(depths.len() == masks.len(), "{} depths and {} masks", depths.len(), masks.len());
     for (d, m) in depths.iter_mut().zip(&masks) {
+        ensure!((d.width, d.height, d.rgba.len()) == (m.width, m.height, m.rgba.len()), "mask size");
         for (texel, there) in d.rgba.as_chunks_mut::<4>().0.iter_mut().zip(m.rgba.as_chunks::<4>().0.iter()) {
             if there[0] <= 127 {
                 texel.copy_from_slice(&[0, 0, 0, 255]);
@@ -58,6 +62,39 @@ pub fn block(file: &[u8], series: Series) -> anyhow::Result<Vec<Picture>> {
         decoder.send(frame, |picture| pictures.push(convert(picture, series)))?;
     }
     decoder.drain(|picture| pictures.push(convert(picture, series)))?;
+    pictures.into_iter().collect()
+}
+
+/// Decode only a block matching the caller's admitted dimensions and frame count.
+/// IVF muxers may leave the count unknown. Count actual frames and also
+/// cap the decoder, since the sequence header can disagree with IVF.
+pub fn checked_block(file: &[u8], series: Series, size: [u32; 2], count: usize) -> anyhow::Result<Vec<Picture>> {
+    let [w, h] = size;
+    let pixels = w.checked_mul(h).context("oversized frame")?;
+    ensure!(count > 0 && pixels > 0 && pixels <= u32::MAX / 4, "invalid block");
+    ensure!(
+        file.len() >= 32
+            && u16::from_le_bytes([file[12], file[13]]) as u32 == w
+            && u16::from_le_bytes([file[14], file[15]]) as u32 == h,
+        "IVF dimensions"
+    );
+    let frames = ivf::frames(file)?;
+    ensure!(frames.len() == count, "IVF frame count");
+    let mut decoder = Decoder::limited(1, pixels)?;
+    let mut pictures = Vec::new();
+    let mut invalid = false;
+    let mut take = |p: &Dav1dPicture| {
+        if pictures.len() >= count || [p.p.w as u32, p.p.h as u32] != size {
+            invalid = true;
+        } else {
+            pictures.push(convert(p, series));
+        }
+    };
+    for frame in frames {
+        decoder.send(frame, &mut take)?;
+    }
+    decoder.drain(take)?;
+    ensure!(!invalid && pictures.len() == count, "unexpected decoded shape");
     pictures.into_iter().collect()
 }
 
@@ -250,6 +287,10 @@ impl Decoder {
     }
 
     fn with_threads(threads: i32) -> anyhow::Result<Self> {
+        Self::limited(threads, 0)
+    }
+
+    fn limited(threads: i32, pixels: u32) -> anyhow::Result<Self> {
         let mut settings = MaybeUninit::<Dav1dSettings>::uninit();
         // SAFETY: the settings are written whole by dav1d_default_settings.
         let mut settings = unsafe {
@@ -257,6 +298,9 @@ impl Decoder {
             settings.assume_init()
         };
         settings.n_threads = threads;
+        if pixels != 0 {
+            settings.frame_size_limit = pixels;
+        }
         settings.max_frame_delay = 1;
         let mut context: Option<Dav1dContext> = None;
         // SAFETY: both pointers are to live locals.
@@ -448,4 +492,28 @@ fn convert(picture: &Dav1dPicture, series: Series) -> anyhow::Result<Picture> {
         }
     }
     Ok(Picture { width, height, rgba })
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn reject_incompatible_ivf_before_decoding_a_frame() {
+        let file = ivf::write(10, 8, &[&[1], &[2]]);
+        for (size, n) in [([10, 8], 0), ([10, 8], 1), ([11, 8], 2), ([10, 7], 2), ([u32::MAX, 8], 1)] {
+            assert!(checked_block(&file, Series::Depth, size, n).is_err());
+        }
+        assert!(checked_block(&file[..12], Series::Normal, [10, 8], 2).is_err());
+    }
+
+    #[test]
+    fn require_an_exact_mask_for_every_depth_picture() {
+        let line = |width, alpha| Picture { width, height: 1, rgba: vec![alpha; 4 * width as usize] };
+        assert!(masked(vec![line(2, 1)], vec![]).is_err());
+        assert!(masked(vec![line(2, 1)], vec![line(1, 255)]).is_err());
+        let result = masked(vec![line(1, 55), line(1, 66)], vec![line(1, 127), line(1, 128)]).unwrap();
+        assert_eq!(result[0].rgba, [0, 0, 0, 255]);
+        assert_eq!(result[1].rgba, [66; 4]);
+    }
 }

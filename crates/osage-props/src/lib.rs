@@ -47,7 +47,7 @@ mod support;
 pub use carpet::Carpet;
 pub use coverage::FilteredCutout;
 pub use cutout::cutout_atlas;
-pub use impostor::{Woods, WoodsVariants};
+pub use impostor::{WoodReady, WoodShadowBudget, Woods, WoodsCoverage, WoodsVariants};
 pub use leaf::{Leaf, LeafLighting, LeafMaterial, LeafPlugin, LeafShading};
 pub use pictures::{PictureMaterial, Pictures};
 use prepare::{Foliage, Made, MaterialId, Workshop};
@@ -69,6 +69,12 @@ pub struct PropsPlugin;
 
 impl Plugin for PropsPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            impostor::cover
+                .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
+        );
         app.init_resource::<Converted>()
             .init_resource::<Workshop>()
             .init_resource::<Waiting>()

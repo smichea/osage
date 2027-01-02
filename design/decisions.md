@@ -23052,3 +23052,45 @@ representations and memory during handoff. Measure cold and warm time
 to control, actual transferred bytes and quality during play using
 the [shared entry criteria](19-progressive-entry.md). This sets the
 direction for delivery and leaves the encoding open.
+
+## D-1328 — Refine a stand by direction and keep its shadow during the handoff
+
+2 January 2027. R2 and R7. Give fixed plots an opt-in
+[directional page](../knowledge/algorithms/wood-standins.md) with a
+playable base. Budget the complete lit block before requesting its
+first series. Keep the directory off the main thread, limit the
+reader to one job and retain recent encoded blocks within the live
+scene. An incompatible camera, a late response or a missing direction
+leaves the original cards in place.
+
+Offer independent smaller packs in the plot directory. Choose a
+level before requesting pictures. Preserve the existing base path
+and the angular grid. If a client in motion would have to reduce a
+download locally, defer that transfer until the view settles. This
+trades encoding work, storage and some fidelity for fewer late reads.
+
+Retire camera coverage only for the exact replacement observed in the
+compiled transparent phase. Try the matching pipeline on a degenerate
+triangle after an eligible index arrives. This can move compilation
+earlier, so include it in cold entry timing. A trial never grants
+coverage. Keep tree silhouettes in the sun's view
+and use the reconstructed surface position for lit masked hits.
+At low sun, many overlapping alpha tests can dominate the frame on
+an integrated GPU. Allow bounded opaque shadow strips made from the
+tree masks. Keep the alpha-tested casters where the approximation
+cannot fit. For a received shadow, allow the offline packer to verify
+each covered 12-bit depth exactly after intra compression, at a cost in bytes.
+Neither choice changes the stream format or the simulation.
+Bake from the placed parts after transform propagation. Reject a
+missing model and keep pipeline warm-ups out of all four passes.
+For lit masked pages, test projected hits against opaque geometry.
+Keep proxy depth for misses. Mixed plots lack a mask separating wood
+and leaves. Applying D-1250 to the full capture overlit trunks at low
+sun in the [route experiment](../research/wood-pages.md).
+When interest changes partway through a block, keep complete responses
+in spare cache space. Validate the block again before drawing it.
+Keep the cache private to the live index. Drop it with the scene.
+This costs shadow draws, temporary overlap and a bounded return cache.
+The silhouettes approximate the baked canopies. Check ground contact,
+continuity, actual bytes and frame times separately. An admitted draw
+alone gives no evidence of visible detail, correct shadows or entry time.

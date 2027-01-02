@@ -31,6 +31,9 @@ sources:
   - id: comparison
     resource: https://github.com/smichea/osage/blob/main/crates/osage-props/tests/leaf_light.rs
     title: "osage, matched sheets under direct light, colour by colour"
+  - id: readback
+    resource: https://github.com/smichea/osage/blob/main/crates/osage-props/tests/support/mod.rs
+    title: "osage, software view and readback of a moving pose"
   - id: epic
     resource: https://dev.epicgames.com/documentation/unreal-engine/shading-models-in-unreal-engine
     title: "Epic Games, Shading models in Unreal Engine: Two Sided Foliage"
@@ -40,7 +43,7 @@ sources:
   - id: own
     resource: "osage's own design and measurements, 2026-12-26 to 2026-12-30"
     title: osage design
-generated: { by: "claude-code/claude-opus-5-6", at: "2026-12-30T04:57:10Z" }
+generated: { by: "OpenAI/Codex", at: "2027-01-02T11:17:27Z" }
 ---
 
 <!-- SPDX-FileCopyrightText: The osage contributors -->
@@ -138,6 +141,8 @@ Within a round, the main pass of the leaf light takes ×1.0 to 1.2 of the standa
 
 `cargo test -p osage-props --test leaf_light -- --ignored`, with `VK_DRIVER_FILES` set to SwiftShader's driver, runs four tests[^comparison]. All passed on 2026-12-30.
 
+Synchronous compilation still depends on shader assets loading. On a cold start the first picture of the opaque control could be entirely black. The software view now holds the first pose for up to twelve updates, until the pipeline cache is nonempty and every pipeline has been built[^readback]. An incomplete cache fails the test. The previous pose and the capture keep their original frame numbers so that the movement and noise comparisons are unchanged. The view requests one picture and never retries on the basis of its colour. Run the cases serially with `--test-threads=1` after `--ignored` to limit concurrent software rendering.
+
 1. **Both faces.** Pairs of one sheet, as modelled and turned round, of four kinds: with tangents alone, with a flat normal map as well, without tangents, and bright (0.8) with holes cut by a mask. The sun is before them, then behind. The eye is at 6 and at 40 m, each in its own shadow cascade, without and with a pass that draws depth and normals first. For red, green and blue each, both faces must be as bright, to 2%; the light reflected must be that of an opaque sheet, to 2%; and the light let through over the light reflected must be `t`, or `(1 − b)/b` where that is less, to 0.03. On the bright sheet that limit is 0.25, and only the blue of a broad leaf, 0.13, stays under it. The holes must stay black. A wall behind a sheet must hold back all but 2% of what comes through, from the sun, then from a lamp alone.
 2. **Each light.** A sheet that shines, with a relief, an occlusion texture and a bar before it, under a sun, a lamp, a spot, a lightmap, an irradiance volume and an environment map, one at a time, on the eye's side. Each pixel must be the standard material's, to 0.4% of the brightest, without contact shadows and with them. From behind, what a sun, a lamp or a spot sends through must be `t/0.75` of what Bevy's transmission does at 0.75. Under light from all around the leaf must be `1 + t` times as bright as an opaque sheet. Both hold to 0.01.
 3. **Movement.** The leaf's vertex programs are its own. A sheet moved by a skeleton, by morph targets and by both must be, with its shadow on a wall, the standard material's to 2%, in every pixel: drawn alone, after depth and normals, and blurred by the motion vectors of a frame in which the sheet, its joints and its weights all move.
@@ -206,6 +211,7 @@ For a mesh of your own, `Leaf::BROAD.material(base)` makes the material. It need
 [^winding]: Bevy pull request 26770
 [^settings]: osage, leaf.rs
 [^comparison]: osage, the leaf_light test
+[^readback]: osage, the software view used by leaf_light and the crown tests
 [^epic]: Epic Games
 [^filter]: Tokuyoshi and Kaplanyan 2021
 [^own]: osage design

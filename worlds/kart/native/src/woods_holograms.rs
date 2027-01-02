@@ -14,23 +14,22 @@
 //!   written as `DIR/chunk-X-Z/scene.json`, for `hologram-bake`.
 //! - **Drawing:** where a chunk's views are installed under
 //!   `holograms/woods-TRACK/chunk-X-Z` (with their `hologram.json`), it is
-//!   drawn as its hologram, and the cards of its trees are left out.
+//!   eligible for directional paging. Keep the cards until the phase
+//!   contains the corresponding draw. They continue casting shadows.
 //! - **Streaming** (`OSAGE_HOLOGRAM_SERVER=HOST:PORT`, D-134): the chunks
 //!   are streamed instead from `hologram-serve`, which holds them packed by
 //!   `hologram-pack` under `woods-TRACK/chunk-X-Z`, listed one a line in
-//!   `woods-TRACK/chunks.txt`: only the blocks of views near the track come.
+//!   `woods-TRACK/chunks.txt`. Demand selects one block per active plot.
 
 use std::path::Path;
 
 use bevy::prelude::*;
-use osage_hologram::{Framing, Scene, SceneModel};
+use osage_hologram::{Scene, SceneModel};
 use osage_kart_land::{Frame, Land};
 use osage_props::{Use, Woods};
 
 /// The variable naming the hologram server the chunks are streamed from.
 pub const SERVER: &str = "OSAGE_HOLOGRAM_SERVER";
-/// The window of views a chunk keeps on the GPU: columns, rows.
-const WINDOW: (usize, usize) = (5, 3);
 /// A chunk's side, m.
 pub const CHUNK: f32 = 60.0;
 /// The fewest trees worth a chunk.
@@ -161,27 +160,6 @@ pub fn write_chunks(dir: &Path, track: &str, woods: &[Woods], land: &Land, frame
     Ok(written)
 }
 
-/// The chunks of `track` baked and installed under `root`: each one's
-/// folder (under the manifest's content), its square and its framing.
-pub fn baked(root: &Path, track: &str) -> Vec<(String, IVec2, Framing)> {
-    let base = format!("holograms/woods-{track}");
-    let Ok(entries) = std::fs::read_dir(root.join(&base)) else { return Vec::new() };
-    let mut found = Vec::new();
-    for entry in entries.flatten() {
-        let folder = entry.file_name().to_string_lossy().into_owned();
-        let Some(cell) = folder.strip_prefix("chunk-").and_then(parse_cell) else { continue };
-        let framing = std::fs::read_to_string(entry.path().join(Framing::FILE))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Framing>(&text).ok());
-        let complete = entry.path().join("albedo-r00-c00.png").exists();
-        if let (Some(framing), true) = (framing, complete) {
-            found.push((format!("{base}/{folder}"), cell, framing));
-        }
-    }
-    found.sort_by_key(|(folder, ..)| folder.clone());
-    found
-}
-
 /// "X-Z" with X and Z signed integers.
 fn parse_cell(text: &str) -> Option<IVec2> {
     let bytes = text.as_bytes();
@@ -189,78 +167,85 @@ fn parse_cell(text: &str) -> Option<IVec2> {
     Some(IVec2::new(text[..split].parse().ok()?, text[split + 1..].parse().ok()?))
 }
 
-/// Draws the baked chunks as holograms and leaves their trees out of the
-/// woods' cards. How many chunks were drawn.
-pub fn draw(commands: &mut Commands, root: &Path, track: &str, woods: &mut [Woods]) -> usize {
-    let chunks = baked(root, track);
-    if chunks.is_empty() {
-        return 0;
+/// Associate cards with a cell across all species, in the original placement order.
+fn coverage(places: &[Transform], owners: &std::collections::HashMap<IVec2, Entity>) -> Vec<Option<Entity>> {
+    if owners.is_empty() {
+        return Vec::new();
     }
-    let cells: std::collections::HashSet<IVec2> = chunks.iter().map(|(_, cell, _)| *cell).collect();
-    for w in woods.iter_mut() {
-        w.places.retain(|place| !cells.contains(&cell_of(place.translation)));
-    }
-    for (folder, _, framing) in &chunks {
-        // Only a window of views on the GPU, slid as the camera moves.
-        let hologram = osage_hologram::Hologram { window: Some(WINDOW), ..framing.hologram(folder) };
-        commands.spawn((crate::scene::Part, hologram, framing.transform()));
-    }
-    info!(chunks = chunks.len(), track, "woods: chunks drawn as holograms");
-    chunks.len()
+    places.iter().map(|p| owners.get(&cell_of(p.translation)).copied()).collect()
 }
 
-/// Streams the chunks of `track` that the hologram server at `server` holds
-/// and leaves their trees out of the woods' cards. How many chunks.
-pub fn stream(commands: &mut Commands, server: &str, track: &str, woods: &mut [Woods]) -> usize {
+/// The server catalogue and all image work stay off the game thread.
+/// Installed directories identify candidates only, never a reason to
+/// leave a patch of hillside empty while waiting for the renderer.
+pub fn plant(commands: &mut Commands, track: &str, woods: Vec<Woods>) {
+    use osage_hologram::pages::Collection;
+    use std::collections::{BTreeMap, HashMap, HashSet};
     let base = format!("woods-{track}");
-    let mut client = osage_hologram_stream::http::Client::new(server);
-    let list = match client.get(&format!("/h/{base}/chunks.txt")) {
-        Ok(list) => String::from_utf8_lossy(&list).into_owned(),
-        Err(error) => {
-            warn!(%error, server, track, "woods: no chunks to stream");
-            return 0;
-        }
+    let mut installed = HashSet::new();
+    let collection = if let Ok(server) = std::env::var(SERVER) {
+        Some((Collection::streamed(server, base), true))
+    } else {
+        osage_content::root().and_then(|root| {
+            let folder = root.join("holograms").join(base);
+            for entry in std::fs::read_dir(&folder).ok()?.flatten() {
+                let name = entry.file_name();
+                if let Some(cell) = name.to_str().and_then(|s| s.strip_prefix("chunk-")).and_then(parse_cell) {
+                    installed.insert(cell);
+                }
+            }
+            Some((Collection::disk(folder), false))
+        })
     };
-    let mut cells = std::collections::HashSet::new();
-    for name in list.lines().filter_map(|line| line.split_whitespace().next()) {
-        let Some(cell) = name.strip_prefix("chunk-").and_then(parse_cell) else { continue };
-        let path = format!("{base}/{name}");
-        // Where it stands, from its packing, before its views come.
-        let packed = client
-            .get(&format!("/h/{path}/{}", osage_hologram_stream::Packed::FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<osage_hologram_stream::Packed>(&bytes).ok());
-        let Some(packed) = packed else {
-            warn!(path, "woods: a chunk without its packing");
-            continue;
-        };
-        let [x, y, z, qx, qy, qz, qw] = packed.at;
-        let place = Transform::from_xyz(x, y, z).with_rotation(Quat::from_xyzw(qx, qy, qz, qw));
-        // On the box it is drawn on from the disk: over its trees, the track
-        // outside it.
-        let framing = osage_hologram::Framing {
-            centre: packed.centre,
-            radius: packed.radius,
-            aspect: packed.aspect,
-            grid: packed.grid,
-            at: packed.at,
-        };
-        let disk = framing.hologram(&path);
-        let stand = Some((disk.stand, disk.stand_depth));
-        let streamed = osage_hologram::stream::Streamed { server: server.to_owned(), path, window: WINDOW, stand };
-        commands.spawn((crate::scene::Part, streamed, place));
-        cells.insert(cell);
+    let mut owners = HashMap::new();
+    if let Some((collection, remote)) = collection {
+        let mut counts = BTreeMap::new();
+        for p in woods.iter().flat_map(|w| &w.places) {
+            let cell = cell_of(p.translation);
+            if remote || installed.contains(&cell) {
+                let (count, level) = counts.entry((cell.x, cell.y)).or_insert((0usize, 0.));
+                *count += 1;
+                *level += p.translation.y;
+            }
+        }
+        for ((x, z), (count, level)) in counts {
+            if count < FEWEST {
+                continue;
+            }
+            let cell = IVec2::new(x, z);
+            let centre = (cell.as_vec2() + 0.5) * CHUNK;
+            let plot =
+                collection.plot(name(cell), Vec3::new(centre.x, level / count as f32 + 10., centre.y), CHUNK, SEEN);
+            let entity = commands.spawn((crate::scene::Part, plot)).id();
+            owners.insert(cell, entity);
+        }
+        info!(candidates = owners.len(), track, remote, "woods: eligible cells");
     }
-    for w in woods.iter_mut() {
-        w.places.retain(|place| !cells.contains(&cell_of(place.translation)));
+    for w in woods {
+        let replacements = coverage(&w.places, &owners);
+        commands.spawn((
+            crate::scene::Part,
+            w,
+            osage_props::WoodsCoverage { replacements, shadows: true },
+            osage_props::SpatialBatches { target_size: 256, max_groups: 64 },
+        ));
     }
-    info!(chunks = cells.len(), track, server, "woods: chunks streamed");
-    cells.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_preserves_the_lane_between_two_plots() {
+        let mut world = World::new();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let owners = std::collections::HashMap::from([(IVec2::new(-1, 0), a), (IVec2::new(1, 0), b)]);
+        let places = [-0.01, 0., CHUNK, -CHUNK, 2. * CHUNK].map(|x| Transform::from_xyz(x, 0., 1.));
+        assert_eq!(coverage(&places, &owners), [Some(a), None, Some(b), Some(a), None]);
+        assert!(coverage(&places, &default()).is_empty());
+    }
 
     #[test]
     fn chunk_names_read_back_with_their_signs() {

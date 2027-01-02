@@ -17,7 +17,7 @@
 
 use bevy::{
     asset::RenderAssetUsages,
-    camera::visibility::{RenderLayers, VisibilityRange},
+    camera::visibility::{NoCpuCulling, RenderLayers, VisibilityRange},
     gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     light::NotShadowCaster,
@@ -30,7 +30,13 @@ use bevy::{
 use crate::{FilteredCutout, SpatialBatches, Use, pieces};
 
 mod bake;
+mod silhouette;
+mod stands;
+
 use bake::{Surface, draw};
+pub use silhouette::WoodShadowBudget;
+pub(crate) use stands::cover;
+pub use stands::{WoodReady, WoodsCoverage};
 
 /// Views of each tree, evenly spread around the vertical; one card each.
 pub const VIEWS: usize = 3;
@@ -102,6 +108,10 @@ fn atlas(views: &[Vec<View>], filtered: bool) -> Option<Image> {
     Some(image)
 }
 
+fn variant(i: usize, views: &[Vec<View>], variants: Option<&WoodsVariants>) -> usize {
+    variants.and_then(|v| v.0.get(i).copied()).unwrap_or(i) % views.len()
+}
+
 /// A card per view through the trunk, with normals leaning up and out on
 /// both sides. A group selects original indices, including for variants.
 fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVariants>, group: Option<&[usize]>) -> Mesh {
@@ -119,7 +129,7 @@ fn cards(places: &[Transform], views: &[Vec<View>], variants: Option<&WoodsVaria
     for j in 0..count {
         let i = group.map_or(j, |g| g[j]);
         let place = &places[i];
-        let row = variants.and_then(|v| v.0.get(i).copied()).unwrap_or(i) % views.len();
+        let row = variant(i, views, variants);
         for (k, view) in views[row].iter().enumerate() {
             let (from, right) = axes(k);
             let half = view.size / 2.0;
@@ -163,6 +173,8 @@ type WoodRequest<'a> = (
     Has<RenderLayers>,
     Has<VisibilityRange>,
     Has<FilteredCutout>,
+    Has<NoCpuCulling>,
+    Option<&'a WoodsCoverage>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -178,8 +190,9 @@ pub(crate) fn plant(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut waiting: ResMut<crate::Waiting>,
+    shadow_budget: Option<Res<WoodShadowBudget>>,
 ) {
-    for (entity, wood, place_variants, budget, layered, ranged, filtered) in &woods {
+    for (entity, wood, place_variants, budget, layered, ranged, filtered, unculled, coverage) in &woods {
         if crate::lost(&server, &wood.model) {
             commands.entity(entity).insert(Planted);
             continue;
@@ -243,7 +256,29 @@ pub(crate) fn plant(
         debug!("woods of {:?}: {} trees as cards", server.get_path(&wood.model), wood.places.len());
         // Layers and per-mesh ranges are not inherited from a parent.
         let batches = budget.copied().filter(|_| !layered && !ranged);
-        attach(commands.entity(entity), &mut meshes, material, &wood.places, &views, place_variants, batches);
+        let root = commands.entity(entity);
+        match coverage {
+            Some(coverage) => {
+                let supported = !layered && !ranged && !unculled;
+                let silhouettes =
+                    shadow_budget.as_deref().filter(|_| supported && coverage.shadows).and_then(|limit| {
+                        silhouette::Silhouettes::prepare(*limit, wood.places.len(), &views, &mut materials)
+                    });
+                stands::attach_covered(
+                    root,
+                    &mut meshes,
+                    material,
+                    &wood.places,
+                    &views,
+                    place_variants,
+                    batches,
+                    coverage,
+                    supported,
+                    silhouettes.as_ref(),
+                );
+            }
+            None => attach(root, &mut meshes, material, &wood.places, &views, place_variants, batches),
+        }
     }
 }
 
