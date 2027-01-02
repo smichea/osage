@@ -10,6 +10,14 @@ PCs.** The owner selected this outcome in [D-1026](decisions.md#d-1026--make-one
 Use the same gameplay and simulation clock across machines. Local
 drawing, skinning, shading and distant motion sampling may vary.
 
+### Cross-cutting requirement added on 2 January 2027
+
+Measure [time to control and progressive delivery](19-progressive-entry.md)
+alongside steady-state rendering on every affected route. Compare cold
+and warm entry, play with optional delivery stalled, then resume it.
+Check actual bytes on constrained devices, continuity through the
+change and identical world outcomes. D-1326 applies across experiences.
+
 ### First comparison
 
 Use the existing [S6 route](07-city-scale-quality.md#qualification-scenes)

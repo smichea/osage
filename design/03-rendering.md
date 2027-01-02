@@ -11,6 +11,7 @@ osage aims at rendering in the class of RAGE / GTA 6 and at scaling down to old 
 3. **An oracle decides "done".** Every task names the machine-checkable proof that it is finished (§3): a frame-time budget held on reference hardware, a reference image matched, a determinism hash, a conformance test. Decompilation communities finish whole games with thousands of contributors and AI agents this way — small tasks, an objective check, public progress ([research/07](../research/07-zelda-reverse-engineering.md)). A rendering change comes with the **bench** before and after; a regression beyond a tier's budget blocks it.
 4. **Upstream first.** What belongs in Bevy goes to Bevy (MIT/Apache): osage carries open-world specifics (tiers, streaming, HLOD, vegetation at scale, the bench) and contributes general techniques upstream.
 5. **Clean content.** Only content with a known free licence enters the repository or the asset manifest (§5).
+6. **[Play before full detail](19-progressive-entry.md).** Provide a usable base. Choose compatible detail before transfer, account for overlap during replacement and keep the previous coverage until the next representation is drawable. Measure controls and frame pacing while content arrives.
 
 ## 2. Architecture
 

@@ -23025,3 +23025,20 @@ label inferred choices. Only change the optional traits during the
 [seasonal silhouette check](../research/trees-character.md). Removing
 the new block recovers the earlier geometry program. The versioned
 recipe is independent of the rendering path selected for the stand.
+
+## D-1326 — Enter a playable world before downloading optional detail
+
+On 2 January 2027 the owner asked for quick entry into every game
+and progressive improvement during play, limited to resources the
+device can use. Extend the first-frame approach of D-201 and D-202
+beyond districts. D-083 patches can still update the required base.
+A full optional archive belongs outside the normal launch path.
+
+Require usable controls, correct nearby interactions and the same
+world clock before refinement. Select compatible, affordable parts
+before transfer. Preserve coverage and responsiveness during downloads,
+failure, replacement and eviction. This costs extra packaging, fallback
+representations and memory during handoff. Measure cold and warm time
+to control, actual transferred bytes and quality during play using
+the [shared entry criteria](19-progressive-entry.md). This sets the
+direction for delivery and leaves the encoding open.

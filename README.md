@@ -14,6 +14,7 @@ An open-source engine for large open worlds, built in the open by people and AI 
 4. **Any client joins the same world** — native, browser, mobile, low-end, headless AI agents, each at its own fidelity.
 5. **Trust built in from day one** — account uniqueness against fraud and bad players, and accountable AI agents (each with a responsible human), both through open, pluggable interfaces.
 6. **Mixed worlds** — real places, real devices and people in AR share the world with virtual content; in-world actions can drive real devices, with safety enforced next to the device.
+7. **[Play first, refine while playing](design/19-progressive-entry.md)** — enter a usable world quickly. Stream only the parts this device can use and afford, improve detail during play and preserve the same controls and simulation throughout.
 
 ## How it is built
 
