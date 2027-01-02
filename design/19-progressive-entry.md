@@ -3,7 +3,7 @@
 
 # Play first, refine while playing
 
-**Engine requirement, 2 January 2027.** [D-1326](decisions.md#d-1326--enter-a-playable-world-before-downloading-optional-detail)
+**Engine requirement, 2 January 2027.** [D-1327](decisions.md#d-1327--enter-a-playable-world-before-downloading-optional-detail)
 applies to every experience, client and content update. Each client
 should reach the shared world quickly, then improve what the player
 can perceive while they play. A longer stay in one place should let

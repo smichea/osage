@@ -23026,7 +23026,7 @@ label inferred choices. Only change the optional traits during the
 the new block recovers the earlier geometry program. The versioned
 recipe is independent of the rendering path selected for the stand.
 
-## D-1326 — Enter a playable world before downloading optional detail
+## D-1327 — Enter a playable world before downloading optional detail
 
 On 2 January 2027 the owner asked for quick entry into every game
 and progressive improvement during play, limited to resources the
